@@ -71,7 +71,7 @@ pub const PROPRIETARY: &str = "proprietary";
 
 /// The keys `provider.jadpo`'s `provider { }` may hold (area 11, "How the
 /// API is reached").
-pub const PROVIDER_KEYS: [&str; 18] = [
+pub const PROVIDER_KEYS: [&str; 19] = [
     "protocol",
     "hosts",
     "runs",
@@ -90,6 +90,7 @@ pub const PROVIDER_KEYS: [&str; 18] = [
     "aws",
     "credential_header",
     "headers",
+    "request_id_header",
 ];
 
 /// The headers the package driver writes itself, which `headers:` and
@@ -134,13 +135,14 @@ pub const HOST_KEYS: [&str; 2] = ["live", "sandbox"];
 /// 7.7): how the provider signs them, the header one scheme reads, and
 /// where each event's id, type and time are in the body; and
 /// `handshake:`, how the provider checks an address first (chunk 7.7b).
-pub const WEBHOOK_KEYS: [&str; 6] = [
+pub const WEBHOOK_KEYS: [&str; 7] = [
     "check",
     "header",
     "event_id",
     "event_type",
     "occurred_at",
     "handshake",
+    "request_id_header",
 ];
 
 /// The keys of `idempotency:`.
@@ -771,6 +773,7 @@ fn provider(db: &dyn Db, project: Project, package: &Package, out: &mut Vec<Diag
             ),
             "settings" => crate::connections::provider_settings(&path, &member, out),
             "credential_header" => credential_header(&path, &member, out),
+            "request_id_header" => request_id_header(&path, &member, "provider", out),
             "headers" => headers(&path, &member, out),
             "imported" => {
                 crate::review::imported_problems(db, project, &home.folder, &path, &member, out);
@@ -844,6 +847,44 @@ fn credential_header(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>
             .at(span, "not a header's name")
             .reason("`CredentialScheme.header` sends the connection's credential in the header `credential_header:` names, as the provider's documentation spells it, and never in one the driver writes itself (`Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Host`).")
             .next("Write the header's name as text, such as `credential_header: \"x-api-key\"`"),
+        );
+    }
+}
+
+/// `request_id_header:` (chunk O2), on `provider` or its `webhooks:`: the
+/// header its answers, or each webhook it sends, carry its request ID in,
+/// which the runtime keeps on the call's span. A header's name, as the
+/// provider's documentation spells it.
+pub(crate) fn request_id_header(
+    path: &str,
+    member: &ast::Member,
+    block: &str,
+    out: &mut Vec<Diagnostic>,
+) {
+    let span = member.value().map_or_else(
+        || node_span(path, member.syntax()),
+        |value| node_span(path, value.syntax()),
+    );
+    let fits = match member.value().as_ref().map(crate::types::Const::from_expr) {
+        Some(crate::types::Const::Str(name)) => {
+            header_line(&format!("{name}: x")).is_some_and(|(found, _)| found == name)
+        }
+        _ => false,
+    };
+    if !fits {
+        let (what, example) = if block == "webhooks" {
+            ("each webhook", "X-GitHub-Delivery")
+        } else {
+            ("its answers", "Request-Id")
+        };
+        out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`request_id_header:` isn't a header's name",
+            )
+            .at(span, "not a header's name")
+            .reason(format!("`request_id_header:` names the header {what} carries the provider's own request ID in, which Jadpo keeps on the call's span so a support ticket with the provider can name it."))
+            .next(format!("Write the header's name as text, as the provider's documentation spells it, such as `request_id_header: \"{example}\"`")),
         );
     }
 }
@@ -1080,6 +1121,12 @@ fn webhooks(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) {
     };
     nested_keys(path, "webhooks", member, &WEBHOOK_KEYS, out);
     let members = tree::members(Some(block));
+    if let Some((_, inner)) = members
+        .iter()
+        .find(|(name, _)| tree::name_text(name).as_deref() == Some("request_id_header"))
+    {
+        request_id_header(path, inner, "webhooks", out);
+    }
     let find = |key: &str| {
         members
             .iter()

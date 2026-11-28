@@ -1743,6 +1743,12 @@ Every failure reaches the client in one envelope: `code`, `message`,
 ([Failures](04-failures.md)). The status comes from the failure's kind, and
 the `x-request-id` header repeats the id.
 
+The id is always Jadpo's own, on every response, never one a caller sent.
+A request's `X-Request-Id` or `X-Correlation-Id` is kept on its trace
+beside it
+([Trace context and request IDs from outside](16-built-in-services.md#trace-context-and-request-ids-from-outside)),
+so a caller that reuses one can't make two requests share an id.
+
 Bad input lists each problem without its value. It names the field by its
 path in the `Input`, with list positions as numbers, the names the OpenAPI
 schema uses:

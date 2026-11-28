@@ -1639,3 +1639,171 @@ fn no_request_is_ever_the_system() {
         SqlValue::Null(crate::SqlType::Uuid)
     );
 }
+
+/// [`Program`] under a `telemetry:` section that trusts the `orders`
+/// service (area 16, "Trace context and request IDs from outside"; chunk
+/// O2).
+struct Traced {
+    program: Program,
+    telemetry: jadpo_std::telemetry::TelemetryPlan,
+}
+
+impl Executor for Traced {
+    fn places(&self) -> &Places {
+        &self.program.places
+    }
+
+    fn plan(&self) -> crate::Plan<'_> {
+        crate::Plan {
+            telemetry: Some(&self.telemetry),
+            ..crate::Plan::NONE
+        }
+    }
+
+    fn run<'a, 'p: 'a>(
+        &'a self,
+        ctx: &'a mut Ctx<'p>,
+        callable: u32,
+        args: Vec<Value>,
+    ) -> LocalFuture<'a, Outcome> {
+        self.program.run(ctx, callable, args)
+    }
+}
+
+/// The trace context a caller names.
+const NAMED: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+/// `POST /widgets/a`, which needs a signed-in caller, answered as `caller`
+/// (a service by its subject, or nobody), with `headers`: the response,
+/// and the trace context its event was kept with.
+fn traced(
+    caller: Option<&str>,
+    headers: &[(&str, &str)],
+) -> (Response, Option<crate::outbox::Trace>) {
+    let mut table = table(Some("main"), false);
+    table.routes[0].authentication = jadpo_std::http::Authentication::Required;
+    let routes = super::Routes::new(&table, &[]);
+    let app = App {
+        table: &table,
+        routes: &routes,
+        codecs: Codecs {
+            codecs: &CODECS,
+            validators: &[],
+            shapes: &[],
+            coder: None,
+        },
+        failures: &[],
+        json: crate::JsonCodecs::NONE,
+        entries: None,
+    };
+    let program = Traced {
+        program: Program::new(Ends::Emits),
+        telemetry: jadpo_std::telemetry::TelemetryPlan {
+            trusted_callers: vec!["orders".into()],
+            ..jadpo_std::telemetry::TelemetryPlan::default()
+        },
+    };
+    let host = Fake {
+        random: true,
+        ..Fake::default()
+    };
+    let env = Env {
+        seed: Some(1),
+        clock: crate::Clock::fixed(NOW),
+    };
+    let mut ctx = Ctx::new(&program.program.places, &host, env);
+    ctx.start(Rc::new(crate::Started::default()));
+    let id = "0192f3a4-0000-7000-8000-000000000001";
+    ctx.set_generated(crate::ctx::Generated {
+        caller: caller.map(|subject| crate::Caller {
+            value: super::identity::principal(
+                jadpo_std::http::PrincipalKind::Service,
+                Value::uuid(id),
+                Value::text(subject),
+            ),
+            key: format!("service {id}"),
+            session: None,
+            sign_in: None,
+            multi_factor: false,
+            scopes: None,
+        }),
+        forced: None,
+    });
+    let mut request = post(Some("k1"), "a");
+    request.headers.extend(
+        headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string())),
+    );
+    let response =
+        block_on(handle(&app, &program, &mut ctx, &request, "req_1")).expect("nothing waits");
+    let kept = match ctx.take_deferred().as_slice() {
+        [crate::runner::Deferred::Deliveries(deliveries)] => {
+            deliveries.first().and_then(|delivery| delivery.trace)
+        }
+        _ => None,
+    };
+    (response, kept)
+}
+
+/// A service `trusted_callers:` lists has the trace its `traceparent`
+/// names continued, by what the request answers and by what it emits; a
+/// service the list doesn't name keeps a trace of its own, linked to the
+/// one named, and so does a request whose header doesn't read.
+#[test]
+fn only_a_trusted_service_continues_the_trace_it_names() {
+    let named = crate::outbox::Trace::parse(NAMED).expect("a trace");
+    let (trusted, kept) = traced(Some("orders"), &[("traceparent", NAMED)]);
+    assert_eq!(trusted.status, 204, "{:?}", trusted.body);
+    let trace = trusted.trace.expect("a trace");
+    assert_eq!(trace.trace_id, named.trace_id, "continued");
+    assert_ne!(trace.span_id, named.span_id, "in a span of its own");
+    assert_eq!(trusted.parent_span, Some(named.span_id));
+    assert_eq!(trusted.link, None);
+    assert_eq!(kept.map(|kept| kept.trace_id), Some(named.trace_id));
+
+    let (partner, kept) = traced(Some("partner"), &[("traceparent", NAMED)]);
+    assert_eq!(partner.status, 204);
+    let trace = partner.trace.expect("a trace");
+    assert_ne!(trace.trace_id, named.trace_id, "a trace of its own");
+    assert_eq!(partner.parent_span, None);
+    assert_eq!(partner.link, Some(named), "linked to the one named");
+    assert_eq!(kept.map(|kept| kept.trace_id), Some(trace.trace_id));
+
+    // Two lines of the header, or one that doesn't read, name nothing.
+    let (twice, _) = traced(
+        Some("orders"),
+        &[("traceparent", NAMED), ("traceparent", NAMED)],
+    );
+    assert_ne!(
+        twice.trace.map(|trace| trace.trace_id),
+        Some(named.trace_id)
+    );
+    assert_eq!((twice.parent_span, twice.link), (None, None));
+    let (unread, _) = traced(Some("orders"), &[("traceparent", "00-4bf9-01")]);
+    assert_eq!((unread.parent_span, unread.link), (None, None));
+}
+
+/// Every request's external IDs go on its root span, trusted or not, and
+/// Jadpo's own request id stays the one answered.
+#[test]
+fn a_requests_external_ids_are_kept_and_its_own_id_answered() {
+    let (response, _) = traced(
+        None,
+        &[
+            ("X-Request-Id", "req-from-caller"),
+            ("cf-ray", "8a1b2c3d4e5f6a7b-LHR"),
+            ("X-Correlation-Id", "two words"),
+        ],
+    );
+    assert_eq!(response.status, 401, "no caller signed in");
+    assert_eq!(response.header("x-request-id"), Some("req_1"));
+    assert_eq!(
+        response.attributes,
+        [
+            ("jadpo.external_id.request_id", "req-from-caller"),
+            ("jadpo.external_id.cf_ray", "8a1b2c3d4e5f6a7b-LHR"),
+        ]
+        .map(|(name, id)| (name.to_string(), id.to_string()))
+    );
+}

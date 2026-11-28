@@ -206,6 +206,12 @@ pub struct Response {
     /// (chunk O1): what its telemetry is sent as; never sent.
     pub trace: Option<crate::outbox::Trace>,
     pub parent_span: Option<[u8; 8]>,
+    /// The trace context its caller named and didn't have continued,
+    /// which its root span links to, and what that span keeps from outside:
+    /// its external IDs, and a provider's request ID on a webhook (chunk
+    /// O2); never sent.
+    pub link: Option<crate::outbox::Trace>,
+    pub attributes: Vec<(String, String)>,
     /// What its code recorded through `telemetry.` (chunk O1); never sent.
     pub recorded: crate::telemetry::Recorded,
 }
@@ -483,19 +489,21 @@ async fn answer_request(
             .and_then(|cookie| magic_links::cookie_value(request, &cookie))
             .map(str::to_string),
     );
-    // Its trace continues the caller's `traceparent`, or starts one, so
-    // what it emits carries it to each subscriber (area 12, question 17).
-    let parent = request
-        .header("traceparent")
-        .and_then(crate::outbox::Trace::parse);
-    let trace = match parent {
-        Some(parent) => ctx.new_span(parent),
-        None => ctx.new_trace(),
-    };
+    // Its trace is its own, which what it emits carries to each subscriber
+    // (area 12, question 17): the trace context a `traceparent` names is
+    // linked from it, and continued only once the caller signs in as a
+    // service `telemetry: { trusted_callers: }` lists (area 16, "Trace
+    // context and request IDs from outside"; chunk O2). Its external IDs
+    // are kept on its root span.
+    *ctx.outside_mut() = crate::telemetry::incoming::Outside::of(request);
+    let trace = ctx.new_trace();
     ctx.set_trace(Some(trace));
     let mut response = respond(app, executor, ctx, request, request_id, ready).await;
-    response.trace = Some(trace);
-    response.parent_span = parent.map(|parent| parent.span_id);
+    let outside = ctx.take_outside();
+    response.trace = Some(outside.continued.unwrap_or(trace));
+    response.parent_span = outside.parent();
+    response.link = outside.link();
+    response.attributes = outside.attributes;
     response.client = ctx.client().map(str::to_string);
     response.refused = ctx.take_sign_in_refused();
     response
@@ -1133,6 +1141,11 @@ async fn run_route(
         None
     };
     let was_counted = caller.is_none() && identity::carries_credential(app.table, request);
+    // A service of the same installation, as `trusted_callers:` lists it,
+    // has the trace context it named continued (chunk O2).
+    if let Some(caller) = &caller {
+        ctx.continue_trusted(executor.plan().telemetry, caller);
+    }
     if let Some(caller) = &caller {
         let limited = match &route.rate_limit {
             None => counted(ctx, &caller.key, CALLER_LIMIT, request_id).await,
@@ -2204,6 +2217,8 @@ fn json_response(status: u16, code: &str, body: Vec<u8>) -> Response {
         stream: None,
         trace: None,
         parent_span: None,
+        link: None,
+        attributes: Vec::new(),
         recorded: crate::telemetry::Recorded::default(),
     }
 }

@@ -182,6 +182,8 @@ impl Serving {
                 },
                 trace: response.trace,
                 parent: response.parent_span,
+                link: response.link,
+                outside: &response.attributes,
                 start_ms,
                 began,
                 ms,

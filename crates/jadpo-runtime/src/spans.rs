@@ -125,6 +125,9 @@ pub struct Span {
     /// innermost one still open when it began. `None` for one directly
     /// under the invocation (chunk O1): what a trace nests it under.
     pub parent: Option<u32>,
+    /// The request ID a call's provider answered with, in the header its
+    /// package names (chunk O2); `None` for anything else.
+    pub request_id: Option<String>,
 }
 
 impl Span {
@@ -177,6 +180,7 @@ impl Spans {
             rows: None,
             ended: Ended::Open,
             parent: self.open.last().copied(),
+            request_id: None,
         });
         self.open.push(at as u32);
         Begun(Some(at))
@@ -196,6 +200,13 @@ impl Spans {
         span.end_ms = now;
         span.rows = rows;
         span.ended = ended;
+    }
+
+    /// Keeps `id` on the span `begun` started: its provider's request ID.
+    pub(crate) fn request_id(&mut self, begun: Begun, id: String) {
+        if let Some(span) = begun.0.and_then(|at| self.list.get_mut(at)) {
+            span.request_id = Some(id);
+        }
     }
 
     /// Every span kept, in the order each started.

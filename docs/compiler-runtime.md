@@ -3088,6 +3088,23 @@ duration a threshold names is a histogram bucket (`RuntimePlan::
 buckets`). A start with nowhere to send fails
 (`deployable::start`).
 
+**Trace context from outside** (area 16, "Trace context and request IDs
+from outside"; chunk O2). `telemetry::incoming` reads what a request
+brings, each header one line within 256 bytes in its own format or not
+at all: the HTTP component keeps it on `Ctx` (`Outside`) and starts the
+request's own trace whatever it names; once its caller signs in,
+`Ctx::continue_trusted` makes the trace a span of the named one when
+`TelemetryPlan::trusted_callers` lists the service's subject. The
+response carries the trace, the parent it continued or the link it
+didn't (`Response::link`), and the root span's outside attributes: each
+`jadpo.external_id.<source>`, and a signed webhook's
+`jadpo.provider.request_id`. A package call's answer has its provider's
+request ID read by the package driver into `provider::Answered`, a slot
+its request's clones share, from the header `Reading::request_id` names,
+and `outside::send` moves it onto the call's span (`Span::request_id`).
+Both executors go through the one component, so neither does anything
+of its own.
+
 **The request guarantees,** in the same component. A body
 over `BODY_LIMIT` (1 MB) is 413 before routing; the native host stops
 holding a body there and marks the request `too_large`. Health
@@ -4033,7 +4050,8 @@ deliveries are `Deferred::Deliveries`. `runner::deliver` claims a
 delivery's record in one statement, finds its handled record or runs
 the subscriber's action as the system limited to the event's tenant,
 in a new span of the event's trace (`outbox::Trace`, `Ctx::trace`,
-which the HTTP component starts or continues from `traceparent`), and
+which the HTTP component starts, continuing a trusted caller's
+`traceparent`), and
 records `succeeded`, `pending` with a backoff (`outbox::backoff`, full
 jitter, lengthened by `outbox::wait` to a provider's `Retry-After`, which
 `boundary::refused` keeps on the `unavailable` it raises as
