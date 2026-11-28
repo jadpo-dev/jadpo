@@ -248,7 +248,7 @@ pub struct Ctx<'p> {
     /// trace (area 16, "Trace context and request IDs from outside"; chunk
     /// O2): the trace context its `traceparent` named, which is continued
     /// only for a trusted caller, and the attributes its root span keeps.
-    outside: crate::telemetry::incoming::Outside,
+    outside: Option<Box<crate::telemetry::incoming::Outside>>,
     /// The cookie binding a `same_browser:` magic link to this browser,
     /// as the request being answered sent it (area 8; chunk 7.3b3).
     sign_in_cookie: Option<String>,
@@ -404,7 +404,7 @@ impl<'p> Ctx<'p> {
             held: None,
             caller: None,
             client: None,
-            outside: crate::telemetry::incoming::Outside::default(),
+            outside: None,
             sign_in_cookie: None,
             sign_in_refused: None,
             unpoliced: false,
@@ -853,18 +853,18 @@ impl<'p> Ctx<'p> {
 
     /// What the request being answered brought from outside about its
     /// trace (chunk O2).
-    pub fn outside(&self) -> &crate::telemetry::incoming::Outside {
-        &self.outside
+    pub fn outside(&self) -> Option<&crate::telemetry::incoming::Outside> {
+        self.outside.as_deref()
     }
 
     pub fn outside_mut(&mut self) -> &mut crate::telemetry::incoming::Outside {
-        &mut self.outside
+        self.outside.get_or_insert_with(Box::default)
     }
 
     /// Takes what the request being answered brought from outside, leaving
     /// nothing.
     pub fn take_outside(&mut self) -> crate::telemetry::incoming::Outside {
-        std::mem::take(&mut self.outside)
+        self.outside.take().map(|outside| *outside).unwrap_or_default()
     }
 
     /// Continues the trace context the request named, once its caller,
@@ -878,8 +878,8 @@ impl<'p> Ctx<'p> {
     ) {
         let Some(named) = self
             .outside
-            .named
-            .filter(|_| self.outside.continued.is_none())
+            .as_ref()
+            .and_then(|outside| outside.named.filter(|_| outside.continued.is_none()))
         else {
             return;
         };
@@ -888,7 +888,7 @@ impl<'p> Ctx<'p> {
         }
         let continued = self.new_span(named);
         self.set_trace(Some(continued));
-        self.outside.continued = Some(continued);
+        self.outside_mut().continued = Some(continued);
     }
 
     /// The cookie binding a `same_browser:` magic link to the browser the

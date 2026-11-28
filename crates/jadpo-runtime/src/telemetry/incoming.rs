@@ -74,6 +74,16 @@ impl Outside {
     }
 }
 
+/// What a response's root span keeps from outside, boxed on the response
+/// so a request's futures stay as large as they were: the trace context
+/// its caller named and didn't have continued, which it links to, and its
+/// attributes from outside.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outward {
+    pub link: Option<Trace>,
+    pub attributes: Vec<(String, String)>,
+}
+
 /// Each header an external ID is read from, the source it is kept under,
 /// and how its ID is found in it, in the order they are kept.
 /// How an ID is found in its header's value.

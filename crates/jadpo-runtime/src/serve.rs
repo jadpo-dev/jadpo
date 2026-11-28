@@ -182,8 +182,11 @@ impl Serving {
                 },
                 trace: response.trace,
                 parent: response.parent_span,
-                link: response.link,
-                outside: &response.attributes,
+                link: response.outside.as_ref().and_then(|outside| outside.link),
+                outside: response
+                    .outside
+                    .as_ref()
+                    .map_or(&[][..], |outside| outside.attributes.as_slice()),
                 start_ms,
                 began,
                 ms,

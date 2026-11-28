@@ -1746,6 +1746,11 @@ fn traced(
     (response, kept)
 }
 
+/// The trace context `response`'s root span links to.
+fn link(response: &Response) -> Option<crate::outbox::Trace> {
+    response.outside.as_ref().and_then(|outside| outside.link)
+}
+
 /// A service `trusted_callers:` lists has the trace its `traceparent`
 /// names continued, by what the request answers and by what it emits; a
 /// service the list doesn't name keeps a trace of its own, linked to the
@@ -1759,7 +1764,7 @@ fn only_a_trusted_service_continues_the_trace_it_names() {
     assert_eq!(trace.trace_id, named.trace_id, "continued");
     assert_ne!(trace.span_id, named.span_id, "in a span of its own");
     assert_eq!(trusted.parent_span, Some(named.span_id));
-    assert_eq!(trusted.link, None);
+    assert_eq!(link(&trusted), None);
     assert_eq!(kept.map(|kept| kept.trace_id), Some(named.trace_id));
 
     let (unlisted, kept) = traced(Some("shipping"), &[("traceparent", NAMED)]);
@@ -1767,7 +1772,7 @@ fn only_a_trusted_service_continues_the_trace_it_names() {
     let trace = unlisted.trace.expect("a trace");
     assert_ne!(trace.trace_id, named.trace_id, "a trace of its own");
     assert_eq!(unlisted.parent_span, None);
-    assert_eq!(unlisted.link, Some(named), "linked to the one named");
+    assert_eq!(link(&unlisted), Some(named), "linked to the one named");
     assert_eq!(kept.map(|kept| kept.trace_id), Some(trace.trace_id));
 
     // Two lines of the header, or one that doesn't read, name nothing.
@@ -1779,9 +1784,9 @@ fn only_a_trusted_service_continues_the_trace_it_names() {
         twice.trace.map(|trace| trace.trace_id),
         Some(named.trace_id)
     );
-    assert_eq!((twice.parent_span, twice.link), (None, None));
+    assert_eq!((twice.parent_span, link(&twice)), (None, None));
     let (unread, _) = traced(Some("orders"), &[("traceparent", "00-4bf9-01")]);
-    assert_eq!((unread.parent_span, unread.link), (None, None));
+    assert_eq!((unread.parent_span, link(&unread)), (None, None));
 }
 
 /// Every request's external IDs go on its root span, trusted or not, and
@@ -1799,7 +1804,7 @@ fn a_requests_external_ids_are_kept_and_its_own_id_answered() {
     assert_eq!(response.status, 401, "no caller signed in");
     assert_eq!(response.header("x-request-id"), Some("req_1"));
     assert_eq!(
-        response.attributes,
+        response.outside.expect("from outside").attributes,
         [
             ("jadpo.external_id.request_id", "req-from-caller"),
             ("jadpo.external_id.cf_ray", "8a1b2c3d4e5f6a7b-LHR"),
