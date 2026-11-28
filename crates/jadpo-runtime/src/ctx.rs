@@ -864,7 +864,10 @@ impl<'p> Ctx<'p> {
     /// Takes what the request being answered brought from outside, leaving
     /// nothing.
     pub fn take_outside(&mut self) -> crate::telemetry::incoming::Outside {
-        self.outside.take().map(|outside| *outside).unwrap_or_default()
+        self.outside
+            .take()
+            .map(|outside| *outside)
+            .unwrap_or_default()
     }
 
     /// Continues the trace context the request named, once its caller,

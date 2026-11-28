@@ -168,6 +168,11 @@ fn worker(work: &Path, sources: &Path) -> Result<PathBuf, Problem> {
          }\n"
         .as_bytes(),
     )?;
+    // The deployable's stack, so a test runs as deeply as it would deployed.
+    write(
+        &work.join("worker/build.rs"),
+        jadpo_codegen::deployable::wasm_stack_build_script().as_bytes(),
+    )?;
     let module = jadpo_codegen::cargo::build_module(&jadpo_codegen::cargo::Module {
         workspace: work,
         package: WORKER,

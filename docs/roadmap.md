@@ -437,6 +437,7 @@ work below (Richard, 2026-11-08).
     use: a vendor stays an endpoint and a header. E1, in item 3, puts path
     IDs on requests.
     - [x] **O1 The `telemetry:` section**: area 16, "Telemetry", "Custom metrics" and its notes; area 17, "Traces, metrics and logs in development"; area 14, "`jadpo traces`, `jadpo metrics` and `jadpo logs`"; compiler-runtime §2.6, "Telemetry".
+    - [x] **O2 Trace context and outside request IDs**: area 16, "Trace context and request IDs from outside" and its notes; area 11, "How the API is reached: `provider.jadpo`" and "How webhooks are received"; area 7, "How failures reach the client"; compiler-runtime §2.6, "Trace context from outside".
     - [ ] **O3 The build manifest as an open protocol** `opus · high`
       **needs a maintainer** before building: area 16, "What is sent";
       area 18, "The manifest". A deploy uploads each build's manifest, but

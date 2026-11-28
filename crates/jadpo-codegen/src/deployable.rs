@@ -243,18 +243,24 @@ pub fn workspace(plan: &Plan, deployable: &Deployable<'_>) -> Result<Generated, 
             // it depends on builds again (chunk 8.4a).
             files.insert(
                 "deployable/build.rs".to_string(),
-                format!(
-                    "// The module's stack, written by `jadpo build` (docs/compiler-runtime.md §2.6); don't edit it.\n\
-                     fn main() {{\n    \
-                         println!(\"cargo::rustc-link-arg=-zstack-size={}\");\n\
-                     }}\n",
-                    jadpo_std::compiled::WASM_STACK_BYTES
-                )
-                .into_bytes(),
+                wasm_stack_build_script().into_bytes(),
             );
         }
     }
     Ok(Generated { files })
+}
+
+/// The build script that gives a wasm module its stack,
+/// `jadpo_std::compiled::WASM_STACK_BYTES` (chunk 8.4a): a deployable's and
+/// the test Worker's, so a test runs with the stack the deployable has.
+pub fn wasm_stack_build_script() -> String {
+    format!(
+        "// The module's stack, written by Jadpo (docs/compiler-runtime.md §2.6); don't edit it.\n\
+         fn main() {{\n    \
+             println!(\"cargo::rustc-link-arg=-zstack-size={}\");\n\
+         }}\n",
+        jadpo_std::compiled::WASM_STACK_BYTES
+    )
 }
 
 /// The release profile a deployable is built in (chunk 8.4f; area 14,
