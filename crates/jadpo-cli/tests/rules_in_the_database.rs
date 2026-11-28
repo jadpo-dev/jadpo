@@ -133,7 +133,9 @@ fn a_new_tables_fields_hold_their_rules_as_checks() {
         return;
     }
     let server = jadpo_test::database::server().unwrap_or_else(|e| panic!("{e}"));
-    let url = server.create_database("rules_q3c_initial").expect("database");
+    let url = server
+        .create_database("rules_q3c_initial")
+        .expect("database");
     ok(&jadpo(&root, &["migrate", "apply", "--url", &url]));
     statement(
         &url,

@@ -764,7 +764,8 @@ impl Table {
                     values: list_of(entry, "values")?,
                     geography: matches!(entry.get("geography"), Some(Value::Bool(true))),
                     rules: entry.get("rules").map(|held| {
-                        let text = |key: &str| held.get(key).and_then(Value::as_str).map(String::from);
+                        let text =
+                            |key: &str| held.get(key).and_then(Value::as_str).map(String::from);
                         let count = |key: &str| match held.get(key) {
                             Some(Value::Int(n)) => u64::try_from(*n).ok(),
                             _ => None,

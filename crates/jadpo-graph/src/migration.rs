@@ -785,8 +785,10 @@ fn held(column: &Column) -> Option<(Vec<String>, Bounds)> {
         return Some((Vec::new(), Bounds::default()));
     }
     let ty = column.sql_type.as_str();
-    let number = matches!(ty, "smallint" | "integer" | "bigint" | "real" | "double precision")
-        || ty.starts_with("numeric");
+    let number = matches!(
+        ty,
+        "smallint" | "integer" | "bigint" | "real" | "double precision"
+    ) || ty.starts_with("numeric");
     let text = ty == "text" || ty.starts_with("char(") || ty.starts_with("varchar");
     let counted = text || ty == "bytea";
     Some((
@@ -868,8 +870,7 @@ fn set_rules_checks(latest: &Schema, out: &mut Schema) {
                 .get(store_name)
                 .and_then(|s| s.tables.get(table_name));
             table.checks.retain(|_, check| check.rules.is_none());
-            let taken: BTreeSet<String> =
-                table.checks.values().map(|c| c.column.clone()).collect();
+            let taken: BTreeSet<String> = table.checks.values().map(|c| c.column.clone()).collect();
             let mut checks = Vec::new();
             for (column_name, column) in &table.columns {
                 if taken.contains(column_name) {
@@ -3429,7 +3430,10 @@ mod tests {
 
     #[test]
     fn a_refit_keeps_the_check_it_had_and_the_next_migration_carries_the_narrower_one() {
-        let before = next_snapshot(&Schema::default(), &tools(("1", "5"), &["large", "small"], 80));
+        let before = next_snapshot(
+            &Schema::default(),
+            &tools(("1", "5"), &["large", "small"], 80),
+        );
         let source = tools(("1", "3"), &["small"], 40);
         let refit = next_snapshot(&before, &source);
         // A server still on the old build may write `5`, `large` or 80
@@ -3509,7 +3513,10 @@ mod tests {
             text.contains("ADD CONSTRAINT \"todo_stars_rules\" CHECK (\"stars\" >= 1 AND \"stars\" <= 5) NOT VALID;"),
             "{text}"
         );
-        assert!(text.contains("VALIDATE CONSTRAINT \"todo_stars_rules\""), "{text}");
+        assert!(
+            text.contains("VALIDATE CONSTRAINT \"todo_stars_rules\""),
+            "{text}"
+        );
         // One that recorded nothing of what fields allow (before chunk
         // 3.10) gets none until the migration after.
         let mut oldest = older.clone();

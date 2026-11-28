@@ -212,7 +212,12 @@ pub fn split_at_searches(sql: &str) -> Vec<SearchPiece> {
         let query = query.trim().to_string();
         match (duplicates, breaks) {
             (Some(rest), _) => out.push(SearchPiece::Duplicates {
-                rule: rest.split(':').next().unwrap_or_default().trim().to_string(),
+                rule: rest
+                    .split(':')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
                 query,
             }),
             (_, Some(rest)) => {
