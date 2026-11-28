@@ -190,6 +190,19 @@ pub fn next_snapshot(latest: &Schema, source: &Schema) -> Schema {
     out
 }
 
+/// The snapshot an unfinished migration records when it is written again,
+/// once its decisions are: [`next_snapshot`] from its own snapshot, with
+/// the checks holding fields' rules worked out from `before`, the snapshot
+/// of the migration before it (chunk Q3c). Its own snapshot records what
+/// its fields allow now, so a refit worked out from it would narrow its
+/// check in its own migration, while a server on the old build may still
+/// write what the narrower rule refuses.
+pub fn rewritten_snapshot(before: &Schema, unfinished: &Schema, source: &Schema) -> Schema {
+    let mut out = next_snapshot(unfinished, source);
+    set_rules_checks(before, &mut out);
+    out
+}
+
 /// `table`, which nothing in the source asks for: a system table as it
 /// is, an entity's retired. A retired table refers to nothing, so its rows
 /// don't hold back a delete of what they named, and nothing can refer to

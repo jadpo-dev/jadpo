@@ -169,6 +169,21 @@ pub struct Standing {
     pub pending: Vec<String>,
 }
 
+/// `name` proves the check holding `field`'s rules, `rules` as written
+/// (`` `max: 5` ``), and `rows` stored values break them, never a value
+/// (area 5, "A field's rules in the database"; chunk Q3c). The check holds
+/// every row written since it was added; the step that counted them
+/// rolled back, and the next run carries on from it. `find` is the query
+/// giving their `id`s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Breaks {
+    pub name: String,
+    pub field: String,
+    pub rules: String,
+    pub rows: u64,
+    pub find: String,
+}
+
 /// Why migrations could not be applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MigrateError {
@@ -248,19 +263,10 @@ pub enum MigrateError {
         records: Vec<String>,
         of: u64,
     },
-    /// `name` proves the check holding `field`'s rules, `rules` as written
-    /// (`` `max: 5` ``), and `rows` stored values break them, never a
-    /// value (area 5, "A field's rules in the database"; chunk Q3c). The
-    /// check holds every row written since it was added; the step that
-    /// counted them rolled back, and the next run carries on from it.
-    /// `find` is the query giving their `id`s.
-    Breaks {
-        name: String,
-        field: String,
-        rules: String,
-        rows: u64,
-        find: String,
-    },
+    /// Stored values break the rules of a check a migration proves (area
+    /// 5, "A field's rules in the database"; chunk Q3c), boxed so every
+    /// result carrying the error stays small.
+    Breaks(Box<Breaks>),
     /// A migration needs `extension` at version `least` or later, and the
     /// database server offers `found`: pgvector 0.8.0 for an HNSW index,
     /// whose `nearest` queries run with its iterative scans (area 21,
@@ -439,13 +445,13 @@ async fn batch_checking_keys(
                     _ => 0,
                 };
                 if count > 0 {
-                    return Err(MigrateError::Breaks {
+                    return Err(MigrateError::Breaks(Box::new(Breaks {
                         name: name.to_string(),
                         field,
                         rules,
                         rows: count,
                         find: query.replacen("SELECT count(*)", "SELECT \"id\"", 1),
-                    });
+                    })));
                 }
             }
             SearchPiece::Duplicates { rule, query } => {

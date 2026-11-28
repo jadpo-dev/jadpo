@@ -45,7 +45,7 @@ use jadpo_db::Loaded;
 use jadpo_diag::{Decider, Diagnostic, Span, rule};
 use jadpo_graph::migration::{
     Needed, NeededKind, Refusal, Removal, RemovalKind, Sql, Undroppable, decisions_needed,
-    migration_sql, next_snapshot, removals, retired, without_retired,
+    migration_sql, next_snapshot, removals, retired, rewritten_snapshot, without_retired,
 };
 use jadpo_graph::schema::{Change, Holds, Schema};
 use jadpo_term::{
@@ -275,7 +275,11 @@ fn new(call: &Call) -> Reply {
         }
         (latest_schema, kept, folder_name(set, &purpose))
     };
-    let after = next_snapshot(&base, source);
+    let after = if unfinished {
+        rewritten_snapshot(&before, &base, source)
+    } else {
+        next_snapshot(&base, source)
+    };
     let needed = decisions_needed(&before, &after);
     // A migration not written yet has no decisions but the drop asked for.
     let decisions = if unfinished {
@@ -2073,13 +2077,15 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
         // Stored values a field's rules refuse, before the check holding
         // them is proved (area 5, "A field's rules in the database"; chunk
         // Q3c), by count, never a value.
-        MigrateError::Breaks {
-            name,
-            field,
-            rules,
-            rows,
-            find,
-        } => Diagnostic::new(
+        MigrateError::Breaks(breaks) => {
+            let jadpo_runtime::Breaks {
+                name,
+                field,
+                rules,
+                rows,
+                find,
+            } = *breaks;
+            Diagnostic::new(
             &rule::MIGRATION_APPLY_FAILED,
             format!(
                 "`{field}` holds {} its rules refuse",
@@ -2098,7 +2104,8 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
         .next_for(
             format!("Give each of those records a `{field}` its rules allow, then run `jadpo migrate apply` again"),
             Decider::Human,
-        ),
+        )
+        }
         // A structured field's stored values its type no longer reads
         // (chunk 5.9c), by count and rule, never a value.
         MigrateError::Unreadable {
