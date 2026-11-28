@@ -354,13 +354,7 @@ work below (Richard, 2026-11-08).
       type changed by the rename pattern, and backfills in Jadpo reading
       and filling values held in several columns or as JSON, in area 5,
       "Changing a column's type" and "How a backfill runs", and its notes.
-    - [ ] **Q3c `CHECK` constraints holding fields' rules** `opus · high`
-      **needs a maintainer** before building: area 5, "A stored value is
-      checked when it is read" and "Changing what a field allows". The
-      database holding each field's bounds, lengths and variants as it
-      holds its type. The decision: when a refit's narrower rule becomes a
-      check, since a server still on the old build may write a value it
-      refuses. Split from Q3b (2026-11-13).
+    - [x] **Q3c `CHECK` constraints holding fields' rules**: area 5, "A field's rules in the database", and its notes, "When a refit's narrower rule becomes a check".
     - [x] **Q12 Unique values with an empty part**: area 5, "A value with
       an empty part", and its notes, "Unique over empty parts".
     - [x] **Q4 A `geo.` condition in an include or an aggregate**: an

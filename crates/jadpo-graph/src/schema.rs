@@ -241,13 +241,61 @@ impl Unique {
 
 /// A check constraint: `column` holds one of `values`, written as text;
 /// or, for a `geography` column, a geometry in WGS84 (SRID 4326) whose
-/// `GeometryType` is one of `values` (`POINT`, area 20, chunk 5.5u4).
+/// `GeometryType` is one of `values` (`POINT`, area 20, chunk 5.5u4); or
+/// a field's own rules, as far as SQL can test them (chunk Q3c).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Check {
     pub column: String,
     pub values: Vec<String>,
     /// Whether `values` are the geometry types a `geography` holds.
     pub geography: bool,
+    /// For the check holding a field's rules (area 5, "A field's rules in
+    /// the database"; chunk Q3c), its bounds and lengths, `values` being
+    /// its enum's variants, if any: what both the build before the
+    /// migration and the one after it allow, so neither writes a value it
+    /// refuses. `None` for a fixed currency's check and a geometry's.
+    pub rules: Option<Bounds>,
+}
+
+/// A number's bounds and a text's or bytes' lengths, as a check holds
+/// them: what [`Allows`] records, but its patterns, which PostgreSQL's
+/// regular expressions can't test as Jadpo does.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Bounds {
+    pub min: Option<String>,
+    pub max: Option<String>,
+    pub min_length: Option<u64>,
+    pub max_length: Option<u64>,
+}
+
+impl Check {
+    /// The rules it holds as a field's rules are written, `min: 1`,
+    /// `max_length: 80`, or its variants, `` `medium` or `small` ``.
+    pub fn written(&self) -> String {
+        let mut out: Vec<String> = Vec::new();
+        if !self.values.is_empty() {
+            out.push(
+                self.values
+                    .iter()
+                    .map(|v| format!("`{v}`"))
+                    .collect::<Vec<_>>()
+                    .join(" or "),
+            );
+        }
+        if let Some(rules) = &self.rules {
+            for (key, value) in [
+                ("min", rules.min.clone()),
+                ("max", rules.max.clone()),
+                ("min_length", rules.min_length.map(|n| n.to_string())),
+                ("max_length", rules.max_length.map(|n| n.to_string())),
+            ] {
+                if let Some(value) = value {
+                    out.push(format!("`{key}: {value}`"));
+                }
+            }
+        }
+        out.join(", ")
+    }
 }
 
 /// A foreign key: the reference a field typed `X.id` makes.
@@ -382,23 +430,28 @@ pub fn object_name(parts: &[&str], suffix: &str) -> String {
 // --- snapshot.json -----------------------------------------------------------
 
 impl Schema {
-    /// Whether it asks the database for what `other` does, every index's
-    /// reason aside: the reason says which query first needed an index,
-    /// and is recorded by the next migration written for another change,
-    /// never a change of its own (chunk 5.9d).
-    pub fn same_but_reasons(&self, other: &Schema) -> bool {
-        fn unreasoned(schema: &Schema) -> Schema {
+    /// Whether it asks the database for what `other` does, but for what
+    /// waits for the next migration written for another change, never a
+    /// change of its own: every index's reason, which says which query
+    /// first needed it (chunk 5.9d), and the checks holding fields' rules
+    /// (chunk Q3c), which follow from what the fields allow, recorded
+    /// beside them, and from what the build before allowed. A check a
+    /// refit narrows waits so for the build carrying the refit to be
+    /// deployed (area 5, "A field's rules in the database").
+    pub fn same_but_deferred(&self, other: &Schema) -> bool {
+        fn deferred(schema: &Schema) -> Schema {
             let mut out = schema.clone();
             for store in out.stores.values_mut() {
                 for table in store.tables.values_mut() {
                     for index in table.indexes.values_mut() {
                         index.reason.clear();
                     }
+                    table.checks.retain(|_, check| check.rules.is_none());
                 }
             }
             out
         }
-        unreasoned(self) == unreasoned(other)
+        deferred(self) == deferred(other)
     }
 
     /// The snapshot document, in canonical JSON.
@@ -571,6 +624,24 @@ impl Table {
             if check.geography {
                 entry.set("geography", true);
             }
+            // Written only for a field's rules, so older snapshots stay
+            // canonical (chunk Q3c).
+            if let Some(rules) = &check.rules {
+                let mut held = Value::object();
+                if let Some(min) = &rules.min {
+                    held.set("min", min);
+                }
+                if let Some(max) = &rules.max {
+                    held.set("max", max);
+                }
+                if let Some(n) = rules.min_length {
+                    held.set("min_length", i64::try_from(n).unwrap_or(i64::MAX));
+                }
+                if let Some(n) = rules.max_length {
+                    held.set("max_length", i64::try_from(n).unwrap_or(i64::MAX));
+                }
+                entry.set("rules", held);
+            }
             checks.set(name, entry);
         }
         value.set_some("checks", checks);
@@ -692,6 +763,19 @@ impl Table {
                     column: text_of(entry, "column")?,
                     values: list_of(entry, "values")?,
                     geography: matches!(entry.get("geography"), Some(Value::Bool(true))),
+                    rules: entry.get("rules").map(|held| {
+                        let text = |key: &str| held.get(key).and_then(Value::as_str).map(String::from);
+                        let count = |key: &str| match held.get(key) {
+                            Some(Value::Int(n)) => u64::try_from(*n).ok(),
+                            _ => None,
+                        };
+                        Bounds {
+                            min: text("min"),
+                            max: text("max"),
+                            min_length: count("min_length"),
+                            max_length: count("max_length"),
+                        }
+                    }),
                 },
             );
         }
@@ -1218,6 +1302,12 @@ impl Change {
                     "removed"
                 };
                 match check {
+                    // A field's rules (chunk Q3c).
+                    Some(check) if check.rules.is_some() => format!(
+                        "{verb} check that `{}` keeps {}",
+                        check.column,
+                        check.written()
+                    ),
                     Some(check) if check.geography => format!(
                         "{verb} check that `{}` is {} in WGS84",
                         check.column,
@@ -1375,11 +1465,11 @@ mod tests {
         let before = with(index("query by_title", &["title", "id"]));
         let after = with(index("query a_by_title", &["title", "id"]));
         assert_eq!(changes(&before, &after), Vec::new());
-        assert!(before.same_but_reasons(&after));
+        assert!(before.same_but_deferred(&after));
         assert_ne!(before, after, "the reason is still recorded");
         let other = with(index("query by_title", &["title", "due_at"]));
         assert_eq!(changes(&before, &other).len(), 2, "dropped and made again");
-        assert!(!before.same_but_reasons(&other));
+        assert!(!before.same_but_deferred(&other));
     }
 
     #[test]

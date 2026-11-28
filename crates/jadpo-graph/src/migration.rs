@@ -14,7 +14,9 @@ use jadpo_std::Num;
 
 use jadpo_sql::table;
 
-use crate::schema::{Allows, Change, Column, Holds, Schema, Store, Table, Unique, changes};
+use crate::schema::{
+    Allows, Bounds, Change, Check, Column, Holds, Schema, Store, Table, Unique, changes,
+};
 
 /// A decision a change needs before its SQL can be written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,6 +186,7 @@ pub fn next_snapshot(latest: &Schema, source: &Schema) -> Schema {
             }
         }
     }
+    set_rules_checks(latest, &mut out);
     out
 }
 
@@ -746,19 +749,168 @@ pub fn narrows(was: &Allows, now: &Allows) -> bool {
 /// Jadpo's.
 fn refit(was: &Column, now: &Column, column: &str) -> Vec<String> {
     match &now.allows {
-        Some(allows) if narrowed(was, now) => table::breaks(column, &allowed(allows)),
+        Some(allows) if narrowed(was, now) => table::breaks(column, &allowed(allows, now)),
         _ => Vec::new(),
     }
 }
 
-/// What `allows` allows, as the SQL renderer reads it.
-fn allowed(allows: &Allows) -> table::Allowed<'_> {
+/// What `allows` allows of `column`, as the SQL renderer reads it.
+fn allowed<'a>(allows: &'a Allows, column: &Column) -> table::Allowed<'a> {
     table::Allowed {
         values: &allows.values,
         min: allows.min.as_deref(),
         max: allows.max.as_deref(),
         min_length: allows.min_length,
         max_length: allows.max_length,
+        bytes: column.sql_type == "bytea",
+    }
+}
+
+/// The name of the check holding the rules of the field `column` holds in
+/// `table` (chunk Q3c): `tool_stars_rules`.
+pub fn rules_check_name(table: &str, column: &str) -> String {
+    crate::schema::object_name(&[table, column], "rules")
+}
+
+/// What SQL can test of what `column` allows, by its type (area 5, "A
+/// field's rules in the database"; chunk Q3c): a text's variants and
+/// lengths, a number's bounds, bytes' lengths. Never a pattern, since
+/// PostgreSQL's regular expressions aren't Jadpo's, nor anything of a
+/// value kept as JSON, sealed or generated, which no SQL tests. `None`
+/// when the snapshot doesn't record what it allows, written before chunk
+/// 3.10.
+fn held(column: &Column) -> Option<(Vec<String>, Bounds)> {
+    let allows = column.allows.as_ref()?;
+    if column.sealed || column.generated.is_some() || allows.json.is_some() {
+        return Some((Vec::new(), Bounds::default()));
+    }
+    let ty = column.sql_type.as_str();
+    let number = matches!(ty, "smallint" | "integer" | "bigint" | "real" | "double precision")
+        || ty.starts_with("numeric");
+    let text = ty == "text" || ty.starts_with("char(") || ty.starts_with("varchar");
+    let counted = text || ty == "bytea";
+    Some((
+        if text {
+            allows.values.clone()
+        } else {
+            Vec::new()
+        },
+        Bounds {
+            min: allows.min.clone().filter(|_| number),
+            max: allows.max.clone().filter(|_| number),
+            min_length: allows.min_length.filter(|_| counted),
+            max_length: allows.max_length.filter(|_| counted),
+        },
+    ))
+}
+
+/// What both `was` and `now` allow of a column's rules, the loosest of
+/// each: what a check holds while servers on either build may write it,
+/// so neither has a write refused (chunk Q3c). A rule only one has is
+/// none.
+fn loosest(was: (Vec<String>, Bounds), now: (Vec<String>, Bounds)) -> (Vec<String>, Bounds) {
+    let values = if was.0.is_empty() || now.0.is_empty() {
+        Vec::new()
+    } else {
+        let mut all: Vec<String> = was.0.into_iter().chain(now.0).collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    let bound = |a: Option<String>, b: Option<String>, lower: bool| match (a, b) {
+        (Some(a), Some(b)) => match (Num::parse(&a), Num::parse(&b)) {
+            (Some(x), Some(y)) => {
+                let b_looser = if lower {
+                    y.compare(x).is_lt()
+                } else {
+                    y.compare(x).is_gt()
+                };
+                Some(if b_looser { b } else { a })
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let length = |a: Option<u64>, b: Option<u64>, lower: bool| match (a, b) {
+        (Some(a), Some(b)) => Some(if lower { a.min(b) } else { a.max(b) }),
+        _ => None,
+    };
+    (
+        values,
+        Bounds {
+            min: bound(was.1.min, now.1.min, true),
+            max: bound(was.1.max, now.1.max, false),
+            min_length: length(was.1.min_length, now.1.min_length, true),
+            max_length: length(was.1.max_length, now.1.max_length, false),
+        },
+    )
+}
+
+/// Sets the checks holding fields' rules on each entity table of `out`,
+/// the next snapshot, from `latest` (chunk Q3c). A live column's holds
+/// what both its latest snapshot and the source allow, since servers on
+/// the build before may write it until the new one replaces them: a
+/// change that allows more has its check widened at once, and one that
+/// allows less, a refit, keeps the check it had until the next migration,
+/// made once the build carrying the refit is deployed. A new column's
+/// holds what the source allows, since no build wrote it, and a retired
+/// column's stays as it was. A column the snapshot can't say what it
+/// allowed has no check until the next migration, nor has a column
+/// another check holds already, a fixed currency's.
+fn set_rules_checks(latest: &Schema, out: &mut Schema) {
+    for (store_name, store) in &mut out.stores {
+        for (table_name, table) in &mut store.tables {
+            if table.retired || !matches!(table.holds, Holds::Entity(_)) {
+                continue;
+            }
+            let was = latest
+                .stores
+                .get(store_name)
+                .and_then(|s| s.tables.get(table_name));
+            table.checks.retain(|_, check| check.rules.is_none());
+            let taken: BTreeSet<String> =
+                table.checks.values().map(|c| c.column.clone()).collect();
+            let mut checks = Vec::new();
+            for (column_name, column) in &table.columns {
+                if taken.contains(column_name) {
+                    continue;
+                }
+                let name = rules_check_name(table_name, column_name);
+                if column.retired {
+                    if let Some(check) = was
+                        .and_then(|t| t.checks.get(&name))
+                        .filter(|check| check.rules.is_some())
+                    {
+                        checks.push((name, check.clone()));
+                    }
+                    continue;
+                }
+                let now = held(column);
+                let rules = match was.and_then(|t| t.columns.get(column_name)) {
+                    Some(old) if !old.retired => match (held(old), now) {
+                        (Some(old), Some(now)) => Some(loosest(old, now)),
+                        _ => None,
+                    },
+                    _ => now,
+                };
+                let Some((values, bounds)) = rules else {
+                    continue;
+                };
+                if values.is_empty() && bounds == Bounds::default() {
+                    continue;
+                }
+                checks.push((
+                    name,
+                    Check {
+                        column: column_name.clone(),
+                        values,
+                        geography: false,
+                        rules: Some(bounds),
+                    },
+                ));
+            }
+            table.checks.extend(checks);
+        }
     }
 }
 
@@ -1291,7 +1443,38 @@ pub fn migration_sql(
             }
             Change::AddCheck { table, name, .. } => {
                 if let Some(new) = new {
-                    plan.constraints.push(add_check(table, name, new));
+                    // A field's rules on a table with rows (chunk Q3c):
+                    // added `NOT VALID`, holding every row written from
+                    // then on, and proved in a step of its own.
+                    match new.checks.get(name) {
+                        Some(check) if check.rules.is_some() && old.is_some() => {
+                            let condition = rules_condition(check, new);
+                            plan.constraints.push(Statement {
+                                sql: table::add_condition_not_valid(table, name, &condition),
+                                does: "add check",
+                            });
+                            let field = new
+                                .columns
+                                .get(&check.column)
+                                .and_then(|c| c.field.as_deref())
+                                .unwrap_or(&check.column);
+                            plan.proofs.push(Statement {
+                                sql: format!(
+                                    "{}{}.{field}: {}\n{}",
+                                    jadpo_std::migration::BREAKS_MARKER,
+                                    entity_of(Some(new)),
+                                    check.written(),
+                                    table::count_breaking(table, &condition)
+                                ),
+                                does: "count stored values its field's rules refuse",
+                            });
+                            plan.proofs.push(Statement {
+                                sql: table::validate_constraint(table, name),
+                                does: "check every stored value keeps its field's rules",
+                            });
+                        }
+                        _ => plan.constraints.push(add_check(table, name, new)),
+                    }
                 }
             }
             Change::AddForeignKey { table, name, .. } => {
@@ -1443,6 +1626,19 @@ pub fn migration_sql(
             })
             .collect();
         let last = plan.last_steps();
+        // Each field's rules added to a table with rows, proved in a step
+        // of its own once everything else is made, reading every row
+        // under `SHARE UPDATE EXCLUSIVE`, which lets reads and writes go
+        // on (chunk Q3c). A retired column or table that goes for good
+        // goes in that step too, after the proof, so a migration refused
+        // there has lost nothing.
+        let mut proofs = std::mem::take(&mut plan.proofs);
+        if let Some(first) = proofs.first_mut() {
+            first.sql = table::in_a_step(
+                "check every stored value keeps its field's rules, locking out neither reads nor writes",
+                &first.sql,
+            );
+        }
         // Checks come first, so a migration refused for a stored value its
         // type no longer reads (chunk 5.9c), or for records a new unique
         // rule would hold the same, has applied nothing.
@@ -1461,6 +1657,7 @@ pub fn migration_sql(
             .chain(plan.indexes)
             .chain(plan.files)
             .chain(plan.releases)
+            .chain(proofs)
             .chain(plan.removals)
             .collect();
         if !statements.is_empty() {
@@ -1579,6 +1776,10 @@ struct Plan {
     /// What a drop lets go of, once the triggers that would count it again
     /// are made (chunk V3).
     releases: Vec<Statement>,
+    /// Each check holding a field's rules added to a table with rows:
+    /// its count of the stored values it refuses, then its proof, in a
+    /// step of their own (chunk Q3c).
+    proofs: Vec<Statement>,
     /// Retired columns and tables going for good, last of all, so nothing
     /// is lost to a migration that stops on anything else (chunk V3).
     removals: Vec<Statement>,
@@ -2014,8 +2215,31 @@ fn unique_duplicates(table: &str, name: &str, def: &Table) -> Option<Statement> 
     })
 }
 
+/// The condition `check`, which holds a field's rules, puts on its
+/// column of `def` (chunk Q3c).
+fn rules_condition(check: &Check, def: &Table) -> String {
+    let bounds = check.rules.clone().unwrap_or_default();
+    table::keeps(
+        &check.column,
+        &table::Allowed {
+            values: &check.values,
+            min: bounds.min.as_deref(),
+            max: bounds.max.as_deref(),
+            min_length: bounds.min_length,
+            max_length: bounds.max_length,
+            bytes: def
+                .columns
+                .get(&check.column)
+                .is_some_and(|c| c.sql_type == "bytea"),
+        },
+    )
+}
+
 fn add_check(table: &str, name: &str, def: &Table) -> Statement {
     let sql = match def.checks.get(name) {
+        Some(check) if check.rules.is_some() => {
+            table::add_condition(table, name, &rules_condition(check, def))
+        }
         Some(check) if check.geography => {
             table::add_geography_check(table, name, &check.column, &check.values)
         }
@@ -2996,7 +3220,7 @@ mod tests {
         let before = schema(&BEFORE);
         let reordered = schema(&[BEFORE[2], BEFORE[0], BEFORE[1]]);
         let next = next_snapshot(&before, &reordered);
-        assert!(next.same_but_reasons(&before));
+        assert!(next.same_but_deferred(&before));
         assert_eq!(changes(&before, &next), Vec::new());
     }
 
@@ -3036,5 +3260,282 @@ mod tests {
             ]
         );
         assert!(next.stores["main"].tables["todo"].columns["title"].retired);
+    }
+
+    // --- Fields' rules in the database (area 5, "A field's rules in the
+    // database"; chunk Q3c) ---------------------------------------------
+
+    /// A tool's table: `stars` (`integer`) allowing `stars`, `size` (text)
+    /// allowing `sizes`, `name` (text) at most `name` characters, `tag`
+    /// (`bytea`) at most 16 bytes, and `label` kept as JSON.
+    fn tools(stars: (&str, &str), sizes: &[&str], name: u64) -> Schema {
+        let mut out = schema(&[
+            ("id", "uuid", false, false),
+            ("stars", "integer", false, false),
+            ("size", "text", false, false),
+            ("name", "text", false, false),
+            ("tag", "bytea", true, false),
+            ("label", "jsonb", true, false),
+            ("code", "text", false, false),
+        ]);
+        let table = out
+            .stores
+            .get_mut("main")
+            .unwrap()
+            .tables
+            .get_mut("todo")
+            .unwrap();
+        table.holds = Holds::Entity("Tool".into());
+        let mut allow = |column: &str, allows: Allows| {
+            table.columns.get_mut(column).unwrap().allows = Some(allows);
+        };
+        allow("id", Allows::default());
+        allow(
+            "stars",
+            Allows {
+                min: Some(stars.0.into()),
+                max: Some(stars.1.into()),
+                ..Allows::default()
+            },
+        );
+        allow(
+            "size",
+            Allows {
+                values: sizes.iter().map(|s| s.to_string()).collect(),
+                ..Allows::default()
+            },
+        );
+        allow(
+            "name",
+            Allows {
+                min_length: Some(1),
+                max_length: Some(name),
+                ..Allows::default()
+            },
+        );
+        allow(
+            "tag",
+            Allows {
+                max_length: Some(16),
+                ..Allows::default()
+            },
+        );
+        allow(
+            "label",
+            Allows {
+                max_length: Some(3),
+                json: Some(crate::stored_json::Reads {
+                    shape: crate::stored_json::Shape::Value(Default::default()),
+                    types: BTreeMap::new(),
+                }),
+                ..Allows::default()
+            },
+        );
+        // A pattern is the application's alone.
+        allow(
+            "code",
+            Allows {
+                patterns: vec!["[A-Z]+".into()],
+                ..Allows::default()
+            },
+        );
+        out
+    }
+
+    fn checks(schema: &Schema) -> Vec<(String, String)> {
+        schema.stores["main"].tables["todo"]
+            .checks
+            .iter()
+            .map(|(name, check)| (name.clone(), check.written()))
+            .collect()
+    }
+
+    #[test]
+    fn a_new_tables_fields_hold_their_rules_as_checks() {
+        let source = tools(("1", "5"), &["medium", "small"], 80);
+        let after = next_snapshot(&Schema::default(), &source);
+        assert_eq!(
+            checks(&after),
+            [
+                (
+                    "todo_name_rules".to_string(),
+                    "`min_length: 1`, `max_length: 80`".to_string()
+                ),
+                (
+                    "todo_size_rules".to_string(),
+                    "`medium` or `small`".to_string()
+                ),
+                (
+                    "todo_stars_rules".to_string(),
+                    "`min: 1`, `max: 5`".to_string()
+                ),
+                ("todo_tag_rules".to_string(), "`max_length: 16`".to_string()),
+            ]
+        );
+        let text = migration_sql(&Schema::default(), &after, &|_| None)
+            .expect("sql")
+            .to_document("x");
+        for line in [
+            "ALTER TABLE \"todo\" ADD CONSTRAINT \"todo_stars_rules\" CHECK (\"stars\" >= 1 AND \"stars\" <= 5);",
+            "ALTER TABLE \"todo\" ADD CONSTRAINT \"todo_size_rules\" CHECK (\"size\" IN ('medium', 'small'));",
+            "ALTER TABLE \"todo\" ADD CONSTRAINT \"todo_name_rules\" CHECK (char_length(\"name\") >= 1 AND char_length(\"name\") <= 80);",
+            "ALTER TABLE \"todo\" ADD CONSTRAINT \"todo_tag_rules\" CHECK (octet_length(\"tag\") <= 16);",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
+        // An empty table: nothing to prove, so no step of its own.
+        assert!(!text.contains("NOT VALID"), "{text}");
+        assert!(!text.contains(jadpo_std::STEP_MARKER), "{text}");
+        // The snapshot keeps them, read back as written.
+        assert_eq!(Schema::read(&after.to_document()).expect("read"), after);
+    }
+
+    #[test]
+    fn a_rule_that_allows_more_replaces_its_check_in_its_own_migration() {
+        let before = next_snapshot(&Schema::default(), &tools(("1", "5"), &["small"], 40));
+        let after = next_snapshot(&before, &tools(("1", "5"), &["medium", "small"], 80));
+        assert_eq!(
+            checks(&after)[..2],
+            [
+                (
+                    "todo_name_rules".to_string(),
+                    "`min_length: 1`, `max_length: 80`".to_string()
+                ),
+                (
+                    "todo_size_rules".to_string(),
+                    "`medium` or `small`".to_string()
+                ),
+            ]
+        );
+        let text = migration_sql(&before, &after, &|_| None)
+            .expect("sql")
+            .to_document("x");
+        assert_eq!(
+            text,
+            "-- x: written by `jadpo migrate new` from the snapshots; never edit it by hand.\n\n-- store: main\n\
+             ALTER TABLE \"todo\" DROP CONSTRAINT \"todo_name_rules\";\n\
+             ALTER TABLE \"todo\" DROP CONSTRAINT \"todo_size_rules\";\n\
+             ALTER TABLE \"todo\" ADD CONSTRAINT \"todo_name_rules\" CHECK (char_length(\"name\") >= 1 AND char_length(\"name\") <= 80) NOT VALID;\n\
+             ALTER TABLE \"todo\" ADD CONSTRAINT \"todo_size_rules\" CHECK (\"size\" IN ('medium', 'small')) NOT VALID;\n\
+             -- step: check every stored value keeps its field's rules, locking out neither reads nor writes\n\
+             -- breaks Tool.name: `min_length: 1`, `max_length: 80`\n\
+             SELECT count(*) FROM \"todo\" WHERE NOT (char_length(\"name\") >= 1 AND char_length(\"name\") <= 80);\n\
+             ALTER TABLE \"todo\" VALIDATE CONSTRAINT \"todo_name_rules\";\n\
+             -- breaks Tool.size: `medium` or `small`\n\
+             SELECT count(*) FROM \"todo\" WHERE NOT (\"size\" IN ('medium', 'small'));\n\
+             ALTER TABLE \"todo\" VALIDATE CONSTRAINT \"todo_size_rules\";\n"
+        );
+    }
+
+    #[test]
+    fn a_refit_keeps_the_check_it_had_and_the_next_migration_carries_the_narrower_one() {
+        let before = next_snapshot(&Schema::default(), &tools(("1", "5"), &["large", "small"], 80));
+        let source = tools(("1", "3"), &["small"], 40);
+        let refit = next_snapshot(&before, &source);
+        // A server still on the old build may write `5`, `large` or 80
+        // characters until the new build replaces it.
+        assert_eq!(checks(&refit), checks(&before));
+        let text = migration_sql(&before, &refit, &|_| Some(Decided::Backfill("3".into())))
+            .expect("sql")
+            .to_document("x");
+        assert!(!text.contains("CONSTRAINT \"todo_stars_rules\""), "{text}");
+        // The check waiting is not drift: `jadpo check` doesn't ask for a
+        // migration of its own.
+        let next = next_snapshot(&refit, &source);
+        assert!(next.same_but_deferred(&refit));
+        assert_eq!(
+            checks(&next)[..3],
+            [
+                (
+                    "todo_name_rules".to_string(),
+                    "`min_length: 1`, `max_length: 40`".to_string()
+                ),
+                ("todo_size_rules".to_string(), "`small`".to_string()),
+                (
+                    "todo_stars_rules".to_string(),
+                    "`min: 1`, `max: 3`".to_string()
+                ),
+            ]
+        );
+        let text = migration_sql(&refit, &next, &|_| None)
+            .expect("sql")
+            .to_document("x");
+        for line in [
+            "ALTER TABLE \"todo\" DROP CONSTRAINT \"todo_stars_rules\";",
+            "ALTER TABLE \"todo\" ADD CONSTRAINT \"todo_stars_rules\" CHECK (\"stars\" >= 1 AND \"stars\" <= 3) NOT VALID;",
+            "-- breaks Tool.stars: `min: 1`, `max: 3`\nSELECT count(*) FROM \"todo\" WHERE NOT (\"stars\" >= 1 AND \"stars\" <= 3);\nALTER TABLE \"todo\" VALIDATE CONSTRAINT \"todo_stars_rules\";",
+            "ALTER TABLE \"todo\" ADD CONSTRAINT \"todo_size_rules\" CHECK (\"size\" = 'small') NOT VALID;",
+        ] {
+            assert!(text.contains(line), "{line}\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_change_both_ways_holds_what_either_build_allows_until_the_next_migration() {
+        let before = next_snapshot(&Schema::default(), &tools(("1", "5"), &["small"], 80));
+        let source = tools(("2", "10"), &["small"], 80);
+        let after = next_snapshot(&before, &source);
+        assert_eq!(
+            checks(&after)[2],
+            (
+                "todo_stars_rules".to_string(),
+                "`min: 1`, `max: 10`".to_string()
+            )
+        );
+        let next = next_snapshot(&after, &source);
+        assert_eq!(
+            checks(&next)[2],
+            (
+                "todo_stars_rules".to_string(),
+                "`min: 2`, `max: 10`".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn an_older_snapshot_has_its_checks_added_by_the_next_migration() {
+        let source = tools(("1", "5"), &["small"], 80);
+        // Written before chunk Q3c: what fields allow, but no checks.
+        let mut older = next_snapshot(&Schema::default(), &source);
+        for table in older.stores.get_mut("main").unwrap().tables.values_mut() {
+            table.checks.clear();
+        }
+        let next = next_snapshot(&older, &source);
+        assert!(next.same_but_deferred(&older), "nothing to migrate for");
+        let text = migration_sql(&older, &next, &|_| None)
+            .expect("sql")
+            .to_document("x");
+        assert!(
+            text.contains("ADD CONSTRAINT \"todo_stars_rules\" CHECK (\"stars\" >= 1 AND \"stars\" <= 5) NOT VALID;"),
+            "{text}"
+        );
+        assert!(text.contains("VALIDATE CONSTRAINT \"todo_stars_rules\""), "{text}");
+        // One that recorded nothing of what fields allow (before chunk
+        // 3.10) gets none until the migration after.
+        let mut oldest = older.clone();
+        for table in oldest.stores.get_mut("main").unwrap().tables.values_mut() {
+            for column in table.columns.values_mut() {
+                column.allows = None;
+            }
+        }
+        assert!(checks(&next_snapshot(&oldest, &source)).is_empty());
+    }
+
+    #[test]
+    fn a_retired_column_keeps_its_check_for_the_old_build() {
+        let before = next_snapshot(&Schema::default(), &tools(("1", "5"), &["small"], 80));
+        let mut source = tools(("1", "5"), &["small"], 80);
+        source
+            .stores
+            .get_mut("main")
+            .unwrap()
+            .tables
+            .get_mut("todo")
+            .unwrap()
+            .columns
+            .remove("stars");
+        let after = next_snapshot(&before, &source);
+        assert!(after.stores["main"].tables["todo"].columns["stars"].retired);
+        assert_eq!(checks(&after), checks(&before));
     }
 }

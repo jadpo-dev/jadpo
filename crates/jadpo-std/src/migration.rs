@@ -74,6 +74,14 @@ pub const REWRITE_MARKER: &str = "-- rewrite ";
 /// it stands and refuses the migration, naming them, while it finds any.
 pub const DUPLICATES_MARKER: &str = "-- duplicates ";
 
+/// The line that opens the count of stored values a field's rules refuse
+/// (area 5, "A field's rules in the database"; chunk Q3c), before the
+/// check holding them is proved: the field and its rules as written, then
+/// one statement giving how many. `jadpo migrate apply` runs it where it
+/// stands and refuses the migration, naming the count, while it finds
+/// any.
+pub const BREAKS_MARKER: &str = "-- breaks ";
+
 /// The line that opens a step of statements of its own (chunk 5.8b),
 /// followed by what it does: a backfill's last steps, each its own
 /// transaction, so the one that reads every row holds no lock that keeps
@@ -164,25 +172,34 @@ pub enum SearchPiece {
     /// The search for the stored records `rule` would refuse: `query`
     /// gives each set of them.
     Duplicates { rule: String, query: String },
+    /// The count of the stored values of `field` that break `rules`, as
+    /// written (`` `max: 5` ``): `query` gives how many (chunk Q3c).
+    Breaks {
+        field: String,
+        rules: String,
+        query: String,
+    },
 }
 
 /// `sql`, a step's statements, split at each search for the records a
-/// new unique rule would refuse, in order.
+/// new unique rule would refuse and each count of the stored values a
+/// field's rules refuse, in order.
 pub fn split_at_searches(sql: &str) -> Vec<SearchPiece> {
     let mut out = Vec::new();
     let mut once = String::new();
     let mut lines = sql.lines();
     while let Some(line) = lines.next() {
-        let Some(rest) = line.strip_prefix(DUPLICATES_MARKER) else {
+        let duplicates = line.strip_prefix(DUPLICATES_MARKER);
+        let breaks = line.strip_prefix(BREAKS_MARKER);
+        if duplicates.is_none() && breaks.is_none() {
             once.push_str(line);
             once.push('\n');
             continue;
-        };
+        }
         if !once.trim().is_empty() {
             out.push(SearchPiece::Sql(once.trim().to_string()));
         }
         once.clear();
-        let rule = rest.split(':').next().unwrap_or_default().trim();
         let mut query = String::new();
         for line in lines.by_ref() {
             query.push_str(line);
@@ -192,10 +209,22 @@ pub fn split_at_searches(sql: &str) -> Vec<SearchPiece> {
             }
             query.push('\n');
         }
-        out.push(SearchPiece::Duplicates {
-            rule: rule.to_string(),
-            query: query.trim().to_string(),
-        });
+        let query = query.trim().to_string();
+        match (duplicates, breaks) {
+            (Some(rest), _) => out.push(SearchPiece::Duplicates {
+                rule: rest.split(':').next().unwrap_or_default().trim().to_string(),
+                query,
+            }),
+            (_, Some(rest)) => {
+                let (field, rules) = rest.split_once(": ").unwrap_or((rest, ""));
+                out.push(SearchPiece::Breaks {
+                    field: field.trim().to_string(),
+                    rules: rules.trim().to_string(),
+                    query,
+                });
+            }
+            _ => {}
+        }
     }
     if !once.trim().is_empty() {
         out.push(SearchPiece::Sql(once.trim().to_string()));
@@ -324,13 +353,16 @@ impl Migration {
         out
     }
 
-    /// Whether it fills a backfill in batches, or checks or rewrites a
-    /// structured field's stored values so.
-    pub fn has_batches(&self) -> bool {
+    /// Whether it runs in steps, each in a transaction of its own: it
+    /// fills a backfill in batches, checks or rewrites a structured
+    /// field's stored values so, or proves a check holding a field's
+    /// rules in a step of its own (chunk Q3c).
+    pub fn has_steps(&self) -> bool {
         self.sql.lines().any(|line| {
             line.starts_with(BACKFILL_MARKER)
                 || line.starts_with(CHECK_MARKER)
                 || line.starts_with(REWRITE_MARKER)
+                || line.starts_with(STEP_MARKER)
         })
     }
     /// The least version of each extension it needs, beyond having it:
@@ -425,7 +457,7 @@ mod tests {
             digest: "0".into(),
             sql: "ALTER TABLE \"todo\" ADD COLUMN \"priority\" text;\n-- backfill Todo.priority: by UPDATE, 1000 rows a batch\nSELECT count(*) FROM \"todo\";\nWITH batch AS (\nSELECT 1\n) SELECT 2;\nALTER TABLE \"todo\" ALTER COLUMN \"priority\" SET NOT NULL;".into(),
         };
-        assert!(migration.has_batches());
+        assert!(migration.has_steps());
         assert_eq!(
             migration.steps(),
             vec![
@@ -501,7 +533,7 @@ mod tests {
             digest: "0".into(),
             sql: "-- check Parcel.label: in Jadpo, 1000 rows a batch\nSELECT count(*) FROM \"parcel\";\nSELECT \"id\", \"label\" FROM \"parcel\";\n-- rewrite Parcel.delivery: in Jadpo, 1000 rows a batch\nSELECT count(*) FROM \"parcel\";\nSELECT \"id\", \"delivery\" FROM \"parcel\";\nUPDATE \"parcel\" SET x;".into(),
         };
-        assert!(migration.has_batches());
+        assert!(migration.has_steps());
         assert_eq!(
             migration.steps(),
             vec![
@@ -521,6 +553,35 @@ mod tests {
                     batch: "SELECT \"id\", \"delivery\" FROM \"parcel\"".into(),
                     write: Some("UPDATE \"parcel\" SET x".into()),
                 }),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_count_of_values_a_fields_rules_refuse_is_a_search_and_its_proof_a_step() {
+        // Chunk Q3c.
+        let migration = Migration {
+            name: "20261101T0900_longer_names".into(),
+            digest: "0".into(),
+            sql: "ALTER TABLE \"tool\" ADD CONSTRAINT \"tool_stars_rules\" CHECK (\"stars\" <= 5) NOT VALID;\n-- step: check every stored value keeps its field's rules\n-- breaks Tool.stars: `max: 5`\nSELECT count(*) FROM \"tool\" WHERE NOT (\"stars\" <= 5);\nALTER TABLE \"tool\" VALIDATE CONSTRAINT \"tool_stars_rules\";".into(),
+        };
+        assert!(migration.has_steps());
+        let steps = migration.steps();
+        assert_eq!(steps.len(), 2);
+        let Step::Once(proof) = &steps[1] else {
+            panic!("{steps:?}");
+        };
+        assert_eq!(
+            split_at_searches(proof),
+            vec![
+                SearchPiece::Breaks {
+                    field: "Tool.stars".into(),
+                    rules: "`max: 5`".into(),
+                    query: "SELECT count(*) FROM \"tool\" WHERE NOT (\"stars\" <= 5)".into(),
+                },
+                SearchPiece::Sql(
+                    "ALTER TABLE \"tool\" VALIDATE CONSTRAINT \"tool_stars_rules\";".into()
+                ),
             ]
         );
     }

@@ -241,7 +241,7 @@ fn new(call: &Call) -> Reply {
             None => latest_schema.clone(),
         };
         let next = next_snapshot(&kept, source);
-        if next.same_but_reasons(&latest_schema) {
+        if next.same_but_deferred(&latest_schema) {
             return nothing(set);
         }
         let purpose = match call.arguments.get(1) {
@@ -484,7 +484,7 @@ fn planned_for_check(loaded: &Loaded, problems: &[Diagnostic]) -> Option<Planned
     }
     let latest = set.latest_schema();
     let next = next_snapshot(&latest, schema(db, project));
-    if next.same_but_reasons(&latest) {
+    if next.same_but_deferred(&latest) {
         return None;
     }
     let purpose = if set.list.is_empty() {
@@ -1491,8 +1491,14 @@ fn change_groups(
                         check
                             .as_ref()
                             .map_or_else(String::new, |c| format!("({})", c.column)),
-                        check
-                            .map_or_else(|| n.clone(), |c| format!("is {}", c.values.join(" or "))),
+                        check.map_or_else(
+                            || n.clone(),
+                            |c| match c.rules {
+                                // A field's rules (chunk Q3c).
+                                Some(_) => format!("keeps {}", c.written()),
+                                None => format!("is {}", c.values.join(" or ")),
+                            },
+                        ),
                     ],
                 )
             }
@@ -2064,6 +2070,35 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
                 Decider::Human,
             )
         }
+        // Stored values a field's rules refuse, before the check holding
+        // them is proved (area 5, "A field's rules in the database"; chunk
+        // Q3c), by count, never a value.
+        MigrateError::Breaks {
+            name,
+            field,
+            rules,
+            rows,
+            find,
+        } => Diagnostic::new(
+            &rule::MIGRATION_APPLY_FAILED,
+            format!(
+                "`{field}` holds {} its rules refuse",
+                if rows == 1 {
+                    "1 stored value".to_string()
+                } else {
+                    format!("{rows} stored values")
+                }
+            ),
+        )
+        .reason(format!(
+            "`{name}` has the database hold `{field}` to {rules}, and {rows} stored {} {} them: written around Jadpo, or by a server on the build before a refit. The check holds every value written since it was added; the step that counted them was rolled back, and the rest of `{name}` waits for it. `{find}` gives their records.",
+            if rows == 1 { "value" } else { "values" },
+            if rows == 1 { "breaks" } else { "break" },
+        ))
+        .next_for(
+            format!("Give each of those records a `{field}` its rules allow, then run `jadpo migrate apply` again"),
+            Decider::Human,
+        ),
         // A structured field's stored values its type no longer reads
         // (chunk 5.9c), by count and rule, never a value.
         MigrateError::Unreadable {
