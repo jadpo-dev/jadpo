@@ -1751,6 +1751,11 @@ fn link(response: &Response) -> Option<crate::outbox::Trace> {
     response.outside.as_ref().and_then(|outside| outside.link)
 }
 
+/// The trusted caller's span `response`'s root span is a child of.
+fn parent(response: &Response) -> Option<[u8; 8]> {
+    response.outside.as_ref().and_then(|outside| outside.parent)
+}
+
 /// A service `trusted_callers:` lists has the trace its `traceparent`
 /// names continued, by what the request answers and by what it emits; a
 /// service the list doesn't name keeps a trace of its own, linked to the
@@ -1763,7 +1768,7 @@ fn only_a_trusted_service_continues_the_trace_it_names() {
     let trace = trusted.trace.expect("a trace");
     assert_eq!(trace.trace_id, named.trace_id, "continued");
     assert_ne!(trace.span_id, named.span_id, "in a span of its own");
-    assert_eq!(trusted.parent_span, Some(named.span_id));
+    assert_eq!(parent(&trusted), Some(named.span_id));
     assert_eq!(link(&trusted), None);
     assert_eq!(kept.map(|kept| kept.trace_id), Some(named.trace_id));
 
@@ -1771,7 +1776,7 @@ fn only_a_trusted_service_continues_the_trace_it_names() {
     assert_eq!(unlisted.status, 204);
     let trace = unlisted.trace.expect("a trace");
     assert_ne!(trace.trace_id, named.trace_id, "a trace of its own");
-    assert_eq!(unlisted.parent_span, None);
+    assert_eq!(parent(&unlisted), None);
     assert_eq!(link(&unlisted), Some(named), "linked to the one named");
     assert_eq!(kept.map(|kept| kept.trace_id), Some(trace.trace_id));
 
@@ -1784,9 +1789,9 @@ fn only_a_trusted_service_continues_the_trace_it_names() {
         twice.trace.map(|trace| trace.trace_id),
         Some(named.trace_id)
     );
-    assert_eq!((twice.parent_span, link(&twice)), (None, None));
+    assert_eq!((parent(&twice), link(&twice)), (None, None));
     let (unread, _) = traced(Some("orders"), &[("traceparent", "00-4bf9-01")]);
-    assert_eq!((unread.parent_span, link(&unread)), (None, None));
+    assert_eq!((parent(&unread), link(&unread)), (None, None));
 }
 
 /// Every request's external IDs go on its root span, trusted or not, and

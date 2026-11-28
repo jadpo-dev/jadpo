@@ -181,7 +181,7 @@ impl Serving {
                     request_id: response.header("x-request-id"),
                 },
                 trace: response.trace,
-                parent: response.parent_span,
+                parent: response.outside.as_ref().and_then(|outside| outside.parent),
                 link: response.outside.as_ref().and_then(|outside| outside.link),
                 outside: response
                     .outside

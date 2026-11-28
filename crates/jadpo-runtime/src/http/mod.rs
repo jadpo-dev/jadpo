@@ -207,11 +207,10 @@ pub struct Response {
     /// The trace it was answered in, and the caller's span it continued
     /// (chunk O1): what its telemetry is sent as; never sent.
     pub trace: Option<crate::outbox::Trace>,
-    pub parent_span: Option<[u8; 8]>,
-    /// The trace context its caller named and didn't have continued,
-    /// which its root span links to, and what that span keeps from outside:
-    /// its external IDs, and a provider's request ID on a webhook (chunk
-    /// O2); never sent.
+    /// What its root span keeps from outside (chunk O2): the trusted
+    /// caller's span it is a child of, or the trace context its caller
+    /// named, which it links to, and its external IDs and a provider's
+    /// request ID on a webhook; `None` when it brought none. Never sent.
     pub outside: Option<Box<crate::telemetry::incoming::Outward>>,
     /// What its code recorded through `telemetry.` (chunk O1); never sent.
     pub recorded: crate::telemetry::Recorded,
@@ -530,10 +529,16 @@ async fn answer_request(
 // Worker's is 1 MB.
 
 /// The request's own trace, started as it arrives, with what it brought
-/// from outside kept on `ctx` (chunk O2).
+/// from outside kept on `ctx`, boxed and only when it brought something
+/// (chunk O2).
 #[inline(never)]
 fn trace_started(ctx: &mut Ctx<'_>, request: &Request) -> crate::outbox::Trace {
-    *ctx.outside_mut() = crate::telemetry::incoming::Outside::of(request);
+    let outside = crate::telemetry::incoming::Outside::of(request);
+    if outside.is_empty() {
+        ctx.take_outside();
+    } else {
+        *ctx.outside_mut() = outside;
+    }
     let trace = ctx.new_trace();
     ctx.set_trace(Some(trace));
     trace
@@ -546,14 +551,7 @@ fn trace_started(ctx: &mut Ctx<'_>, request: &Request) -> crate::outbox::Trace {
 fn trace_answered(ctx: &mut Ctx<'_>, response: &mut Response, trace: crate::outbox::Trace) {
     let outside = ctx.take_outside();
     response.trace = Some(outside.continued.unwrap_or(trace));
-    response.parent_span = outside.parent();
-    let link = outside.link();
-    if link.is_some() || !outside.attributes.is_empty() {
-        response.outside = Some(Box::new(crate::telemetry::incoming::Outward {
-            link,
-            attributes: outside.attributes,
-        }));
-    }
+    response.outside = outside.outward();
 }
 
 /// Continues the trace context the request named when `caller` is one
@@ -2303,7 +2301,6 @@ fn json_response(status: u16, code: &str, body: Vec<u8>) -> Response {
         refused: None,
         stream: None,
         trace: None,
-        parent_span: None,
         outside: None,
         recorded: crate::telemetry::Recorded::default(),
     }

@@ -61,6 +61,22 @@ impl Outside {
         }
     }
 
+    /// Whether it brought nothing: no trace context and no attribute.
+    pub fn is_empty(&self) -> bool {
+        self.named.is_none() && self.continued.is_none() && self.attributes.is_empty()
+    }
+
+    /// What the response's root span keeps of it, `None` when nothing.
+    pub fn outward(self) -> Option<Box<Outward>> {
+        let outward = Outward {
+            parent: self.parent(),
+            link: self.link(),
+            attributes: self.attributes,
+        };
+        (outward.parent.is_some() || outward.link.is_some() || !outward.attributes.is_empty())
+            .then(|| Box::new(outward))
+    }
+
     /// The trace context its root span links to: the one named, unless it
     /// was continued.
     pub fn link(&self) -> Option<Trace> {
@@ -75,11 +91,13 @@ impl Outside {
 }
 
 /// What a response's root span keeps from outside, boxed on the response
-/// so a request's futures stay as large as they were: the trace context
-/// its caller named and didn't have continued, which it links to, and its
-/// attributes from outside.
+/// and made only when there is something, so a request's futures are no
+/// larger than they were before any of it: the trusted caller's span it is
+/// a child of, the trace context its caller named and didn't have
+/// continued, which it links to, and its attributes from outside.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outward {
+    pub parent: Option<[u8; 8]>,
     pub link: Option<Trace>,
     pub attributes: Vec<(String, String)>,
 }
