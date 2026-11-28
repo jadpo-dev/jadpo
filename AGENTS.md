@@ -79,6 +79,10 @@ lines.
   lets CI run the full gate on the result.
 - Branch from `main` per chunk, commit and push often, merge through a pull
   request when CI passes. Never create worktrees under `/private/tmp`.
+- Remove a chunk's worktree, and its `target/` with it, as soon as its pull
+  request merges or is closed: `git worktree remove` and delete the branch.
+  Each one holds 30–50 GB of build output. Never delete a `target/` while a
+  gate or merge check is still running in it (Richard, 2026-11-28).
 - Plan each chunk in the session from its area pages; write their examples
   and errors as failing tests first. No plan documents, evidence packets,
   review records, timing logs or progress reports.
