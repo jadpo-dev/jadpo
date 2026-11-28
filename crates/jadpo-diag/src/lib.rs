@@ -244,6 +244,8 @@ rules! {
         "A `jadpo test` command names a path that isn't there, or a seed, a kind or a `--name` it can't use, or asks for `--affected` with nothing to compare with or `--interactive` where it can't open";
     CLI_TOOLCHAIN_ARGUMENTS: "cli.toolchain_arguments", area 14, Error, Agent,
         "A `jadpo toolchain` command names an action it doesn't have, or a release that isn't kept";
+    CLI_TRACE_ARGUMENTS: "cli.trace_arguments", area 14, Error, Agent,
+        "A `jadpo trace` command is given no id, or one no kept timeline has, or the start of several requests' ids";
     CLI_TRACES_ARGUMENTS: "cli.traces_arguments", area 14, Error, Agent,
         "A `jadpo traces` command is given something it doesn't take, or a filter it can't read";
     CLI_TRANSLATIONS_ARGUMENTS: "cli.translations_arguments", area 14, Error, Agent,
@@ -1322,6 +1324,10 @@ rules! {
         "The application's `telemetry:` section holds something it doesn't take, or a value it can't use";
     TEST_ASSERTION_FAILED: "test.assertion_failed", area 13, Error, Agent,
         "A test's `assert` doesn't hold: its condition is false, or a call checked with `assert … fails` returned or failed differently";
+    TEST_CONTRACT_REFUSED: "test.contract_refused", area 14, Error, Human,
+        "A contract run sent nothing to the provider's sandbox, because a connection it goes through has nothing set, or nothing valid, for its credential or address, or its environment chooses `live`";
+    TEST_CONTRACT_UNCOVERED: "test.contract_uncovered", area 11, Error, Agent,
+        "No case of a contract run sent the provider's sandbox an operation the app calls that was written from the provider's documentation and that no recording confirms";
     TEST_DATABASE_UNAVAILABLE: "test.database_unavailable", area 14, Error, Human,
         "The tests that need a database couldn't run, because PostgreSQL for the tests couldn't be started or reached";
     TEST_FAILED: "test.failed", area 14, Error, Agent,
