@@ -1764,7 +1764,7 @@ fn parent(response: &Response) -> Option<[u8; 8]> {
 fn only_a_trusted_service_continues_the_trace_it_names() {
     let named = crate::outbox::Trace::parse(NAMED).expect("a trace");
     let (trusted, kept) = traced(Some("orders"), &[("traceparent", NAMED)]);
-    assert_eq!(trusted.status, 204, "{:?}", trusted.body);
+    assert_eq!(trusted.status, 204);
     let trace = trusted.trace.expect("a trace");
     assert_eq!(trace.trace_id, named.trace_id, "continued");
     assert_ne!(trace.span_id, named.span_id, "in a span of its own");
