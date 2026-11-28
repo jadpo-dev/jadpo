@@ -1946,7 +1946,7 @@ joins or make two requests share an id. What a caller sends about its own
 trace is kept beside them:
 
 - **A trusted caller's `traceparent` is continued.** `trusted_callers:`
-  lists the services, by their `subject:`
+  lists the services, by their `subject:` as text
   ([Services](08-identity.md#services)), that are other apps of the same
   installation. A request one of them signs in with its key, or the token
   its key was exchanged for, on a route that signs its caller in, is a

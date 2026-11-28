@@ -112,7 +112,7 @@ pub fn traceparent(request: &Request) -> Option<Trace> {
 }
 
 /// Whether `caller` is one `plan`'s `trusted_callers:` lists: a service
-/// signed in with its key whose subject is written there. A person, or a
+/// signed in with its key whose text subject is written there. A person, or a
 /// service the list doesn't name, never is.
 pub fn trusted(plan: Option<&TelemetryPlan>, caller: &Caller) -> bool {
     let Some(plan) = plan.filter(|plan| !plan.trusted_callers.is_empty()) else {
@@ -124,9 +124,9 @@ pub fn trusted(plan: Option<&TelemetryPlan>, caller: &Caller) -> bool {
     let jadpo_value::Value::Record(record) = &caller.value else {
         return false;
     };
-    let subject = match record.get("subject") {
-        Some(jadpo_value::Value::Text(text) | jadpo_value::Value::Uuid(text)) => text,
-        _ => return false,
+    // A subject is listed as text, so only a text subject can match.
+    let Some(jadpo_value::Value::Text(subject)) = record.get("subject") else {
+        return false;
     };
     plan.trusted_callers
         .iter()
