@@ -82,8 +82,22 @@ application {
 }
 ```
 
-**If they shouldn't**, remove the setting: left out, it is `false`, and
-nothing is sent.
+The next `jadpo test --kind contract` sends `POST decode-failures` the
+shape of each answer a package from the registry can't decode, and never
+a value of it.
+
+**If they shouldn't**, write `false`, or remove the setting, since left
+out it is `false` too:
+
+```jadpo check project=e-decode-reports-fix-2
+application {
+    packages: {
+        report_decode_failures: false
+    }
+}
+```
+
+A contract run then sends the registry nothing.
 
 ## Related
 
