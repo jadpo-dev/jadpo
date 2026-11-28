@@ -130,14 +130,16 @@ fn snapshot(folder: &Path) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
+/// Each request the registry got: its target and body.
+type Asked = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
 struct World {
     _dir: tempdir::Dir,
     app: PathBuf,
     registry: LocalRegistry,
     _server: Server,
     url: String,
-    /// Each request the registry got: its target and body.
-    asked: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
+    asked: Asked,
     sandbox: FakeProvider,
 }
 
@@ -170,7 +172,7 @@ fn world(name: &str, reports: Option<bool>) -> World {
     seed.released_at = "2026-10-01T09:00:00Z".into();
     seed.surface = std::fs::read_to_string(package.join("surface.jadpo_record")).unwrap();
     registry.release(seed);
-    let asked = Arc::new(Mutex::new(Vec::new()));
+    let asked: Asked = Arc::new(Mutex::new(Vec::new()));
     let kept = asked.clone();
     let serving = registry.clone();
     let server = Server::start(Arc::new(move |incoming: Incoming| {

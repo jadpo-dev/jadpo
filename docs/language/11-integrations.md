@@ -1501,9 +1501,7 @@ the sandbox for each one (see "Tests and fakes").
 
   An entry itself is refused unless it is a lower-case host and a path
   ending in `/`, `package.own_source_invalid`: `github.com/` alone would
-  let in every repository on the host. `packages:` holds one other
-  setting, `report_decode_failures:`
-  ([Reporting what a package can't decode](#reporting-what-a-package-cant-decode)).
+  let in every repository on the host.
 - **Prose is unverified wherever it comes from**, such as `///`
   descriptions and `GUIDE.md`. Nothing safety-relevant relies on it.
 
