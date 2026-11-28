@@ -145,6 +145,11 @@ A test that calls actions to set up its data and then makes a request is a
 route test. A fifth kind, recording tests, has no `test` declaration; it
 is described at the end of this topic.
 
+`jadpo test --kind contract` picks no kind of its own: it runs the tests
+of any kind that reach a provider operation, with each call their
+`fakes:` doesn't script sent to the provider's sandbox
+([Tests and fakes](11-integrations.md#tests-and-fakes)).
+
 `jadpo test` also writes route tests of its own for every route, with
 nothing for you to write: one sends bad input, including one past each
 `min:`, `max:`, `min_length:` and `max_length:` of the input, and checks
@@ -2570,9 +2575,12 @@ as in production.
 
 ### Keeping a failed test's database: `--keep-failed`
 
-`--keep-failed` keeps a failed test's database, named in the report. Not
-built yet: its trace, with `jadpo trace` and the developer console to
-inspect exactly what it did.
+`--keep-failed` keeps a failed test's database and its trace, both named
+in the report: `trace  jadpo trace t-7f3a9c1e` shows exactly what the test
+did, as `jadpo trace` shows a request `jadpo dev` answered
+([The request timeline](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)).
+The newest 500 traces are kept, in `build/test/traces/`. Not built yet:
+the trace in the developer console.
 
 ## Events and caches in tests
 <!-- topic: caches-and-events -->
@@ -2824,6 +2832,7 @@ cached read).
 | Clock | Built: a test's clock starts at its `clock:`, or at 2000-01-01T00:00:00Z without one, and `clock.advance(...)` moves it on for the calls after it; only a test moves it (`type.test_clock_context`, a fixture and a seed included), and a move backwards is the fault `clock_backward`. |
 | Configuration | Built: `test:` values on fields, defaults, generated secrets and a test's own `config:`; a request sent through a route is not followed for the compile-time check that every setting a test reads has a value, and a read with none then ends the test as a fault naming the setting. |
 | Integration fakes | Partly built: for provider packages, every provider call a test reaches answers through its package's fake, with the operation's generated default unless the test's `fakes:` scripts its answers, each checked against the package (`semantic.fake_invalid`); a script the calls run past is `test.fake_exhausted`, one with answers left `test.fake_unused` ("Fakes for integrations"). Package fakes keep keys, and a test that reaches an action with several changing calls runs again with a crash at each step boundary ("Provider calls and capabilities in tests"). `email.sent` ([Email](16-built-in-services.md#email)): every email a test sends is caught, rendered whole, a mail package's included, and read as a `List<SentEmail>`. `.requests` lists what the code sent an operation, typed as its input, with secrets redacted, as the `ai` fake's `ai.<prompt>.requests` does. In a test, `fixture_file` keeps a file from the test's domain's `fixtures/files/` in the in-memory store as a stored `File`, and `fakes: { <store>: unavailable }` or `storage_full` makes the store fail every call, or every write, for the rest of the test ("Files"). Not built yet: the capability fakes but the store of files' and `ai`'s, grants and documents. |
+| Contract runs | Built: `jadpo test --kind contract` runs the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox, the connection's settings read as `jadpo dev` reads them ([Tests and fakes](11-integrations.md#tests-and-fakes)). |
 | Database | Built: `jadpo test` gives each action test in a project with tables its own copy of a template built from the migrations, on the server `JADPO_TEST_DATABASE_URL` names or a disposable one started from the machine's PostgreSQL tools; copies are prepared in the background, and a test gets its copy the first time it uses a store. `--keep-failed` keeps a failed test's database and names it in the report. Tests read and write records through actions, queries and fixtures; a concurrent change, which needs a second connection, is shown by the runtime's own tests. |
 | Caller | Built: `Principal.user(user)` and `Principal.service(service)` in tests, fixtures and seeds; a call passing a caller runs as that caller, one passing none runs without policy. |
 | Placement | Built: a test sits in `<name>.test.jadpo` beside its subject, or in root `tests/`; a test elsewhere is `layout.wrong_folder`, which names the `.test.jadpo` file beside it, and a test file with nothing beside it is `layout.test_without_subject`. |
@@ -2832,7 +2841,7 @@ cached read).
 | Fixtures | Built: a fixture is checked like an action and called by name from tests, fixtures and seeds; an action calling one is `semantic.not_callable`. A `public` fixture is called through its domain from other domains' tests, fixtures and seeds and from root `tests/`; a private one from there is `visibility.private_cross_domain`. Seeds are checked like tests and run with `jadpo seed` ([Seeds](05-data.md#seeds)). |
 | Data builders | Built: `make.Entity { ... }` in tests, fixtures and seeds creates a record through the entity's create, given any field the store doesn't generate, one a lifecycle owns included; a field left out starts at its lifecycle's `initial:` value when the lifecycle owns it, and otherwise is `none` when it may be absent, a record its reference's own builder makes, or a value of its type keeping its rules, a different one each time for a field a unique rule holds. A `File`, a key or text with a `pattern:` is given (`type.missing_field`); elsewhere `make` is `semantic.not_callable`. A fixture returns a named object holding what it made ("Data builders"). |
 | `assert emitted` | Built: `assert emitted Event { ... }` holds when an event of that type the test's committed steps or their deliveries emitted has the fields it gives; the report shows each emitted event of that type, and with one, a diff of the fields given. A batch's items run on their own runner, and the events they emit aren't listed. |
-| The trace `--keep-failed` keeps, for `jadpo trace` | Not built yet: it comes with [Debugging and review](17-debugging-and-review.md). |
+| The trace `--keep-failed` keeps, for `jadpo trace` | Partly built: a failed test run by the interpreter keeps its timeline in `build/test/traces/<id>.json`, the report's `trace` line and its JSON's `trace` naming it. Not built yet: a trace for a test run compiled or under workerd, or for a run with a crash. |
 | Interactive mode | Built: `jadpo test --interactive` opens the keyboard view on the alternate screen: each domain and file with its tests and their last results (the project's record keeps passes as well as failures), search as you type, `enter` on a file or test, `a`, `f`, `o` for a failure's report as `jadpo test` prints it, `w` to watch, on the same long-lived session as `--watch`. A build with errors shows them in the view. On quit, the last run's footer is left in the scrollback. It refuses `--json`, a missing terminal, and a path, `--name`, `--kind`, `--failed` or `--affected`, as `cli.test_arguments`. |
 | Generated tests | Built: for every route the application declares, `jadpo test` runs a test that it refuses bad input with `{ field, rule }`, one that each failure its OpenAPI document lists reaches the client in its envelope with its status, and one that its output sends no member its schema doesn't declare and each in the JSON form its schema gives, each at the route's lines and counted apart. Every person a test erases is checked once its deliveries are done, and an [`export`](15-personal-data.md#export) of them that holds anything ends the test as a fault; for each person entity no test erases, a test at the entity makes them and a record of each kind of theirs through builders the runner calls, erases them and holds their export to that. Each runs interpreted, natively compiled and inside workerd ("Tests generated for each route"). |
 | Caches in tests | Built: each cache a route's query keeps is the test's own, in memory, behaving as Redis does, empty at the start of each test and expiring by its clock, interpreted and compiled, natively and inside workerd ("Caches and events"). |

@@ -196,7 +196,7 @@ The application itself is built in the jadpo.dev repository against
 [the registry protocol](language/11-integrations.md#the-registry-protocol);
 these chunks are what is left on either side.
 
-- [ ] **R10b What an app's contract run sends** `opus · high` after K4c: area
+- [ ] **R10b What an app's contract run sends** `opus · high`: area
   11, "What a release shows" and "The registry protocol". The app's opt-in,
   and `jadpo test --kind contract` reporting an answer a package can no longer
   decode to `POST decode-failures` with `jadpo_registry::report::shape_of`.
@@ -291,6 +291,49 @@ work below (Richard, 2026-11-08).
    `jadpo trace` and the timelines (the trace `--keep-failed` keeps, each
    step's state, an email's link to its trace), `test new --from` and
    `--from-event`, `call`, mapped `.jadpo` stacks and `jadpo incident`.
+   - [x] **E0 The request timeline and `jadpo trace`**: area 17, "The request timeline in `jadpo dev`" and its "What is built", and its notes, "How the request timeline is kept and read"; area 13, "Keeping a failed test's database: `--keep-failed`"; area 16, "The inbox page".
+   - [ ] **E0b The other forms of `jadpo why`** `opus · high`: area 17,
+     "`jadpo why`: why the language decided something". `jadpo why <request
+     id>`, `<event id>` and `<delivery id>`, and `jadpo why <Entity> <id>
+     --as <user>`: policy (which grant lists were checked against which
+     facts), lifecycle, concealment, cache use (`--query`) and subscriber
+     runs, each ending at the `.jadpo` place that decided it, read from what
+     E0's timeline and `jadpo dev` keep and the local database, saying so
+     when it doesn't know. Done when each of the page's four examples
+     answers as shown on both executors' records, and an id nothing kept
+     is `cli.why_arguments` with the nearest.
+   - [ ] **E0c `test new --from` and `--from-event`** `opus · high` after
+     E0b: area 17, "Capturing a failing request as a test", "What the
+     captured test holds" and "From a production event"; area 13, "Shared
+     test data: fixtures". `jadpo dev`'s timeline keeping the full request
+     for this alone, in `build/dev/`; a route test written beside the
+     route, replaying it, the records it read as fixtures through the
+     entities' generated operations, personal fields replaced with
+     generated values, provider calls as `fakes:`, asserting what was
+     observed; `--from-event <file>` writing the same without fixtures.
+     Done when the page's captured test is written from a recorded
+     request and fails until its assertion is changed, and no personal
+     value reaches the test file.
+   - [ ] **E0d `jadpo call`** `opus · high` after E0c: area 17, "Running a
+     query or action: `jadpo call`", "Policy always applies" and "Writes,
+     on your machine only". One query or action against the local
+     database, `--input` JSON in and JSON out, `--as <user id>` through
+     the generated principal, no caller otherwise, `--rollback`, refused
+     against an environment marked production, each call recorded in the
+     timeline so `jadpo trace` shows it. Done when the page's two examples
+     run, a refused grant answers as through a route, and `--rollback`
+     leaves the database as it was.
+   - [ ] **E0e Mapped `.jadpo` stacks and `jadpo incident`** `opus · high`
+     after E0d: area 17, "Errors point at the `.jadpo` line" and
+     "Production incidents after the code has changed"; area 18,
+     "Production builds" and "Stable identity"; area 14's paragraph on
+     `jadpo incident`. The compiler's source map, every logged frame rewritten
+     to `.jadpo` on the native target and WebAssembly alike, runtime
+     frames as `runtime: <component>`; the commit in the build stamp;
+     `jadpo incident [file | -]` finding the events in log text, naming
+     the line then and now by stable identity, or saying it changed, was
+     removed or split. Done when the page's fault event and incident
+     screen come out of a compiled deployable on both targets.
    - [ ] **E1 Path IDs, coverage and replay** `opus · xhigh` after item 3's
      trace: area 16, "`path`" and "Setting and changing them"; area 17,
      "Replaying a production request". `path` and `path_key` on requests,
@@ -325,25 +368,6 @@ work below (Richard, 2026-11-08).
    - [x] **K2 What else a provider call can be**: area 11, "How provider calls are made", "How connections to packages are read" and "How webhooks are received", and its notes.
    - [x] **K4 Capability mappings and conformance suites**: area 11, "How a package provides a capability" and "Proving a package works"; area 14, "`jadpo package conform`"; and the notes for area 11.
    - [x] **K4b The conformance run a release shows**: area 11, "Proving a package works", "What a release shows" and "The verifier"; area 14, "`jadpo package check`" and "`jadpo package verify`"; and the notes for area 11.
-   - [ ] **K4c Contract runs against the sandbox** `opus · high`
-     **needs a maintainer** to confirm what a contract case is: area 11,
-     "Proving a package works", "Tests and fakes" and "Provenance and
-     confirmation"; area 13, "Kinds of test"; area 14, "`jadpo test`". The
-     app's own integrations running the suite in scheduled CI, and
-     `jadpo test --kind contract`, the same cases against the provider's
-     sandbox, every written operation no recording confirms needing one.
-     The pages don't say what a case is or what generates scheduled CI.
-     Recommended: a case is one of the app's tests that reaches a provider
-     operation, run with its unscripted calls sent through the connection
-     to the sandbox and its scripted ones still scripted, the connection's
-     settings read from the environment as `jadpo dev` reads them and one
-     whose environment chooses `live` refused; an unconfirmed written
-     operation no case reaches fails the run; the run also takes each of
-     the app's own integrations' suites through `--live` where the app
-     uses the capability through it; and Jadpo generates no CI, the guide
-     showing a scheduled job that runs `jadpo test --kind contract`. Done
-     when each is built and tested against doubles, with nothing sent to a
-     third party.
    - [x] **K5 Types from recordings and recipes' tests**: area 11, "Recordings" and "Package subscribers and recipes in `sample/`"; area 14, "`jadpo package record`"; and the notes for area 11.
    - [x] **K6 What's left of `ai`**: area 21, "Keeping prompts and answers" and "Streams, embeddings and the OpenAI and Anthropic packages"; and the notes for area 21.
 6. Product work: the developer console and MCP, acting as an OAuth

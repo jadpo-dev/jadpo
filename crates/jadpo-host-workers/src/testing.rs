@@ -458,6 +458,7 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
     let exchanges = test_run::exchanges(executor, &asked.key, &asked.requests)?;
     let record = asked.record.map(|key| Rc::new(Record::new(key)));
     let once = Once {
+        timeline: false,
         key: &asked.key,
         callable,
         order: asked.order,
@@ -465,6 +466,7 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
         record: record.clone(),
         exchanges: &exchanges,
         erasing: asked.erasing.as_deref(),
+        sandbox: None,
     };
     // A test without a database runs on a host with no store, as natively.
     let (ran, rows) = if asked.order.is_some() {
