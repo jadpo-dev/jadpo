@@ -76,7 +76,10 @@ impl Outside {
 
 /// Each header an external ID is read from, the source it is kept under,
 /// and how its ID is found in it, in the order they are kept.
-const SOURCES: [(&str, &str, fn(&str) -> Option<String>); 8] = [
+/// How an ID is found in its header's value.
+type Read = fn(&str) -> Option<String>;
+
+const SOURCES: [(&str, &str, Read); 8] = [
     ("b3", "b3", b3),
     ("x-b3-traceid", "b3", b3_trace_id),
     ("uber-trace-id", "uber_trace_id", jaeger),

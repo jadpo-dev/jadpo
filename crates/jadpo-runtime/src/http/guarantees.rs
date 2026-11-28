@@ -1762,12 +1762,12 @@ fn only_a_trusted_service_continues_the_trace_it_names() {
     assert_eq!(trusted.link, None);
     assert_eq!(kept.map(|kept| kept.trace_id), Some(named.trace_id));
 
-    let (partner, kept) = traced(Some("partner"), &[("traceparent", NAMED)]);
-    assert_eq!(partner.status, 204);
-    let trace = partner.trace.expect("a trace");
+    let (unlisted, kept) = traced(Some("shipping"), &[("traceparent", NAMED)]);
+    assert_eq!(unlisted.status, 204);
+    let trace = unlisted.trace.expect("a trace");
     assert_ne!(trace.trace_id, named.trace_id, "a trace of its own");
-    assert_eq!(partner.parent_span, None);
-    assert_eq!(partner.link, Some(named), "linked to the one named");
+    assert_eq!(unlisted.parent_span, None);
+    assert_eq!(unlisted.link, Some(named), "linked to the one named");
     assert_eq!(kept.map(|kept| kept.trace_id), Some(trace.trace_id));
 
     // Two lines of the header, or one that doesn't read, name nothing.

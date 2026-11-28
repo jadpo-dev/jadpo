@@ -873,7 +873,7 @@ pub(crate) fn request_id_header(
     };
     if !fits {
         let (what, example) = if block == "webhooks" {
-            ("each webhook", "X-GitHub-Delivery")
+            ("each webhook", "X-Hook-Id")
         } else {
             ("its answers", "Request-Id")
         };
