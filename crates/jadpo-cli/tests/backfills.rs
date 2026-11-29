@@ -1136,13 +1136,15 @@ fn the_last_step_locks_writes_and_requires_a_value_without_reading_the_table() {
     // check that every row has a value added unchecked; the check is then
     // proved in a step of its own, which locks out neither reads nor
     // writes; then the column is required, which the proved check lets
-    // PostgreSQL do without reading a row, and the check goes.
+    // PostgreSQL do without reading a row, and the check goes. The new
+    // field's variants are then held by a check of their own, added
+    // unchecked and proved in a last step (chunk Q3c).
     let parts = second.steps();
     let once = |at: usize| match parts.get(at) {
         Some(jadpo_std::Step::Once(sql)) => sql.clone(),
         other => panic!("step {at}: {other:?}"),
     };
-    assert_eq!(parts.len(), 5, "{parts:?}");
+    assert_eq!(parts.len(), 6, "{parts:?}");
     let fill = once(2);
     assert!(
         fill.starts_with(
@@ -1160,7 +1162,12 @@ fn the_last_step_locks_writes_and_requires_a_value_without_reading_the_table() {
     );
     assert_eq!(
         once(4),
-        "ALTER TABLE \"todo\" ALTER COLUMN \"priority\" SET NOT NULL;\nALTER TABLE \"todo\" DROP CONSTRAINT \"todo_priority_filled\";"
+        "ALTER TABLE \"todo\" ALTER COLUMN \"priority\" SET NOT NULL;\nALTER TABLE \"todo\" DROP CONSTRAINT \"todo_priority_filled\";\nALTER TABLE \"todo\" ADD CONSTRAINT \"todo_priority_rules\" CHECK (\"priority\" IN ('high', 'low', 'normal')) NOT VALID;"
+    );
+    assert!(
+        once(5).ends_with("ALTER TABLE \"todo\" VALIDATE CONSTRAINT \"todo_priority_rules\";"),
+        "{}",
+        once(5)
     );
     if !jadpo_test::live() {
         return;
@@ -1189,10 +1196,11 @@ fn the_last_step_locks_writes_and_requires_a_value_without_reading_the_table() {
         "the check goes once the column is required"
     );
     // The last three steps again, each in its transaction as `migrate
-    // apply` runs it, watched from inside.
+    // apply` runs it, watched from inside. The check holding the field's
+    // variants goes too, since the step requiring a value adds it again.
     statement(
         &url,
-        "ALTER TABLE \"todo\" ALTER COLUMN \"priority\" DROP NOT NULL",
+        "ALTER TABLE \"todo\" ALTER COLUMN \"priority\" DROP NOT NULL; ALTER TABLE \"todo\" DROP CONSTRAINT \"todo_priority_rules\"",
     );
     runtime.block_on(async {
         let mut transaction = store.begin().await.expect("begin");
