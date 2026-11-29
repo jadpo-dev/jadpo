@@ -2961,10 +2961,13 @@ an `audit:` ([Audit trail](16-built-in-services.md#audit-trail)):
 - `jadpo_audit`: each change to an audited record, by the entity's born
   name, the record's `id` and its place among the record's changes; when
   it was made, what kind of change, who made it, through which action,
-  request and trace, and each changed field before and after as text,
-  with the encoding that was written in. Rows are only ever added, then
-  deleted when the entity's audit retention ends, or with their record
-  when erasure deletes it.
+  request and trace, the record whose delete's cascade made it, and each
+  changed field before and after as text, with the encoding that was
+  written in. Rows are only ever added, then deleted when the entity's
+  audit retention ends, or with their record when erasure deletes it. A
+  field's own retention and an erasure that keeps the record blank the
+  values they reach
+  ([Erasure and the records it keeps](16-built-in-services.md#erasure-and-the-records-it-keeps)).
 
 ### Tables for schedules and other state
 

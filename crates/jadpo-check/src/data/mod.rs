@@ -4799,13 +4799,6 @@ pub struct WriteRules {
     /// Whether it keeps a history of its changes, `audit:` (area 16;
     /// chunk B11): its generated `history` reads it.
     pub audited: bool,
-    /// Whether its records are people or belong to one (area 15, "The
-    /// person").
-    pub person_owned: bool,
-    /// A reference through which removing a record would delete or change
-    /// a record of an audited entity, a change the audit trail doesn't yet
-    /// record: the entity holding it, the field and whether it cascades.
-    pub reaches_audited: Option<(String, String, bool)>,
     /// A reference from another store to a person a delete would remove,
     /// the record's own or through a cascade: the person it would remove,
     /// the entity holding it and the field (area 15, "What erasure
@@ -4863,7 +4856,6 @@ pub fn write_rules<'db>(
         fixed: crate::policy::fixed_fields(db, project, &found.name),
         person: found.person,
         audited: found.audit.is_some(),
-        person_owned: crate::erasure::erasures(db, project).reaches(found),
         redis: found.redis,
         ..WriteRules::default()
     };
@@ -4929,20 +4921,6 @@ pub fn write_rules<'db>(
         }
         for referrer in &links.referrers {
             let holder = &referrer.holder;
-            // Removing the record deletes or changes one the audit trail
-            // keeps a history of, through the database's own cascade.
-            if let Some(on_delete @ (OnDelete::Cascade | OnDelete::Cleared)) = referrer.on_delete
-                && rules.reaches_audited.is_none()
-                && entity_model(db, project, Name::new(db, holder.entity.clone()))
-                    .as_deref()
-                    .is_some_and(|holding| holding.audit.is_some())
-            {
-                rules.reaches_audited = Some((
-                    holder.entity.clone(),
-                    holder.field.clone(),
-                    on_delete == OnDelete::Cascade,
-                ));
-            }
             match referrer.on_delete {
                 // A reference that doesn't say is reported where it is
                 // declared; taken as refusing, nothing here reports a
