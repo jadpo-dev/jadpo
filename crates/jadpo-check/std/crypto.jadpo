@@ -13,7 +13,10 @@
 // these operations alone read (chunk 5.5r2). `read_certificate` reads
 // bytes and needs no key (chunk 5.5r4). A key can also be held as data
 // (chunk P9): `new_key` makes one, and `key:` takes it from a `var` or a
-// key-type field of a record.
+// key-type field of a record. `verify_totp` checks a one-time code against
+// a `TotpSecret`, and `verify_jwt`'s `secret:` takes a `SecretText`, each
+// a secret held as data in a sealed field, or a value from a request
+// (chunk P10).
 
 public library crypto {
     /// `sealed` opened with the current key or, after a rotation, the
@@ -64,7 +67,12 @@ public library crypto {
     /// claims the type names, read as `json.read` reads it, a registered
     /// one as `JwtClaims` holds it, and fails `mismatch` when they aren't
     /// the type. It reads the clock, so it is called only in actions.
-    function verify_jwt(token: Jwt, keys: List<Jwk>, issuer: Text?, audience: Text?, as: Type?) -> JwtClaims {}
+    /// Given `secret:` in place of `keys:`, a `SecretText` the issuer
+    /// shares (chunk P10), the token holds only when it names HS256 and its
+    /// HMAC-SHA-256 under the secret's UTF-8 is its signature; a secret
+    /// shorter than 32 bytes checks none (RFC 7518 §3.2). A call gives one
+    /// of `keys:` and `secret:`.
+    function verify_jwt(token: Jwt, keys: List<Jwk>?, issuer: Text?, audience: Text?, as: Type?, secret: SecretText?) -> JwtClaims {}
 
     /// The certificate `der` holds, read strictly as X.509 DER (a key
     /// set's `x5c`, after `encoding.from_base64`, or a file's bytes);
@@ -80,4 +88,12 @@ public library crypto {
     /// Whether `signature` is `value`'s Ed25519 signature under `key`,
     /// which is not secret and may be read.
     function verify_signature(value: T, signature: Bytes, key: PublicKey) -> Bool {}
+
+    /// Whether `code` is the time-based one-time code (RFC 6238) that
+    /// `secret` gives at the clock's 30-second step, or at the step before
+    /// or after it, compared in constant time: HMAC-SHA-1 unless
+    /// `algorithm` names SHA-256 or SHA-512, and six digits unless `digits`
+    /// is 7 or 8, so a code of any other length never holds (chunk P10).
+    /// It reads the clock, so it is called only in actions.
+    function verify_totp(code: OneTimeCode, secret: TotpSecret, algorithm: TotpAlgorithm?, digits: Int?) -> Bool {}
 }

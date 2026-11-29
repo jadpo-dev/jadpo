@@ -5,7 +5,9 @@
 //! standards' known answers: XChaCha20-Poly1305's draft, RFC 4231's
 //! HMAC-SHA-256, RFC 8032's Ed25519 and OpenSSL's Argon2id, and a JWT
 //! `verify_jwt` checks (chunk 5.5r), and RFC 7515's RS256 and ES256 tokens
-//! (chunk 5.5r4); and a UK postcode's parts by Royal Mail's format.
+//! (chunk 5.5r4); RFC 6238's one-time codes under SHA-1, SHA-256 and
+//! SHA-512 and RFC 7519's HS256 token under a shared secret (chunk P10);
+//! and a UK postcode's parts by Royal Mail's format.
 //! Shared by this example, which the gate runs
 //! under WebAssembly, and the native test
 //! (crates/jadpo-runtime/tests/formats.rs), so both targets are held to
@@ -422,6 +424,7 @@ pub fn mismatches() -> (Vec<String>, usize) {
         &format!("{:?}", Err::<Value, _>(Unread::Malformed)),
     );
     crypto_checks(&mut expect);
+    one_time_code_checks(&mut expect);
     postal_checks(&mut expect);
     (wrong, count)
 }
@@ -881,6 +884,99 @@ fn crypto_checks(expect: &mut impl FnMut(String, String, &str)) {
             ),
         );
     }
+}
+
+/// RFC 6238, Appendix B: each time in seconds and its eight-digit codes
+/// under SHA-1, SHA-256 and SHA-512, with the seed each is made from as a
+/// `TotpSecret` (20, 32 and 64 bytes of ASCII digits).
+const RFC_6238_SEEDS: [(&str, &str); 3] = [
+    ("sha1", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"),
+    (
+        "sha256",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA",
+    ),
+    (
+        "sha512",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA",
+    ),
+];
+const RFC_6238: [(i64, [&str; 3]); 6] = [
+    (59, ["94287082", "46119246", "90693936"]),
+    (1_111_111_109, ["07081804", "68084774", "25091201"]),
+    (1_111_111_111, ["14050471", "67062674", "99943326"]),
+    (1_234_567_890, ["89005924", "91819424", "93441116"]),
+    (2_000_000_000, ["69279037", "90698825", "38618901"]),
+    (20_000_000_000, ["65353130", "77737706", "47863826"]),
+];
+
+/// RFC 7519 §3.1's token, HS256 under RFC 7515 §A.1's 64-byte key.
+const RFC_7519: &str = "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const RFC_7515_HMAC_KEY: &str =
+    "AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow";
+
+/// `crypto.verify_totp`'s known answers, each code checked as both
+/// executors make the call, at its time and two steps on; and
+/// `crypto.verify_jwt` with a shared secret (chunk P10).
+fn one_time_code_checks(expect: &mut impl FnMut(String, String, &str)) {
+    use jadpo_value::crypto;
+    let secret = |kind: &'static str, text: &str| {
+        Value::Secret(jadpo_value::secret::Secret::new(kind, text))
+    };
+    for (seconds, codes) in RFC_6238 {
+        for ((algorithm, seed), code) in RFC_6238_SEEDS.into_iter().zip(codes) {
+            let check = |at: i64| {
+                let values = [
+                    secret("OneTimeCode", code),
+                    secret("TotpSecret", seed),
+                    Value::Variant(Rc::new(jadpo_value::Variant {
+                        ty: Rc::from("TotpAlgorithm"),
+                        ordinal: 0,
+                        name: Rc::from(algorithm),
+                        fields: Vec::new(),
+                    })),
+                    Value::Int(8),
+                ];
+                format!(
+                    "{:?}",
+                    crypto::run(
+                        Op::CryptoVerifyTotp,
+                        &values,
+                        None,
+                        &mut |_: &mut [u8]| false,
+                        at * 1000,
+                    )
+                )
+            };
+            expect(
+                format!("RFC 6238's {algorithm} code at {seconds}"),
+                check(seconds),
+                &format!("{:?}", Ok::<_, Fault>(Value::Bool(true))),
+            );
+            expect(
+                format!("RFC 6238's {algorithm} code two steps after {seconds}"),
+                check(seconds + 60),
+                &format!("{:?}", Ok::<_, Fault>(Value::Bool(false))),
+            );
+        }
+    }
+    let key =
+        jadpo_std::standard::security::decode_base64url(RFC_7515_HMAC_KEY).unwrap_or_default();
+    let issuer = jadpo_value::jwt::verify_jwt_with_secret(
+        RFC_7519,
+        &key,
+        Some("joe"),
+        None,
+        1_300_819_320_000,
+    )
+    .map(|claims| match claims {
+        Value::Record(record) => format!("{:?}", record.get("iss")),
+        other => format!("{other:?}"),
+    });
+    expect(
+        "RFC 7519's HS256 token under its shared secret".to_string(),
+        issuer.unwrap_or_else(|fault| format!("{fault:?}")),
+        &format!("{:?}", Some(&Value::text("joe"))),
+    );
 }
 
 /// A `Jwk` value with these parts, each other part `none`.

@@ -66,8 +66,7 @@ for it and not counted per type: construction, `text.parse`,
 
 The [design notes](notes/19-standard-library.md) record why each part of
 this page is the way it is, and [What is built](#what-is-built) says
-which parts work today. One operation, `crypto.verify_totp`, isn't built
-yet.
+which parts work today.
 
 ## How standard types are named, and what is left out
 <!-- topic: the-standard-types (was shared-vocabulary-types) -->
@@ -6395,9 +6394,9 @@ safe, so you never choose an algorithm.
 | `crypto.new_key(as:)` | A new key of the key type `as:` names, 32 bytes from the host's generator, opaque: it goes only into a key-type field, kept sealed, or a `key:` ([A key is never a value](#a-key-is-never-a-value)). Actions only | | none |
 | `crypto.public_key(key:)` | `PublicKey`, the Ed25519 public half of a `PrivateKey` setting, which the app may publish so others can check what it signs | | none |
 | `crypto.verify_signature(value, signature, key)` | `Bool`; `key` a `PublicKey`, which is not secret and may be read | | none |
-| `crypto.verify_jwt(token, keys:, issuer:, audience:, as:)` | `JwtClaims`, checked against a set of `Jwk`s, each key's own algorithm only (never `none`, never chosen by the token): Ed25519, RS256 for an RSA key and ES256 for a P-256 key, with expiry, not-before and issued-at against `clock.now`, and the issuer and audience the call names, each optional; with `as:`, an `Object` of the application's, the claims it names instead, read as `json.read` reads them, a registered one as `JwtClaims` holds it; it reads the clock, so actions call it | `invalid_signature`, `expired`, `not_yet_valid`, `malformed`, `wrong_audience`, `wrong_issuer` when `issuer:` is given, and `mismatch` when `as:` is | none |
+| `crypto.verify_jwt(token, keys:, issuer:, audience:, as:)` | `JwtClaims`, checked against a set of `Jwk`s, each key's own algorithm only (never `none`, never chosen by the token): Ed25519, RS256 for an RSA key and ES256 for a P-256 key; or, with `secret:` in place of `keys:`, against a `SecretText` the issuer shares, with HS256 alone ([A shared secret](#a-shared-secret-hs256)); with expiry, not-before and issued-at against `clock.now`, and the issuer and audience the call names, each optional; with `as:`, an `Object` of the application's, the claims it names instead, read as `json.read` reads them, a registered one as `JwtClaims` holds it; it reads the clock, so actions call it | `invalid_signature`, `expired`, `not_yet_valid`, `malformed`, `wrong_audience`, `wrong_issuer` when `issuer:` is given, and `mismatch` when `as:` is | none |
 | `crypto.read_certificate(der)` | `Certificate`, read from its DER `Bytes` as its PEM's DER is: a key set's `x5c` after `encoding.from_base64`, or a file's bytes. It needs no key, so a function may call it | `malformed` | none |
-| `crypto.verify_totp(code, secret)` | `Bool` for a `OneTimeCode` against a `TotpSecret`, RFC 6238 with one step either side. Waits for keys held as data | | none |
+| `crypto.verify_totp(code, secret, algorithm:, digits:)` | `Bool`: whether a `OneTimeCode` is the code RFC 6238 gives a `TotpSecret` at the clock's 30-second step, or one step either side, compared in constant time. HMAC-SHA-1 unless `algorithm:` names `TotpAlgorithm.sha256` or `sha512`, and six digits unless `digits:` is 7 or 8 ([One-time codes](#one-time-codes)); it reads the clock, so actions call it | | none |
 
 A clinic seals each clinical note to its own record, hashes its staff's
 passwords, checks the webhooks its payment provider sends with the secret
@@ -6695,11 +6694,24 @@ type NotForThisDevice = Failure {
 }
 ```
 
+```jadpo check project=keys-as-data file=domains/field/types/device_signature.jadpo hidden
+/// What a tablet signs with its own key.
+type DeviceSignature = Bytes {}
+```
+
+```jadpo check project=keys-as-data file=domains/field/types/round_entry.jadpo hidden
+/// An entry a clinician makes on a ward round.
+type RoundEntry = Text {
+    max_length: 2000
+}
+```
+
 ```jadpo check project=keys-as-data file=domains/field/entities/tablet.jadpo
-/// A clinician's tablet, with a key of its own.
+/// A clinician's tablet, with keys of its own.
 entity Tablet {
     id: Uuid
     device_key: EncryptionKey
+    signing_key: PrivateKey
 
     policy: {
         create: [Access.public]
@@ -6711,11 +6723,12 @@ entity Tablet {
 ```jadpo check project=keys-as-data file=domains/field/actions/enrol_device.jadpo
 use field/entities { Tablet }
 
-/// Enrols a tablet, making its key, which is stored sealed.
+/// Enrols a tablet, making its keys, which are stored sealed.
 action enrol_device() -> Tablet {
     return Tablet.create {
         set: {
             device_key: crypto.new_key(as: EncryptionKey)
+            signing_key: crypto.new_key(as: PrivateKey)
         }
     }
 }
@@ -6752,6 +6765,28 @@ action open_for_device(
 }
 ```
 
+A key per device signs too, and what it signs checks with that tablet's
+public key alone:
+
+```jadpo check project=keys-as-data file=domains/field/actions/signed_on_device.jadpo
+use field/entities { Tablet }
+use field/types { DeviceSignature, RoundEntry }
+
+/// A ward round's entry, signed with the tablet's own key.
+action signed_on_device(tablet: Tablet, round_entry: RoundEntry) -> DeviceSignature {
+    return DeviceSignature(crypto.sign(round_entry, key: tablet.signing_key))
+}
+```
+
+```jadpo check project=keys-as-data file=domains/field/actions/device_public_key.jadpo
+use field/entities { Tablet }
+
+/// The tablet's public key, which checks what it signs.
+action device_public_key(tablet: Tablet) -> PublicKey {
+    return crypto.public_key(key: tablet.signing_key)
+}
+```
+
 ```jadpo check project=keys-as-data file=domains/field/actions/seal_for_device.test.jadpo migrate=initial
 use field/entities { Tablet }
 use field/types { OpenedNote, SealedNote }
@@ -6765,6 +6800,23 @@ test "a note opens for its own device and no other" {
     var note_read: OpenedNote = attempt open_for_device(clinic_tablet, sealed_note)
     assert note_read == encoding.to_utf8("Allergic to penicillin.")
     assert open_for_device(ward_tablet, sealed_note) fails NotForThisDevice
+}
+```
+
+```jadpo check project=keys-as-data file=domains/field/actions/signed_on_device.test.jadpo
+use field/entities { Tablet }
+use field/types { DeviceSignature }
+use field/actions { device_public_key, enrol_device }
+
+test "what a tablet signs checks with its own public key and no other" {
+    var clinic_tablet: Tablet = enrol_device()
+    var ward_tablet: Tablet = enrol_device()
+    var entry_signature: DeviceSignature = signed_on_device(clinic_tablet, "Seen at 09:00.")
+    var clinic_key: PublicKey = device_public_key(clinic_tablet)
+    var ward_key: PublicKey = device_public_key(ward_tablet)
+    assert crypto.verify_signature("Seen at 09:00.", entry_signature, clinic_key)
+    assert not crypto.verify_signature("Seen at 09:30.", entry_signature, clinic_key)
+    assert not crypto.verify_signature("Seen at 09:00.", entry_signature, ward_key)
 }
 ```
 
@@ -6841,11 +6893,11 @@ generator, so no key and nonce repeat.
 A digest is `Bytes`, and `encoding` writes it as text: `encoding.to_hex`
 for an ETag or a content key.
 
-There is no MD5 or SHA-1, since both are broken. An outside system that
-still asks for one is reached through a package
-([External services](11-integrations.md)). That includes TOTP, whose RFC 6238
-default is HMAC-SHA-1 and whose per-person secret is a `TotpSecret`, kept
-sealed ([How a secret is kept](#how-a-secret-is-kept)).
+There is no MD5 or SHA-1 hash, since both are broken. An outside system
+that still asks for one is reached through a package
+([External services](11-integrations.md)). SHA-1 is used only inside a
+one-time code's HMAC ([One-time codes](#one-time-codes)), which doesn't
+rest on the collision resistance that is broken.
 
 ### Encrypted fields
 
@@ -6862,10 +6914,147 @@ how it rotates, and what losing it costs).
 
 > `encrypt`, `decrypt`, `hash_password`, `verify_password`, `hmac`,
 > `verify_hmac`, `sign`, `verify_signature`, `public_key` and `new_key` are
-> built, each checked against its standard's known answers and built for
-> WebAssembly. None reads randomness itself, and the cipher, Argon2 and
-> Ed25519 wipe their own copies of a key when dropped. Encrypted fields are
-> built.
+> built, each checked against its standard's known answers, with a key held
+> as data too, and built for WebAssembly. None reads randomness itself, and
+> the cipher, Argon2 and Ed25519 wipe their own copies of a key when
+> dropped. Encrypted fields are built.
+
+## One-time codes
+<!-- topic: one-time-codes -->
+
+`crypto.verify_totp` checks the code a person types from an authenticator
+app against the secret the app was set up with. The secret is a
+`TotpSecret`, kept sealed in a field of its own
+([How a secret is kept](#how-a-secret-is-kept)), and the code a
+`OneTimeCode`. Only this operation reads either.
+
+It follows RFC 6238: 30-second steps counted from the Unix epoch, each step's
+code the HOTP value (RFC 4226) of the step under the secret. A code holds
+at the clock's step and at the one before or after it, for a phone whose
+clock is a little out. All three steps' codes are worked out and each is
+compared in constant time, so how long a check takes says nothing of which
+step matched.
+
+Authenticator apps make six digits with HMAC-SHA-1, so that is what a call
+checks unless it says otherwise. `algorithm:` takes a `TotpAlgorithm`,
+`sha1`, `sha256` or `sha512`, for a token set up with another, and
+`digits:` takes 7 or 8, written out or proved from 6 to 8. A code of any
+other length never holds, so an app whose codes are eight digits can't be
+signed in to with the last six of one.
+
+A clinic keeps each member's authenticator secret and checks the code
+they type when they sign in. `verify_totp` reads the clock, so an action
+calls it:
+
+```jadpo check project=one-time-codes file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.database_url
+        }
+    }
+    field_encryption_key: config.field_encryption_key
+}
+```
+
+```jadpo check project=one-time-codes file=config.jadpo hidden
+config {
+    database_url: PostgresUrl
+    field_encryption_key: EncryptionKey
+}
+```
+
+```jadpo check project=one-time-codes file=domains/members/types/code_accepted.jadpo hidden
+/// Whether a code a member typed signs them in.
+type CodeAccepted = Bool {}
+```
+
+```jadpo check project=one-time-codes file=domains/members/entities/member.jadpo
+/// A member, with the secret their authenticator app was set up with,
+/// which is stored sealed.
+entity Member {
+    id: Uuid
+    app_secret: TotpSecret
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=one-time-codes file=domains/members/actions/set_up_authenticator.jadpo
+use members/entities { Member }
+
+/// Keeps the secret a member's authenticator app was set up with.
+action set_up_authenticator(app_secret: TotpSecret) -> Member {
+    return Member.create {
+        set: {
+            app_secret: app_secret
+        }
+    }
+}
+```
+
+```jadpo check project=one-time-codes file=domains/members/actions/code_signs_in.jadpo
+use members/entities { Member }
+use members/types { CodeAccepted }
+
+/// Whether the code a member typed is the one their app shows now.
+action code_signs_in(member: Member, code: OneTimeCode) -> CodeAccepted {
+    return CodeAccepted(crypto.verify_totp(code, member.app_secret))
+}
+```
+
+The tests use RFC 6238's test secret and its Appendix B codes, whose last
+six digits are what an app shows. `07081804` is the code until
+2005-03-18T01:58:29Z and `14050471` the one after it:
+
+```jadpo check project=one-time-codes file=domains/members/actions/code_signs_in.test.jadpo migrate=initial
+use members/entities { Member }
+use members/actions { set_up_authenticator }
+
+test "a code signs in at its step and one either side" {
+    clock: "2005-03-18T01:58:31Z"
+
+    var member: Member = set_up_authenticator("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+    assert code_signs_in(member, "050471")
+    assert code_signs_in(member, "081804")
+    assert not code_signs_in(member, "050472")
+    assert not code_signs_in(member, "14050471")
+    clock.advance(30s)
+    assert code_signs_in(member, "050471")
+    assert not code_signs_in(member, "081804")
+}
+
+test "RFC 6238's eight-digit codes under each algorithm" {
+    clock: "2009-02-13T23:31:30Z"
+
+    assert crypto.verify_totp("89005924", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", digits: 8)
+    assert crypto.verify_totp(
+        "91819424",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA",
+        algorithm: TotpAlgorithm.sha256,
+        digits: 8
+    )
+    assert crypto.verify_totp(
+        "93441116",
+        "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA",
+        algorithm: TotpAlgorithm.sha512,
+        digits: 8
+    )
+    assert not crypto.verify_totp("89005924", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+}
+```
+
+`verify_totp` says only whether a code holds now. A code stays good for
+up to a minute and a half, so an app that must refuse the same code twice
+keeps the time it was used ([How a secret is kept](#how-a-secret-is-kept))
+and refuses a code from the same step again.
+
+> `verify_totp` is built, checked against all eighteen of RFC 6238's codes
+> on both executors and under WebAssembly.
 
 ## Signed tokens
 <!-- topic: signed-tokens -->
@@ -6979,8 +7168,135 @@ names, and each with that key's own algorithm. So `none`, `HS256`, an
 RS256 token naming an EC key's id, and the reverse, all fail
 `invalid_signature` before any key is tried. A key whose own `alg` names
 an algorithm other than the token's is never tried. A key set naming any other algorithm,
-such as RS384, RS512, PS256 or ES384, doesn't read. HS256 needs a shared
-secret held as data, which isn't built yet ([What is built](#what-is-built)).
+such as RS384, RS512, PS256 or ES384, doesn't read. A key set never checks
+HS256, since a `Jwk` never holds a secret; a shared secret is given as
+`secret:` instead ([A shared secret: HS256](#a-shared-secret-hs256)).
+
+### A shared secret: HS256
+
+Some issuers sign with a secret they share with your app rather than a
+private key: HS256, HMAC with SHA-256 (RFC 7518 §3.2). `secret:` takes
+that secret, a `SecretText`, in place of `keys:`, and the token is checked
+against it with HS256 and nothing else. A token naming any other algorithm,
+`none` included, fails `invalid_signature`, and a call gives `keys:` or
+`secret:`, never both (`type.argument_count`). The times, the issuer and
+the audience are checked as they are for a key set's token.
+
+The secret's UTF-8 is the HMAC key, as a `SigningKey`'s text is, so an
+issuer that shares it as text signs with the same bytes. RFC 7518 §3.2
+requires a key at least as long as the hash, 32 bytes, so a shorter secret
+checks no token. A type built on `SecretText` with `min_length: 32`
+refuses one where it arrives.
+
+Each partner of a clinic signs its own members' tokens with a secret it
+gave the clinic, which the clinic keeps sealed in the partner's record
+([How a secret is kept](#how-a-secret-is-kept)):
+
+```jadpo check project=shared-secret-tokens file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.database_url
+        }
+    }
+    field_encryption_key: config.field_encryption_key
+}
+```
+
+```jadpo check project=shared-secret-tokens file=config.jadpo hidden
+config {
+    database_url: PostgresUrl
+    field_encryption_key: EncryptionKey
+}
+```
+
+```jadpo check project=shared-secret-tokens file=domains/partners/types/partner_secret.jadpo
+/// The secret a partner signs its tokens with, at least as long as
+/// HS256's hash.
+type PartnerSecret = SecretText {
+    min_length: 32
+}
+```
+
+```jadpo check project=shared-secret-tokens file=domains/partners/failures/partner_token_refused.jadpo hidden
+/// A token the partner's secret doesn't check, or that doesn't hold.
+type PartnerTokenRefused = Failure {
+    kind: FailureKind.invalid_value
+}
+```
+
+```jadpo check project=shared-secret-tokens file=domains/partners/entities/partner.jadpo
+use partners/types { PartnerSecret }
+
+/// A partner whose sign-in service signs tokens with a secret it shares.
+entity Partner {
+    id: Uuid
+    token_secret: PartnerSecret
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=shared-secret-tokens file=domains/partners/actions/add_partner.jadpo hidden
+use partners/entities { Partner }
+use partners/types { PartnerSecret }
+
+/// Keeps the secret a partner gave.
+action add_partner(token_secret: PartnerSecret) -> Partner {
+    return Partner.create {
+        set: {
+            token_secret: token_secret
+        }
+    }
+}
+```
+
+```jadpo check project=shared-secret-tokens file=domains/partners/actions/partner_member.jadpo
+use partners/entities { Partner }
+use partners/failures { PartnerTokenRefused }
+
+/// What a token from a partner says, once its secret checks it.
+action partner_member(partner: Partner, token: Jwt) fails PartnerTokenRefused -> JwtClaims {
+    return attempt crypto.verify_jwt(token, secret: partner.token_secret, audience: "clinic") {
+        invalid_signature: PartnerTokenRefused
+        expired: PartnerTokenRefused
+        not_yet_valid: PartnerTokenRefused
+        malformed: PartnerTokenRefused
+        wrong_audience: PartnerTokenRefused
+    }
+}
+```
+
+The tokens were made by an outside library: one with the partner's
+secret, one with another partner's, one whose claims were changed after
+signing, and one signed with an Ed25519 key, which names `EdDSA`:
+
+```jadpo check project=shared-secret-tokens file=domains/partners/actions/partner_member.test.jadpo migrate=initial
+use partners/entities { Partner }
+use partners/failures { PartnerTokenRefused }
+use partners/actions { add_partner }
+
+test "a partner's token holds only under its own secret" {
+    clock: "2026-10-18T09:00:00Z"
+
+    var partner: Partner = add_partner("partner-shared-secret-0123456789abcdef")
+    var other_partner: Partner = add_partner("another-partner-secret-0123456789abcdef")
+    var genuine: Jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItNDIiLCJhdWQiOiJjbGluaWMiLCJleHAiOjE3OTIzMTc2MDAsImlhdCI6MTc5MjMxMzk0MH0.hQgXwdqilL7b7BMq-GBfhIqitrZS75ZoKmdreJS0ZV8"
+    var member_claims: JwtClaims = attempt partner_member(partner, genuine)
+    assert member_claims.sub == "member-42"
+    assert partner_member(other_partner, genuine) fails PartnerTokenRefused
+    var other_secret: Jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItNDIiLCJhdWQiOiJjbGluaWMiLCJleHAiOjE3OTIzMTc2MDAsImlhdCI6MTc5MjMxMzk0MH0.z20GOIzmY72iv-fjsvnt2Q9oZ151MUXUyxQN3QnoVZM"
+    assert partner_member(partner, other_secret) fails PartnerTokenRefused
+    var altered: Jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItMSIsImF1ZCI6ImNsaW5pYyIsImV4cCI6MTc5MjMxNzYwMCwiaWF0IjoxNzkyMzEzOTQwfQ.hQgXwdqilL7b7BMq-GBfhIqitrZS75ZoKmdreJS0ZV8"
+    assert partner_member(partner, altered) fails PartnerTokenRefused
+    var signed_with_a_key: Jwt = "eyJhbGciOiJFZERTQSIsImtpZCI6IjIwMjYtMTAiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUuY29tIiwic3ViIjoibWVtYmVyLTQyIiwiYXVkIjoiY2xpbmljIiwiZXhwIjoxNzkyMzE3NjAwLCJuYmYiOjE3OTIzMTM5NDAsImlhdCI6MTc5MjMxMzk0MCwianRpIjoiYTFiMmMzIn0.nOqN7320O3T8e_AyF7XNt32jmgjE8VCU7GVHL89ZUeiRcU3gGM3EgiNxVp3_y422De1PZWd2tZ0LuSqdfm6QCg"
+    assert partner_member(partner, signed_with_a_key) fails PartnerTokenRefused
+}
+```
 
 ### Keys come only from the call
 
@@ -7140,7 +7456,8 @@ email, else its subject.
 > `crypto.verify_jwt` and `crypto.read_certificate` are built, and read
 > and check Google's, Microsoft's and Auth0's key sets and tokens. They
 > are tested against RFC 7515's, RFC 7519's, RFC 7520's and RFC 8037's
-> examples and the classic attacks under each algorithm. Neither reads
+> examples and the classic attacks under each algorithm, and HS256 with a
+> shared secret against RFC 7519 §3.1's token under RFC 7515 §A.1's key. Neither reads
 > randomness, and both build for WebAssembly. Both only verify, so
 > RUSTSEC-2023-0071 (Marvin), which leaks an RSA private key through the
 > timing of decryption and signing, doesn't touch them. RS384, RS512,
@@ -7589,7 +7906,8 @@ check failed: 1 error, 1 file
 Only the operation made for a secret reads it:
 
 - `crypto.hash_password` and `crypto.verify_password` take a `Password`.
-- `crypto.verify_jwt` takes a `Jwt`.
+- `crypto.verify_jwt` takes a `Jwt`, and its `secret:` a `SecretText`.
+- `crypto.verify_totp` takes a `OneTimeCode` and a `TotpSecret`.
 - `hash.sha256` takes an `ApiKey` or a `BearerToken`. It never takes a
   `Password`, whose only hash is Argon2id's, nor a `OneTimeCode`, since
   the digest of a six-digit code is found in a million tries.
@@ -7716,10 +8034,9 @@ OpenAPI describes a secret value as a `writeOnly` string, and a
 `Password` with `format: password` as well, so generated clients hide it
 as it is typed.
 
-> No operation reads a `OneTimeCode` yet: `crypto.verify_totp` is not built
-> ([What is built](#what-is-built)). `jadpo replay`, which the recordings above
-> are for, isn't built; when it is, it keeps out the draws a secret value
-> was made from.
+> `jadpo replay`, which the recordings above are for, isn't built; when it
+> is, it keeps out the draws a secret value was made from
+> ([What is built](#what-is-built)).
 
 ## Security records
 <!-- topic: security-records -->
@@ -12985,7 +13302,6 @@ what Jadpo took from each, is in the
 | Feature | Status |
 |---|---|
 | Everything on this page not listed below | Built |
-| What keys held as data allow: `crypto.verify_totp` and HS256 in `crypto.verify_jwt` | Not built yet |
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Not built yet: the migration checks those values and refuses while one is stored |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Not built yet: its migration asks for the `backfill:` any column changing type takes |
 | A backfill of a new required amount of money | Not built yet: `toolchain.not_built_yet` names it |

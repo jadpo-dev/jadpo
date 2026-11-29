@@ -768,6 +768,23 @@ std_enum! {
 }
 
 std_enum! {
+    /// The HMAC a time-based one-time code is made with (area 19, "One-time
+    /// codes"; RFC 6238 §1.2): `crypto.verify_totp`'s `algorithm:`.
+    /// HMAC-SHA-1 is RFC 6238's default and the one authenticator apps use,
+    /// so a call that names none uses it; SHA-1 is used nowhere else
+    /// (decided by Richard, who accepted Claude's recommendation,
+    /// 2026-11-27).
+    TotpAlgorithm: "TotpAlgorithm" {
+        /// HMAC-SHA-1, RFC 4226's and the authenticator apps' default.
+        Sha1: "sha1",
+        /// HMAC-SHA-256.
+        Sha256: "sha256",
+        /// HMAC-SHA-512.
+        Sha512: "sha512",
+    }
+}
+
+std_enum! {
     /// How a vector type's vectors are compared (area 21, "Storing a
     /// vector"; decision 14): a property of the model that made them, so
     /// `distance:` sets it on the type and every comparison and index
@@ -958,6 +975,7 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
         (crate::CURRENCY, names(crate::CURRENCIES)),
         (CodeForm::NAME, CodeForm::NAMES.to_vec()),
         (NormalForm::NAME, NormalForm::NAMES.to_vec()),
+        (TotpAlgorithm::NAME, TotpAlgorithm::NAMES.to_vec()),
         (VectorDistance::NAME, VectorDistance::NAMES.to_vec()),
         (SearchLanguage::NAME, SearchLanguage::NAMES.to_vec()),
         (RateLimitKey::NAME, RateLimitKey::NAMES.to_vec()),
@@ -1039,6 +1057,7 @@ pub fn variant_ordinal(name: &str, variant: &str) -> Option<u32> {
         crate::CURRENCY => crate::CURRENCIES.iter().position(|(v, _)| *v == variant),
         CodeForm::NAME => position(CodeForm::NAMES),
         NormalForm::NAME => position(NormalForm::NAMES),
+        TotpAlgorithm::NAME => position(TotpAlgorithm::NAMES),
         VectorDistance::NAME => position(VectorDistance::NAMES),
         SearchLanguage::NAME => position(SearchLanguage::NAMES),
         RateLimitKey::NAME => position(RateLimitKey::NAMES),

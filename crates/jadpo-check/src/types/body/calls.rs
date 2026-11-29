@@ -1606,6 +1606,15 @@ impl Body<'_> {
                 .next(next),
             );
         }
+        // `crypto.verify_jwt` checks a token against a key set's public
+        // keys or a secret the issuer shares, one of the two (chunk P10).
+        if !unknown
+            && let Some(table) = table
+            && table.op == jadpo_std::Op::CryptoVerifyJwt
+        {
+            let span = self.arg_list_span(call);
+            self.one_way_to_check(table, &filled, span, written);
+        }
         // `text.pick` chooses text for a person as formatting writes it
         // (chunk 5.5o2), so its locale is checked the same way.
         if let Some(table) = table

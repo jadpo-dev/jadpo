@@ -187,6 +187,48 @@ impl Body<'_> {
         Some(target)
     }
 
+    /// `crypto.verify_jwt` given one of `keys:`, a key set's public keys,
+    /// and `secret:`, a secret the issuer shares for HS256 (chunk P10):
+    /// both, or neither, is `type.argument_count`, since each says how the
+    /// token is checked and a token is checked one way.
+    pub(super) fn one_way_to_check(
+        &mut self,
+        table: &jadpo_std::Operation,
+        filled: &[bool],
+        span: jadpo_diag::Span,
+        written: &str,
+    ) {
+        let given = |name: &str| {
+            table
+                .params
+                .iter()
+                .position(|param| param.name == name)
+                .and_then(|slot| filled.get(slot).copied())
+                .unwrap_or(false)
+        };
+        let (title, label, next) = match (given("keys"), given("secret")) {
+            (true, true) => (
+                format!("`{written}` takes `keys:` or `secret:`, not both"),
+                "both given",
+                "Give `keys:` for a token signed with a private key, or `secret:` for one signed with HS256, and remove the other",
+            ),
+            (false, false) => (
+                format!("`{written}` takes `keys:` or `secret:`"),
+                "neither given",
+                "Give `keys:`, the issuer's public keys as `Jwk`s, or `secret:`, the `SecretText` it shares for HS256",
+            ),
+            _ => return,
+        };
+        self.out.push(
+            Diagnostic::new(&rule::TYPE_ARGUMENT_COUNT, title)
+                .at(span, label)
+                .reason(format!(
+                    "`{written}` checks a token one way: against `keys:`, each with its own algorithm (EdDSA, RS256 or ES256), or against `secret:`, a secret the issuer shares, with HS256 alone. Each refuses a token that names another algorithm."
+                ))
+                .next(next),
+        );
+    }
+
     /// `crypto.verify_jwt`'s result with `as:`: the type it names, or
     /// `Error` once what is wrong with `as:` is reported (chunk 5.5r4).
     pub(super) fn claims_result(&mut self, call: &ast::CallExpr, target: Option<Ty>) -> Ty {

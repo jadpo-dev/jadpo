@@ -1365,8 +1365,12 @@ for the standard operations `effects::is_effect` names, which
 `jadpo_value::run` refuses: `random`'s, from the invocation's random
 bytes, kept on a recording's tape; `crypto`'s but `read_certificate`,
 given the key ring its `key:` stands for, its random bytes (secret for
-an encryption's nonce) and, for `verify_jwt`, its clock; and `json.read`, `json.write` and `verify_jwt`'s
-`as:` claims, through the codec the plan numbers for their site (`json`);
+an encryption's nonce) and, for `verify_jwt` and `verify_totp`, its clock; and `json.read`, `json.write` and `verify_jwt`'s
+`as:` claims, through the codec the plan numbers for their site (`json`).
+`verify_jwt` checks against its `keys:` or its `secret:`
+(`jadpo_value::jwt::Trusted`), a `SecretText`'s UTF-8 checking HS256
+alone, and `verify_totp` reads its `TotpSecret`'s Base32 and works out the
+three steps' codes around the clock's (chunk P10);
 and `Effect::Emit { event }`, whose payload is written as its type's
 contract JSON and kept, with its subscribers, in the running action's
 outbox.

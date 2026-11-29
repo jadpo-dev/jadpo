@@ -548,7 +548,8 @@ pub fn run(
             | Op::CryptoVerifyHmac
             | Op::CryptoVerifyJwt
             | Op::CryptoVerifyPassword
-            | Op::CryptoVerifySignature,
+            | Op::CryptoVerifySignature
+            | Op::CryptoVerifyTotp,
             _,
         ) => Err(Fault::Shape),
         (
@@ -962,7 +963,8 @@ mod tests {
                 | Op::CryptoVerifyHmac
                 | Op::CryptoVerifyJwt
                 | Op::CryptoVerifyPassword
-                | Op::CryptoVerifySignature => continue,
+                | Op::CryptoVerifySignature
+                | Op::CryptoVerifyTotp => continue,
                 Op::BytesConcat => vec![bytes.clone(), bytes.clone()],
                 Op::EncodingToBase64
                 | Op::EncodingToBase64url
