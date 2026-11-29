@@ -303,13 +303,19 @@ fn field_lines(field: &Field, style: &Style) -> Vec<Line> {
                 let mut row = Vec::new();
                 let mut used = 0;
                 for (text, tone) in runs {
-                    let text = if rich(style) {
+                    let shown = if rich(style) {
                         cut(text, room.saturating_sub(used).max(1), style)
                     } else {
                         text.clone()
                     };
-                    used += width(&text);
-                    row.push(Piece::new(text, *tone, false));
+                    used += width(&shown);
+                    // Once a run is cut, the line is full: the runs after it
+                    // would each be only another cut mark.
+                    let cut_here = shown != *text;
+                    row.push(Piece::new(shown, *tone, false));
+                    if cut_here {
+                        break;
+                    }
                 }
                 rows.push(row);
             }
