@@ -386,6 +386,7 @@ mod tests {
             address,
             credential: None,
             credential_header: None,
+            request_id_header: None,
             headers: Vec::new(),
             protocol: crate::provider::Protocol::JsonHttp,
             aws: None,

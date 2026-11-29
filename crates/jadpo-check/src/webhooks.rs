@@ -81,6 +81,9 @@ pub struct WebhookModel {
     pub event_id: String,
     pub event_type: String,
     pub occurred_at: Option<String>,
+    /// `request_id_header:`, the header each delivery carries the
+    /// provider's request ID in (chunk O2).
+    pub request_id_header: Option<String>,
     /// The store its events and the ids already received are kept in.
     pub store: String,
     pub events: Vec<WebhookEventModel>,
@@ -222,6 +225,7 @@ pub fn webhooks(db: &dyn Db, project: Project) -> Webhooks {
             event_id: event_id.clone(),
             event_type: event_type.clone(),
             occurred_at: reach.occurred_at.clone(),
+            request_id_header: reach.request_id_header.clone(),
             store,
             events,
             replies,
