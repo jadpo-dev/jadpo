@@ -395,6 +395,7 @@ test "a consent's history keeps a phone number as a hash" {
     assert list.count(page.items) == 2
     assert list.map(page.items, entry -> list.map(entry.fields, change -> change.field)) == [["phone"], ["patient_id", "phone", "memo"]]
     assert list.map(page.items, entry -> list.map(entry.fields, change -> change.after == "+442079460000")) == [[false], [false, false, false]]
+    assert list.map(page.items, entry -> list.map(entry.fields, change -> change.after != none)) == [[true], [true, true, true]]
 }
 "#,
     ),
@@ -438,6 +439,34 @@ fn is_hash(value: &Value) -> bool {
         .as_str()
         .and_then(|text| text.strip_prefix("hmac-sha256:"))
         .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A plain `jadpo test`, with no record, keys a history's hashes itself
+/// (area 15, "Marked fields in logs"): the consent's phone number is
+/// kept as a hash, not as `none`.
+#[test]
+fn a_plain_run_keeps_a_marked_field_in_a_history_as_a_hash() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = project("plain");
+    let run = jadpo_test::run(jadpo_test::Options {
+        cwd: root.clone(),
+        target: Some(".".into()),
+        name: Some("a consent's history keeps a phone number as a hash".into()),
+        ..jadpo_test::Options::default()
+    });
+    let jadpo_test::Ran::Done(run) = run else {
+        panic!("the tests didn't run: {run:?}");
+    };
+    assert_eq!(run.results.len(), 1, "{:#?}", run.results);
+    let failures: Vec<_> = run
+        .results
+        .iter()
+        .filter_map(|result| result.failure.as_ref())
+        .collect();
+    assert!(failures.is_empty(), "{failures:#?}");
+    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]

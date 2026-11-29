@@ -736,6 +736,8 @@ pub struct Faked<H> {
     /// The record a test keeps of what it did (chunk 8.1c), when it keeps
     /// one.
     record: Option<Rc<crate::record::Record>>,
+    /// The key the test's hashes are made with, when it has one.
+    hash_key: Option<crate::test_run::HashKey>,
     /// Whether `host`'s monotonic clock is read through it.
     clock: bool,
     /// The cache connections a test keeps in memory of its own, and those
@@ -767,6 +769,7 @@ impl<H: Host> Faked<H> {
             chosen: Vec::new(),
             choose: None,
             record: None,
+            hash_key: None,
             clock: true,
             caches: Vec::new(),
             memory: crate::caches::MemoryCaches::default(),
@@ -812,6 +815,13 @@ impl<H: Host> Faked<H> {
     /// Keeps each outside call in `record` (chunk 8.1c).
     pub fn with_record(mut self, record: Rc<crate::record::Record>) -> Faked<H> {
         self.record = Some(record);
+        self
+    }
+
+    /// Makes the test's log and history hashes with `key` (area 15,
+    /// "Marked fields in logs").
+    pub fn with_hash_key(mut self, key: crate::test_run::HashKey) -> Faked<H> {
+        self.hash_key = Some(key);
         self
     }
 
@@ -873,6 +883,10 @@ impl<H: Host> Host for Faked<H> {
 
     fn record(&self) -> Option<&crate::record::Record> {
         self.record.as_deref().or_else(|| self.host.record())
+    }
+
+    fn test_hash_key(&self) -> Option<crate::test_run::HashKey> {
+        self.hash_key.or_else(|| self.host.test_hash_key())
     }
 
     fn passkeys(&self) -> Option<&dyn Passkeys> {

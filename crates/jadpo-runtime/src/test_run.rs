@@ -90,6 +90,47 @@ pub fn env(plan: Plan<'_>, key: &str, callable: u32) -> Env {
     }
 }
 
+/// The key a test run's log and history hashes are made with (area 15,
+/// "Marked fields in logs": "`jadpo test` keys it itself"): the run's
+/// own, drawn at random by whoever runs the tests, never a deployment's
+/// `JADPO_LOG_HASH_KEY`, and never written out, so no `Debug` shows it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct HashKey([u8; 32]);
+
+impl HashKey {
+    pub fn new(key: [u8; 32]) -> HashKey {
+        HashKey(key)
+    }
+
+    /// Its bytes, for the hasher alone.
+    pub(crate) fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// As 64 hex digits, to hand to a test Worker.
+    pub fn to_hex(&self) -> String {
+        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// From the 64 hex digits [`HashKey::to_hex`] writes.
+    pub fn from_hex(text: &str) -> Option<HashKey> {
+        if text.len() != 64 || !text.is_ascii() {
+            return None;
+        }
+        let mut key = [0; 32];
+        for (at, byte) in key.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).ok()?;
+        }
+        Some(HashKey(key))
+    }
+}
+
+impl std::fmt::Debug for HashKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HashKey(..)")
+    }
+}
+
 /// One run of a test.
 #[derive(Debug)]
 pub struct Once<'a> {
@@ -108,6 +149,9 @@ pub struct Once<'a> {
     /// The record each statement, event and outside call is kept in, when
     /// the run keeps one; the host's stores keep theirs in it too.
     pub record: Option<Rc<Record>>,
+    /// The key its log's and its histories' hashes are made with, with a
+    /// record or without one.
+    pub hash_key: HashKey,
     /// For a generated test (area 13, "Tests generated for each route"), the requests it
     /// sends in place of running `callable`, which is then not a test's;
     /// empty for every other test.
@@ -243,6 +287,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         Some(record) => faked.with_record(Rc::clone(record)),
         None => faked,
     };
+    let faked = faked.with_hash_key(once.hash_key);
     // Every cache in memory of its own, empty at first (area 13, "Events
     // and caches in tests"; chunk Q9).
     let faked = faked.with_caches(plan.cache_connections());
@@ -1081,6 +1126,10 @@ impl<H: Host> Host for AtClock<H> {
 
     fn record(&self) -> Option<&Record> {
         self.host.record()
+    }
+
+    fn test_hash_key(&self) -> Option<HashKey> {
+        self.host.test_hash_key()
     }
 
     fn passkeys(&self) -> Option<&dyn crate::Passkeys> {

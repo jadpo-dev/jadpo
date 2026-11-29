@@ -6,7 +6,8 @@
 //!   UTF-8 of its canonical text, or of its JSON where it has no single
 //!   text form, under the key in [`LOG_HASH_KEY`], so one value hashes the
 //!   same in every log and on both executors. A test's record keys it with
-//!   the record's own key, and with no variable set a process draws a key
+//!   the record's own key, a test run without one with the run's own
+//!   ([`crate::test_run::HashKey`]), and with no variable set a process draws a key
 //!   of its own: its hashes match each other and nothing else, and
 //!   `runtime.started` says so ([`key_source`]).
 //! - **`failure.rejected`** ([`rejected`]): each failure that ends a route,
@@ -43,13 +44,19 @@ pub(crate) struct Hasher {
 }
 
 impl Hasher {
-    /// The hasher `host` logs with: a test's record's key, else the key in
-    /// its environment, else the process's own.
+    /// The hasher `host` logs with: a test's record's key, else the test
+    /// run's own, else the key in its environment, else the process's own.
     pub(crate) fn of(host: &dyn Host) -> Hasher {
         #[cfg(feature = "testing")]
         if let Some(record) = host.record() {
             return Hasher {
                 key: Some(record.key().to_vec()),
+            };
+        }
+        #[cfg(feature = "testing")]
+        if let Some(key) = host.test_hash_key() {
+            return Hasher {
+                key: Some(key.bytes().to_vec()),
             };
         }
         if let Some(key) = host.variable(LOG_HASH_KEY) {
@@ -456,6 +463,33 @@ mod tests {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>()
         ))
+    }
+
+    /// A test run with no record is keyed by its run's own key, never
+    /// left unhashed, and never by the deployment's variable (area 15,
+    /// "Marked fields in logs": "`jadpo test` keys it itself").
+    #[cfg(feature = "testing")]
+    #[test]
+    fn a_test_run_without_a_record_hashes_with_its_runs_key() {
+        let run = [7; 32];
+        let host = crate::capability::Faked::new(crate::MemoryHost::new())
+            .with_hash_key(crate::test_run::HashKey::new(run));
+        let hash = Hasher::of(&host).hash(b"+442079460958");
+        let expected = jadpo_value::crypto::mac(&run, &[b"+442079460958"])
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        assert_eq!(hash, Some(format!("hmac-sha256:{expected}")));
+        assert_eq!(
+            format!("{:?}", crate::test_run::HashKey::new(run)),
+            "HashKey(..)"
+        );
+        let hex = crate::test_run::HashKey::new(run).to_hex();
+        assert_eq!(
+            crate::test_run::HashKey::from_hex(&hex),
+            Some(crate::test_run::HashKey::new(run))
+        );
+        assert_eq!(crate::test_run::HashKey::from_hex("07"), None);
     }
 
     /// A marked field is hashed from its canonical text, whatever its
