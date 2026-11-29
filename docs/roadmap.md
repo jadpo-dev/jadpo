@@ -111,10 +111,7 @@ What the jadpo.dev site, built in its own repository, needs from this one
 ([documentation](documentation.md)). Claude builds these beside Phase 9,
 D1 first: the site starts once D1 has merged.
 
-- [ ] **D4 Issues triaged by an agent** `opus · high` after D3: issues
-  and feature requests read, answered and turned into pull requests by an
-  agent that holds no secrets and cannot merge or release, since issue text
-  is anyone's; its pull requests pass the same gate and review.
+- [x] **D4 Issues triaged by an agent**: the agent, what it may do and how to turn it on are in [security](security.md#the-issue-agent).
 
 ## Phase 10 — Golden todo
 
