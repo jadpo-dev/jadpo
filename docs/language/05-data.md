@@ -486,6 +486,138 @@ rather than the caller, is the lifecycle's `initial:`
 which only the application can read
 ([Encrypted fields](15-personal-data.md#encrypted-fields)).
 
+### Rules across an entity's fields
+
+A rule can hold across an entity's stored fields, as one holds across an
+object's ([Rules across fields](02-values-and-types.md#rules-across-fields)):
+a booking never ends before it starts, whichever action writes it.
+
+```jadpo fragment
+type Moment = Instant {}
+
+entity Booking {
+    id: Uuid
+    starts: Moment
+    ends: Moment
+
+    rule ends_after_start: ends > starts
+}
+```
+
+- **Written as an object's are.** `rule name: condition`, after the
+  fields, names the entity's own stored fields bare and uses what an
+  object's rule may use, and nothing else: no other record, not even
+  through a reference, no caller and no clock. Its name is its own among
+  the entity's fields, rules and unique rules.
+- **Every write keeps it.** A create, an update, a patch, a transition, a
+  counter and a backfill each keep every rule over the fields they write.
+  Where what the write gives proves the rule, as a construction is proved
+  (the values given, their declared ranges and the conditions around the
+  write), there is nothing more to write. Otherwise the write maps the
+  rule in its `conflict:` block, keyed `Booking.ends_after_start`, to a
+  failure of kind `conflict`, with no catch-all, as it maps a unique rule
+  ([When a write is refused](06-reads-and-writes.md#when-a-write-is-refused)).
+- **Say it on the `Input` too.** `pick:` copies fields, never rules, so
+  write the same rule on the `Input` a route takes, and a request that
+  breaks it answers 422 before anything runs.
+- **Checked in the write.** A create, or a change to a record the action
+  loaded, is checked before it is sent. A change by `id` that leaves a
+  field the rule reads as it is checks the rule in its statement, against
+  the stored value, as [a one-step update that
+  refuses](06-reads-and-writes.md#a-one-step-update-that-refuses) does. A
+  rule with no SQL form can't be checked there, so that write is refused
+  while compiling, and its next step loads the record first.
+- **The database holds it.** A rule whose condition has an exact SQL form
+  is also a `CHECK` constraint, `<table>_<rule>_rule`, added, proved and
+  changed as a field's check is
+  ([A field's rules in the database](#a-fields-rules-in-the-database)), so
+  `jadpo migrate apply` won't add one while stored records break it, and
+  says how many do. Any other rule is the application's alone, as a
+  pattern is. A stored record that breaks a rule is a defect when it is
+  read, naming the rule and never a value.
+- **Erasure never breaks one.** A rule may not read a field that erasure
+  or retention clears or rewrites, since erasing a person must always
+  succeed ([What erasure reaches](15-personal-data.md#what-erasure-reaches)).
+
+### Totals the runtime keeps
+
+A count or a sum of related records can be kept on the record they belong
+to, such as how many readers cheered a story, so a list shows it and is ordered by
+it without counting each time. The field says what it totals with
+`total:`, and Jadpo keeps it right on every write to the records it
+counts, in the same transaction:
+
+```jadpo fragment
+type CheerCount = Int {
+    min: 0
+}
+
+entity Story {
+    id: Uuid
+    cheers: CheerCount {
+        total: count(Cheer.story_id)
+    }
+}
+
+entity Cheer {
+    id: Uuid
+    story_id: Story.id {
+        on_delete: OnDelete.cascade
+    }
+}
+```
+
+- **What it totals.** `count(Cheer.story_id)` counts the records whose
+  reference names this one: a reference to this entity from another
+  entity of the same domain and store. `sum(Pledge.fund_id,
+  Pledge.amount)` adds up a field of those records: an `Int`, a `Decimal`
+  with a `scale:`, or an amount of money whose type fixes its currency.
+  Either takes a condition on the counted record's own stored fields last,
+  `count(Comment.story_id, Comment.hidden == false)`, written as a
+  lifecycle's `when:` is but without `clock.now`, since a total changes
+  only when a record does. It counts every linked record its condition
+  holds of, hidden ones included; a condition on the field a lifecycle
+  sets leaves those out.
+- **Its type.** A count's type is built on `Int` with `min: 0`, and a
+  sum's on the summed field's type. A bound on it is a limit: a write that
+  would take the total past it is refused, so "at most 100 todos in a
+  project" holds however many requests race. That write maps the refusal
+  in its `conflict:` block, keyed by the total, `Project.todo_count:
+  ProjectFull`; a write the declared ranges prove can't pass it needs no
+  arm.
+- **Kept in the same transaction.** Every write Jadpo makes to a counted
+  record changes the total in the same transaction, as a one-step update
+  ([Counters and other one-step updates](06-reads-and-writes.md#counters-and-other-one-step-updates)):
+  a create; an update or transition that changes its reference, its
+  summed field or what its condition reads, its old part taken off and
+  its new part added; a delete, a cascade, a purge and an erasure. So a
+  total never drifts, and two writes to one total race as two counters do.
+- **Code never sets it.** It is in no `set:`, `Input` or seed. It reads
+  as any field does, a query may order and filter by it, and an `Output`
+  may pick it.
+- **Who may read it.** A total shows what it counts to everyone who may
+  read its field, so it is proved as a stored copy is
+  ([What else shows a field](09-policy.md#what-else-shows-a-field)):
+  everyone who may read it must be able to read the counted records and
+  the fields it tests and sums, or `policy.output_field_unproved` names
+  it. Only a person's approval lets a total show more,
+  `"news.Cheer.story_id -> news.Story.cheers": PolicyChange.field_copied`
+  ([Acceptances](18-records-and-manifest.md#acceptances)), as for any
+  copy: a public count of cheers that only their authors may read is that
+  approval.
+- **Added to stored records.** The migration that adds a total works it
+  out from the records there, and the next migration works it out again,
+  since a server still on the build before can change counted records in
+  between. Deploy the build that keeps it before making the next
+  migration, as for a refit.
+- **Not across stores or domains**, and not on an entity in Redis. Count
+  those with an event and a subscriber's counter.
+
+Not built yet: rules across an entity's fields and totals the runtime
+keeps. Until they are, write the rule on the `Input` a write takes, and
+keep a count with a counter update in each action that changes what it
+counts.
+
 ## Unique rules
 <!-- topic: unique-rules -->
 
@@ -1300,9 +1432,10 @@ entity Product {
   names cache keys.
 - **The running app keeps caches current.** Jadpo generates the code that,
   after every committed change, clears each cached entry the change could
-  affect. A change to a `Product` clears every cached result of every
-  query that reads products: some extra database reads, but never a stale
-  list. A query reads the entities its statements name: its own, its
+  affect. A change to a `Product` clears every cached result of a query
+  that reads products and could hold it
+  ([What a change clears](#what-a-change-clears)): some extra database
+  reads, but never a stale list. A query reads the entities its statements name: its own, its
   includes', and those its policy reads. Deleting a record changes the
   records that refer to it too, so it clears what reads them.
 - **Only pages read caches.** Reads inside actions, policy checks and
@@ -1407,8 +1540,35 @@ test "a new count shows at once, though the list is cached" {
 }
 ```
 
-Clearing only the affected entries, for example the category pages a
-product moved out of and into, isn't designed yet.
+### What a change clears
+
+A change clears the cached entries it could have changed, and leaves the
+rest. Most entries are kept apart by a value their query tests, so a
+change reaches few of them:
+
+- **By a field tested against an argument.** A query with a `where:` line
+  `Product.category_id == category`, a field of its own entity compared
+  with `==` to an argument, keeps each category's entries apart. A change
+  to a product clears the entries for the category it was in and the one
+  it is in now, and no other category's. An update that moves a product
+  finds out which category it was in within its own statement. A line
+  with `in`, `or` or any other test keeps nothing apart.
+- **By tenant.** On a tenant's records a query's entries are kept apart by
+  tenant, since policy lets each caller read only their own company's
+  records: a change in one company clears nothing of another's
+  ([Tenancy](09-policy.md#tenancy)).
+- **By record.** A record cache clears only the copy of each record a
+  change wrote ([A record cache](#a-record-cache)).
+- **Everything else clears as before.** A query with no such line, the
+  entities a query reads through an include or its policy, a change the
+  database makes itself, such as a cascade or `OnDelete.set_none`, and
+  anything an erasure clears, which is every cache.
+
+The query report lists, for each cached query, what its entries are kept
+apart by ([The `build/` folder](14-tooling.md#the-build-folder)).
+
+Not built yet: keeping entries apart. Today a change clears every entry of
+every query that reads its entity, and every copy in its record cache.
 
 ### A record cache
 
@@ -3186,6 +3346,8 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |
 | `CHECK` constraints holding fields' rules in the database | Built: variants, bounds and lengths, widened at once and narrowed by the migration after a refit ([A field's rules in the database](#a-fields-rules-in-the-database)). |
+| Rules across an entity's fields | Not built yet: an entity's `rule`, kept by its writes, mapped in `conflict:` and held by a `CHECK` constraint ([Rules across an entity's fields](#rules-across-an-entitys-fields)). |
+| Totals the runtime keeps (`total:`) | Not built yet: a `count` or `sum` of related records kept on a field in the same transaction as each write to them, a bound on it refusing the write ([Totals the runtime keeps](#totals-the-runtime-keeps)). |
 | Standard types stored in named columns, and the standard collections | Built: each is stored, read back, and compared and ordered in a query as code compares and orders it. |
 | Manifest nodes | Built: a node for each entity's placement, unique rule, index and reference, with `references` edges between entities, one for each system table and migration snapshot, and one for each lifecycle and transition (`lifecycle Todo`, `transition Todo.delete`, with its `when:`, whether it can refuse a record and the fields it sets). |
 | Removing data | Built: retiring a field or an entity, moving an entity to another store and `--drop`, each needing its [acceptance](18-records-and-manifest.md#acceptances) ([Removing data](#removing-data)). Copying an entity's records to its new store is yours to do. |
@@ -3195,6 +3357,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | A query's `cache:` | Built: a route's display read served from the query's cache in Redis or `Driver.memory`, per caller and arguments, and every cached result reading an entity a committed change wrote cleared, an erasure's and a purge's included ([Caches](#caches)). |
 | Entities in Redis | Built: `expires_after:`, get, create, update and delete by `id`, counters, lookup by a unique field, a page or a count by equality on an indexed field, revisions and grants checked after reading, natively and on Workers ([Entities in Redis](#entities-in-redis)). |
 | Record caches (`caches:`) | Built: each record kept whole by `id` but for a sensitive, encrypted or `File` field, a route's read of one by `id` served from it and held to the entity's `read:` grants as it is read, and every copy cleared by a change to the entity ([A record cache](#a-record-cache)). Clearing only the copies a change affects isn't designed yet. |
+| Clearing only the cache entries a change affects | Not built yet: entries kept apart by a field a query tests against an argument and by tenant, and a record cache's copy by record ([What a change clears](#what-a-change-clears)); a change clears every entry reading its entity. |
 | Index kinds: geographic, HNSW and JSON | Built. |
 | A database implied only when something needs one | Not built yet: it comes with the first feature that can run without one. |
 | Seeds and `jadpo seed` | Built. |

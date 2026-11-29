@@ -680,3 +680,8 @@ binned
 # area 5's example of a field's rules in the database names an entity `Tool`
 # (chunk Q3c)
 tool
+
+# Programming vocabulary: a record's version, the built-in `RecordVersion`
+# a write checks with `expected_version:` (area 6, "A change made from an old
+# copy"), and every release's and package's version
+version
