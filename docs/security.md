@@ -163,7 +163,9 @@ its own say. Decided by Richard, who accepted Claude's recommendation,
 - Its pull requests pass the same gate and review as any other. They are
   drafts, and a draft a workflow opens starts no CI, so a maintainer reads
   it and marks it ready for review, which runs Validation and Commit type
-  (both start on `ready_for_review`). It never merges its own. Where the
+  (both start on `ready_for_review`). Marking it ready runs the change's
+  own code in CI, so the maintainer reads the whole diff first. It never
+  merges its own. Where the
   repository doesn't let workflows open pull requests, `propose` leaves
   the branch and the reply links it, for a maintainer to open one.
 - The model is `claude-opus-5-5` at high effort, through Anthropic's
