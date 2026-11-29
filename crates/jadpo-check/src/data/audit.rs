@@ -8,25 +8,12 @@
 //!
 //! Read once per entity by [`read`], once its fields are, into the
 //! [`AuditModel`] the schema, the purge schedule, the graph, the plan and
-//! the permissions report read. What only the whole data model shows is
-//! [`audit_problems`], each `toolchain.not_built_yet` where `audit:` is
-//! written, so nothing is copied into a history that the pages don't say
-//! how to keep or remove (a marked field is kept as a keyed hash, as
-//! logs do):
-//!
-//! - a `File` field, whose value is a stored file's bytes;
-//! - a field with a `retention:` of its own, whose value the history
-//!   would keep past it;
-//! - an entity whose records belong to a person and that something other
-//!   than erasure removes (its own `retention:`, its lifecycle's `purge:`,
-//!   or a cascade from another entity's): its history would outlive the
-//!   record, beyond the reach of the person's erasure, which deletes a
-//!   record's entries with the record.
-//!
-//! A `delete` in code that would remove or change an audited record
-//! through a cascade, and an erasure that would keep an audited record,
-//! are refused where they are written (`crate::types` and
-//! `crate::erasure`).
+//! the permissions report read. [`audit_problems`] is what only the
+//! project's transitions show: a transition can't take the name of the
+//! generated `history`. What a history keeps of a marked field, a `File`,
+//! a field with its own retention, a person's record, a cascade's changes
+//! and an erasure that keeps a record (chunk B16) is the plan's and the
+//! runtime's to keep, as area 16 says, so none of them is refused.
 
 use std::collections::BTreeSet;
 
@@ -247,13 +234,11 @@ fn unknown(word: &str, span: Span, takes: &[&str], what: &str, out: &mut Vec<Dia
 }
 
 /// Area 16's audit problems in one file that only the whole data model
-/// shows, for each entity it declares with an `audit:`, each refused as
-/// not built yet where `audit:` is written (see the module's comment).
+/// shows, for each entity it declares with an `audit:`: a transition that
+/// takes the name of its generated `history`.
 #[salsa::tracked(returns(ref))]
 pub fn audit_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic> {
     let path = file.path(db);
-    let model = super::data_model(db, project);
-    let erasures = crate::erasure::erasures(db, project);
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     for item in &item_tree(db, file).items {
@@ -290,124 +275,6 @@ pub fn audit_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
                 .next("Rename the transition"),
             );
         }
-        let unbuilt =
-            |title: String, also: Option<(Span, String)>, reason: String, next: String| {
-                let mut problem = Diagnostic::new(&rule::TOOLCHAIN_NOT_BUILT_YET, title)
-                    .at(span.clone(), "decided, not built");
-                if let Some((at, label)) = also {
-                    problem = problem.also(at, label);
-                }
-                problem.reason(reason).next(next)
-            };
-        let field_at = |field: &str| {
-            entity
-                .fields
-                .iter()
-                .position(|f| f.name == field)
-                .and_then(|at| read.spans.fields.get(at).cloned())
-        };
-        // A value the history would keep that the pages don't say how to
-        // keep or remove yet.
-        let mut found = None;
-        for field in &entity.fields {
-            if field.file.is_some() {
-                found = Some(unbuilt(
-                    format!("Auditing `{name}` isn't built yet"),
-                    field_at(&field.name).map(|at| (at, "a `File`".to_string())),
-                    format!(
-                        "`{}` is a `File`, and what its history keeps of a stored file isn't decided: accepted, the entry would hold the file's place in its store.",
-                        field.name
-                    ),
-                    format!("Leave `audit:` out of `{name}` for now"),
-                ));
-                break;
-            }
-            if field.retention.is_some() {
-                found = Some(unbuilt(
-                    format!("Auditing `{name}` isn't built yet"),
-                    field_at(&field.name).map(|at| (at, "cleared when its time is up".to_string())),
-                    format!(
-                        "`{}` has a `retention:` of its own, and its history would keep each of its values for as long as the entry: accepted, a value retention clears would outlive it.",
-                        field.name
-                    ),
-                    format!(
-                        "Leave `audit:` out of `{name}` for now, or take `retention:` off `{}`",
-                        field.name
-                    ),
-                ));
-                break;
-            }
-        }
-        if let Some(problem) = found {
-            out.push(problem);
-            continue;
-        }
-        // A person's record whose history would outlive it beyond the
-        // reach of their erasure.
-        if !erasures.reaches(entity) {
-            continue;
-        }
-        let one = format!("{} {}", indefinite(name), words(name));
-        let removes = if entity.retention.is_some() {
-            Some(format!(
-                "its `retention:` deletes {one} when its time is up"
-            ))
-        } else if entity
-            .lifecycle
-            .as_ref()
-            .is_some_and(|lifecycle| lifecycle.purge.is_some())
-        {
-            Some(format!(
-                "its lifecycle's `purge:` deletes {one} once it has been hidden long enough"
-            ))
-        } else {
-            model
-                .entities
-                .iter()
-                .filter(|other| other.name != *name)
-                .filter(|other| {
-                    other.retention.is_some()
-                        || other
-                            .lifecycle
-                            .as_ref()
-                            .is_some_and(|lifecycle| lifecycle.purge.is_some())
-                })
-                .find(|other| {
-                    super::retention::reach(model, &other.name)
-                        .entities
-                        .contains(name)
-                })
-                .map(|other| {
-                    format!(
-                        "deleting {} {} when its time is up deletes the `{name}` records it cascades to",
-                        indefinite(&other.name),
-                        words(&other.name)
-                    )
-                })
-        };
-        if let Some(removes) = removes {
-            out.push(unbuilt(
-                format!("Auditing `{name}` isn't built yet"),
-                None,
-                format!(
-                    "A `{name}` belongs to a person, and {removes}. Its history would be kept after it, where erasing the person, which deletes a record's history with the record, can't reach it: accepted, data of theirs would outlive their erasure."
-                ),
-                format!("Leave `audit:` out of `{name}` for now"),
-            ));
-        }
     }
     out
-}
-
-/// `invoice line` for `InvoiceLine`: an entity's name as words.
-fn words(entity: &str) -> String {
-    crate::case::to_snake(entity).replace('_', " ")
-}
-
-fn indefinite(entity: &str) -> &'static str {
-    if entity.starts_with(['A', 'E', 'I', 'O', 'U']) {
-        "an"
-    } else {
-        "a"
-    }
 }

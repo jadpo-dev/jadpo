@@ -1,17 +1,22 @@
 //! The audit trail's plans (area 16, "Audit trail"; chunk B11), which
 //! both executors run through the runtime: what each write of an audited
-//! entity records beside its statement ([`Planner::audit`]), and what an
-//! audited entity's `history` reads ([`histories`]). The retention of its
-//! entries is a purge plan ([`crate::purge`]), and a person's erasure
-//! deletes the entries of every record it deletes
+//! entity records beside its statement ([`Planner::audit`]), what a
+//! delete records of the audited records its cascade changes
+//! ([`Planner::cascades`], chunk B16), and what an audited entity's
+//! `history` reads ([`histories`]). The retention of its entries, and of a
+//! field's copies in them, are purge plans ([`crate::purge`]), and a
+//! person's erasure deletes the entries of every record it deletes and
+//! erases their values in those of the records it keeps
 //! ([`crate::writes`]).
 
-use jadpo_check::data::EntityModel;
+use jadpo_check::data::{EntityModel, FieldModel};
 use jadpo_check::lookups::Lookup;
 use jadpo_check::policy::Effect;
 use jadpo_graph::{Key, TypeRef};
 use jadpo_sql::statement as text;
-use jadpo_std::audit::{AuditBefore, AuditPlan, AuditedField, HistoryPlan};
+use jadpo_std::audit::{
+    AuditBefore, AuditCascade, AuditPlan, AuditedField, CascadePlan, HistoryPlan,
+};
 use jadpo_std::read::{Source, SqlType};
 use jadpo_std::write::{WriteOp, WriteSource};
 
@@ -45,11 +50,18 @@ impl Planner<'_> {
             if field.name == "id" || server_only {
                 continue;
             }
+            // A password's hash never leaves the server, so its history
+            // says only that it changed (chunk B16).
+            let password_hash = jadpo_check::types::holds_password_hash(self.lookup, &field.ty);
             fields.push(AuditedField {
                 name: field.name.clone(),
-                json: self.json_codec(entity, field),
-                sealed: field.sealed.is_some(),
+                json: self.audited_json(entity, field),
+                sealed: field.sealed.is_some() || password_hash,
                 hashed: self.personal_category(entity, &field.name).is_some(),
+                since: field
+                    .retention
+                    .as_ref()
+                    .map(|retention| retention.since.clone()),
             });
         }
         let columns: Vec<String> = entity
@@ -82,6 +94,120 @@ impl Planner<'_> {
             fields,
             subscribers: Vec::new(),
         }))
+    }
+
+    /// The codec a JSON-held field of `entity` is kept in its history with:
+    /// its own, writing each `File` it holds, however deep, as its id, name,
+    /// size and digest (area 16, "Files in a history"; chunk B16).
+    fn audited_json(&self, entity: &EntityModel, field: &FieldModel) -> Option<u32> {
+        field.json.as_ref()?;
+        let id = self.types.graph().named(
+            jadpo_graph::Kind::Field,
+            &format!("{}.{}", entity.name, field.name),
+        )?;
+        self.json_number(crate::routes::files_as_audited(
+            crate::queries::stored_json(
+                field,
+                TypeRef::Field(self.types.graph().node(id).key.clone()),
+            ),
+        ))
+    }
+
+    /// What a delete of a record of `entity` records of the audited records
+    /// its cascade deletes or changes, each an entry of its own in the same
+    /// transaction, naming the delete (area 16, "Changes a delete's cascade
+    /// makes"; chunk B16): `Some(None)` when it reaches none, or for
+    /// anything but a delete by `id` that removes the record; `None` when a
+    /// record can't be read back.
+    pub(crate) fn cascades(
+        &mut self,
+        entity: &EntityModel,
+        op: WriteOp,
+        transition: bool,
+        id: Option<WriteSource>,
+    ) -> Option<Option<CascadePlan>> {
+        let (WriteOp::Delete, false, Some(id)) = (op, transition, id) else {
+            return Some(None);
+        };
+        let model = self.model;
+        if !model.entities.iter().any(|held| held.audit.is_some()) {
+            return Some(None);
+        }
+        let (reached, cascades) = crate::purge::cascades_from(model, entity)?;
+        let mut out = Vec::new();
+        // The records it deletes, the deleted record's own entity's but
+        // the record itself among them.
+        for (at, name) in reached.iter().enumerate() {
+            let held = model.entity(name)?;
+            if held.audit.is_some() && (at > 0 || cascades.iter().any(|edge| edge.to == 0)) {
+                out.push(self.cascade_read(
+                    held,
+                    &cascades,
+                    text::CascadeRead::Deleted { entity: at },
+                )?);
+            }
+        }
+        // The records it keeps, a reference to one it deletes cleared:
+        // each audited holder once, however many of its references it
+        // clears.
+        let mut cleared: Vec<(String, Vec<(String, usize)>)> = Vec::new();
+        for (at, name) in reached.iter().enumerate() {
+            for (holder, field_name, on_delete) in crate::purge::referring(model, name) {
+                let held = model.entity(&holder)?;
+                if on_delete != Some(jadpo_std::OnDelete::Cleared) || held.audit.is_none() {
+                    continue;
+                }
+                let column = crate::queries::field(held, &field_name)?.column.clone();
+                match cleared.iter_mut().find(|(name, _)| *name == holder) {
+                    Some((_, references)) => references.push((column, at)),
+                    None => cleared.push((holder, vec![(column, at)])),
+                }
+            }
+        }
+        for (holder, references) in &cleared {
+            let held = model.entity(holder)?;
+            let read = text::CascadeRead::Cleared {
+                references,
+                entity: reached.iter().position(|reached| reached == holder),
+            };
+            out.push(self.cascade_read(held, &cascades, read)?);
+        }
+        if out.is_empty() {
+            return Some(None);
+        }
+        Some(Some(CascadePlan {
+            entity: entity.name.clone(),
+            born: entity.born.clone(),
+            id,
+            reached: out,
+        }))
+    }
+
+    /// What a delete's cascade reads of `held`'s records as `read` says.
+    fn cascade_read(
+        &mut self,
+        held: &EntityModel,
+        cascades: &[text::Cascade<'_>],
+        read: text::CascadeRead<'_>,
+    ) -> Option<AuditCascade> {
+        let deletes = matches!(read, text::CascadeRead::Deleted { .. });
+        let op = if deletes {
+            WriteOp::Delete
+        } else {
+            WriteOp::Update
+        };
+        let plan = self.audit(held, op, false, None)??;
+        let columns: Vec<String> = held
+            .fields
+            .iter()
+            .flat_map(|field| field.columns().into_iter().map(|(column, _)| column))
+            .collect();
+        Some(AuditCascade {
+            plan,
+            sql: text::cascade_reach(&held.table, &columns, cascades, read),
+            returned: self.returned(held)?,
+            after: (!deletes).then(|| text::audit_before(&columns, &held.table, false)),
+        })
     }
 
     /// `entity`'s `history`, when it is audited: whether the caller may
@@ -138,6 +264,15 @@ impl Planner<'_> {
             restricted,
             fields,
             tag: tag(&Key::from_text(format!("history {}", entity.born))),
+            // An entry keeps the entity whose delete caused it by its born
+            // name, given by its name now.
+            causes: self
+                .model
+                .entities
+                .iter()
+                .filter(|cause| cause.born != cause.name)
+                .map(|cause| (cause.born.clone(), cause.name.clone()))
+                .collect(),
         })
     }
 }

@@ -1842,6 +1842,7 @@ mod tests {
             row: None,
             files: Vec::new(),
             audit: None,
+            cascades: None,
             erased: Vec::new(),
             signs_out: false,
             clears: Vec::new(),
