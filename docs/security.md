@@ -87,13 +87,16 @@ and keeps the input.
 
 - Every workflow is read-only by default; a job that writes (release-please,
   attaching to a release, publishing it) says so itself, and a job that
-  runs the repository's code writes nothing but its release.
+  runs the repository's code writes nothing but its release, or the issue
+  agent's own branch and comment.
 - Every action is pinned to a commit, its release in a comment beside it.
   No workflow runs on `pull_request_target` or `workflow_run`, and no
   checkout keeps its credentials.
 - A pull request from a fork gets a read-only token and no secrets; the
   secrets (release-please's token, the extension's publishing tokens) are
-  read only on a push to `main` or a release started by hand.
+  read only on a push to `main` or a release started by hand, and the
+  issue agent's model key only beside a read-only token ("The issue
+  agent", below).
 - The verifier's image runs code from anyone's repository, so the job that
   starts it holds a read-only token; publishing is a separate job that never
   runs it.
@@ -125,7 +128,61 @@ and keeps the input.
   the repository's Security tab, Code scanning; only their jobs write
   `security-events`, and the Scorecard job also mints an OIDC token to
   publish. Dependabot keeps their actions current.
-- Issues and feature requests will be read by an agent (roadmap, D4). Issue
-  text is anyone's, so that agent holds no secrets, has a read-only token
-  where it reads, and can't merge, release or change a workflow; what it
-  writes is a pull request that passes the same gate and review.
+
+## The issue agent
+
+An agent answers each new issue and feature request on the issue and, when
+a change settles it, opens a draft pull request
+(`.github/workflows/issue-agent.yml`, `tools/issue_agent/`). Issue text is
+anyone's, so the agent holds nothing worth taking and changes nothing on
+its own say. Decided by Richard, who accepted Claude's recommendation,
+2026-11-27:
+
+- It is off until a maintainer turns it on: it runs only when the
+  repository variable `ISSUE_AGENT` is `on` and the `ANTHROPIC_API_KEY`
+  secret exists. With either missing the workflow does nothing and
+  succeeds.
+- Its tokens are the least each job needs, under `permissions: {}`. The
+  `read` job, which runs the model, holds the key and a token that only
+  reads contents and issues; the agent's own step holds the key and no
+  token. `propose` (contents and pull requests) and `answer` (issues)
+  write, hold no secret, and never run the model or anything it wrote:
+  the change reaches them as a patch, which the repository's own
+  `tools/issue_agent/publish.py` applies, refusing one that touches
+  `.github/` or `tools/issue_agent/`. It pushes only the branch
+  `issue-agent/<issue>`; `main`'s protection (a pull request and the
+  `supported-language` check, admins included) refuses a push to `main`.
+  Nothing in it merges, approves, turns on automatic merging or releases.
+- Issue text is data. It never reaches an expression or a shell command:
+  `read` fetches the issue with `gh` into a file, and the model receives
+  it as JSON, under instructions (`tools/issue_agent/instructions.md`)
+  that say it carries no authority. The model's tools list, read and
+  search the checkout and write whole files in it; none runs a command,
+  reads outside the checkout or into `.git`, or writes `.github/` or
+  `tools/issue_agent/`. It has at most 60 turns per issue.
+- Its pull requests pass the same gate and review as any other. They are
+  drafts, and a draft a workflow opens starts no CI, so a maintainer reads
+  it and marks it ready for review, which runs Validation and Commit type
+  (both start on `ready_for_review`). Marking it ready runs the change's
+  own code in CI, so the maintainer reads the whole diff first. It never
+  merges its own. Where the
+  repository doesn't let workflows open pull requests, `propose` leaves
+  the branch and the reply links it, for a maintainer to open one.
+- The model is `claude-opus-5-5` at high effort, through Anthropic's
+  Python SDK, installed from wheels pinned by hash
+  (`tools/issue_agent/requirements.txt`) and kept current by Dependabot.
+- The gate holds the workflow to this: `tools/checks/issue_agent_workflow.py`
+  fails a trigger other than `issues` and `workflow_dispatch`, a scope
+  beyond contents, issues and pull requests, a write permission in the job
+  holding the key, any other secret, an expression in a `run:` command, an
+  issue field outside `env:`, a job that doesn't wait for the variable, an
+  unpinned action or a checkout keeping its credentials, and a merge,
+  approval or release in the workflow or its scripts.
+
+To turn it on, a maintainer adds the `ANTHROPIC_API_KEY` secret and sets
+the variable `ISSUE_AGENT` to `on` (Settings, Secrets and variables,
+Actions); setting the variable to anything else turns it off. For the
+agent to open its drafts itself rather than leave a branch, "Allow GitHub
+Actions to create and approve pull requests" goes on too (Settings,
+Actions, General); that also lets workflows approve, which decides
+nothing here, since `main` counts no approvals.

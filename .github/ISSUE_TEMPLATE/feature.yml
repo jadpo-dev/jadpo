@@ -1,0 +1,32 @@
+name: Feature request
+description: Something Jadpo should do that it doesn't, or a question about what it does.
+title: "feature: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public and shows under your name. An agent reads it first and answers from the docs; a change it proposes is a draft pull request that a maintainer reviews, and a language decision is always a maintainer's. Do not include secrets or settings values.
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want to do
+      description: The app or task, and what you would write if Jadpo had it.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens today
+      description: What you tried, and the docs page you read.
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Did a coding agent write this request?
+      options:
+        - "No"
+        - "Yes"
+    validations:
+      required: true
