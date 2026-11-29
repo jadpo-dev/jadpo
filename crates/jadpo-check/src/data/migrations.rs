@@ -1547,7 +1547,7 @@ pub fn migration_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     let source = super::schema(db, project);
     let latest = set.latest_schema();
     let next = next_snapshot(&latest, source);
-    if !next.same_but_reasons(&latest) {
+    if !next.same_but_deferred(&latest) {
         out.push(out_of_date(db, project, set, model, &latest, &next));
         return out;
     }

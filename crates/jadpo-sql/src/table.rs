@@ -414,12 +414,27 @@ pub struct Allowed<'a> {
     pub max: Option<&'a str>,
     pub min_length: Option<u64>,
     pub max_length: Option<u64>,
+    /// Whether the column is `bytea`, whose lengths count bytes
+    /// (`octet_length`), as `Bytes`'s do; a text's count characters
+    /// (`char_length`), Unicode code points, as Jadpo counts them.
+    pub bytes: bool,
+}
+
+impl Allowed<'_> {
+    fn length(&self, column: &str) -> String {
+        if self.bytes {
+            format!("octet_length({column})")
+        } else {
+            format!("char_length({column})")
+        }
+    }
 }
 
 /// The conditions under which a stored value of `column` breaks what
 /// `allowed` allows. A pattern is left out, since PostgreSQL's regular
 /// expressions are not Jadpo's.
 pub fn breaks(column: &str, allowed: &Allowed<'_>) -> Vec<String> {
+    let length = allowed.length(&ident(column));
     let column = ident(column);
     let mut out = Vec::new();
     if !allowed.values.is_empty() {
@@ -433,12 +448,67 @@ pub fn breaks(column: &str, allowed: &Allowed<'_>) -> Vec<String> {
         out.push(format!("{column} > {max}"));
     }
     if let Some(n) = allowed.min_length {
-        out.push(format!("char_length({column}) < {n}"));
+        out.push(format!("{length} < {n}"));
     }
     if let Some(n) = allowed.max_length {
-        out.push(format!("char_length({column}) > {n}"));
+        out.push(format!("{length} > {n}"));
     }
     out
+}
+
+/// The condition a check holding a field's rules puts on `column` (area
+/// 5, "A field's rules in the database"; chunk Q3c): each rule `allowed`
+/// has that SQL can test, joined by `AND`. A `NULL` meets it, as `none`
+/// breaks no rule.
+pub fn keeps(column: &str, allowed: &Allowed<'_>) -> String {
+    let length = allowed.length(&ident(column));
+    let column = ident(column);
+    let mut out = Vec::new();
+    match allowed.values {
+        [] => {}
+        [one] => out.push(format!("{column} = {}", text_literal(one))),
+        many => out.push(format!(
+            "{column} IN ({})",
+            many.iter()
+                .map(|v| text_literal(v))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+    if let Some(min) = allowed.min {
+        out.push(format!("{column} >= {min}"));
+    }
+    if let Some(max) = allowed.max {
+        out.push(format!("{column} <= {max}"));
+    }
+    if let Some(n) = allowed.min_length {
+        out.push(format!("{length} >= {n}"));
+    }
+    if let Some(n) = allowed.max_length {
+        out.push(format!("{length} <= {n}"));
+    }
+    out.join(" AND ")
+}
+
+/// Adds the check `name` holding each row of `table` to `condition`,
+/// `NOT VALID`, so adding it reads no row and every row written from then
+/// on is held to it; [`validate_constraint`] proves it against the rows
+/// already there (chunk Q3c).
+pub fn add_condition_not_valid(table: &str, name: &str, condition: &str) -> String {
+    format!(
+        "ALTER TABLE {} ADD CONSTRAINT {} CHECK ({condition}) NOT VALID",
+        ident(table),
+        ident(name)
+    )
+}
+
+/// How many rows of `table` break `condition`: the stored values a check
+/// about to be proved would refuse (chunk Q3c). A `NULL` breaks nothing.
+pub fn count_breaking(table: &str, condition: &str) -> String {
+    format!(
+        "SELECT count(*) FROM {} WHERE NOT ({condition})",
+        ident(table)
+    )
 }
 
 /// Drops the constraint `name` of `table`.

@@ -173,6 +173,7 @@ mod retention;
 mod round_trips;
 mod route_limits;
 mod rule_slice;
+mod rules_in_the_database;
 mod s3_files;
 mod schedules;
 mod scopes;
