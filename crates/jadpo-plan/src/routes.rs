@@ -758,6 +758,9 @@ enum FilesAs {
     Kept,
     Links,
     Bytes,
+    /// As an audited entity's history keeps one: its id, name, size and
+    /// digest (chunk B16).
+    Audited,
 }
 
 /// `ty`, written with each `File` it holds as its signed link, when it
@@ -769,6 +772,13 @@ pub(crate) fn files_as_links(ty: TypeRef) -> TypeRef {
 /// `ty`, written with each `File` it holds as its bytes in Base64.
 pub(crate) fn files_as_bytes(ty: TypeRef) -> TypeRef {
     TypeRef::Std(jadpo_std::files::FILES_AS_BYTES.to_string(), vec![ty])
+}
+
+/// `ty`, written with each `File` it holds as an audited entity's history
+/// keeps it, its id, name, size and digest (area 16, "Files in a history";
+/// chunk B16).
+pub(crate) fn files_as_audited(ty: TypeRef) -> TypeRef {
+    TypeRef::Std(jadpo_std::files::FILES_AS_AUDITED.to_string(), vec![ty])
 }
 
 /// What a type is made of, for its codec.
@@ -870,6 +880,7 @@ impl<'t> Codecs<'t> {
             && let Some(files) = match name.as_str() {
                 jadpo_std::files::FILES_AS_LINKS => Some(FilesAs::Links),
                 jadpo_std::files::FILES_AS_BYTES => Some(FilesAs::Bytes),
+                jadpo_std::files::FILES_AS_AUDITED => Some(FilesAs::Audited),
                 _ => None,
             }
         {
@@ -1196,7 +1207,9 @@ impl<'t> Codecs<'t> {
                         let id = self.codec(&crate::types::batch_part(*part));
                         // A link's size goes out as a JSON number: no file
                         // comes near the size where one loses precision.
-                        if (name == jadpo_std::files::FILE_LINK && *field == "size")
+                        if ((name == jadpo_std::files::FILE_LINK
+                            || name == jadpo_std::files::AUDITED_FILE)
+                            && *field == "size")
                             || (name == jadpo_std::files::UPLOAD_SLOT
                                 && matches!(*field, "max_size" | "part_size"))
                         {
@@ -1404,6 +1417,9 @@ impl<'t> Codecs<'t> {
                                     return Made::Batch(jadpo_std::files::FILE_LINK);
                                 }
                                 FilesAs::Bytes => return Made::Bytes,
+                                FilesAs::Audited => {
+                                    return Made::Batch(jadpo_std::files::AUDITED_FILE);
+                                }
                                 FilesAs::Kept => {}
                             }
                         }

@@ -272,13 +272,7 @@ work below (Richard, 2026-11-08).
    The disk driver in production moved here from item 5; the `search`,
    `bot_check` and `scanning` capabilities and image variants stay under
    item 5; the `telemetry:` section and custom metrics are item 13.
-   - [ ] **B16 What the audit trail doesn't keep yet** `opus · xhigh`
-     area 16, "What the audit trail doesn't keep yet"; area 15,
-     "What is built". A `File` field, a field with its own `retention:`, a
-     person's record removed other than by erasure, a `delete` whose
-     cascade changes an audited record, and an erasure that keeps an
-     audited record. The pages don't yet say how each is kept or removed,
-     so **needs a maintainer** for that decision first.
+   - [x] **B16 What the audit trail keeps**: area 16, "Personal data in a history" to "Erasure and the records it keeps", and its notes, "What the audit trail keeps, as built"; area 15, "What erasure reaches".
 3. Debugging and review (area 17): `why` for anything but a schedule,
    `jadpo trace` and the timelines (the trace `--keep-failed` keeps, each
    step's state, an email's link to its trace), `test new --from` and

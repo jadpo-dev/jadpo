@@ -176,9 +176,11 @@ From now on, every write to an invoice adds an entry. Nothing in your code can
 change or remove one. A field no request may touch, `FieldAccess.server_only`, is
 left out.
 
-An audited entity can't hold an `Email`, a field marked `personal:`, or a `File`
-field yet. Keep them on an entity with no `audit:`, such as a `Customer` that the
-invoice refers to. The last section of this page says more.
+A field marked `personal:`, or an `Email`, is kept in the history as a keyed hash,
+so the history shows that it changed, not what it was. A `File` is kept as its id,
+name, size and digest, never its bytes. When a person a record refers to is erased
+and the record kept, each of their values in its history becomes `<erased>`
+([Audit trail](../language/16-built-in-services.md#erasure-and-the-records-it-keeps)).
 
 ## Say who may see which field
 
@@ -261,6 +263,7 @@ an `AuditEntry`:
 | `action` | The outermost action the change was made through, by name |
 | `request` | The request's id, when a request made the change |
 | `trace` | The trace id it was made in, which a subscriber keeps from the request that emitted its event |
+| `cause_entity`, `cause_id` | For a change a delete's cascade made, the entity and `id` of the record whose delete made it, or `none` |
 | `fields` | Each changed field: its name, `field`, and its text `before` and `after`, `none` where it had no value |
 
 A history is read as the caller may see it. It needs the `read` grant on the
