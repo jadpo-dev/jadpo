@@ -654,9 +654,9 @@ topics = [
 [[group.page]]
 title = "Audit trail"
 status = ["16-built-in-services: Audit"]
-missing = "a `File` field in a history, and more on its page"
 topics = [
   "audit-trail",
+  "what-an-audit-trail-keeps",
 ]
 
 [[group.page]]

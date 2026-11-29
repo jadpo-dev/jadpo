@@ -3,11 +3,11 @@
 //! `jadpo_audit` table in its own store, read back with the generated
 //! `Entity.history(id)`. Its retention is a `Duration` setting counted
 //! from each entry's own time, applied by the entity's purge schedule.
-//! A personal value is kept as a keyed hash. What the history can't yet
-//! keep or remove soundly is `toolchain.not_built_yet` where it is written:
-//! a `File`, a field with a retention of its own, a person's record that
-//! something other than erasure removes, a change a cascade makes, and an
-//! erasure that keeps an audited record.
+//! A personal value is kept as a keyed hash. A `File`, a field with a
+//! retention of its own, a person's record that something other than
+//! erasure removes, a change a cascade makes and an erasure that keeps an
+//! audited record each check (chunk B16): the runtime keeps and removes
+//! what each holds as area 16 says.
 
 use jadpo_db::{Database, Layout};
 use jadpo_graph::{Detail, Key, Kind, Status};
@@ -232,17 +232,29 @@ fn a_personal_value_is_kept_in_a_history_as_a_hash() {
     }
 }
 
+/// A `File`, and a field with a retention of its own, are kept in a
+/// history (area 16, "Files in a history" and "A field with its own
+/// retention"; chunk B16).
 #[test]
-fn a_file_or_a_field_with_its_own_retention_is_not_kept_in_a_history_yet() {
+fn a_file_or_a_field_with_its_own_retention_is_kept_in_a_history() {
     let found = problems(&INVOICE.replace(
         "    note: Note?\n",
         "    note: Note?\n    sent_at: Instant\n    reference: Note? {\n        retention: {\n            after: config.audit_retention\n            since: sent_at\n        }\n    }\n",
     ));
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0].starts_with("main.jadpo toolchain.not_built_yet: Auditing `Invoice`"),
-        "{found:?}"
-    );
+    assert!(found.is_empty(), "{found:?}");
+    let app = "application {\n    connections: {\n        scans: {\n            driver: Driver.disk\n            path: \"/var/lib/billing/scans\"\n        }\n    }\n}\n";
+    let source = with_settings(&INVOICE.replace(
+        "    note: Note?\n",
+        "    note: Note?\n    scan: File? {\n        store: scans\n        max_size: 5mb\n    }\n",
+    ));
+    let found: Vec<String> = support::problems(
+        Layout::Loose,
+        &[("app.jadpo", app), ("main.jadpo", &source)],
+    )
+    .into_iter()
+    .map(|problem| problem.trim_start().to_string())
+    .collect();
+    assert!(found.is_empty(), "{found:?}");
 }
 
 /// A person, and a note of theirs that is audited.
@@ -287,63 +299,68 @@ action forget(owner_id: Owner.id) fails OwnerNotFound -> Unit {{
     assert!(found.is_empty(), "{found:?}");
 }
 
+/// A person's audited record removed other than by their erasure is
+/// audited as any delete, its history kept until its own retention (area
+/// 16, "Deleting a person's records"; chunk B16): by its own retention, a
+/// delete in code, or a cascade from a delete in code, which writes an
+/// entry for each record it changes.
 #[test]
-fn a_persons_audited_record_something_else_removes_is_not_built_yet() {
-    // Its own retention.
-    refused_once(
-        &PERSON.replace(
-            "    audit: {}\n",
-            "    retention: {\n        after: config.audit_retention\n        since: written_at\n    }\n\n    audit: {}\n",
-        ),
-        "toolchain.not_built_yet",
-        "Auditing `OwnerNote` isn't built yet",
-    );
-    // A delete in code.
-    refused_once(
-        &format!(
-            "{PERSON}
+fn a_persons_audited_record_something_else_removes_checks() {
+    let found = problems(&PERSON.replace(
+        "    audit: {}\n",
+        "    retention: {\n        after: config.audit_retention\n        since: written_at\n    }\n\n    audit: {}\n",
+    ));
+    assert!(found.is_empty(), "{found:?}");
+    let found = problems(&format!(
+        "{PERSON}
 action drop_note(note_id: OwnerNote.id) fails OwnerNoteNotFound -> Unit {{
     attempt OwnerNote.delete(note_id)
 }}
 "
-        ),
-        "toolchain.not_built_yet",
-        "`OwnerNote.delete` isn't built yet here",
-    );
+    ));
+    assert!(found.is_empty(), "{found:?}");
 }
 
+/// A delete whose cascade deletes or clears an audited record writes an
+/// entry for each (area 16, "Changes a delete's cascade makes"; chunk
+/// B16).
 #[test]
-fn a_delete_whose_cascade_changes_an_audited_record_is_not_built_yet() {
-    refused_once(
-        &format!(
-            "{PERSON}
+fn a_delete_whose_cascade_changes_an_audited_record_checks() {
+    for source in [
+        PERSON.to_string(),
+        PERSON.replace(
+            "    owner_id: Owner.id {\n        on_delete: OnDelete.cascade\n    }",
+            "    owner_id: Owner.id? {\n        on_delete: OnDelete.cleared\n    }",
+        ),
+    ] {
+        let found = problems(&format!(
+            "{source}
 action drop_owner(owner_id: Owner.id) fails OwnerNotFound -> Unit {{
     attempt Owner.delete(owner_id)
 }}
 "
-        ),
-        "toolchain.not_built_yet",
-        "`Owner.delete` isn't built yet here",
-    );
+        ));
+        assert!(found.is_empty(), "{found:?}");
+    }
 }
 
+/// An erasure that keeps an audited record keeps its history with the
+/// person's values erased (area 16, "Erasure and the records it keeps";
+/// chunk B16).
 #[test]
-fn an_erasure_that_keeps_an_audited_record_is_not_built_yet() {
+fn an_erasure_that_keeps_an_audited_record_checks() {
     let source = PERSON.replace(
         "    owner_id: Owner.id {\n        on_delete: OnDelete.cascade\n    }",
         "    owner_id: Owner.id? {\n        on_delete: OnDelete.cleared\n    }",
     );
-    refused_once(
-        &format!(
-            "{source}
+    let found = problems(&format!(
+        "{source}
 action forget(owner_id: Owner.id) fails OwnerNotFound -> Unit {{
     attempt Owner.erase(owner_id)
 }}
 "
-        ),
-        "toolchain.not_built_yet",
-        "Erasing a `Owner` here isn't built yet",
-    );
+    ));
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]
