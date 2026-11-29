@@ -244,28 +244,31 @@ pub struct Ran {
     pub timeline: Option<Box<serde_json::Value>>,
 }
 
-/// Runs one test on `executor` over `host`, which holds its stores, as
-/// `once` says.
-pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> Ran {
-    let plan = executor.plan();
-    // Every provider package's connection is answered by its fake (area
-    // 13; chunk 7.2d), but the email connection's, whose mail the host
-    // catches whole; every model asked answers through the `ai` fake
-    // (area 21, "Tests"), first, so it answers a package's connection
-    // that fills `ai` too (chunk 5.5v3b).
-    let fake = Rc::new(ProviderFake::new());
-    let ai = Rc::new(AiFake::new());
+/// The host a test runs on: `host` with its fakes, its record, the run's
+/// hash key and its caches and Redis stores in memory. Made in a frame of
+/// its own and kept boxed, so the frame [`once`] polls the test from holds
+/// one pointer, not a copy of it for each step that builds it: on Workers
+/// a test's frames share V8's fixed stack with the run's (chunk 8.4a).
+#[inline(never)]
+fn faked<'h>(
+    plan: crate::Plan<'_>,
+    host: &'h dyn Host,
+    once: &Once<'_>,
+    fake: &Rc<ProviderFake>,
+    ai: &Rc<AiFake>,
+) -> Box<Faked<&'h dyn Host>> {
     let mail = plan.mail_connection();
+    let faked = Faked::new(host).with_hash_key(once.hash_key);
     let faked = match plan.ai_connection() {
-        Some(models) => Faked::new(host).with(models, Rc::clone(&ai) as Rc<dyn Capability>),
-        None => Faked::new(host),
+        Some(models) => faked.with(models, Rc::clone(ai) as Rc<dyn Capability>),
+        None => faked,
     };
     // A contract run's case sends what its `fakes:` doesn't script to the
     // sandbox (chunk K4c).
     let answering: Rc<dyn Capability> = match once.sandbox {
         Some(sandbox) => {
             let to = crate::fakes::ToSandbox::new(
-                Rc::clone(&fake),
+                Rc::clone(fake),
                 Rc::clone(&sandbox.driver),
                 Rc::clone(&sandbox.sent),
             );
@@ -274,7 +277,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
                 None => to,
             })
         }
-        None => Rc::clone(&fake) as Rc<dyn Capability>,
+        None => Rc::clone(fake) as Rc<dyn Capability>,
     };
     let faked = plan
         .provider_connections()
@@ -287,14 +290,28 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         Some(record) => faked.with_record(Rc::clone(record)),
         None => faked,
     };
-    let faked = faked.with_hash_key(once.hash_key);
     // Every cache in memory of its own, empty at first (area 13, "Events
     // and caches in tests"; chunk Q9).
     let faked = faked.with_caches(plan.cache_connections());
     // Every entity in Redis in memory of its own, empty at first (chunk
     // Q10).
     let faked = faked.with_records(plan.redis_connections());
-    let mut ctx = Ctx::of(executor, &faked, env(plan, once.key, once.callable));
+    Box::new(faked)
+}
+
+/// Runs one test on `executor` over `host`, which holds its stores, as
+/// `once` says.
+pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> Ran {
+    let plan = executor.plan();
+    // Every provider package's connection is answered by its fake (area
+    // 13; chunk 7.2d), but the email connection's, whose mail the host
+    // catches whole; every model asked answers through the `ai` fake
+    // (area 21, "Tests"), first, so it answers a package's connection
+    // that fills `ai` too (chunk 5.5v3b).
+    let fake = Rc::new(ProviderFake::new());
+    let ai = Rc::new(AiFake::new());
+    let faked = faked(plan, host, &once, &fake, &ai);
+    let mut ctx = Ctx::of(executor, &*faked, env(plan, once.key, once.callable));
     // A contract run's connections keep the settings the environment
     // gave them, whatever the test's own `config:` says (chunk K4c).
     let mut settings = plan.test_settings(once.callable);
