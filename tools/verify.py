@@ -407,6 +407,13 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # catalogue that check reads from the source agreeing with
         # `jadpo help --json`.
         Step('commit type check', 'lint', [python, 'tools/checks/commit_type_test.py']),
+        # The issue agent's workflow keeps issue text out of its shell and
+        # away from its secrets, and never merges (docs/security.md, "The
+        # issue agent"); the check's own tests, and the agent's tools and loop
+        # against a stand-in for the model.
+        Step('issue agent workflow', 'lint', [python, 'tools/checks/issue_agent_workflow.py', '--check']),
+        Step('issue agent workflow check', 'lint', [python, 'tools/checks/issue_agent_workflow_test.py']),
+        Step('issue agent', 'lint', [python, 'tools/issue_agent/agent_test.py']),
         # The files that repeat the version (Cargo.lock's workspace crates,
         # the extension's package-lock.json) are at Cargo.toml's, and the
         # release tools' own tests (tools/release/).
