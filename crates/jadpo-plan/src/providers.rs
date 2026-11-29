@@ -245,6 +245,7 @@ pub(crate) fn plan(
             event_id: route.event_id.clone(),
             event_type: route.event_type.clone(),
             occurred_at: route.occurred_at.clone(),
+            request_id_header: route.request_id_header.clone(),
             store: route.store.clone(),
             events: route
                 .events
@@ -473,6 +474,10 @@ pub(crate) fn connection_plan(
         address,
         credential,
         credential_header: reach.credential_header.clone(),
+        request_id_header: reach
+            .request_id_header
+            .as_ref()
+            .map(|header| header.to_ascii_lowercase()),
         headers: reach.headers.clone(),
         protocol: match reach.protocol.as_deref() {
             Some("aws_json") => Protocol::AwsJson,

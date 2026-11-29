@@ -102,6 +102,7 @@ impl jadpo_runtime::telemetry::Transport for WorkersFetch {
                 timeout_ms,
                 reading: Default::default(),
                 repeatable: false,
+                answered: Default::default(),
             };
             match self.fetch(&request).await {
                 Ok(answer) => Ok(answer.status),
@@ -533,6 +534,7 @@ impl WorkersOutbound {
                     timeout_ms,
                     reading: Reading::default(),
                     repeatable: true,
+                    answered: Default::default(),
                 },
                 Some(form) => Request {
                     method: HttpMethod::Post,
@@ -549,6 +551,7 @@ impl WorkersOutbound {
                     timeout_ms,
                     reading: Reading::default(),
                     repeatable: false,
+                    answered: Default::default(),
                 },
             };
             let abort = AbortController::new().map_err(|error| js::said(&error))?;

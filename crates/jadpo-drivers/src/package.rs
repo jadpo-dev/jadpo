@@ -100,7 +100,14 @@ impl<F: Fetch> Capability for JsonHttp<F> {
                 return Answer::Misconfigured;
             };
             match self.fetch.fetch(request).await {
-                Ok(response) => classify(request, &response),
+                Ok(response) => {
+                    // The provider's request ID, kept for the call's span
+                    // (chunk O2).
+                    request
+                        .answered
+                        .keep(request.reading.request_id.as_deref(), &response.headers);
+                    classify(request, &response)
+                }
                 Err(FetchError::NotSent(_)) => Answer::Unavailable,
                 Err(FetchError::NoAnswer(_)) => Answer::Unknown,
                 Err(FetchError::TimedOut) => Answer::TimedOut,
@@ -123,6 +130,9 @@ impl<F: Fetch> Capability for JsonHttp<F> {
                 Err(FetchError::TimedOut) => return Streamed::Whole(Answer::TimedOut),
                 Err(FetchError::Refused(_)) => return Streamed::Whole(Answer::Misconfigured),
             };
+            request
+                .answered
+                .keep(request.reading.request_id.as_deref(), &opened.headers);
             if (200..300).contains(&opened.status) {
                 return Streamed::Coming(opened.body);
             }
@@ -184,9 +194,56 @@ mod tests {
             body: Some("{}".into()),
             raw_body: None,
             timeout_ms: 1000,
-            reading: Reading::default(),
+            reading: Reading {
+                request_id: Some("request-id".into()),
+                ..Reading::default()
+            },
             repeatable: false,
+            answered: Default::default(),
         })
+    }
+
+    /// The provider's request ID, in the header its package names, is kept
+    /// for the call's span whatever the answer was, and one that isn't an
+    /// ID, or comes twice, isn't (chunk O2).
+    #[test]
+    fn the_driver_keeps_the_providers_request_id() {
+        let host = Rc::new(Scripted::default());
+        let answer = |status: u16, headers: &[(&str, &str)]| {
+            Ok(Response {
+                status,
+                headers: headers
+                    .iter()
+                    .map(|(name, value)| (name.to_string(), value.to_string()))
+                    .collect(),
+                body: b"{}".to_vec(),
+            })
+        };
+        *host.answers.borrow_mut() = vec![
+            answer(201, &[("request-id", "req_7Hk2")]),
+            answer(500, &[("request-id", "req_8Jm3")]),
+            answer(201, &[("request-id", "not an id")]),
+            answer(201, &[("request-id", "a"), ("request-id", "b")]),
+            answer(201, &[("request-id", &"r".repeat(129))]),
+        ];
+        let driver = JsonHttp::new(Rc::clone(&host));
+        let kept: Vec<Option<String>> = (0..5)
+            .map(|_| {
+                let made = call();
+                jadpo_runtime::block_on(driver.call(&made)).expect("nothing waits");
+                made.request.expect("a request").answered.take()
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                Some("req_7Hk2".to_string()),
+                Some("req_8Jm3".to_string()),
+                None,
+                None,
+                None,
+            ]
+        );
     }
 
     /// A call's request may be sent again once it has left exactly when

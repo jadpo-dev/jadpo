@@ -488,6 +488,19 @@ async fn receive(
             return refused;
         }
     };
+    // The provider's request ID, once its signature shows the delivery is
+    // its, kept on the request's root span (chunk O2).
+    if let Some(id) = plan
+        .request_id_header
+        .as_deref()
+        .and_then(|name| crate::telemetry::incoming::one_line(request, name))
+        .and_then(crate::telemetry::incoming::opaque)
+    {
+        ctx.outside_mut().attributes.push((
+            crate::telemetry::incoming::PROVIDER_REQUEST_ID.to_string(),
+            id.to_string(),
+        ));
+    }
     let (mut json, numbers) = if plan.scheme.form_body() {
         match form_json(&request.body) {
             Some(json) => (json, jadpo_value::json::Numbers::default()),

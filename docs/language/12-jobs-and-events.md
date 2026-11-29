@@ -2788,9 +2788,11 @@ runs it after the response
    and in a new span of the event's trace;
 4. records how it ended.
 
-Tracing follows the work through events. A request continues a valid
-W3C `traceparent` it brings, in a span of its own, or starts a trace. An
-event keeps the trace context of the action that emitted it, so what a
+Tracing follows the work through events. A request starts a trace of
+its own, and continues a valid W3C `traceparent` it brings, in a span of
+its own, only when its caller is trusted
+([Trace context and request IDs from outside](16-built-in-services.md#trace-context-and-request-ids-from-outside)).
+An event keeps the trace context of the action that emitted it, so what a
 delivery emits keeps it too.
 
 A delivery to a subscriber the build no longer has fails as a defect. An
