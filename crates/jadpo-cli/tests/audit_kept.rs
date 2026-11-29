@@ -483,8 +483,7 @@ test "erasing an owner keeps a review's history without them" {
     var reviews: Page<AuditEntry> = Review.history(review.id)
     assert list.map(reviews.items, entry -> entry.change) == [AuditChange.created]
     assert list.map(reviews.items, entry -> list.map(entry.fields, change -> change.field)) == [["owner_id", "signed", "stars"]]
-    assert list.map(reviews.items, entry -> list.map(list.keep_first(entry.fields, 1), change -> change.after)) == [["<erased>"]]
-    assert list.map(reviews.items, entry -> list.map(list.keep_last(entry.fields, 1), change -> change.after)) == [["4"]]
+    assert list.map(reviews.items, entry -> list.map(entry.fields, change -> change.after)) == [["<erased>", "<erased>", "4"]]
     var notes: Page<AuditEntry> = Note.history(note.id)
     assert notes.items == []
 }
