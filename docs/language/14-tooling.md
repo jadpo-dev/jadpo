@@ -948,8 +948,17 @@ change.
 
 It renames entities, types, functions, constants, actions, queries,
 fixtures, seeds, schedules, subscribers and libraries, and their fields
-and variants. It never edits a migration's folder, which is history, or an
-installed package.
+and variants. An entity's not-found failure, `<Entity>NotFound`, follows
+the entity, since its name is derived from the entity's: renaming `Book`
+to `Copy` renames `BookNotFound` to `CopyNotFound` wherever it is
+named, and moves its file when the project declares it; named alone, it
+is refused, pointing at the entity. A field copied
+with `pick:` or `include:` has the name of the field it copies, so naming
+the copy is refused, pointing at that field; a written field that
+replaces a copy is renamed with the copy, never alone. An entity's `id`
+keeps its name, since an entity's first field is always `id`. It never edits a
+migration's folder, which is history, or a package: renaming a package's
+declaration is refused before anything changes.
 
 A new name already in use is `cli.rename_arguments`, refused before
 anything changes. It names what holds the name and its file, and lists

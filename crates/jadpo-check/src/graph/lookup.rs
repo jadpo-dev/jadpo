@@ -214,7 +214,10 @@ impl Names<'_> {
             }
             MEMBER_KEY => match self.listed(name, &holder) {
                 Some(found) => Some(found),
-                None => self.member(&holder.parent()?),
+                None => match self.dotted_key(name, &holder) {
+                    Some(found) => Some(found),
+                    None => self.member(&holder.parent()?),
+                },
             },
             BARE_MEMBER => self.member(&holder),
             PARAM => {
@@ -288,6 +291,75 @@ impl Names<'_> {
         }
     }
 
+    /// A name in a key written after a type or entity, such as a write's
+    /// `conflict:` arm keyed by a field (`Member.email: EmailTaken`): what
+    /// the names up to it resolve to, as a type's dotted name does.
+    fn dotted_key(&self, name: &SyntaxNode, key: &SyntaxNode) -> Option<Found> {
+        let names: Vec<SyntaxNode> = ast::MemberKey::cast(key.clone())?
+            .names()
+            .map(|name| name.syntax().clone())
+            .collect();
+        if names.len() < 2 {
+            return None;
+        }
+        let at = names.iter().position(|other| other == name)?;
+        let written: Vec<String> = names[..=at]
+            .iter()
+            .filter_map(|name| {
+                ast::Name::cast(name.clone())
+                    .as_ref()
+                    .and_then(tree::name_text)
+            })
+            .collect();
+        if !written
+            .first()
+            .is_some_and(|head| head.starts_with(|c: char| c.is_ascii_uppercase()))
+        {
+            return None;
+        }
+        self.resolver.path(&written).map(Found::Node)
+    }
+
+    /// A field of the entity or type whose block holds `name_ref`, named
+    /// bare in the block's rules: a unique rule's or an index's fields, the
+    /// lifecycle's conditions and `since:` (area 5), and a rule across a
+    /// type's fields (area 2).
+    fn entity_field(&self, name_ref: &SyntaxNode, text: &str) -> Option<Found> {
+        let decl = name_ref
+            .ancestors()
+            .find(|node| matches!(node.kind(), ENTITY_DECL | TYPE_DECL))?;
+        let host = tree::decl_name(&ast::Decl::cast(decl)?)
+            .as_ref()
+            .and_then(tree::name_text)?;
+        let path = [text.to_string()];
+        self.resolver
+            .table
+            .field(&host, &path)
+            .map(|_| Found::Node(field_key(self.resolver.symbols, &host, &path)))
+    }
+
+    /// A field of a query's parameter, read in the query's block
+    /// (`day.collect_on` for `day: CollectionDay`): the field of the type
+    /// the parameter is written with.
+    fn parameter_field(&self, name_ref: &SyntaxNode, names: &[String]) -> Option<Found> {
+        let query = name_ref.ancestors().find_map(ast::QueryDecl::cast)?;
+        let param = query.param_list()?.params().find(|param| {
+            param.name().as_ref().and_then(tree::name_text).as_deref()
+                == names.first().map(String::as_str)
+        })?;
+        let written = tree::written(param.ty()?.syntax());
+        let ty = written.trim_end_matches('?');
+        if !ty.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || !ty.starts_with(|c: char| c.is_ascii_uppercase())
+        {
+            return None;
+        }
+        let path: Vec<String> = std::iter::once(ty.to_string())
+            .chain(names[1..].iter().cloned())
+            .collect();
+        self.resolver.path(&path).map(Found::Node)
+    }
+
     /// A member of a type or entity: a field, a variant or a variant's
     /// field.
     fn member(&self, member: &SyntaxNode) -> Option<Found> {
@@ -348,6 +420,20 @@ impl Names<'_> {
             .as_ref()
             .and_then(tree::name_text)?;
         let table = self.resolver.table;
+        // A lifecycle's `initial:` and a transition's `set:` give the
+        // entity's fields (area 5, "Lifecycles").
+        if path.first().map(String::as_str) == Some("lifecycle") {
+            let [.., block, field] = path.as_slice() else {
+                return None;
+            };
+            if block != "set" && block != "initial" {
+                return None;
+            }
+            let field = std::slice::from_ref(field);
+            return table
+                .field(&host, field)
+                .map(|_| Found::Node(field_key(self.resolver.symbols, &host, field)));
+        }
         if let Some(variants) = table.variants(&host) {
             let variant = path.first()?;
             if !variants.iter().any(|v| &v.name == variant) {
@@ -430,19 +516,42 @@ impl Names<'_> {
         {
             return self.resolver.path(&names).map(Found::Node);
         }
+        if names.len() > 1
+            && let Some(found) = self.parameter_field(name_ref, &names)
+        {
+            return Some(found);
+        }
         match names.as_slice() {
-            // A declaration by its name, or a domain where a setting lists
-            // domains (`domains: [planning]`).
-            [_] => declaration_key(self.resolver.symbols, text)
-                .or_else(|| {
-                    self.resolver.symbols.is_domain(text).then(|| {
-                        self.resolver
-                            .symbols
-                            .registry()
-                            .key(jadpo_graph::Kind::Domain, text, None)
+            // A field named bare in its entity's or type's own block, a declaration
+            // by its name, or a domain where a setting lists domains
+            // (`domains: [planning]`).
+            [_] => self.entity_field(name_ref, text).or_else(|| {
+                declaration_key(self.resolver.symbols, text)
+                    .or_else(|| {
+                        self.resolver.symbols.is_domain(text).then(|| {
+                            self.resolver.symbols.registry().key(
+                                jadpo_graph::Kind::Domain,
+                                text,
+                                None,
+                            )
+                        })
                     })
-                })
-                .map(Found::Node),
+                    .map(Found::Node)
+            }),
+            // A declaration through its domain, where a setting names one
+            // (`on_first_sign_in: lodging.welcome_guest`).
+            [domain, _] if self.resolver.symbols.is_domain(domain) => {
+                let symbol = self.resolver.symbols.declared(text).iter().find(|symbol| {
+                    symbol.library.is_none()
+                        && matches!(&symbol.ownership, jadpo_db::Ownership::Domain(owner) if owner == domain)
+                })?;
+                let kind = super::kind_of(&symbol.kind)?;
+                Some(Found::Node(self.resolver.symbols.registry().key(
+                    kind,
+                    &symbol.identity(),
+                    None,
+                )))
+            }
             _ => None,
         }
     }

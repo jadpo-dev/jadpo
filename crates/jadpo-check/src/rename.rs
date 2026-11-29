@@ -9,7 +9,8 @@
 //!   subscriber, a library and a library's function or constant; and a
 //!   field or variant of an entity or a type. A domain moves its folder,
 //!   which `jadpo domain` does; a route goes by its method and path, and a
-//!   test by its sentence, both written where they are.
+//!   test by its sentence, both written where they are. An entity's
+//!   not-found failure, `<Entity>NotFound`, follows the entity.
 //! - **Where.** Every name [`node_references`] finds referring to it, the
 //!   resolution find references and go to definition use, so a name of
 //!   the same spelling that means something else (a parameter, another
@@ -29,7 +30,9 @@
 //!   records update` writes it, so the rename leaves `jadpo check` as it
 //!   found it. Whether the change needs a person's acceptance is judged by
 //!   `jadpo check`, against the before side, as for any change.
-//! - **Refused** ([`plan`]): a name that isn't one for its kind, the name it
+//! - **Refused** ([`plan`]): a package's declaration; a field copied with
+//!   `pick:` or `include:`, or a written field replacing a copy, pointed at
+//!   the field it copies; a name that isn't one for its kind, the name it
 //!   has, a built-in type's or a standard namespace's name, and a name in
 //!   use where the new one has to be unique (its owner's members for a
 //!   field or variant, its library for a library's function, its domain for
@@ -180,6 +183,9 @@ struct Edit {
     line: u32,
     /// Whether the change list shows it; `use` lines are left to the diff.
     shown: bool,
+    /// The name written there before, and the name written after.
+    old: String,
+    new: String,
 }
 
 /// What [`plan`] decided.
@@ -203,7 +209,9 @@ pub struct Plan {
     /// The registry's lines after, keyed `kind name-now` to the born name,
     /// and the row that says what changed in it.
     lines: BTreeMap<String, String>,
-    line: Row,
+    /// The rows that say what changed in it: the renamed declaration's,
+    /// then an entity's not-found failure's.
+    line: Vec<Row>,
     /// What stored data the rename keeps: `table todo`, `column
     /// todo.priority`.
     pub kept: Option<String>,
@@ -316,8 +324,100 @@ fn with_own(name: &str, own: &str) -> String {
 }
 
 /// Decides how to rename the node `key` to `new`, editing nothing; a new
-/// name that can't be is refused.
+/// name that can't be is refused. An entity's not-found failure,
+/// `<Entity>NotFound`, whether the project declares it or the compiler
+/// provides it, is renamed with it, since its name is derived from the
+/// entity's.
 pub fn plan(db: &dyn Db, project: Project, key: &Key, new: &str) -> Result<Plan, Box<Diagnostic>> {
+    if let Some(problem) = not_found_alone(db, project, key, new) {
+        return Err(problem);
+    }
+    let mut plan = plan_one(db, project, key, new, project.identities(db))?;
+    if plan.kind != Kind::Entity {
+        return Ok(plan);
+    }
+    let graph = crate::graph::graph(db, project);
+    let failure = format!("{}NotFound", plan.own);
+    let Some(found) = graph.nodes().iter().find(|node| {
+        node.kind == Kind::Type
+            && node.name == failure
+            && matches!(
+                &node.detail,
+                Detail::Type {
+                    failure: Some(_),
+                    ..
+                }
+            )
+    }) else {
+        return Ok(plan);
+    };
+    let then = plan_one(
+        db,
+        project,
+        &found.key,
+        &format!("{}NotFound", plan.new_own),
+        &plan.lines,
+    )?;
+    for (path, edits) in then.edits {
+        let list = plan.edits.entry(path).or_default();
+        list.extend(edits);
+        list.sort_by_key(|edit| (edit.start, edit.end));
+        list.dedup_by_key(|edit| (edit.start, edit.end));
+    }
+    plan.moves.extend(then.moves);
+    // One the compiler provides has no declaration of its own, so no line:
+    // its identity is the entity's, which the entity's line keeps.
+    let provided = jadpo_db::symbols(db, project)
+        .declarations
+        .get(&failure)
+        .is_some_and(|found| found.iter().any(|symbol| symbol.provided.is_some()));
+    if !provided {
+        plan.lines = then.lines;
+        plan.line.extend(then.line);
+    }
+    Ok(plan)
+}
+
+/// The refusal for an entity's not-found failure named alone: its name is
+/// the entity's with `NotFound`, so it is renamed with the entity.
+fn not_found_alone(db: &dyn Db, project: Project, key: &Key, new: &str) -> Option<Box<Diagnostic>> {
+    let graph = crate::graph::graph(db, project);
+    let node = graph.get(key)?;
+    if !matches!(
+        &node.detail,
+        Detail::Type {
+            failure: Some(_),
+            ..
+        }
+    ) {
+        return None;
+    }
+    let entity = node.name.strip_suffix("NotFound")?;
+    graph
+        .nodes()
+        .iter()
+        .find(|other| other.kind == Kind::Entity && other.name == entity)?;
+    let to = new
+        .strip_suffix("NotFound")
+        .filter(|to| !to.is_empty())
+        .unwrap_or("<new-name>");
+    Some(refused(
+        format!("`{}` is `{entity}`'s not-found failure", node.name),
+        format!(
+            "`{entity}.get` and every read by `id` fail with `{entity}NotFound`, a name derived from the entity's, so it is renamed with `{entity}`."
+        ),
+        format!("Run `jadpo rename {entity} {to}`"),
+    ))
+}
+
+/// [`plan`] for the one node `key`, its registry's lines from `identities`.
+fn plan_one(
+    db: &dyn Db,
+    project: Project,
+    key: &Key,
+    new: &str,
+    identities: &BTreeMap<String, String>,
+) -> Result<Plan, Box<Diagnostic>> {
     let graph = crate::graph::graph(db, project);
     let Some(node) = graph.get(key) else {
         return Err(refused(
@@ -339,6 +439,51 @@ pub fn plan(db: &dyn Db, project: Project, key: &Key, new: &str) -> Result<Plan,
         None => name.rsplit('.').next().unwrap_or(&name).to_string(),
     };
     let again = format!("jadpo rename {} <new-name>", shell(&name));
+
+    // A package's declarations are its own, and a copied field's name is
+    // its source's.
+    if let Some(problem) = in_package(db, project, node, &name) {
+        return Err(problem);
+    }
+    if let Detail::Field {
+        copied_from,
+        replaces,
+        ..
+    } = &node.detail
+    {
+        let new_own = new.rsplit('.').next().unwrap_or(new);
+        let next = |source: &Node| format!("Run `jadpo rename {} {new_own}`", shell(&source.name));
+        if let Some(source) = copied_from.as_ref().and_then(|key| graph.get(key)) {
+            return Err(refused(
+                format!("`{name}` is copied from `{}`", source.name),
+                "A field brought in by `pick:` or `include:` has the name of the field it copies, so it is renamed there, with every copy.".to_string(),
+                next(source),
+            ));
+        }
+        if let Some(source) = replaces.as_ref().and_then(|key| graph.get(key)) {
+            return Err(refused(
+                format!("`{name}` replaces the copy of `{}`", source.name),
+                format!(
+                    "A written field replaces the field `include:` copies by having its name, so it is renamed with `{}`, which keeps the two one field.",
+                    source.name
+                ),
+                next(source),
+            ));
+        }
+    }
+
+    // An entity's first field is always `id` (area 5).
+    if kind == Kind::Field
+        && own == "id"
+        && let Some(owner) = owner
+        && owner.kind == Kind::Entity
+    {
+        return Err(refused(
+            format!("`{name}` is `{}`'s identity", owner.name),
+            "An entity's first field is always `id`, the `Uuid` the store generates when a record is created, so it keeps its name.".to_string(),
+            format!("Rename another field of `{}`", owner.name),
+        ));
+    }
 
     // The new name: its own, or after its owner's.
     let new_own = match (owner, new.rsplit_once('.')) {
@@ -445,8 +590,23 @@ pub fn plan(db: &dyn Db, project: Project, key: &Key, new: &str) -> Result<Plan,
     let mut keys = vec![key.clone()];
     if kind == Kind::Field {
         keys.extend(copies(graph, key));
+        // A reference field's reference, named by the field's name where a
+        // delete's `conflict:` maps it (`Loan.book_id: BookHasLoans`).
+        let references: Vec<Key> = graph
+            .nodes()
+            .iter()
+            .filter(|other| {
+                other.kind == Kind::Reference
+                    && other
+                        .parent
+                        .as_ref()
+                        .is_some_and(|parent| keys.contains(parent))
+            })
+            .map(|other| other.key.clone())
+            .collect();
+        keys.extend(references);
     }
-    let edits = references(db, project, &keys);
+    let edits = references(db, project, &keys, &own, &new_own);
 
     // The file named after it, and the test beside it.
     let mut moves = Vec::new();
@@ -495,7 +655,7 @@ pub fn plan(db: &dyn Db, project: Project, key: &Key, new: &str) -> Result<Plan,
     let after = with_own(&now, &new_own);
     let born = key.name().to_string();
     let word_kind = kind.word();
-    let mut lines = project.identities(db).clone();
+    let mut lines = identities.clone();
     let had = lines.remove(&format!("{word_kind} {now}"));
     let parent_names = owner.map(|owner| {
         (
@@ -598,8 +758,44 @@ pub fn plan(db: &dyn Db, project: Project, key: &Key, new: &str) -> Result<Plan,
         edits,
         moves,
         lines,
-        line,
+        line: vec![line],
         kept: kept(db, project, node, owner),
+    })
+}
+
+/// The refusal for a declaration of a package (area 14: a rename never
+/// edits an installed package): its names are the package's, written in
+/// its folder, which a rename never edits, so it is refused before
+/// anything changes.
+fn in_package(db: &dyn Db, project: Project, node: &Node, name: &str) -> Option<Box<Diagnostic>> {
+    let file = file_at(db, project, &node.place.as_ref()?.file)?;
+    let location = jadpo_db::location(db, project, file);
+    let home = location.ownership.package()?;
+    let package = home.versioned();
+    // Named as the app writes it, through the package.
+    let name = if name.starts_with(&format!("{}.", home.through)) {
+        name.to_string()
+    } else {
+        format!("{}.{name}", home.through)
+    };
+    Some(if home.installed {
+        refused(
+            format!("`{name}` belongs to the installed package `{package}`"),
+            format!(
+                "A rename never edits an installed package: it is someone else's code, read-only in your app, and `jadpo.lock` pins its files as `{}/` installed them.",
+                home.folder
+            ),
+            "Rename a declaration of your app's own instead".to_string(),
+        )
+    } else {
+        refused(
+            format!("`{name}` belongs to the package `{}`", home.through),
+            format!(
+                "A rename changes the app's code outside its packages, and `{}/` is a package, the app's own integration, whose names are written in its folder.",
+                home.folder
+            ),
+            format!("Change it where it is written, in `{}`", file.path(db)),
+        )
     })
 }
 
@@ -759,7 +955,9 @@ fn declaration_in_use(
     ))
 }
 
-/// The fields copied from field `key` (`pick:`), and from those, in turn.
+/// The fields copied from field `key` (`pick:`, `include:`), and from
+/// those, in turn; with each written field that replaces one of them,
+/// whose name is the copy's, so the two stay one field.
 fn copies(graph: &Graph, key: &Key) -> Vec<Key> {
     let mut found: Vec<Key> = Vec::new();
     let mut frontier: BTreeSet<Key> = BTreeSet::from([key.clone()]);
@@ -767,11 +965,16 @@ fn copies(graph: &Graph, key: &Key) -> Vec<Key> {
         let next: BTreeSet<Key> = graph
             .nodes()
             .iter()
-            .filter(|node| {
-                matches!(
-                    &node.detail,
-                    Detail::Field { copied_from: Some(source), .. } if frontier.contains(source)
-                )
+            .filter(|node| match &node.detail {
+                Detail::Field {
+                    copied_from,
+                    replaces,
+                    ..
+                } => [copied_from, replaces]
+                    .into_iter()
+                    .flatten()
+                    .any(|source| frontier.contains(source)),
+                _ => false,
             })
             .map(|node| node.key.clone())
             .filter(|copy| copy != key && !found.contains(copy))
@@ -784,7 +987,13 @@ fn copies(graph: &Graph, key: &Key) -> Vec<Key> {
 
 /// Each place `keys` are written, by file, outside migration folders and
 /// installed packages.
-fn references(db: &dyn Db, project: Project, keys: &[Key]) -> BTreeMap<String, Vec<Edit>> {
+fn references(
+    db: &dyn Db,
+    project: Project,
+    keys: &[Key],
+    old: &str,
+    new: &str,
+) -> BTreeMap<String, Vec<Edit>> {
     let mut out: BTreeMap<String, Vec<Edit>> = BTreeMap::new();
     for key in keys {
         for reference in node_references(db, project, key) {
@@ -815,6 +1024,8 @@ fn references(db: &dyn Db, project: Project, keys: &[Key]) -> BTreeMap<String, V
                 end: reference.end,
                 line,
                 shown: !in_use,
+                old: old.to_string(),
+                new: new.to_string(),
             });
         }
     }
@@ -942,7 +1153,7 @@ pub fn apply(loaded: &mut Loaded, plan: &Plan) -> Result<Renamed, Stopped> {
         let text = text_of(loaded, path).unwrap_or_default();
         let replacements = edits
             .iter()
-            .map(|edit| (edit.start, edit.end, plan.new_own.clone()))
+            .map(|edit| (edit.start, edit.end, edit.new.clone()))
             .collect();
         loaded.set_text(path, crate::apply_edits(&text, replacements));
     }
@@ -1059,11 +1270,11 @@ pub fn apply(loaded: &mut Loaded, plan: &Plan) -> Result<Renamed, Stopped> {
         };
         let mut seen = BTreeSet::new();
         for edit in edited.into_iter().flatten().filter(|edit| edit.shown) {
-            if seen.insert(edit.line) {
+            if seen.insert((edit.line, &edit.new)) {
                 rows.push(Row {
                     mark: Mark::Changed,
                     subject: format!("line {}", edit.line),
-                    note: format!("{}, was {}", plan.new_own, plan.own),
+                    note: format!("{}, was {}", edit.new, edit.old),
                 });
             }
         }
@@ -1085,7 +1296,7 @@ pub fn apply(loaded: &mut Loaded, plan: &Plan) -> Result<Renamed, Stopped> {
             continue;
         }
         let rows = if path == jadpo_db::IDENTITIES {
-            vec![plan.line.clone()]
+            plan.line.clone()
         } else {
             records = true;
             vec![Row {
