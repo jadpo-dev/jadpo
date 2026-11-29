@@ -500,6 +500,7 @@ pub(crate) async fn attempt_delivery(
             delivery.event.clone(),
             delivery.trace.map(|trace| trace.trace_id),
             ctx.spans().len(),
+            delivery.outbox,
         ))
     });
     // Each attempt counts its keyed calls from none under its own key,
@@ -515,11 +516,16 @@ pub(crate) async fn attempt_delivery(
     ctx.swap_call_key(call_key);
     ctx.swap_reused(reused);
     let steps = ctx.take_steps(from);
-    if let Some((_, state)) = &attempted
+    if let Some((outcome, state)) = &attempted
         && let Some(log) = ctx.host().call_log()
         && let Some(logged) = logged
     {
-        let (event, trace, spans_from) = *logged;
+        let (event, trace, spans_from, outbox) = *logged;
+        let code = match outcome {
+            Outcome::Failed(failure) => Some(failure.code.as_str()),
+            Outcome::Fault(fault) => Some(fault.kind.classification()),
+            _ => None,
+        };
         let events = executor.plan().events();
         let name = events
             .and_then(|events| events.plan.subscriber(&subscriber))
@@ -545,6 +551,8 @@ pub(crate) async fn attempt_delivery(
             event,
             trace,
             ms,
+            outbox,
+            code,
         });
     }
     attempted

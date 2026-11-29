@@ -1,0 +1,12 @@
+use planning/entities { Todo }
+use planning/types { TodoView }
+use planning/failures { TodoNotFound }
+
+/// One todo.
+query find_todo(todo_id: Todo.id) fails TodoNotFound -> TodoView {
+    from: Todo
+    where: Todo.id == todo_id
+    missing: TodoNotFound {
+        todo_id: todo_id
+    }
+}

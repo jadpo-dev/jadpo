@@ -152,6 +152,17 @@ pub fn why(call: &Call) -> Reply {
     explain(call, &project, &schedule)
 }
 
+/// Whether the project declares a schedule called `name`, as `jadpo why`
+/// names one (chunk E0b): its name, or `domain.name`.
+pub(crate) fn declares(call: &Call, name: &str) -> bool {
+    Project::load(call, "why").is_ok_and(|project| {
+        project
+            .schedules
+            .iter()
+            .any(|schedule| schedule.name == name || qualified(schedule) == name)
+    })
+}
+
 fn arguments(message: String, reason: String, next: String) -> Diagnostic {
     Diagnostic::new(&rule::CLI_SCHEDULES_ARGUMENTS, message)
         .reason(reason)

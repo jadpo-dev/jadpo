@@ -1,0 +1,14 @@
+use planning/entities { Todo }
+use planning/types { TodoView }
+use planning/failures { TodoNotFound }
+use planning/queries { find_todo }
+use planning/events { TodoCompleted }
+
+/// Marks a todo done, which the statistics hear.
+action complete_todo(todo_id: Todo.id) fails TodoNotFound -> TodoView {
+    var todo: TodoView = attempt find_todo(todo_id)
+    emit TodoCompleted {
+        todo_id: todo.id
+    }
+    return todo
+}

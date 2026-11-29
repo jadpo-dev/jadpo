@@ -1,0 +1,6 @@
+use planning/types { TodoTitle }
+
+/// What adding a todo takes.
+type NewTodo = Input {
+    title: TodoTitle
+}

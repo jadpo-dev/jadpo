@@ -98,6 +98,10 @@ pub enum Entry {
         rows: Option<u64>,
         ended: String,
     },
+    /// What a cache did for a route's display read (chunk E0b): its key
+    /// and whether it served it, or why not. Never the copy's age, which
+    /// no seed decides.
+    Cache(String),
     /// The paths one body's region took ([`paths`]): where it is, and
     /// each path number with how many times it was taken.
     Paths {
@@ -329,6 +333,7 @@ impl Entry {
                 one_line(answer)
             ),
             Entry::Outcome(outcome) => format!("outcome {outcome}"),
+            Entry::Cache(cache) => format!("cache {cache}"),
             Entry::Span {
                 kind,
                 place,

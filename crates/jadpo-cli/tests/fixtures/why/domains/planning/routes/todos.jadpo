@@ -1,0 +1,40 @@
+use planning/entities { Todo }
+use planning/types { NewTodo, TodoView }
+use planning/actions { add_todo, complete_todo, remind }
+use planning/queries { find_todo, todos_for_owner }
+
+/// The caller's todo list.
+routes Todos {
+    prefix: /todos
+
+    /// Adds a todo.
+    POST / {
+        input: NewTodo
+        output: TodoView
+        run: add_todo(current_principal.user, input)
+    }
+
+    /// The caller's todos.
+    GET / {
+        output: List<TodoView>
+        run: todos_for_owner(current_principal.user)
+    }
+
+    /// One todo.
+    GET /{todo_id: Todo.id} {
+        output: TodoView
+        run: find_todo(todo_id)
+    }
+
+    /// Marks a todo done.
+    POST /{todo_id: Todo.id}/done {
+        output: TodoView
+        run: complete_todo(todo_id)
+    }
+
+    /// Asks to be reminded of a todo.
+    POST /{todo_id: Todo.id}/remind {
+        output: TodoView
+        run: remind(todo_id)
+    }
+}

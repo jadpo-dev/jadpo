@@ -1,0 +1,8 @@
+use planning
+
+policy {
+    actions: {
+        planning.count_completion: [Access.system]
+        planning.note_reminder: [Access.system]
+    }
+}

@@ -1,0 +1,12 @@
+config {
+    audience: Text {
+        default: "planning"
+    }
+    issuer: Url {
+        default: "https://id.planning.example/"
+    }
+    redis_url: RedisUrl
+    soft_delete_retention: Duration {
+        default: 30d
+    }
+}

@@ -1,0 +1,76 @@
+use accounts/entities { User }
+use planning/entities { Todo }
+
+test "someone else's todo is concealed, and the list is kept in its cache" {
+    var ann: User = make.User {
+        subject: "ann"
+    }
+    var carol: User = make.User {
+        subject: "carol"
+    }
+    var todo: Todo = make.Todo {
+        owner_id: ann.id
+        title: "Buy milk"
+    }
+    var hidden: Response = request {
+        method: HttpMethod.get
+        path: "/todos/{todo_id}"
+        params: {
+            todo_id: todo.id
+        }
+        as: Principal.user(carol)
+    }
+    assert hidden.status == 404
+    assert hidden.code == "todo_not_found"
+    var first: Response = request {
+        method: HttpMethod.get
+        path: "/todos"
+        as: Principal.user(ann)
+    }
+    var again: Response = request {
+        method: HttpMethod.get
+        path: "/todos"
+        as: Principal.user(ann)
+    }
+    assert again.status == 200
+    assert again.output == first.output
+}
+
+test "a deleted todo is hidden from its owner too" {
+    var ann: User = make.User {
+        subject: "ann"
+    }
+    var todo: Todo = make.Todo {
+        owner_id: ann.id
+        title: "Buy milk"
+        deleted_at: clock.now
+    }
+    var read: Response = request {
+        method: HttpMethod.get
+        path: "/todos/{todo_id}"
+        params: {
+            todo_id: todo.id
+        }
+        as: Principal.user(ann)
+    }
+    assert read.status == 404
+}
+
+test "finishing a todo is heard by the statistics" {
+    var ann: User = make.User {
+        subject: "ann"
+    }
+    var todo: Todo = make.Todo {
+        owner_id: ann.id
+        title: "Buy milk"
+    }
+    var done: Response = request {
+        method: HttpMethod.post
+        path: "/todos/{todo_id}/done"
+        params: {
+            todo_id: todo.id
+        }
+        as: Principal.user(ann)
+    }
+    assert done.status == 200
+}

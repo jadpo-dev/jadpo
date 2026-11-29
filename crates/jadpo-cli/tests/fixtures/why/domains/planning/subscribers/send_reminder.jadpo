@@ -1,0 +1,8 @@
+use planning/actions { note_reminder }
+use planning/events { ReminderDue }
+
+/// Notes each reminder asked for.
+subscriber send_reminder {
+    on: ReminderDue
+    run: note_reminder(event.todo_id)
+}

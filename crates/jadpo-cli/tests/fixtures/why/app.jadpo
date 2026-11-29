@@ -1,0 +1,28 @@
+use accounts/entities { User }
+
+application {
+    connections: {
+        cache: {
+            driver: Driver.redis
+            url: config.redis_url
+        }
+    }
+    events: {
+        store: main
+    }
+    apis: {
+        main: {
+            prefix: /
+            authentication: [
+                AuthenticationMethod.browser_session,
+                AuthenticationMethod.external_token
+            ]
+        }
+    }
+}
+
+principal {
+    user: {
+        subject: User.subject
+    }
+}
