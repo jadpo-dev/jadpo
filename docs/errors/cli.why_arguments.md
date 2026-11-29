@@ -51,6 +51,8 @@ jadpo traces
 jadpo why <request id>
 ```
 
+`jadpo traces` lists the requests kept, each with its id.
+
 **If you meant a schedule the project declares**, name it as its declaration does:
 
 ```sh

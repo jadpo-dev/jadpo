@@ -803,6 +803,7 @@ impl<'p> Ctx<'p> {
             .key
             .rsplit_once(' ')
             .map_or(cache.key.as_str(), |(key, _)| key);
+        #[cfg(feature = "testing")]
         if let Some(record) = self.host().record() {
             record.push(crate::record::Entry::Cache(format!("{key} {}", how.word())));
         }

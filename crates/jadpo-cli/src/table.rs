@@ -2380,19 +2380,19 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--query",
                 value: Some("name"),
-                description: "With a request, where that query's read came from",
+                description: "Where a request's query read came from",
                 values: &[],
             },
             Flag {
                 name: "--as",
                 value: Some("user"),
-                description: "With a record, the user whose grants are checked",
+                description: "The user a record's grants are checked for",
                 values: &[],
             },
             Flag {
                 name: "--url",
                 value: Some("url"),
-                description: "The database to read the records or schedules' state from",
+                description: "The database to read from",
                 values: &[],
             },
         ],
@@ -2403,7 +2403,7 @@ pub static COMMANDS: &[Command] = &[
             },
             Example {
                 description: "Find out where a query's read came from",
-                command: "jadpo why req_5d3e --query todos_for_owner",
+                command: "jadpo why req_5d3e --query open_notes",
             },
             Example {
                 description: "See which subscribers ran for an event",
@@ -2411,7 +2411,7 @@ pub static COMMANDS: &[Command] = &[
             },
             Example {
                 description: "See why someone can't read a record",
-                command: "jadpo why Todo 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1df1 --as 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7",
+                command: "jadpo why Invoice 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1df1 --as 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7",
             },
             Example {
                 description: "Find out why a schedule hasn't run",

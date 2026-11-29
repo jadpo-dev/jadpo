@@ -627,7 +627,7 @@ fn event_id(outbox: &str) -> String {
 }
 
 /// A delivery's id as `jadpo deliveries` shows it: its last 8 hex digits.
-fn delivery_id(id: &str) -> String {
+fn delivery_digits(id: &str) -> String {
     let hex: String = id.chars().filter(|c| *c != '-').collect();
     hex[hex.len().saturating_sub(8)..].to_string()
 }
@@ -2259,14 +2259,21 @@ pub fn why(call: &Call) -> Reply {
     if record.is_some() && !starts_upper {
         return Reply::failed(arguments(
             format!("`jadpo why` explains one thing, not `{}` too", record.unwrap_or_default()),
-            "A record is named by its entity and its id, as `jadpo why Todo 0192… --as <user>`; everything else by one id or name.".to_string(),
+            "A record is named by its entity and its id, as `jadpo why <Entity> <id> --as <user>`; everything else by one id or name.".to_string(),
             format!("Run `jadpo why {subject}`"),
         ));
     }
-    let schedule = !starts_upper
+    // A schedule's name, as its declaration or a generated one
+    // (`Member.purge`) names it, before anything an id could be.
+    let schedule = (record.is_none()
+        && as_user.is_none()
         && !subject.starts_with("req_")
         && !subject.starts_with("evt_")
-        && (hex_id(&subject).is_none() || crate::schedules::declares(call, &subject));
+        && crate::schedules::declares(call, &subject))
+        || (!starts_upper
+            && !subject.starts_with("req_")
+            && !subject.starts_with("evt_")
+            && hex_id(&subject).is_none());
     if schedule {
         return crate::schedules::why(call);
     }
@@ -2355,7 +2362,7 @@ fn answer(
         let all: Vec<String> = kept
             .deliveries
             .iter()
-            .filter_map(|attempt| attempt["delivery"].as_str().map(delivery_id))
+            .filter_map(|attempt| attempt["delivery"].as_str().map(delivery_digits))
             .collect();
         Box::new(match all.last() {
             Some(newest) => arguments(
