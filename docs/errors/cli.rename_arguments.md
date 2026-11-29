@@ -54,6 +54,22 @@ jadpo rename Todo.priority importance
 
 The field takes its new name everywhere, and its column and rows stay where they are.
 
+**If it names a copied field**, one a type brings in with `pick:` or `include:`, rename the field it copies, which the refusal names:
+
+```sh
+jadpo rename CakeLine.cake dish
+```
+
+Every copy takes the new name with it.
+
+**If it names a package's declaration**, rename one of your app's own instead, such as the function that calls it:
+
+```sh
+jadpo rename read_postcode check_postcode
+```
+
+A rename never edits a package: an installed one is read-only, and its names are the ones it publishes.
+
 ## Related
 
 - [`jadpo rename`](../language/14-tooling.md#jadpo-rename)
