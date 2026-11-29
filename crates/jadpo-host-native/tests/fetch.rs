@@ -272,6 +272,7 @@ fn get(url: String, timeout_ms: u64) -> Request {
         timeout_ms,
         reading: Reading::default(),
         repeatable: true,
+        answered: Default::default(),
     }
 }
 

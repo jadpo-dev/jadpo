@@ -364,6 +364,39 @@ fn a_header_credential_names_its_header() {
     }
 }
 
+/// `request_id_header:` names the header a provider's answers carry its
+/// own request ID in (chunk O2): a header's name as text, or nothing.
+#[test]
+fn a_request_id_header_is_a_headers_name() {
+    let provider = "shared/providers/acme_models/v1/provider.jadpo";
+    let with = |body: &str| {
+        problems_with_extra(
+            APP,
+            Some(&provides(&format!("{GENERATE}{MODELS}"))),
+            &[(
+                provider,
+                &format!(
+                    "/// Acme Models' API.\nprovider {{\n    protocol: Protocol.json_http\n    hosts: {{\n        live: \"https://api.acme-models.example\"\n        sandbox: \"https://sandbox.acme-models.example\"\n    }}\n    credential: CredentialScheme.bearer\n{body}    error_code: \"error.code\"\n}}\n"
+                ),
+            )],
+        )
+    };
+    let found = with("    request_id_header: \"Request-Id\"\n");
+    assert!(found.is_empty(), "{found:#?}");
+    for body in [
+        "    request_id_header: \"Request Id\"\n",
+        "    request_id_header: 7\n",
+    ] {
+        assert_eq!(
+            with(body),
+            [format!(
+                "{provider} package.provider_invalid: `request_id_header:` isn't a header's name"
+            )],
+            "{body}"
+        );
+    }
+}
+
 /// Each mistake in `generate:` is reported where it is written.
 #[test]
 fn each_mistake_in_the_mapping_is_reported() {

@@ -197,6 +197,14 @@ pub fn traces(
     if let Some(parent) = invocation.parent {
         set(&mut root, "parentSpanId", Json::from(hex(&parent)));
     }
+    // The trace its caller named, when it wasn't continued (chunk O2).
+    if let Some(link) = invocation.link {
+        set(
+            &mut root,
+            "links",
+            json!([{ "traceId": hex(&link.trace_id), "spanId": hex(&link.span_id) }]),
+        );
+    }
     let failed_on_server = match invocation.what {
         What::Request { status, .. } => status >= 500,
     };
@@ -249,6 +257,10 @@ pub fn traces(
         {
             attributes.push(text("jadpo.connection", connection));
             attributes.push(text("jadpo.operation", operation));
+            // The request ID its provider answered with (chunk O2).
+            if let Some(id) = &span.request_id {
+                attributes.push(text(crate::telemetry::incoming::PROVIDER_REQUEST_ID, id));
+            }
         }
         if let Some(rows) = span.rows {
             attributes.push(int("jadpo.rows", rows as i64));
@@ -318,6 +330,11 @@ fn root_attributes(invocation: &Invocation<'_>) -> Vec<Json> {
             "jadpo.spans_dropped",
             i64::from(invocation.spans.dropped()),
         ));
+    }
+    // What came from outside: external IDs, a provider's request ID
+    // (chunk O2).
+    for (name, value) in invocation.outside {
+        out.push(text(name, value));
     }
     for (name, value) in &invocation.recorded.notes {
         out.push(attribute(name, value));

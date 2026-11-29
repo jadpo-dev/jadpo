@@ -307,6 +307,7 @@ impl Outbound for LocalProvider {
                 timeout_ms,
                 reading: Default::default(),
                 repeatable: true,
+                answered: Default::default(),
             };
             let response = self.fetch.fetch(&request).await.map_err(|error| {
                 eprintln!("fixture TLS exchange: {error:?}");

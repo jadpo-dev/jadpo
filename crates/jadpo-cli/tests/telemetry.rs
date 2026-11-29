@@ -255,13 +255,36 @@ fn attribute<'a>(list: &'a Value, key: &str) -> Option<&'a Value> {
         .map(|attribute| &attribute["value"])
 }
 
-/// Sends a greeting and a refusal through `send` (method, path, body: the
-/// status), then checks what the collector was sent: on every host the
-/// same traces, metrics and logs, none carrying the visitor's name.
-pub(crate) fn reaches_the_collector(collector: &Collector, send: impl Fn(&str, &str, &str) -> u16) {
-    let greeted = send("POST", "/greeting", &format!("{{\"name\": \"{NAME}\"}}"));
+/// The trace context and IDs the greeting's caller sends (area 16, "Trace
+/// context and request IDs from outside"; chunk O2): a `traceparent` from
+/// a caller nobody trusts, and other schemes' IDs, one of them malformed.
+const FROM_OUTSIDE: [(&str, &str); 5] = [
+    (
+        "traceparent",
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    ),
+    ("X-Request-Id", "req-from-the-caller"),
+    ("b3", "80f198ee56343ba864fe8b2a57d3eff7-e457b5a2e4d86bd1-1"),
+    ("cf-ray", "8a1b2c3d4e5f6a7b-LHR"),
+    ("X-Correlation-Id", "not one id"),
+];
+
+/// Sends a greeting and a refusal through `send` (method, path, headers,
+/// body: the status), then checks what the collector was sent: on every
+/// host the same traces, metrics and logs, none carrying the visitor's
+/// name.
+pub(crate) fn reaches_the_collector(
+    collector: &Collector,
+    send: impl Fn(&str, &str, &[(&str, &str)], &str) -> u16,
+) {
+    let greeted = send(
+        "POST",
+        "/greeting",
+        &FROM_OUTSIDE,
+        &format!("{{\"name\": \"{NAME}\"}}"),
+    );
     assert_eq!(greeted, 200);
-    let refused = send("POST", "/greeting", "{\"name\": \"Nemo\"}");
+    let refused = send("POST", "/greeting", &[], "{\"name\": \"Nemo\"}");
     assert_eq!(refused, 422);
     let received = collector.wait_for(|received| {
         let traces = spans(&parts(received, "/v1/traces"));
@@ -291,6 +314,33 @@ pub(crate) fn reaches_the_collector(collector: &Collector, send: impl Fn(&str, &
         })
         .expect("the greeting's trace");
     assert_eq!(greeting["name"], "POST /greeting");
+    // The greeting's caller isn't trusted: its trace is its own, linked to
+    // the one it named, and the IDs it sent that read are kept beside it.
+    assert_ne!(greeting["traceId"], "4bf92f3577b34da6a3ce929d0e0e4736");
+    assert!(greeting.get("parentSpanId").is_none(), "{greeting}");
+    assert_eq!(
+        greeting["links"],
+        serde_json::json!([{
+            "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "spanId": "00f067aa0ba902b7",
+        }])
+    );
+    for (name, id) in [
+        ("jadpo.external_id.request_id", "req-from-the-caller"),
+        ("jadpo.external_id.b3", "80f198ee56343ba864fe8b2a57d3eff7"),
+        ("jadpo.external_id.cf_ray", "8a1b2c3d4e5f6a7b-LHR"),
+    ] {
+        assert_eq!(
+            attribute(&greeting["attributes"], name),
+            Some(&serde_json::json!({ "stringValue": id })),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        attribute(&greeting["attributes"], "jadpo.external_id.correlation_id"),
+        None,
+        "a malformed ID is refused"
+    );
     assert_eq!(
         attribute(&greeting["attributes"], "greeted"),
         Some(&serde_json::json!({ "intValue": "1" }))
@@ -366,8 +416,8 @@ fn jadpo_dev_sends_spans_metrics_and_logs_and_keeps_them() {
     let records = run(&["records".to_string(), "update".to_string()], &env);
     assert_eq!(records.code, 0, "{}{}", records.stdout, records.stderr);
     let dev = Dev::start_exporting(dir.path());
-    reaches_the_collector(&collector, |method, path, body| {
-        dev.send(method, path, &[], body).status
+    reaches_the_collector(&collector, |method, path, headers, body| {
+        dev.send(method, path, headers, body).status
     });
     let jadpo = |args: &[&str]| {
         let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
@@ -473,4 +523,39 @@ fn a_personal_field_given_as_a_label_is_refused() {
         .filter_map(|diagnostic| diagnostic["rule"].as_str())
         .collect();
     assert!(rules.contains(&"telemetry.personal_data"), "{rules:?}");
+}
+
+/// `trusted_callers:` lists services by their subject (chunk O2): an app
+/// whose services can't sign in has none to trust, and a list of anything
+/// but text is refused, each where it is written.
+#[test]
+fn trusted_callers_name_services_that_sign_in() {
+    let titles = |trusted: &str| {
+        let dir = tempdir::Dir::new("telemetry-trusted");
+        project_at(
+            dir.path(),
+            &format!(
+                "application {{\n    telemetry: {{\n        endpoint: config.collector\n        trusted_callers: {trusted}\n    }}\n}}\n"
+            ),
+        );
+        let env = Environment::empty().with_cwd(dir.path());
+        let checked = run(&["check".to_string(), "--json".to_string()], &env);
+        assert_ne!(checked.code, 0, "{}", checked.stdout);
+        let report: Value = serde_json::from_str(&checked.stdout).expect("JSON");
+        report["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .filter(|diagnostic| diagnostic["rule"] == "telemetry.settings_invalid")
+            .filter_map(|diagnostic| diagnostic["message"].as_str().map(str::to_string))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        titles("[\"orders\"]"),
+        ["`trusted_callers:` names services, but no service signs in"]
+    );
+    assert_eq!(
+        titles("[orders, 3]"),
+        ["`telemetry:`'s `trusted_callers:` must list services by their subject"]
+    );
 }

@@ -88,6 +88,9 @@ pub struct Reading {
     /// What a `401` or `403` means, decided by where the request's
     /// credential came from (chunk 10.3f).
     pub rejected: Rejected,
+    /// The header the provider's answers carry a request ID in, as its
+    /// package's `request_id_header:` names it, in lowercase (chunk O2).
+    pub request_id: Option<String>,
 }
 
 /// What a provider rejecting a call's credential, a `401` or `403`, means
@@ -149,6 +152,58 @@ pub struct Request {
     ///
     /// [`Repeat`]: crate::capability::Repeat
     pub repeatable: bool,
+    /// The request ID the provider answered with, as the package driver
+    /// read it from the header `reading` names, kept for the call's span
+    /// (chunk O2). Shared by its clones, since the driver reads the one it
+    /// was handed.
+    pub answered: Answered,
+}
+
+/// A provider's request ID, kept by the package driver as it reads the
+/// answer; any two compare equal, so it never changes what a request is.
+#[derive(Clone, Default)]
+pub struct Answered(Rc<std::cell::RefCell<Option<String>>>);
+
+impl Answered {
+    /// Keeps the ID header `name` of an answer's `headers` carries, when it
+    /// is one ([`crate::telemetry::incoming::opaque`]): a value past its
+    /// bounds, or a header given twice, is refused, never kept.
+    pub fn keep(&self, name: Option<&str>, headers: &[(String, String)]) {
+        let Some(name) = name else {
+            return;
+        };
+        let mut lines = headers
+            .iter()
+            .filter(|(header, _)| header.eq_ignore_ascii_case(name));
+        let (Some((_, value)), None) = (lines.next(), lines.next()) else {
+            return;
+        };
+        if value.len() > crate::telemetry::incoming::MOST_HEADER {
+            return;
+        }
+        if let Some(id) = crate::telemetry::incoming::opaque(value) {
+            *self.0.borrow_mut() = Some(id.to_string());
+        }
+    }
+
+    /// Takes the ID kept, leaving none.
+    pub fn take(&self) -> Option<String> {
+        self.0.borrow_mut().take()
+    }
+}
+
+impl PartialEq for Answered {
+    fn eq(&self, _: &Answered) -> bool {
+        true
+    }
+}
+
+impl Eq for Answered {}
+
+impl fmt::Debug for Answered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Answered")
+    }
 }
 
 impl Request {
@@ -1545,6 +1600,7 @@ fn request(
         reused: None,
         aws: aws_json,
         rejected: credential.map_or_else(Rejected::default, |credential| credential.rejected),
+        request_id: plan.request_id_header.clone(),
     };
     let mut keying = None;
     if let Some(idempotency) = &plan.idempotency {
@@ -1577,6 +1633,7 @@ fn request(
             reading,
             // Set when the call takes it.
             repeatable: false,
+            answered: Default::default(),
         },
         fields,
         keying,
@@ -2168,6 +2225,7 @@ mod tests {
             timeout_ms: 1000,
             reading,
             repeatable: false,
+            answered: Default::default(),
         }
     }
 
@@ -2193,6 +2251,7 @@ mod tests {
             reused: Some("key_reused".into()),
             aws: false,
             rejected: Rejected::Misconfigured,
+            request_id: None,
         };
         let sent = request(reading);
         assert_eq!(
@@ -2300,6 +2359,7 @@ mod tests {
             address: Address::Setting(0),
             credential,
             credential_header: None,
+            request_id_header: None,
             headers: Vec::new(),
             protocol: Protocol::JsonHttp,
             aws: None,

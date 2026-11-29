@@ -197,6 +197,7 @@ impl S3Store {
             },
             reading: Reading::default(),
             repeatable: true,
+            answered: Default::default(),
         })
     }
 

@@ -768,7 +768,8 @@ packages.
 | `oauth:` | The provider's authorize, token and revoke addresses, for a connection whose credential is an `OAuthGrant` (see "Acting for each user") |
 | `idempotency:` | `header:` (where the key goes), `window:` (how long the provider keeps a key; required), `max_length:`, the provider's error codes `in_use:` (the key's first request is still running), `reused:` (the key came with a different request) and `new_key_on:` (the first attempt failed and the key cannot be used again), and `replays_failures: true` (default false) for a provider that replays a failed answer under the same key. Left out when the API takes no key |
 | `error_code:` | Where the provider's error code is in a failed response |
-| `webhooks:` | `check:` (the signature scheme), `event_id:`, `event_type:`, `occurred_at:` where the body says when the event happened, `header:` for `SignatureScheme.hmac_sha256`, and `handshake:` where the provider needs one |
+| `request_id_header:` | The header the provider's answers carry its own request ID in (Stripe's `"Request-Id"`), kept on each call's span as `jadpo.provider.request_id` ([Trace context and request IDs from outside](16-built-in-services.md#trace-context-and-request-ids-from-outside)) |
+| `webhooks:` | `check:` (the signature scheme), `event_id:`, `event_type:`, `occurred_at:` where the body says when the event happened, `header:` for `SignatureScheme.hmac_sha256`, `handshake:` where the provider needs one, and `request_id_header:`, the header each delivery carries its request ID in (GitHub's `"X-GitHub-Delivery"`), kept on the delivery's request once its signature checks |
 | `polls:` | Operations the runtime calls on a schedule, each with a default interval and the event emitted when the answer changes |
 | `erasure:` | The operation that deletes a person at the provider and the key it takes (`by:`) |
 | `max_concurrent:` | How many of its calls run at once per app instance |
@@ -7794,6 +7795,13 @@ again, and how its answer is classified and read.
   `outcome_unknown` for an unkeyed one; a request that never left
   `unavailable`. `reused:` is a code like any other, so a key sent with a
   different request is a fault.
+- **The provider's request ID.** When the package names
+  `request_id_header:`, the ID an answer carries there is kept on the
+  call's span as `jadpo.provider.request_id`, whatever the answer was, so
+  a failed call can be named to the provider's support. One that isn't 1
+  to 128 visible characters with no spaces, or comes in two lines, is
+  refused and not kept
+  ([Trace context and request IDs from outside](16-built-in-services.md#trace-context-and-request-ids-from-outside)).
 - **The answer** is kept as sent on a recording, and decoded again by the
   build that replays it. It is read from `output_at:` (nothing there is a
   fault) with its output type's codec, every field it declares decoded as
@@ -8353,8 +8361,12 @@ and queues under [How queues are received](#how-queues-are-received).
   store, the provider's id is recorded under `webhook <connection>` in
   `jadpo_received_events`, then the event's outbox row and a delivery for
   each subscriber are written, as an action's events are (its trace the
-  request's, `traceparent` continued; depth 0; `within:` counted from
-  arrival). An id already recorded is a repeat: answered `204` as the
+  request's own, linked to any `traceparent` it brought, since a provider
+  is never a trusted caller; depth 0; `within:` counted from arrival).
+  The provider's request ID, from the header `webhooks: {
+  request_id_header: }` names, is kept on the request's root span once
+  the signature checks, and refused as any outside ID is when it isn't one
+  ([Trace context and request IDs from outside](16-built-in-services.md#trace-context-and-request-ids-from-outside)). An id already recorded is a repeat: answered `204` as the
   first was, nothing kept. The tick deletes ids received more than 30 days
   ago, longer than any provider retries. A store that can't be reached is
   `503 unavailable`, nothing kept, so the provider sends it again.
@@ -8949,7 +8961,7 @@ package's name, as its types are.
 | Connections to packages and the network report | Built. |
 | Lazy loading, the package cache and two versions side by side | Built. |
 | The OpenAPI importer, and the scoped review of an import's types | Built. |
-| Provider calls, decoding, `wire_parts:` and retries | Built. |
+| Provider calls, decoding, `wire_parts:` and retries | Built, with the provider's request ID from `request_id_header:` on each call's span ([How provider calls are made](#how-provider-calls-are-made)). |
 | A provider's failures read by `wire_status:` and `wire_name:` ([A provider's failures](#a-providers-failures)) | Built. |
 | Walking a list operation's pages with `batches.each` or a file helper's write ([Pages of results](#pages-of-results)) | Built, but for a `batches.each` whose `each:` action makes outside calls ([Jobs and events](12-jobs-and-events.md#walking-records-or-a-providers-list-batcheseach)). |
 | No transaction open during a call, and several changing calls in one action | Built. |
@@ -8957,7 +8969,7 @@ package's name, as its types are.
 | The contract run, `jadpo test --kind contract` ([Tests and fakes](#tests-and-fakes)) | Built: the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox with the settings `jadpo dev` reads, a live or unset connection refused; an unconfirmed written operation no case sends failing the run; each of the app's own integrations' suites taken through `--live`; and, with `report_decode_failures: true`, each answer a package from the registry can't decode sent to `POST decode-failures` by its shape. |
 | The `email` capability with SMTP and Resend | Built. |
 | Package actions, subscribers, recipes and polls | Built. |
-| Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built. |
+| Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
 | Services (`runs:`) | Not built yet, nor is `jadpo services`. |
 | OAuth grants | Not built yet: the application's `grants:` is `toolchain.not_built_yet` where it is written, and `jadpo dev grants add` isn't a command yet. |
 | A release's facts and change record in `jadpo package check` and `show`, the previous release's examples and tests run against the new code, and `jadpo package verify` with the fingerprints ([How they are worked out](#how-a-releases-facts-change-record-and-fingerprints-are-worked-out)) | Built. |
