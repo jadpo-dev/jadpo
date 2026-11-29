@@ -318,12 +318,6 @@ pub fn people(db: &dyn Db, project: Project) -> (String, Vec<Value>) {
             }),
         ));
         markdown.push('\n');
-        for unbuilt in &erasure.unbuilt {
-            markdown.push_str(&format!(
-                "Erasing them isn't possible yet: {unbuilt}. Calling `{}.erase` is refused.\n\n",
-                person.name
-            ));
-        }
         let queries = reading_kept(db, project, &person.name);
         if !queries.is_empty() {
             markdown.push_str(&format!(
