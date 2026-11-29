@@ -41,6 +41,8 @@ pub struct TestFailure {
     /// The id of its trace, kept for `jadpo trace` (`--keep-failed`;
     /// chunk E0).
     pub trace: Option<String>,
+    /// What ran, its clock and how its fakes were used (chunk W3).
+    pub what_ran: crate::what_ran::WhatRan,
 }
 
 impl TestFailure {
@@ -153,6 +155,7 @@ pub(crate) fn generated(
         rerun: rerun.named(&test.file, test.line, &test.name),
         kept: Vec::new(),
         trace: None,
+        what_ran: crate::what_ran::WhatRan::default(),
         detail: Detail::Generated(Box::new(GeneratedInfo {
             route,
             request: broken.request,
@@ -267,6 +270,7 @@ pub(crate) fn prompt_recording(
         rerun: rerun.command(&test.file, test.line),
         kept: Vec::new(),
         trace: None,
+        what_ran: crate::what_ran::WhatRan::default(),
         detail: Detail::Recording(Box::new(RecordingInfo {
             operation: prompt.clone(),
             package: String::new(),
@@ -369,6 +373,7 @@ pub(crate) fn recording(
         rerun: rerun.command(&test.file, test.line),
         kept: Vec::new(),
         trace: None,
+        what_ran: crate::what_ran::WhatRan::default(),
         detail: Detail::Recording(Box::new(info)),
     }
 }
@@ -412,6 +417,7 @@ pub(crate) fn effects_differ(
         rerun: rerun.command(&location.path, location.line),
         kept: Vec::new(),
         trace: None,
+        what_ran: crate::what_ran::WhatRan::default(),
         location,
         detail: Detail::Fault(Box::new(FaultInfo {
             kind: "internal_fault".to_string(),
@@ -515,6 +521,7 @@ pub(crate) fn fakes_used(
             .map(|failed| failed.kept.clone())
             .unwrap_or_default(),
         trace: failed.and_then(|failed| failed.trace),
+        what_ran: crate::what_ran::WhatRan::default(),
         location,
         detail: Detail::Fake(Box::new(FakeInfo {
             operation: usage.operation.clone(),
@@ -856,6 +863,7 @@ fn ended(
                 rerun: rerun.command(&location.path, location.line),
                 kept: Vec::new(),
                 trace: None,
+                what_ran: crate::what_ran::WhatRan::default(),
                 location,
                 detail: Detail::Assertion(Box::new(assertion_failure(places, sources, assertion))),
             }
@@ -869,6 +877,7 @@ fn ended(
                 rerun: rerun.command(&location.path, location.line),
                 kept: Vec::new(),
                 trace: None,
+                what_ran: crate::what_ran::WhatRan::default(),
                 location,
                 detail: Detail::Failure(Box::new(failure_info(places, sources, failure))),
             }
@@ -882,6 +891,7 @@ fn ended(
                 rerun: rerun.command(&location.path, location.line),
                 kept: Vec::new(),
                 trace: None,
+                what_ran: crate::what_ran::WhatRan::default(),
                 location,
                 detail: Detail::Fault(Box::new(fault_info(places, sources, fault))),
             }
@@ -912,6 +922,7 @@ pub(crate) fn not_runnable(
         rerun: rerun.command(&test.file, test.line),
         kept: Vec::new(),
         trace: None,
+        what_ran: crate::what_ran::WhatRan::default(),
         detail: Detail::Fault(Box::new(FaultInfo {
             kind: "internal_fault".to_string(),
             subject: format!("internal_fault in test \"{}\"", test.name),

@@ -156,6 +156,11 @@ FAIL  a taken slot is the app's own failure
   reason: A scripted operation answers each call with the next scripted answer, so a call past the last means the code calls it more often than the test says; that call was answered with the generated default.
   next: Script an answer for every call of `couriers.bookings.create`, or find why the code calls it again (agent)
 
+  what ran: action book                      failed slot_gone
+              call couriers.bookings.create  failed slot_taken
+            action book
+              call couriers.bookings.create  answered
+  clock: 2000-01-01T00:00:00Z
   rule: test.fake_exhausted
   rerun: jadpo test domains/shipping/actions/book.test.jadpo:6 --seed 1
 

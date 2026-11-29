@@ -45,7 +45,7 @@ use std::collections::BTreeSet;
 
 use crate::batches::{BatchStart, Ran};
 use crate::budget::{Budget, Invocation};
-use crate::outbox::{DIVERGED, Delivery, FAILED};
+use crate::outbox::{DIVERGED, Delivery, FAILED, PENDING};
 use crate::runner::Deferred;
 use crate::test_run::AtClock;
 use jadpo_value::Value;
@@ -60,6 +60,8 @@ pub(crate) struct BetweenSteps {
     order: u64,
     undelivered: Option<Undelivered>,
     drawn: u64,
+    /// Each delivery attempted, in the order they ran (chunk W3).
+    attempts: Vec<Attempted>,
 }
 
 impl BetweenSteps {
@@ -91,6 +93,27 @@ pub struct Undelivered {
     pub diverged: bool,
 }
 
+/// One attempt at a delivery between a test's steps, as its report's
+/// `what ran` tells it (area 13, "What a failed test reports"; chunk W3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attempted {
+    /// The event's type, as written.
+    pub event: String,
+    /// The subscriber, as written.
+    pub subscriber: String,
+    /// The spans its subscriber's run began, by their places in the
+    /// invocation's list.
+    pub spans: std::ops::Range<usize>,
+    /// How it ended: `succeeded`, `pending` (to be tried again), `failed`,
+    /// `diverged`, `outcome_unknown`, or `given back` after a crash.
+    pub state: &'static str,
+    /// The attempt it was, from 1, when it is to be tried again or failed
+    /// for good.
+    pub attempt: Option<u32>,
+    /// When it is tried again, in milliseconds since 1970, for one that is.
+    pub next_ms: Option<i64>,
+}
+
 impl Ctx<'_> {
     /// Delivers what each of the test's steps emits before its next
     /// statement ([`after_step`]), drawing each delivery in the order
@@ -101,7 +124,16 @@ impl Ctx<'_> {
             order,
             undelivered: None,
             drawn: 0,
+            attempts: Vec::new(),
         });
+    }
+
+    /// Each delivery attempted between the test's steps so far, in the
+    /// order they ran (chunk W3).
+    pub fn attempts(&self) -> &[Attempted] {
+        self.background()
+            .between_steps()
+            .map_or(&[], |between| between.attempts.as_slice())
     }
 
     /// The delivery that failed for good between the test's steps, which
@@ -256,9 +288,32 @@ pub async fn after_step(
                 // an attempt after a crash sends the keys the first one
                 // sent (chunk 7.5d); the test's own are given back after
                 // (the attempt's own doing since chunk 7.9a).
+                let from = ctx.spans().len();
                 let attempted =
                     crate::runner::attempt_delivery(executor, ctx, &budget, delivery.clone(), None)
                         .await;
+                // What the report's `what ran` tells of it (chunk W3).
+                if let Some((_, state)) = &attempted {
+                    let (attempt, next_ms) = if *state == PENDING {
+                        retried(host, &delivery).await
+                    } else {
+                        (None, None)
+                    };
+                    let told = Attempted {
+                        event: written(&delivery.event).to_string(),
+                        subscriber: events.plan.subscriber(&delivery.subscriber).map_or_else(
+                            || written(&delivery.subscriber).to_string(),
+                            |plan| plan.name.clone(),
+                        ),
+                        spans: from..ctx.spans().len(),
+                        state,
+                        attempt,
+                        next_ms,
+                    };
+                    if let Some(between) = ctx.background_mut().between_steps_mut() {
+                        between.attempts.push(told);
+                    }
+                }
                 match attempted {
                     None => {
                         unclaimed.insert(delivery.id);
@@ -267,6 +322,9 @@ pub async fn after_step(
                         let mut undelivered = undelivered(events, host, &delivery).await;
                         undelivered.diverged = state == DIVERGED;
                         if let Some(between) = ctx.background_mut().between_steps_mut() {
+                            if let Some(last) = between.attempts.last_mut() {
+                                last.attempt = Some(undelivered.attempt);
+                            }
                             between.undelivered = Some(undelivered);
                         }
                         // Its subscriber's action ran from the test, which
@@ -319,6 +377,36 @@ pub async fn after_step(
                 pool_up(&mut pool, left);
             }
         }
+    }
+}
+
+/// The attempt `delivery`, to be tried again, was, from 1, and when it is
+/// tried again, as its record keeps them (chunk W3).
+async fn retried(host: &dyn crate::Host, delivery: &Delivery) -> (Option<u32>, Option<i64>) {
+    let Some(database) = host.database(&delivery.store) else {
+        return (None, None);
+    };
+    let Ok(rows) = database
+        .query_once(
+            "SELECT \"attempts\", \"next_attempt_at\" FROM \"jadpo_deliveries\" WHERE \"id\" = $1",
+            &[SqlValue::Uuid(delivery.id)],
+        )
+        .await
+    else {
+        return (None, None);
+    };
+    match rows.first().map(|row| row.as_slice()) {
+        Some([attempts, next, ..]) => (
+            match attempts {
+                SqlValue::Int4(n) => u32::try_from(*n).ok(),
+                _ => None,
+            },
+            match next {
+                SqlValue::Timestamp(micros) => Some(micros.div_euclid(1000)),
+                _ => None,
+            },
+        ),
+        _ => (None, None),
     }
 }
 
@@ -408,6 +496,7 @@ mod tests {
                 order,
                 undelivered: None,
                 drawn: 0,
+                attempts: Vec::new(),
             };
             (0..8).map(|_| between.draw() % 5).collect::<Vec<_>>()
         };

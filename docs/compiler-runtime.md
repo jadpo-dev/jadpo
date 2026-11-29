@@ -2296,6 +2296,29 @@ erasure a step, and then the check every test that erases runs
 (`export_after_erasure`). It runs on a database as an action test does,
 once, with no crash runs.
 
+**What a failed test reports** (area 13, "What a failed test reports";
+chunk W3). `test_run::once` hands back `Ran::what_ran`
+(`test_run::WhatRan`): the run's spans, taken from its `Ctx`; each event
+`Ctx::emitted` holds with the span it was emitted in, the innermost open
+when its step committed (`Ctx::emitted_in`); each delivery
+`test_steps::after_step` attempted between the steps
+(`test_steps::Attempted`: its event and subscriber as written, the spans
+its run began, how it ended and, for one to be tried again, its attempt and
+when, read back from `jadpo_deliveries`); and the clock at the start and at
+the end. `jadpo_test::what_ran::tell` makes the report's lines from it on a
+failed test, whichever executor ran it: each span a line, nested by its
+parents, a read or write named from its site's source as `jadpo trace`
+names one, and each delivery a `then` line with its subscriber's spans
+under it; a run of the same line with nothing under it is told once, with
+how many times. `screen.rs` shows them as `what ran`, `clock` and `fakes`
+before `data`, `trace`, `rule` and `rerun`, the last 20 lines of what ran
+without `--full`; `--json` has them as `ran`, `clock` and `fakes`. A
+record keeps each delivery and the clock (`record::Entry::Delivery` and
+`Entry::Clock`), so the differential run, the workerd comparison's
+included, holds every executor to what the report is made from, and
+`compiled::compare` also holds each test that failed both ways to the same
+`what ran`.
+
 **Differential test.** Every test runs interpreted and compiled, as Gleam
 runs one
 [language test project](https://raw.githubusercontent.com/gleam-lang/gleam/main/test/language/Makefile)
