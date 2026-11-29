@@ -867,29 +867,6 @@ impl Body<'_> {
                 .edit(removal, ""),
             );
         }
-        // What isn't built yet, refused where the erasure is written.
-        let unbuilt = self
-            .writes
-            .erasure(entity)
-            .map(|erasure| erasure.unbuilt.clone())
-            .unwrap_or_default();
-        if let Some(first) = unbuilt.first() {
-            let mut first = first.clone();
-            if let Some(head) = first.get(..1) {
-                first = format!("{}{}", head.to_uppercase(), &first[1..]);
-            }
-            self.out.push(
-                Diagnostic::new(
-                    &rule::TOOLCHAIN_NOT_BUILT_YET,
-                    format!("Erasing a `{entity}` here isn't built yet"),
-                )
-                .at(head_span.clone(), "decided, not built")
-                .reason(format!(
-                    "{first}, which erasure can't do yet: accepted, the app would believe a `{entity}` erased while data of theirs remains."
-                ))
-                .next(format!("Erase a `{entity}` in an action of your own for now")),
-            );
-        }
         // An entry in the log is what keeps them erased after a restore.
         if !self.writes.names_an_erasure_log() {
             self.out.push(
@@ -1520,7 +1497,6 @@ impl Body<'_> {
             );
             return;
         } else {
-            self.audited_delete(entity, rules, span);
             return;
         };
         self.out.push(
@@ -1528,54 +1504,6 @@ impl Body<'_> {
                 .at(span, "a lifecycle keeps it")
                 .reason(reason)
                 .next(next),
-        );
-    }
-
-    /// A delete the audit trail can't record yet (area 16, "Audit trail";
-    /// chunk B11): one whose cascade removes or changes an audited record,
-    /// which the database does with no entry, and the removal of an
-    /// audited record of a person's, whose history would outlive it
-    /// beyond the reach of the person's erasure.
-    fn audited_delete(&mut self, entity: &str, rules: &WriteRules, span: Span) {
-        let written = format!("{entity}.delete");
-        let (reason, next) = if let Some((holder, field, cascades)) = &rules.reaches_audited {
-            let what = if *cascades {
-                format!(
-                    "Removing a `{entity}` removes the `{holder}` records whose `{field}` points at it (`on_delete: OnDelete.cascade`)"
-                )
-            } else {
-                format!(
-                    "Removing a `{entity}` clears `{field}` on the `{holder}` records that point at it (`on_delete: OnDelete.cleared`)"
-                )
-            };
-            (
-                format!(
-                    "{what}, and `{holder}` keeps a history of its changes (`audit:`), which doesn't yet record a change the database's cascade makes: accepted, the change would have no entry."
-                ),
-                format!(
-                    "Make `{holder}.{field}` `OnDelete.restricted` and change those records first in the same action, or leave `audit:` out of `{holder}` for now"
-                ),
-            )
-        } else if rules.audited && rules.person_owned {
-            (
-                format!(
-                    "A `{entity}` belongs to a person, and its history (`audit:`) would be kept after the record is removed, where erasing the person, which deletes a record's history with the record, can't reach it: accepted, data of theirs would outlive their erasure."
-                ),
-                format!(
-                    "Give `{entity}` a lifecycle with a `delete` transition, so a deleted record is kept hidden until its person is erased, or leave `audit:` out of `{entity}` for now"
-                ),
-            )
-        } else {
-            return;
-        };
-        self.out.push(
-            Diagnostic::new(
-                &rule::TOOLCHAIN_NOT_BUILT_YET,
-                format!("`{written}` isn't built yet here"),
-            )
-            .at(span, "decided, not built")
-            .reason(reason)
-            .next(next),
         );
     }
 

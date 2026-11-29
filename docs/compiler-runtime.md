@@ -2802,7 +2802,8 @@ queues a `PersonErased` for each, its payload the runtime's JSON (`entity`,
 
 An audited entity among those it deletes adds a part deleting the
 `jadpo_audit` rows of the records found of it, by its born name
-(`text::erase`'s `audited`). The commit of an erasure that deleted or
+(`text::erase`'s `audited`), and one among those it keeps a part
+erasing the person's values in theirs (`text::KeptHistory`). The commit of an erasure that deleted or
 cleared a `File` releases its bytes through area 16's count of holders
 (§2.6, "Files and a file's run"). `crates/jadpo-cli/tests/erasure.rs`
 runs a library's erasure through `jadpo test` and reads the rows and the
@@ -2910,6 +2911,36 @@ its others (`text::audit_purge`, by born name and `at`).
 `crates/jadpo-cli/tests/audit.rs` runs the trail through `jadpo test` and
 reads its rows, its erasure and its retention's batches; its tests run
 compiled with the interpreter's records in the gate's compiled step.
+
+What a history keeps (chunk B16). An `AuditedField`'s JSON codec is its
+field's wrapped in `files_as_audited`, so `audit::text_of` writes each
+`File` the value holds, however deep, as an `AuditedFile` (`id` from its
+key, `name`, `size`, `digest` from its hash), after `audited_files` turns
+each `File` record into one; a field holding a `PasswordHash`
+(`jadpo_check::types::holds_password_hash`) is `sealed`, kept as changed
+with no value. A field with its own `retention:` names its `since:`, and
+`audit::record` writes the earlier of that field's values before and after
+into its change's JSON as `since`. Its `PurgeKind::FieldRetention` plan
+clears the record's value inside `text::with_history_copies_blanked`,
+which blanks every copy those records' entries hold in the same statement,
+and a `PurgeKind::AuditField` plan after it blanks, in batches, each copy
+whose `since` is before the cutoff (`text::audit_field_expiry`). A delete
+of a record whose cascade reaches audited records carries a
+`CascadePlan` (`Planner::cascades`): for each audited entity it deletes
+records of, or whose `OnDelete.cleared` reference it clears, a
+`text::cascade_reach` query walking the cascades from the record's `id`
+(the purge's `cascades_from` numbering), read and locked before the
+delete by `audit::cascade_before`; once it has run, `audit::record_cascade`
+writes each as `.deleted` or, read again, `.updated`, with `cause_entity`
+(born name) and `cause_id` columns, which `history` gives by the entity's
+name now. An erasure's statement rewrites the history of each audited
+record it keeps (`text::KeptHistory` on a `Keeps` or an `Own`): each value
+of a reference naming a record it deletes, and of each marked field it
+clears there, becomes `<erased>` (`jadpo_std::audit::ERASED`), from the
+same snapshot; a person's own record kept field by field keeps its
+history rather than having it deleted. `crates/jadpo-cli/tests/audit_kept.rs`
+runs these through `jadpo test`, compiled too, and reads the rows, the
+erased values and the field's retention's batches.
 
 **Lifecycles and purge.** `jadpo-plan`'s `Planner::access` adds an entity's
 `visible:` to every query, `get`, child include, update, delete and
