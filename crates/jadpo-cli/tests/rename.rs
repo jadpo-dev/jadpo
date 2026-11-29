@@ -379,6 +379,10 @@ fn a_name_it_cant_rename_is_refused_with_why() {
             "error: `planning` is a domain\n  reason: A domain's name is its folder's, and renaming one moves the folder and every call into it, which `jadpo domain rename` does.\n  next: Run `jadpo domain rename planning plans` (agent)\n",
         ),
         (
+            &["rename", "Todo.id", "key"],
+            "error: `Todo.id` is `Todo`'s identity\n  reason: An entity's first field is always `id`, the `Uuid` the store generates when a record is created, so it keeps its name.\n  next: Rename another field of `Todo` (agent)\n",
+        ),
+        (
             &["rename", "TodoView", "Text"],
             "error: `Text` is a built-in type\n  reason: Built-in and standard types exist without being declared, and their names can't be reused.\n  next: Run `jadpo rename TodoView <new-name>` with another name (agent)\n",
         ),
@@ -992,4 +996,289 @@ fn renaming_a_variant_and_a_json_field_keeps_stored_values_on_both_executors() {
             "{row}"
         );
     }
+}
+
+/// The teaching example `name` (`examples/<name>/`), copied whole into
+/// `folder(test)`, as committed.
+fn example(test: &str, name: &str) -> PathBuf {
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir_all(to).expect("folders");
+        for entry in fs::read_dir(from).expect("a folder") {
+            let entry = entry.expect("an entry");
+            let path = entry.path();
+            let target = to.join(entry.file_name());
+            if path.is_dir() {
+                if entry.file_name() != ".jadpo" && entry.file_name() != "build" {
+                    copy(&path, &target);
+                }
+            } else {
+                fs::copy(&path, &target).expect("a copy");
+            }
+        }
+    }
+    let root = folder(test).join(name);
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(name),
+        &root,
+    );
+    ok(&jadpo(&root, &["check"]));
+    root
+}
+
+#[test]
+fn a_library_constant_read_bare_inside_its_library_is_renamed() {
+    let root = example("library-constant", "13-lettings-office");
+    ok(&jadpo(
+        &root,
+        &["rename", "deposits.cap_weeks", "most_weeks"],
+    ));
+    let library = read(&root, "domains/lettings/libraries/deposits.jadpo");
+    assert!(
+        library.contains("    constant most_weeks: DepositWeeks = 5\n"),
+        "{library}"
+    );
+    assert!(
+        library.contains("        return DepositAmount(rent * most_weeks)\n"),
+        "{library}"
+    );
+    ok(&jadpo(&root, &["check"]));
+}
+
+#[test]
+fn a_type_named_in_a_tests_config_is_renamed() {
+    let root = example("test-config", "13-lettings-office");
+    ok(&jadpo(&root, &["rename", "Verbosity", "LogDetail"]));
+    let test = read(
+        &root,
+        "domains/lettings/actions/repair_audit_line.test.jadpo",
+    );
+    assert!(
+        test.contains("        log_level: LogDetail.verbose\n"),
+        "{test}"
+    );
+    ok(&jadpo(&root, &["check"]));
+}
+
+#[test]
+fn an_entity_fields_rules_lifecycle_and_conflicts_follow_its_rename() {
+    let root = example("entity-blocks", "10-library-loans");
+    // A unique rule and an index over the field.
+    ok(&jadpo(&root, &["rename", "Loan.due_on", "due_date"]));
+    let loan = read(&root, "domains/lending/entities/loan.jadpo");
+    assert!(
+        loan.contains("        one_loan_per_due_date: [book_id, due_date]\n"),
+        "{loan}"
+    );
+    assert!(loan.contains("        by_due_on: [due_date]\n"), "{loan}");
+    ok(&jadpo(&root, &["check"]));
+    // The lifecycle's condition, transition and purge.
+    ok(&jadpo(&root, &["rename", "Member.left_at", "gone_at"]));
+    let member = read(&root, "domains/lending/entities/member.jadpo");
+    for line in [
+        "        visible: gone_at == none\n",
+        "                when: gone_at == none\n",
+        "                    gone_at: clock.now\n",
+        "            since: gone_at\n",
+    ] {
+        assert!(member.contains(line), "{line}{member}");
+    }
+    ok(&jadpo(&root, &["check"]));
+    // A write's `conflict:` arm, keyed by the field.
+    ok(&jadpo(&root, &["rename", "Member.email", "address"]));
+    let enrol = read(&root, "domains/lending/actions/enrol.jadpo");
+    assert!(
+        enrol.contains("            Member.address: EmailTaken {\n"),
+        "{enrol}"
+    );
+    ok(&jadpo(&root, &["check"]));
+    // A delete's `conflict:` arm, keyed by a reference that refuses it.
+    ok(&jadpo(&root, &["rename", "Loan.book_id", "copy_id"]));
+    let withdraw = read(&root, "domains/lending/actions/withdraw_copy.jadpo");
+    assert!(
+        withdraw.contains("            Loan.copy_id: BookHasLoans\n"),
+        "{withdraw}"
+    );
+    ok(&jadpo(&root, &["check"]));
+    // A copy's reads in tests, inside an inline function.
+    ok(&jadpo(&root, &["rename", "Book.title", "name"]));
+    let browse = read(&root, "domains/lending/queries/browse_books.test.jadpo");
+    assert!(
+        browse.contains("list.map(first.items, book -> book.name)"),
+        "{browse}"
+    );
+    let due = read(&root, "domains/lending/queries/loans_due.test.jadpo");
+    assert!(due.contains("loan -> loan.book.name"), "{due}");
+    ok(&jadpo(&root, &["check"]));
+}
+
+#[test]
+fn renaming_an_entity_renames_its_not_found_failure() {
+    let root = example("not-found", "10-library-loans");
+    // Alone, it is refused toward the entity.
+    let alone = jadpo(&root, &["rename", "LoanNotFound", "BorrowingNotFound"]);
+    assert_eq!(alone.code, 2, "{}", alone.stdout);
+    assert!(
+        alone
+            .stderr
+            .starts_with("error: `LoanNotFound` is `Loan`'s not-found failure\n"),
+        "{}",
+        alone.stderr
+    );
+    assert!(
+        alone
+            .stderr
+            .contains("  next: Run `jadpo rename Loan Borrowing` (agent)\n"),
+        "{}",
+        alone.stderr
+    );
+    // A failure the project declares moves with the entity.
+    ok(&jadpo(&root, &["rename", "Book", "Copy"]));
+    assert!(
+        !root
+            .join("domains/lending/failures/book_not_found.jadpo")
+            .exists()
+    );
+    let failure = read(&root, "domains/lending/failures/copy_not_found.jadpo");
+    assert!(
+        failure.contains("type CopyNotFound = Failure {\n"),
+        "{failure}"
+    );
+    let lend = read(&root, "domains/lending/actions/lend.test.jadpo");
+    assert!(lend.contains("fails CopyNotFound\n"), "{lend}");
+    assert!(!lend.contains("BookNotFound"), "{lend}");
+    ok(&jadpo(&root, &["check"]));
+    // One the compiler provides is renamed wherever it is named.
+    ok(&jadpo(&root, &["rename", "Loan", "Borrowing"]));
+    let lost = read(&root, "domains/lending/actions/declare_lost.jadpo");
+    assert!(
+        lost.contains("use lending/entities { Borrowing, BorrowingNotFound }\n"),
+        "{lost}"
+    );
+    assert!(
+        lost.contains(" fails BorrowingNotFound, LoanNotOut -> "),
+        "{lost}"
+    );
+    // It has no line of its own: its identity is the entity's.
+    let registry = read(&root, "database/identities.jadpo_record");
+    assert!(!registry.contains("LoanNotFound"), "{registry}");
+    ok(&jadpo(&root, &["check"]));
+}
+
+#[test]
+fn an_action_named_in_a_setting_is_renamed() {
+    let root = example("setting", "27-guest-house");
+    ok(&jadpo(&root, &["rename", "welcome_guest", "greet_guest"]));
+    let authentication = read(&root, "authentication.jadpo");
+    assert!(
+        authentication.contains("    on_first_sign_in: lodging.greet_guest\n"),
+        "{authentication}"
+    );
+    ok(&jadpo(&root, &["check"]));
+}
+
+#[test]
+fn a_packages_declaration_is_refused_before_anything_changes() {
+    let root = example("package", "26-delivery-desk");
+    let before = tree(&root);
+    let installed = jadpo(&root, &["rename", "Postcodes.v1.uk", "britain"]);
+    assert_eq!(installed.code, 2, "{}", installed.stdout);
+    assert!(
+        installed.stderr.starts_with(
+            "error: `Postcodes.v1.uk` belongs to the installed package `Postcodes.v1`\n"
+        ),
+        "{}",
+        installed.stderr
+    );
+    let own = jadpo(
+        &root,
+        &["rename", "SwiftCouriers.book_first_slot", "book_slot"],
+    );
+    assert_eq!(own.code, 2, "{}", own.stdout);
+    assert!(
+        own.stderr.starts_with(
+            "error: `SwiftCouriers.book_first_slot` belongs to the package `SwiftCouriers`\n"
+        ),
+        "{}",
+        own.stderr
+    );
+    assert_eq!(tree(&root), before, "a refused rename changes nothing");
+}
+
+#[test]
+fn a_copied_field_is_refused_toward_the_field_it_copies() {
+    let root = example("copied", "03-objects-and-enums");
+    let before = tree(&root);
+    let output = jadpo(&root, &["rename", "ChangeLine.cake", "dish"]);
+    assert_eq!(output.code, 2, "{}", output.stdout);
+    assert_eq!(
+        output.stderr,
+        "error: `ChangeLine.cake` is copied from `CakeLine.cake`
+  reason: A field brought in by `pick:` or `include:` has the name of the field it copies, so it is renamed there, with every copy.
+  next: Run `jadpo rename CakeLine.cake dish` (agent)
+  rule: cli.rename_arguments
+  help: https://jadpo.dev/docs/errors/cli.rename_arguments
+"
+    );
+    assert_eq!(tree(&root), before, "a refused rename changes nothing");
+}
+
+#[test]
+fn a_written_field_that_replaces_a_copy_follows_its_source() {
+    let root = example("replaced", "03-objects-and-enums");
+    // Alone, it would let the copy back in beside it.
+    let alone = jadpo(&root, &["rename", "LineReceipt.each", "price"]);
+    assert_eq!(alone.code, 2, "{}", alone.stdout);
+    assert!(
+        alone
+            .stderr
+            .starts_with("error: `LineReceipt.each` replaces the copy of `CakeLine.each`\n"),
+        "{}",
+        alone.stderr
+    );
+    assert!(
+        alone
+            .stderr
+            .contains("  next: Run `jadpo rename CakeLine.each price` (agent)\n"),
+        "{}",
+        alone.stderr
+    );
+    ok(&jadpo(&root, &["rename", "CakeLine.each", "price"]));
+    let receipt = read(&root, "domains/sales/actions/summarise_line.jadpo");
+    assert!(receipt.contains("    price: Sterling\n"), "{receipt}");
+    assert!(receipt.contains("        price: line.price\n"), "{receipt}");
+    assert!(!receipt.contains("each: "), "{receipt}");
+    ok(&jadpo(&root, &["check"]));
+}
+
+#[test]
+fn a_query_parameters_field_and_an_entity_a_route_writes_follow_their_renames() {
+    let root = example("query-parameter", "11-cake-shop");
+    // A query's parameter of a type that copies the field.
+    ok(&jadpo(
+        &root,
+        &["rename", "Order.collect_on", "collect_day"],
+    ));
+    let handovers = read(&root, "domains/bakery/queries/handovers.jadpo");
+    assert!(
+        handovers.contains("    where: Order.collect_day == day.collect_day\n"),
+        "{handovers}"
+    );
+    ok(&jadpo(&root, &["check"]));
+    // A route's action creates it: its policy is found by its name now.
+    ok(&jadpo(&root, &["rename", "Customer", "Patron"]));
+    ok(&jadpo(&root, &["check"]));
+}
+
+#[test]
+fn a_field_named_in_a_rule_across_its_types_fields_is_renamed() {
+    let root = example("type-rule", "19-book-club");
+    ok(&jadpo(&root, &["rename", "ClubMeeting.ends", "finishes"]));
+    let meeting = read(&root, "domains/bookclub/types/club_meeting.jadpo");
+    assert!(
+        meeting.contains("    rule ends_after_start: finishes > starts\n"),
+        "{meeting}"
+    );
+    ok(&jadpo(&root, &["check"]));
 }
