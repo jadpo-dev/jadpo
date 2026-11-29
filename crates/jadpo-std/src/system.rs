@@ -1008,8 +1008,14 @@ pub const AUDIT: SystemTable = SystemTable {
         // The W3C trace id it was made in, which a subscriber's delivery
         // keeps from the request that emitted its event.
         column("trace", SqlType::Text, true),
+        // For a change a delete's cascade made (chunk B16), the born name
+        // of the entity whose record's delete made it, and that record's
+        // `id`.
+        column("cause_entity", SqlType::Text, true),
+        column("cause_id", SqlType::Uuid, true),
         // Each changed field's name, and its value before and after as
-        // canonical text, server-only fields left out.
+        // canonical text, server-only fields left out; a field with its
+        // own retention with the `since:` its copy counts from.
         column("changes", SqlType::Json, false),
         // The encoding `changes` was written in (area 19, "Changing a
         // standard type's encoding").

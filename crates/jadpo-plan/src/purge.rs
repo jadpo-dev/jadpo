@@ -132,6 +132,11 @@ pub(crate) fn plans(
             && let Some(found) = cleared(entity, field, retention, setting)
         {
             out.push(found);
+            // The copies its history keeps go on the same schedule (area
+            // 16, "A field with its own retention"; chunk B16).
+            if let Some(found) = audited_field(entity, field, retention, setting) {
+                out.push(found);
+            }
         }
     }
     if let Some(found) = audited(entity, setting) {
@@ -162,6 +167,36 @@ fn audited(entity: &EntityModel, setting: &dyn Fn(&str) -> Option<u32>) -> Optio
         kind: PurgeKind::Audit,
         store,
         sql: text::audit_purge(&born, &cutoff, PURGE_BATCH),
+        params: purging.params,
+        after: 0,
+        after_setting: Some(setting(&retention.setting)?),
+    })
+}
+
+/// `field`'s retention on `entity`'s history, when it is audited (area
+/// 16, "A field with its own retention"; chunk B16): each entry's copy of
+/// the field blanked once the `since:` it was kept under is older than the
+/// cutoff, whether its record is there or not.
+fn audited_field(
+    entity: &EntityModel,
+    field_model: &FieldModel,
+    retention: &RetentionModel,
+    setting: &dyn Fn(&str) -> Option<u32>,
+) -> Option<PurgePlan> {
+    entity.audit.as_ref()?;
+    let store = entity.store.clone()?;
+    let mut purging = Purging::default();
+    let born = purging.param(
+        PurgeSource::Stored(jadpo_std::SqlValue::Text(entity.born.clone())),
+        SqlType::Text,
+    );
+    let cutoff = purging.param(PurgeSource::Cutoff, SqlType::Timestamp);
+    Some(PurgePlan {
+        clears: Vec::new(),
+        entity: entity.name.clone(),
+        kind: PurgeKind::AuditField(field_model.name.clone()),
+        store,
+        sql: text::audit_field_expiry(&born, &field_model.name, &cutoff, PURGE_BATCH),
         params: purging.params,
         after: 0,
         after_setting: Some(setting(&retention.setting)?),
@@ -243,7 +278,7 @@ pub(crate) fn signing_out(
 /// The entities deleting a record of `entity` cascades to, its own first,
 /// each numbered by its place, and each cascading reference followed, as
 /// the walk of [`not_held_anywhere`] numbers them.
-fn cascades_from<'m>(
+pub(crate) fn cascades_from<'m>(
     model: &'m DataModel,
     entity: &EntityModel,
 ) -> Option<(Vec<String>, Vec<Cascade<'m>>)> {
@@ -332,7 +367,7 @@ fn cleared(
         text::any_present(&held),
         text::less_than(&since.column, &cutoff),
     ];
-    let sql = text::clear(
+    let mut sql = text::clear(
         &entity.table,
         &columns,
         &set,
@@ -340,6 +375,14 @@ fn cleared(
         &since.column,
         PURGE_BATCH,
     );
+    // Each copy the cleared records' entries hold goes with the value.
+    if entity.audit.is_some() {
+        let born = purging.param(
+            PurgeSource::Stored(jadpo_std::SqlValue::Text(entity.born.clone())),
+            SqlType::Text,
+        );
+        sql = text::with_history_copies_blanked(&sql, &born, &field_model.name);
+    }
     Some(PurgePlan {
         clears: Vec::new(),
         entity: entity.name.clone(),
@@ -425,7 +468,10 @@ fn held_by(model: &DataModel, entity: &str) -> Option<Vec<Vec<(String, String)>>
 
 /// Each reference to `target`: its entity, its field and what deleting
 /// the target does to it.
-fn referring(model: &DataModel, target: &str) -> Vec<(String, String, Option<OnDelete>)> {
+pub(crate) fn referring(
+    model: &DataModel,
+    target: &str,
+) -> Vec<(String, String, Option<OnDelete>)> {
     let mut out = Vec::new();
     for child in &model.entities {
         for field in &child.fields {
