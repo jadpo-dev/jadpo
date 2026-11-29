@@ -623,6 +623,7 @@ fn request(url: &str, timeout_ms: u64, body: Option<&str>) -> Request {
         timeout_ms,
         reading: Reading::default(),
         repeatable: body.is_none(),
+        answered: Default::default(),
     }
 }
 

@@ -99,6 +99,7 @@ impl Webhook {
             reading: Reading::default(),
             // Sent under its id, a receiver keeps it once.
             repeatable: true,
+            answered: Default::default(),
         }
     }
 }
@@ -173,6 +174,7 @@ impl Outgoing {
             reading: Reading::default(),
             // Sent under its id, a receiver keeps it once.
             repeatable: true,
+            answered: Default::default(),
         }
     }
 }

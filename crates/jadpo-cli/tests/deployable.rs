@@ -1506,8 +1506,8 @@ fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
         .as_str()
         .expect("its address")
         .to_string();
-    super::telemetry::reaches_the_collector(&collector, |method, path, body| {
-        exchange(&address, method, path, body).0
+    super::telemetry::reaches_the_collector(&collector, |method, path, headers, body| {
+        exchanged_with(&address, method, path, headers, body).0
     });
     let resource = collector.received();
     let traces = resource

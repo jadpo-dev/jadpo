@@ -754,6 +754,7 @@ async fn streamed(
                 },
                 // Set when the call takes it.
                 repeatable: false,
+                answered: Default::default(),
             };
             (request, None)
         }

@@ -456,29 +456,8 @@ work below (Richard, 2026-11-08).
     use: a vendor stays an endpoint and a header. E1, in item 3, puts path
     IDs on requests.
     - [x] **O1 The `telemetry:` section**: area 16, "Telemetry", "Custom metrics" and its notes; area 17, "Traces, metrics and logs in development"; area 14, "`jadpo traces`, `jadpo metrics` and `jadpo logs`"; compiler-runtime §2.6, "Telemetry".
-    - [ ] **O2 Trace context and outside request IDs** `opus · high`
-      **needs a maintainer** before building: area 16, "Telemetry"; area
-      7, where `x-request-id` is written; area 11, "How provider calls are
-      made" and "How webhooks are received". Today an incoming
-      `traceparent` is always continued, and request IDs in any other
-      format are dropped. Recommended: Jadpo's own `request_id` and trace
-      stay primary; a caller listed as trusted (another app of the same
-      installation) has its `traceparent` continued, and any other gets a
-      new trace with a span link to its own; B3, Jaeger's
-      `uber-trace-id`, `X-Amzn-Trace-Id`, `X-Cloud-Trace-Context`,
-      `X-Request-Id`, `X-Correlation-Id` and `cf-ray` are read and kept as
-      searchable `jadpo.external_id.<source>` attributes, never merged, so
-      a reused ID finds several requests; and a package declares the
-      header its provider's answers and webhooks carry a request ID in
-      (Stripe's `Request-Id`, GitHub's `X-GitHub-Delivery`), kept on the
-      call's span.
-    - [ ] **O3 The build manifest as an open protocol** `opus · high`
-      **needs a maintainer** before building: area 16, "What is sent";
-      area 18, "The manifest". A deploy uploads each build's manifest, but
-      the pages don't say where or in what form. Recommended: a published
-      endpoint and format, with a conformance test like the registry
-      protocol's, so any monitoring product decodes `jadpo.path`, source
-      locations and the build id the same way.
+    - [x] **O2 Trace context and outside request IDs**: area 16, "Trace context and request IDs from outside" and its notes; area 11, "How the API is reached: `provider.jadpo`" and "How webhooks are received"; area 7, "How failures reach the client"; compiler-runtime §2.6, "Trace context from outside".
+    - [x] **O3 The build manifest as an open protocol**: area 16, "The manifest protocol" and its notes; area 14, "`jadpo manifest`"; area 18, "Production builds"; compiler-runtime §2.6, "The manifest protocol".
     - [ ] **O4 Who may read an app's telemetry** **needs a maintainer**:
       area 9; area 18, "The manifest". A service showing telemetry to
       readers with different permissions needs the app's roles and what

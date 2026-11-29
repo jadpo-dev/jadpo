@@ -244,6 +244,11 @@ pub struct Ctx<'p> {
     /// The address the request being answered counts as (area 10, "Client
     /// addresses"); `None` when none is known.
     client: Option<String>,
+    /// What the request being answered brought from outside about its
+    /// trace (area 16, "Trace context and request IDs from outside"; chunk
+    /// O2): the trace context its `traceparent` named, which is continued
+    /// only for a trusted caller, and the attributes its root span keeps.
+    outside: Option<Box<crate::telemetry::incoming::Outside>>,
     /// The cookie binding a `same_browser:` magic link to this browser,
     /// as the request being answered sent it (area 8; chunk 7.3b3).
     sign_in_cookie: Option<String>,
@@ -403,6 +408,7 @@ impl<'p> Ctx<'p> {
             held: None,
             caller: None,
             client: None,
+            outside: None,
             sign_in_cookie: None,
             sign_in_refused: None,
             unpoliced: false,
@@ -778,6 +784,12 @@ impl<'p> Ctx<'p> {
         }
     }
 
+    /// Keeps a provider's request ID on the call span `begun` started
+    /// (chunk O2).
+    pub(crate) fn span_request_id(&mut self, begun: crate::spans::Begun, id: String) {
+        self.spans.request_id(begun, id);
+    }
+
     /// Where the operation at `site` of the frame on top is, for its span:
     /// `None` at no site of its own ([`Frame::ENTRY`]), as a route's query
     /// the runtime reads on the route's behalf.
@@ -903,6 +915,49 @@ impl<'p> Ctx<'p> {
     /// Sets the address the request being answered counts as.
     pub fn set_client(&mut self, client: Option<String>) {
         self.client = client;
+    }
+
+    /// What the request being answered brought from outside about its
+    /// trace (chunk O2).
+    pub fn outside(&self) -> Option<&crate::telemetry::incoming::Outside> {
+        self.outside.as_deref()
+    }
+
+    pub fn outside_mut(&mut self) -> &mut crate::telemetry::incoming::Outside {
+        self.outside.get_or_insert_with(Box::default)
+    }
+
+    /// Takes what the request being answered brought from outside, leaving
+    /// nothing.
+    pub fn take_outside(&mut self) -> crate::telemetry::incoming::Outside {
+        self.outside
+            .take()
+            .map(|outside| *outside)
+            .unwrap_or_default()
+    }
+
+    /// Continues the trace context the request named, once its caller,
+    /// `caller`, is known to be one `telemetry: { trusted_callers: }` lists (chunk O2):
+    /// the request's trace becomes a new span of it, in place of the trace
+    /// of its own it started, and the link to it goes.
+    pub fn continue_trusted(
+        &mut self,
+        plan: Option<&jadpo_std::telemetry::TelemetryPlan>,
+        caller: &Caller,
+    ) {
+        let Some(named) = self
+            .outside
+            .as_ref()
+            .and_then(|outside| outside.named.filter(|_| outside.continued.is_none()))
+        else {
+            return;
+        };
+        if !crate::telemetry::incoming::trusted(plan, caller) {
+            return;
+        }
+        let continued = self.new_span(named);
+        self.set_trace(Some(continued));
+        self.outside_mut().continued = Some(continued);
     }
 
     /// The cookie binding a `same_browser:` magic link to the browser the

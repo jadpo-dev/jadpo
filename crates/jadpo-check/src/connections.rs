@@ -82,6 +82,9 @@ pub struct Reach {
     /// `credential_header:`, the header `CredentialScheme.header` sends the
     /// credential in (chunk 5.5v7).
     pub credential_header: Option<String>,
+    /// `request_id_header:`, the header the provider's answers carry a
+    /// request ID in (chunk O2).
+    pub request_id_header: Option<String>,
     /// `headers:`, the fixed headers every request carries, each its name
     /// and value (chunk 5.5v7).
     pub headers: Vec<(String, String)>,
@@ -150,6 +153,9 @@ pub struct WebhookReach {
     pub occurred_at: Option<String>,
     /// `handshake:`'s rule after `WebhookHandshake.`, `sns` (chunk 7.7b).
     pub handshake: Option<String>,
+    /// `request_id_header:`, the header each delivery carries the
+    /// provider's request ID in (chunk O2).
+    pub request_id_header: Option<String>,
 }
 
 /// A provider's `idempotency:` (area 11, "How the API is reached"): what
@@ -614,6 +620,9 @@ pub fn reach(db: &dyn Db, project: Project, home: &PackageHome) -> Option<Reach>
                         Some("event_id") => webhooks.event_id = text_of(&inner),
                         Some("event_type") => webhooks.event_type = text_of(&inner),
                         Some("occurred_at") => webhooks.occurred_at = text_of(&inner),
+                        Some("request_id_header") => {
+                            webhooks.request_id_header = text_of(&inner);
+                        }
                         Some("handshake") => {
                             webhooks.handshake = inner.value().map(|value| {
                                 let written = tree::written(value.syntax());
@@ -676,6 +685,7 @@ pub fn reach(db: &dyn Db, project: Project, home: &PackageHome) -> Option<Reach>
                 });
             }
             Some("credential_header") => reach.credential_header = text_of(&member),
+            Some("request_id_header") => reach.request_id_header = text_of(&member),
             Some("headers") => {
                 if let Some(Const::List(items)) = member.value().as_ref().map(Const::from_expr) {
                     reach.headers = items
