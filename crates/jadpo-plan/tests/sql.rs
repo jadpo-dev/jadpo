@@ -411,6 +411,7 @@ fn every_query_shape_matches_its_golden_sql() {
             PurgeKind::Retention => format!("{entity}_retention"),
             PurgeKind::FieldRetention(field) => format!("{entity}_{field}_retention"),
             PurgeKind::Audit => format!("{entity}_audit_retention"),
+            PurgeKind::AuditField(field) => format!("{entity}_{field}_audit_retention"),
         };
         written.push((name, purge(plan)));
     }
@@ -1745,6 +1746,128 @@ action cancel(invoice_id: Invoice.id) fails InvoiceNotFound -> Unit {
     assert!(
         plan.history_of("Clerk").is_none(),
         "an unaudited entity has none"
+    );
+}
+
+/// What a history keeps (area 16; chunk B16): a delete whose cascade
+/// deletes or clears audited records reads each first, a password's hash
+/// is kept as changed only, and a field's own retention blanks the
+/// history's copies of it in the statement that clears the value and in
+/// one of their own.
+#[test]
+fn a_delete_reads_what_its_cascade_reaches_and_a_fields_retention_reaches_its_history() {
+    let plan = planned(
+        r#"type Note = Text {
+    max_length: 80
+}
+
+config {
+    note_retention: Duration {
+        default: 30d
+    }
+}
+
+entity Shelf {
+    id: Uuid
+
+    policy: {
+        create: [Access.public]
+        delete: [Access.public]
+    }
+}
+
+entity Box {
+    id: Uuid
+    shelf_id: Shelf.id {
+        on_delete: OnDelete.cascade
+    }
+    note: Note? {
+        retention: {
+            after: config.note_retention
+            since: packed_at
+        }
+    }
+    packed_at: Instant {
+        generated: Generated.on_create
+    }
+    lock: PasswordHash?
+
+    policy: {
+        create: [Access.public]
+    }
+
+    audit: {}
+}
+
+entity Label {
+    id: Uuid
+    shelf_id: Shelf.id? {
+        on_delete: OnDelete.cleared
+    }
+
+    policy: {
+        create: [Access.public]
+    }
+
+    audit: {}
+}
+
+action clear_shelf(shelf_id: Shelf.id) fails ShelfNotFound -> Unit {
+    attempt Shelf.delete(shelf_id)
+}
+"#
+        .to_string(),
+    );
+    let cascades: Vec<&jadpo_std::audit::CascadePlan> = plan
+        .writes()
+        .iter()
+        .filter_map(|write| write.plan.cascades.as_ref())
+        .collect();
+    assert_eq!(cascades.len(), 1, "the delete of a shelf");
+    assert_eq!(cascades[0].entity, "Shelf");
+    let reached: Vec<(&str, bool)> = cascades[0]
+        .reached
+        .iter()
+        .map(|reached| (reached.plan.entity.as_str(), reached.after.is_some()))
+        .collect();
+    assert_eq!(reached, [("Box", false), ("Label", true)]);
+    assert!(
+        cascades[0].reached[0].sql.ends_with("FOR UPDATE")
+            && cascades[0].reached[1].sql.ends_with("FOR NO KEY UPDATE"),
+        "{cascades:?}"
+    );
+    let fields = &cascades[0].reached[0].plan.fields;
+    let field = |name: &str| fields.iter().find(|field| field.name == name).expect(name);
+    assert_eq!(field("note").since.as_deref(), Some("packed_at"));
+    assert!(
+        field("lock").sealed,
+        "a password's hash is kept as changed only"
+    );
+    let kinds: Vec<String> = plan
+        .purges()
+        .iter()
+        .filter(|purge| purge.entity == "Box")
+        .map(|purge| purge.what())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "the retention of `Box.note`",
+            "the retention of `Box.note` in its history"
+        ]
+    );
+    let cleared = plan
+        .purges()
+        .iter()
+        .find(|purge| purge.kind == PurgeKind::FieldRetention("note".into()))
+        .expect("the note's retention");
+    assert!(
+        cleared.sql.starts_with("WITH \"cleared\" AS (")
+            && cleared
+                .sql
+                .contains("\"copies\" AS (\n  UPDATE \"jadpo_audit\""),
+        "{}",
+        cleared.sql
     );
 }
 

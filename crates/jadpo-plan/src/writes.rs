@@ -188,6 +188,21 @@ fn erase_parts<'m>(
                 });
             }
         }
+        // The history of each record it keeps loses what was the
+        // person's (area 16, "Erasure and the records it keeps"; chunk
+        // B16).
+        let history = holder.audit.is_some().then(|| text::KeptHistory {
+            born: writing.param(
+                WriteSource::Stored(jadpo_std::SqlValue::Text(holder.born.clone())),
+                SqlType::Text,
+            ),
+            references: kept
+                .references
+                .iter()
+                .map(|reference| (reference.field.clone(), reference.target))
+                .collect(),
+            clears: kept.clears.clone(),
+        });
         keeps.push(text::Keeps {
             table: holder.table.as_str(),
             deleted: erased(&kept.entity),
@@ -195,6 +210,7 @@ fn erase_parts<'m>(
             clears,
             set,
             others,
+            history,
         });
     }
     // Elsewhere the person's table isn't there, nor what goes with it.
@@ -206,10 +222,11 @@ fn erase_parts<'m>(
         }
     }
     // Each audited record it deletes takes its history with it (area 16,
-    // "Audit trail"; chunk B11).
+    // "Audit trail"; chunk B11); a person's own record it keeps field by
+    // field keeps its history.
     let mut audited = Vec::new();
     for (at, entity) in deleted.iter().enumerate().skip(here) {
-        if entity.audit.is_some() {
+        if entity.audit.is_some() && !part.own.iter().any(|own| own.entity == at) {
             let born = writing.param(
                 WriteSource::Stored(jadpo_std::SqlValue::Text(entity.born.clone())),
                 SqlType::Text,
@@ -250,12 +267,25 @@ fn erase_parts<'m>(
                 references.push((column, reference.target));
             }
         }
+        let history = entity.audit.is_some().then(|| text::KeptHistory {
+            born: writing.param(
+                WriteSource::Stored(jadpo_std::SqlValue::Text(entity.born.clone())),
+                SqlType::Text,
+            ),
+            references: referring
+                .iter()
+                .flat_map(|held| &held.references)
+                .map(|reference| (reference.field.clone(), reference.target))
+                .collect(),
+            clears: kept.clears.clone(),
+        });
         kept_people.push(text::Own {
             entity: kept.entity,
             clears,
             references,
             now,
             set,
+            history,
         });
     }
     let people: Vec<(usize, &str)> = deleted
@@ -1381,6 +1411,13 @@ impl Planner<'_> {
             transition.is_some(),
             row.as_ref().map(|row| row.id.clone()),
         )?;
+        // And what its cascade changes of audited records (chunk B16).
+        let cascades = self.cascades(
+            entity_model,
+            *op,
+            transition.is_some(),
+            row.as_ref().map(|row| row.id.clone()),
+        )?;
         Some(WriteSitePlan {
             plan: WritePlan {
                 clears: Vec::new(),
@@ -1415,6 +1452,7 @@ impl Planner<'_> {
                 row,
                 files: writing.files,
                 audit,
+                cascades,
                 erased: Vec::new(),
                 signs_out,
                 redis: None,
@@ -1571,6 +1609,7 @@ impl Planner<'_> {
                 row: None,
                 files: Vec::new(),
                 audit: None,
+                cascades: None,
                 erased: Vec::new(),
                 signs_out: false,
                 clears: Vec::new(),
@@ -1646,14 +1685,10 @@ impl Planner<'_> {
     /// worse than none. A record that belongs to several people loses its
     /// marked fields only once none of its other references leads to a
     /// person the erasure keeps (chunk P4). Only what is in their store:
-    /// [`erasure_plan`] gives what the commit sets off in each other. An
-    /// erasure the check refuses as not built yet has no plan.
+    /// [`erasure_plan`] gives what the commit sets off in each other.
     fn erase(&mut self, person: &EntityModel, target: SiteId) -> Option<WriteSitePlan> {
         let model: &DataModel = self.model;
         let erasure = self.lookup.erasure(&person.name)?.clone();
-        if !erasure.unbuilt.is_empty() {
-            return None;
-        }
         let store = person.store.clone()?;
         let here = erasure.stores.get(&store)?;
         let mut writing = Writing::default();
@@ -1716,6 +1751,7 @@ impl Planner<'_> {
                 row: None,
                 files: Vec::new(),
                 audit: None,
+                cascades: None,
                 erased,
                 signs_out: false,
                 redis: None,

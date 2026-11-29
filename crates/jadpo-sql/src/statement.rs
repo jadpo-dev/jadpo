@@ -943,6 +943,9 @@ pub struct Keeps<'a> {
     /// to a person: its marked fields are cleared only on a record none of
     /// these holds one the erasure keeps (chunks P4 and P4b).
     pub others: Vec<Other<'a>>,
+    /// For an audited entity, what it rewrites in the history of each
+    /// record it keeps (chunk B16).
+    pub history: Option<KeptHistory>,
 }
 
 /// One of a kept record's own references to a person (area 15, "Records
@@ -972,6 +975,9 @@ pub struct Own<'a> {
     /// Each column set on the record, to the SQL beside it: a
     /// `Generated.on_change` field, to the operation's time.
     pub set: Vec<(String, String)>,
+    /// For an audited entity, what it rewrites in the history of each
+    /// record it keeps (chunk B16): every marked field it clears is erased.
+    pub history: Option<KeptHistory>,
 }
 
 /// The condition, on a record of `table`, that none of `others` holds a
@@ -1039,6 +1045,267 @@ pub fn audit_purge(entity: &str, cutoff: &str, batch: u32) -> String {
         ident("seq"),
         ident("seq"),
         table = ident("jadpo_audit"),
+    )
+}
+
+/// Which records of an audited entity a delete's cascade reaches (area
+/// 16, "Changes a delete's cascade makes"; chunk B16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CascadeRead<'a> {
+    /// Those of the entity numbered `entity` among those reached that the
+    /// cascade deletes; of the deleted record's own entity, 0, every one
+    /// but the record itself.
+    Deleted { entity: usize },
+    /// Those one of whose `references`, each a column and the number of
+    /// the entity it refers to, refers to a record the cascade deletes,
+    /// which it keeps with that reference cleared, leaving out those it
+    /// deletes when their entity is numbered `entity` among those reached.
+    Cleared {
+        references: &'a [(String, usize)],
+        entity: Option<usize>,
+    },
+}
+
+/// `columns` of the records of `table` a delete of the record whose `id`
+/// is `$1` reaches as `read` says, through `cascades`, each numbered as a
+/// purge numbers them, however deep they go (a recursive walk, each record
+/// once): read before the delete runs, locked as it will change them, `FOR
+/// UPDATE` where it deletes them and `FOR NO KEY UPDATE` where it clears a
+/// reference.
+pub fn cascade_reach<S: AsRef<str>>(
+    table: &str,
+    columns: &[S],
+    cascades: &[Cascade<'_>],
+    read: CascadeRead<'_>,
+) -> String {
+    let reached = |entity: usize| {
+        format!(
+            "SELECT {} FROM {} WHERE {} = {entity}",
+            ident("id"),
+            ident("reached"),
+            ident("entity")
+        )
+    };
+    let (condition, lock) = match read {
+        CascadeRead::Deleted { entity } => {
+            let mut condition = format!("{} IN ({})", ident("id"), reached(entity));
+            if entity == 0 {
+                condition.push_str(&format!(" AND {} <> $1::uuid", ident("id")));
+            }
+            (condition, "")
+        }
+        CascadeRead::Cleared { references, entity } => {
+            let any: Vec<String> = references
+                .iter()
+                .map(|(column, target)| format!("{} IN ({})", ident(column), reached(*target)))
+                .collect();
+            let mut condition = match any.as_slice() {
+                [one] => one.clone(),
+                _ => format!("({})", any.join(" OR ")),
+            };
+            if let Some(entity) = entity {
+                condition.push_str(&format!(
+                    " AND {} NOT IN ({})",
+                    ident("id"),
+                    reached(entity)
+                ));
+            }
+            (condition, "NO KEY ")
+        }
+    };
+    let walk = if cascades.is_empty() {
+        format!(
+            "{} ({}, {}) AS (\n  SELECT 0, $1::uuid\n)",
+            ident("reached"),
+            ident("entity"),
+            ident("id")
+        )
+    } else {
+        let edges: Vec<String> = cascades
+            .iter()
+            .enumerate()
+            .map(|(i, cascade)| {
+                let alias = ident(&format!("edge{}", i + 1));
+                format!(
+                    "SELECT {} AS \"parent\", {alias}.{} AS \"parent_id\", {} AS \"entity\", {alias}.\"id\" AS \"id\" FROM {} AS {alias}",
+                    cascade.from,
+                    ident(cascade.column),
+                    cascade.to,
+                    ident(cascade.table)
+                )
+            })
+            .collect();
+        format!(
+            "{} ({}, {}) AS (\n  SELECT 0, $1::uuid\n  UNION\n  SELECT \"edge\".\"entity\", \"edge\".\"id\"\n  FROM \"reached\"\n  JOIN (\n    {}\n  ) AS \"edge\" ON \"edge\".\"parent\" = \"reached\".\"entity\" AND \"edge\".\"parent_id\" = \"reached\".\"id\"\n)",
+            ident("reached"),
+            ident("entity"),
+            ident("id"),
+            edges.join("\n    UNION ALL\n    ")
+        )
+    };
+    format!(
+        "WITH RECURSIVE {walk}\nSELECT {}\nFROM {}\nWHERE {condition}\nORDER BY {}\nFOR {lock}UPDATE",
+        idents(columns),
+        ident(table),
+        ident("id"),
+    )
+}
+
+/// `changes`, a `jsonb` array of an entry's changed fields, with each
+/// change `when` holds for (a condition on the change, `"c"`) rewritten as
+/// `rewrite` (an expression of it), in order.
+fn rewritten_changes(changes: &str, cases: &[(String, String)]) -> String {
+    let mut case = String::from("CASE");
+    for (when, rewrite) in cases {
+        case.push_str(&format!("\n      WHEN {when} THEN {rewrite}"));
+    }
+    case.push_str("\n      ELSE \"c\"\n    END");
+    format!(
+        "(\n    SELECT COALESCE(jsonb_agg(\n    {case}\n    ORDER BY \"n\"), '[]'::jsonb)\n    FROM jsonb_array_elements({changes}) WITH ORDINALITY AS \"e\"(\"c\", \"n\")\n  )"
+    )
+}
+
+/// A change of the field called `field`.
+fn change_of(field: &str) -> String {
+    format!("\"c\"->>'field' = {}", crate::text_literal(field))
+}
+
+/// A field's change blanked: its name alone, so its value before and after
+/// read as `none` and nothing counts its copy's time again.
+const BLANKED: &str = "jsonb_build_object('field', \"c\"->'field')";
+
+/// One batch of a field's retention in an audited entity's history (area
+/// 16, "A field with its own retention"; chunk B16): each entry of the
+/// entity whose born name is `entity`, a parameter, holding a copy of
+/// `field` kept since before `cutoff`, at most `batch` of them, oldest
+/// first, with each such copy blanked, each returning its `seq`.
+pub fn audit_field_expiry(entity: &str, field: &str, cutoff: &str, batch: u32) -> String {
+    let key = idents(&["entity", "record_id", "seq"]);
+    let due = format!(
+        "{} AND (\"c\"->>'since')::timestamptz < {cutoff}",
+        change_of(field)
+    );
+    format!(
+        "UPDATE {table}\nSET {} = {}\nWHERE ({key}) IN (\n  SELECT {key}\n  FROM {table}\n  WHERE {} = {entity} AND EXISTS (\n    SELECT 1 FROM jsonb_array_elements({}) AS \"e\"(\"c\") WHERE {due}\n  )\n  ORDER BY {}, {}, {}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING {}",
+        ident("changes"),
+        rewritten_changes(&ident("changes"), &[(due.clone(), BLANKED.to_string())]),
+        ident("entity"),
+        ident("changes"),
+        ident("at"),
+        ident("record_id"),
+        ident("seq"),
+        ident("seq"),
+        table = ident("jadpo_audit"),
+    )
+}
+
+/// `clear`, a field retention's batch returning the `id`s of the records
+/// it cleared the field on, with every copy of `field` the entries of
+/// those records hold blanked in the same statement (chunk B16): the
+/// history of the entity whose born name is `entity`, a parameter.
+pub fn with_history_copies_blanked(clear: &str, entity: &str, field: &str) -> String {
+    format!(
+        "WITH {} AS (\n{}\n), {} AS (\n  UPDATE {}\n  SET {} = {}\n  WHERE {} = {entity} AND {} IN (SELECT {} FROM {}) AND {} @> jsonb_build_array(jsonb_build_object('field', {}::text))\n)\nSELECT {} FROM {}",
+        ident("cleared"),
+        indented(clear, "  "),
+        ident("copies"),
+        ident("jadpo_audit"),
+        ident("changes"),
+        rewritten_changes(
+            &ident("changes"),
+            &[(change_of(field), BLANKED.to_string())]
+        ),
+        ident("entity"),
+        ident("record_id"),
+        ident("id"),
+        ident("cleared"),
+        ident("changes"),
+        crate::text_literal(field),
+        ident("id"),
+        ident("cleared"),
+    )
+}
+
+/// What an erasure rewrites in the history of each audited record it keeps
+/// (area 16, "Erasure and the records it keeps"; chunk B16): every value of
+/// a reference that names a record it deletes, and every value of the
+/// marked fields it clears, become [`jadpo_std::audit::ERASED`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptHistory {
+    /// The entity's born name, as a parameter.
+    pub born: String,
+    /// Each reference field, by name, with the number of the entity whose
+    /// erased records' `id`s its values are erased where they name.
+    pub references: Vec<(String, usize)>,
+    /// The marked fields it clears, by name.
+    pub clears: Vec<String>,
+}
+
+/// The common table expression called `name` rewriting the entries of the
+/// records `kept` finds (a query giving each one's `"id"` and whether its
+/// marked fields are cleared, `"cleared"`) as `history` says.
+fn kept_history(name: &str, history: &KeptHistory, kept: &str) -> String {
+    let erased_text = crate::text_literal(jadpo_std::audit::ERASED);
+    let naming = |side: &str, entity: usize| {
+        format!(
+            "CASE WHEN \"c\"->>'{side}' IN (SELECT {}::text FROM {} WHERE {} = {entity}) THEN to_jsonb({erased_text}::text) ELSE \"c\"->'{side}' END",
+            ident("id"),
+            ident("erased"),
+            ident("entity")
+        )
+    };
+    let any = |side: &str| {
+        format!(
+            "CASE WHEN jsonb_typeof(\"c\"->'{side}') = 'string' THEN to_jsonb({erased_text}::text) ELSE \"c\"->'{side}' END"
+        )
+    };
+    let mut cases = Vec::new();
+    for (field, entity) in &history.references {
+        cases.push((
+            change_of(field),
+            format!(
+                "\"c\" || jsonb_build_object('before', {}, 'after', {})",
+                naming("before", *entity),
+                naming("after", *entity)
+            ),
+        ));
+    }
+    if !history.clears.is_empty() {
+        let names: Vec<String> = history
+            .clears
+            .iter()
+            .map(|field| crate::text_literal(field))
+            .collect();
+        cases.push((
+            format!(
+                "{}.{} AND \"c\"->>'field' IN ({})",
+                ident("kept"),
+                ident("cleared"),
+                names.join(", ")
+            ),
+            format!(
+                "\"c\" || jsonb_build_object('before', {}, 'after', {})",
+                any("before"),
+                any("after")
+            ),
+        ));
+    }
+    format!(
+        "{} AS (\n  UPDATE {} AS {}\n  SET {} = {}\n  FROM (\n{}\n  ) AS {}\n  WHERE {}.{} = {} AND {}.{} = {}.{}\n)",
+        ident(name),
+        ident("jadpo_audit"),
+        ident("entry"),
+        ident("changes"),
+        rewritten_changes(&format!("{}.{}", ident("entry"), ident("changes")), &cases),
+        indented(kept, "    "),
+        ident("kept"),
+        ident("entry"),
+        ident("entity"),
+        history.born,
+        ident("entry"),
+        ident("record_id"),
+        ident("kept"),
+        ident("id"),
     )
 }
 
@@ -1284,6 +1551,14 @@ pub fn erase(erasure: Erase<'_>) -> String {
                 None => set.push(set_when(column, &anonymising.join(" OR "), "NULL")),
             }
         }
+        // Whether a record it keeps has its marked fields cleared, as the
+        // history's rewrite asks it.
+        let cleared_when = match &last {
+            _ if keep.clears.is_empty() => "FALSE".to_string(),
+            Some(last) => last.clone(),
+            None if every => "TRUE".to_string(),
+            None => format!("({})", anonymising.join(" OR ")),
+        };
         set.extend(
             keep.set
                 .iter()
@@ -1306,12 +1581,46 @@ pub fn erase(erasure: Erase<'_>) -> String {
                 erased(entity)
             ));
         }
+        // The history of each record it keeps, read from the same
+        // snapshot as the change.
+        if let Some(history) = &keep.history {
+            let kept = format!(
+                "SELECT {}, {cleared_when} AS {}\nFROM {}\nWHERE {condition}",
+                ident("id"),
+                ident("cleared"),
+                ident(keep.table)
+            );
+            parts.push(kept_history(
+                &format!("kept_history{}", i + 1),
+                history,
+                &kept,
+            ));
+        }
         parts.push(format!(
             "{} AS (\n  UPDATE {}\n  SET {}\n  WHERE {condition}\n)",
             ident(&format!("kept{}", i + 1)),
             ident(keep.table),
             set.join(",\n    ")
         ));
+    }
+    // A person's own record kept field by field keeps its history, every
+    // marked field it clears erased in it.
+    for own in own {
+        if let Some(history) = &own.history {
+            let kept = format!(
+                "SELECT {}, TRUE AS {}\nFROM {}\nWHERE {} IN ({})",
+                ident("id"),
+                ident("cleared"),
+                ident(tables[own.entity]),
+                ident("id"),
+                erased(own.entity)
+            );
+            parts.push(kept_history(
+                &format!("own_history{}", own.entity),
+                history,
+                &kept,
+            ));
+        }
     }
     for (i, (entity, table, column)) in signed_in.iter().enumerate() {
         parts.push(format!(
@@ -1607,6 +1916,57 @@ pub fn joined(parts: &[String], and: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a delete's cascade reads of an audited entity (chunk B16): the
+    /// records the walk from `$1` reaches, locked as the delete changes
+    /// them, the deleted record's own entity's but the record itself.
+    #[test]
+    fn a_cascade_reads_what_it_reaches_however_deep() {
+        let cascades = [
+            Cascade {
+                from: 0,
+                to: 1,
+                table: "folder",
+                column: "owner_id",
+            },
+            Cascade {
+                from: 1,
+                to: 1,
+                table: "folder",
+                column: "parent_id",
+            },
+        ];
+        let deleted = cascade_reach(
+            "folder",
+            &["id", "title"],
+            &cascades,
+            CascadeRead::Deleted { entity: 1 },
+        );
+        assert!(
+            deleted.starts_with("WITH RECURSIVE \"reached\""),
+            "{deleted}"
+        );
+        assert!(
+            deleted.ends_with("WHERE \"id\" IN (SELECT \"id\" FROM \"reached\" WHERE \"entity\" = 1)\nORDER BY \"id\"\nFOR UPDATE"),
+            "{deleted}"
+        );
+        let own = cascade_reach("owner", &["id"], &[], CascadeRead::Deleted { entity: 0 });
+        assert!(own.contains("AND \"id\" <> $1::uuid"), "{own}");
+        let references = [("owner_id".to_string(), 0), ("folder_id".to_string(), 1)];
+        let cleared = cascade_reach(
+            "review",
+            &["id"],
+            &cascades,
+            CascadeRead::Cleared {
+                references: &references,
+                entity: None,
+            },
+        );
+        assert!(
+            cleared.ends_with("WHERE (\"owner_id\" IN (SELECT \"id\" FROM \"reached\" WHERE \"entity\" = 0) OR \"folder_id\" IN (SELECT \"id\" FROM \"reached\" WHERE \"entity\" = 1))\nORDER BY \"id\"\nFOR NO KEY UPDATE"),
+            "{cleared}"
+        );
+    }
 
     #[test]
     fn a_page_starts_after_its_cursor_in_each_direction() {

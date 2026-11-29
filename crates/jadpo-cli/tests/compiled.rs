@@ -665,7 +665,7 @@ test "a body cut into segments" {
 /// `crate::file_uploads`), files sent as attachments and to a provider
 /// (chunk B14, `crate::file_sends`), any of the app's objects sent to a
 /// provider (`crate::any_object`), the audit trail (chunk B11,
-/// `crate::audit`), a principal's subject kept in several columns and
+/// `crate::audit`) and what it keeps (chunk B16, `crate::audit_kept`), a principal's subject kept in several columns and
 /// as JSON (chunk N1b, `crate::token_subjects`), and tokens narrowed to
 /// their scopes (chunk N2, `crate::scopes`).
 fn parity_projects() -> Vec<(String, PathBuf)> {
@@ -834,6 +834,10 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
         (
             "an audit trail".into(),
             corpus_project(&crate::audit::files(), "compiled-audit").expect("it checks"),
+        ),
+        (
+            "what an audit trail keeps".into(),
+            corpus_project(&crate::audit_kept::files(), "compiled-audit-kept").expect("it checks"),
         ),
         (
             "a subject kept in several columns".into(),
@@ -1015,6 +1019,7 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
         "docs/language/15-personal-data.md erasure",
         "docs/language/15-personal-data.md kept-record",
         "docs/language/15-personal-data.md other-stores",
+        "docs/language/16-built-in-services.md audit-people",
         "docs/language/21-ai.md ai-embed",
         "a key kept without key_ops",
         "an erasure",
@@ -1025,6 +1030,7 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
         "ai calls kept",
         "a file's bytes deleted",
         "an audit trail",
+        "what an audit trail keeps",
         "a subject kept in several columns",
         "a subject kept as JSON",
         "tokens narrowed to their scopes",
