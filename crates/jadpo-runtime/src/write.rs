@@ -125,7 +125,37 @@ pub(crate) async fn write(
     {
         Some((audit, before)) => {
             let id = source_value(ctx, &before.id, inputs, site, now)?;
-            crate::audit::before(ctx, audit, &plan.store, id, json, site).await?
+            Box::pin(crate::audit::before(
+                ctx,
+                audit,
+                &plan.store,
+                id,
+                json,
+                site,
+            ))
+            .await?
+        }
+        None => None,
+    };
+    // What its cascade changes of audited records, read and locked before
+    // it runs (area 16, "Changes a delete's cascade makes"; chunk B16).
+    // Each of the audit trail's steps is boxed, so a write's future, and the
+    // stack a Worker's request runs on, stays as small as one with none.
+    let cascaded = match &plan.cascades {
+        Some(cascades) => {
+            let id = source_value(ctx, &cascades.id, inputs, site, now)?;
+            Some((
+                cascades,
+                Box::pin(crate::audit::cascade_before(
+                    ctx,
+                    cascades,
+                    &plan.store,
+                    id,
+                    json,
+                    site,
+                ))
+                .await?,
+            ))
         }
         None => None,
     };
@@ -344,19 +374,39 @@ pub(crate) async fn write(
             let after = match &audit.after {
                 Some(after) => {
                     let id = source_value(ctx, &after.id, inputs, site, now)?;
-                    crate::audit::read_record(ctx, after, &plan.store, id, json, site).await?
+                    Box::pin(crate::audit::read_record(
+                        ctx,
+                        after,
+                        &plan.store,
+                        id,
+                        json,
+                        site,
+                    ))
+                    .await?
                 }
                 None => None,
             };
-            crate::audit::record(
+            Box::pin(crate::audit::record(
                 ctx,
                 audit,
                 &plan.store,
                 Some(before),
                 after.as_ref(),
+                None,
                 json,
                 site,
-            )
+            ))
+            .await?;
+        }
+        if let Some((cascades, cascaded)) = &cascaded {
+            Box::pin(crate::audit::record_cascade(
+                ctx,
+                cascades,
+                cascaded,
+                &plan.store,
+                json,
+                site,
+            ))
             .await?;
         }
         return Ok(Written::Value(Value::Unit));
@@ -382,15 +432,16 @@ pub(crate) async fn write(
                 site,
             ));
         }
-        crate::audit::record(
+        Box::pin(crate::audit::record(
             ctx,
             audit,
             &plan.store,
             before.as_ref(),
             Some(&written),
+            None,
             json,
             site,
-        )
+        ))
         .await?;
     }
     Ok(Written::Value(written))

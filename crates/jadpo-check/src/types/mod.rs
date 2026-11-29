@@ -15,6 +15,13 @@ pub fn holds_file(lookup: &crate::lookups::Lookup<'_>, ty: &ty::Ty) -> bool {
     decl::held_file(lookup, ty, &mut Vec::new()).is_some()
 }
 
+/// Whether a value of `ty` is or holds a `PasswordHash`, however deep: what
+/// an audited entity's history keeps as having changed, never as itself
+/// (area 16, "Personal data in a history"; chunk B16).
+pub fn holds_password_hash(lookup: &crate::lookups::Lookup<'_>, ty: &ty::Ty) -> bool {
+    decl::holds_password_hash(lookup, ty, &mut Vec::new())
+}
+
 /// The members of object type `ty`, by their spellings on the wire, that a
 /// body of parts sends as files (area 11, "How provider calls are made";
 /// chunk K2): each field holding `Bytes`, `FileContents` or a `File`, or
