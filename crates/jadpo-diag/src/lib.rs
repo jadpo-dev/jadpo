@@ -216,6 +216,8 @@ rules! {
         "A file given to `jadpo package import` is JSON but not an OpenAPI 3.0 or 3.1 document";
     CLI_PACKAGE_UNREADABLE: "cli.package_unreadable", area 14, Error, Agent,
         "A file given to `jadpo package import` isn't there, can't be read, or isn't JSON";
+    CLI_PATH_ARGUMENTS: "cli.path_arguments", area 14, Error, Agent,
+        "A `jadpo path` command isn't given a build and a path, or the build isn't this source's, or the path isn't one of the build's";
     CLI_PRESENTATION_ARGUMENTS: "cli.presentation_arguments", area 14, Error, Agent,
         "A `--color` flag holds something other than `auto`, `always` or `never`, or nothing";
     CLI_PRIVACY_ARGUMENTS: "cli.privacy_arguments", area 14, Error, Agent,

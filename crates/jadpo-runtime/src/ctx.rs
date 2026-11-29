@@ -349,6 +349,9 @@ pub struct Ctx<'p> {
     /// The paths its bodies took, while a test's record keeps them
     /// ([`Ctx::track_paths`]; chunk 9.3).
     paths: Option<Box<crate::paths::PathLog>>,
+    /// The path the request being answered takes (area 16, "Path IDs";
+    /// chunk E1), boxed so a context that answers none holds one word.
+    route_path: Option<Box<crate::path_ids::Recording>>,
     /// What it did: a span for each action, read, write and outside call,
     /// in the order each started (chunk 10.3c).
     spans: crate::spans::Spans,
@@ -440,6 +443,7 @@ impl<'p> Ctx<'p> {
             streams: Vec::new(),
             ai_spent: (0, 0),
             paths: None,
+            route_path: None,
             spans: crate::spans::Spans::default(),
             recorded: crate::telemetry::Recorded::default(),
         }
@@ -1310,14 +1314,33 @@ impl<'p> Ctx<'p> {
         if let Some(paths) = &mut self.paths {
             paths.enter(callable);
         }
+        if let Some(path) = &mut self.route_path {
+            path.enter(callable, site);
+        }
         Ok(())
     }
 
-    /// Leaves the current callable.
+    /// Leaves the current callable, which ran to its end or returned.
     pub fn leave(&mut self) {
         self.frames.pop();
         if let Some(paths) = &mut self.paths {
             paths.leave();
+        }
+        if let Some(path) = &mut self.route_path {
+            path.leave(None);
+        }
+    }
+
+    /// Leaves the current callable, which stopped at the site it is at: a
+    /// failure or a fault raised there, or one a call there stopped with.
+    pub fn leave_stopped(&mut self) {
+        let site = self.frames.last().map_or(Frame::ENTRY, |frame| frame.site);
+        self.frames.pop();
+        if let Some(paths) = &mut self.paths {
+            paths.leave();
+        }
+        if let Some(path) = &mut self.route_path {
+            path.leave(Some(site));
         }
     }
 
@@ -1330,9 +1353,14 @@ impl<'p> Ctx<'p> {
         self.paths = Some(Box::default());
     }
 
-    /// Whether the paths its bodies take are kept.
+    /// Whether the paths its bodies take are kept: for a test's record, or
+    /// for the request being answered.
     pub fn tracks_paths(&self) -> bool {
         self.paths.is_some()
+            || self
+                .route_path
+                .as_ref()
+                .is_some_and(|path| path.recording())
     }
 
     /// The current frame took a branch, left through a `return` or worked
@@ -1342,6 +1370,9 @@ impl<'p> Ctx<'p> {
         if let Some(paths) = &mut self.paths {
             paths.branch(region, increment);
         }
+        if let Some(path) = &mut self.route_path {
+            path.branch(region, increment);
+        }
     }
 
     /// A turn of the current frame's region `region` starts: a `for`'s
@@ -1350,12 +1381,18 @@ impl<'p> Ctx<'p> {
         if let Some(paths) = &mut self.paths {
             paths.turn(region);
         }
+        if let Some(path) = &mut self.route_path {
+            path.turn(region);
+        }
     }
 
     /// A turn of the current frame's region `region` ran to its end.
     pub fn turned(&mut self, region: u32) {
         if let Some(paths) = &mut self.paths {
             paths.turned(region);
+        }
+        if let Some(path) = &mut self.route_path {
+            path.turned(region);
         }
     }
 
@@ -1365,6 +1402,52 @@ impl<'p> Ctx<'p> {
         if let Some(paths) = &mut self.paths {
             paths.cut(region, site);
         }
+        if let Some(path) = &mut self.route_path {
+            path.cut(region, site);
+        }
+    }
+
+    /// From here on, the path of the request being answered is recorded
+    /// (area 16, "Path IDs"; chunk E1): it took route `route` of the
+    /// table's `routes`, keyed `key`, whose action, when it runs one, is
+    /// callable `root`.
+    #[inline(never)]
+    pub fn record_path(&mut self, route: u32, routes: u32, key: &str, root: Option<u32>) {
+        self.route_path
+            .get_or_insert_with(Box::default)
+            .start(route, routes, key, root);
+    }
+
+    /// The path of the request being answered, written with each
+    /// callable's shape once its action has ended, and kept: `None` for a
+    /// request that took no route.
+    #[inline(never)]
+    pub fn finish_path(
+        &mut self,
+        shapes: &[jadpo_std::path_ids::Shape],
+    ) -> Option<Box<crate::path_ids::PathId>> {
+        self.route_path.as_mut()?.finish(shapes)
+    }
+
+    /// The path of the request being answered, once it is written.
+    pub fn path_id(&self) -> Option<&crate::path_ids::PathId> {
+        self.route_path.as_ref()?.written()
+    }
+
+    /// Keeps the path of the request just answered by route `route` for a
+    /// test's record, when the test keeps one (chunk E1), and forgets it
+    /// for the next request.
+    #[inline(never)]
+    pub fn keep_request_path(&mut self, route: &str) {
+        let keep = self.paths.is_some();
+        if let Some(path) = &mut self.route_path {
+            path.answered(route, keep);
+        }
+    }
+
+    /// Each request's path a test's record keeps, by route, in order.
+    pub fn request_paths(&self) -> &[(String, crate::path_ids::PathId)] {
+        self.route_path.as_ref().map_or(&[], |path| path.kept())
     }
 
     /// Every path its bodies took, each open frame closed first; nothing

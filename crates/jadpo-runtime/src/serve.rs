@@ -198,6 +198,7 @@ impl Serving {
                     None
                 },
                 fault,
+                path: response.path.as_deref(),
                 program: program.as_ref(),
             };
             telemetry.answered(self.host.as_ref(), &invocation);

@@ -545,7 +545,13 @@ pub fn left(cx: &mut Ctx<'_>, ran: Ran) -> Ran {
         Err(Stop::Returned(value)) => Ok(value),
         other => other,
     };
-    cx.leave();
+    // A frame that stopped is left where it stopped (area 16, "Path
+    // IDs"; chunk E1).
+    if ran.is_ok() {
+        cx.leave();
+    } else {
+        cx.leave_stopped();
+    }
     ran
 }
 

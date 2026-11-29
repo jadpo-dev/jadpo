@@ -513,6 +513,9 @@ pub struct Invocation<'a> {
     /// Its failure's code, and its fault's classification.
     pub failure: Option<&'a str>,
     pub fault: Option<&'static str>,
+    /// The path it took, when it took a route (area 16, "Path IDs"; chunk
+    /// E1).
+    pub path: Option<&'a crate::path_ids::PathId>,
     pub program: &'a dyn Executor,
 }
 
@@ -540,8 +543,8 @@ pub enum What<'a> {
 }
 
 impl What<'_> {
-    /// Its root span's name, and the key a path is sampled by until
-    /// requests carry path IDs: the route's label, or the method alone.
+    /// Its root span's name, and the key a request that took no route is
+    /// sampled by: the route's label, or the method alone.
     pub fn name(&self) -> String {
         match self {
             What::Request { method, route, .. } => {
@@ -787,7 +790,11 @@ impl Telemetry {
             return true;
         };
         let detail = &sending.plan.detail;
-        let path = invocation.what.name();
+        // Its path's key, which compares paths across builds; a request
+        // that took no route is sampled by its name (chunk E1).
+        let path = invocation
+            .path
+            .map_or_else(|| invocation.what.name(), |id| id.key.clone());
         let mut state = self.state.borrow_mut();
         let new = state.seen.insert(path.clone());
         if detail.full(Full::Failures) && invocation.failure.is_some() {

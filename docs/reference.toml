@@ -704,7 +704,7 @@ status = [
   "16-built-in-services: The `telemetry:` section",
   "16-built-in-services: Path IDs",
 ]
-missing = "recording the path each request takes, and `jadpo path`"
+missing = "a webhook's request's path, path coverage, production path counts and metrics for each flag value's path"
 topics = [
   "monitoring-thresholds",
   "telemetry",
@@ -946,7 +946,7 @@ id = "commands"
 title = "Commands"
 summary = "Every jadpo command, what it does and how to run it."
 status = ["14-tooling: Commands"]
-missing = "`services`, `dev grants`, `search reindex`, the debugging commands and `path`"
+missing = "`services`, `dev grants`, `search reindex` and the debugging commands"
 
 [[group.page.section]]
 id = "the-jadpo-command"
@@ -981,7 +981,7 @@ commands = ["package"]
 [[group.page.section]]
 id = "commands-for-services-calls-email-and-stored-data"
 title = "Commands for services, calls, email and stored data"
-commands = ["flags", "calls", "trace", "traces", "metrics", "logs", "email", "files", "batches", "runs", "manifest"]
+commands = ["flags", "calls", "trace", "path", "traces", "metrics", "logs", "email", "files", "batches", "runs", "manifest"]
 
 [[group.page.section]]
 id = "commands-for-debugging-editors-and-help"

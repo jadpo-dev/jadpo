@@ -71,6 +71,8 @@ pub struct Timeline {
     /// Who it ran as: `user 0192…`, `service …`.
     pub caller: Option<String>,
     pub raised: Option<Raised>,
+    /// The path the request took (area 16, "Path IDs"; chunk E1).
+    pub path: Option<crate::path_ids::PathId>,
 }
 
 /// A timeline being kept, shared with the transactions it watches.
@@ -484,5 +486,7 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
             "code": raised.code,
             "place": place(raised.at),
         })),
+        "pathId": timeline.path.as_ref().map(|id| id.path.clone()),
+        "pathKey": timeline.path.as_ref().map(|id| id.key.clone()),
     })
 }

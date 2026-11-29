@@ -320,7 +320,7 @@ impl<'b> Numbering<'b> {
             }
             _ => {
                 let mut ways = next;
-                for child in children(expr).into_iter().rev() {
+                for child in children_of(expr).into_iter().rev() {
                     ways = self.expr(child, ways, region)?;
                 }
                 Ok(ways)
@@ -392,7 +392,7 @@ impl<'b> Numbering<'b> {
 /// them out: never an inline function's body, which its operation runs,
 /// nor the fields of a failure an `attempt` or a `conflict:` arm raises,
 /// which are worked out only on the way out.
-fn children(expr: &Expr) -> Vec<SiteId> {
+pub fn children_of(expr: &Expr) -> Vec<SiteId> {
     let mut out = Vec::new();
     match expr {
         Expr::Field { receiver, .. } => out.push(*receiver),

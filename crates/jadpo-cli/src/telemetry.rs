@@ -12,7 +12,8 @@
 //!   adds up the metrics of the requests listed, a line a series; `jadpo
 //!   logs` lists the log events, with their request. Each takes the same
 //!   filters, `--route`, `--action`, `--domain`, `--failure`,
-//!   `--slower-than` and `--request`, which choose requests: metrics and
+//!   `--slower-than` and `--request`, and for traces and logs `--path`
+//!   (chunk E1), which choose requests: metrics and
 //!   logs are those of the requests chosen. `--follow` keeps printing as
 //!   new ones arrive, and `--json` gives them as data.
 
@@ -187,6 +188,9 @@ struct Trace {
     status: Option<i64>,
     failure: Option<String>,
     fault: Option<String>,
+    /// The path it took and its key (chunk E1).
+    path: Option<String>,
+    path_key: Option<String>,
     /// When it started, in milliseconds since 1970.
     at_ms: u128,
     ms: u64,
@@ -195,13 +199,15 @@ struct Trace {
 }
 
 /// The attributes the runtime gives a root span, which aren't notes.
-const ROOT_ATTRIBUTES: [&str; 6] = [
+const ROOT_ATTRIBUTES: [&str; 8] = [
     "http.request.method",
     "http.route",
     "http.response.status_code",
     "jadpo.request_id",
     "error.type",
     "jadpo.failure",
+    "jadpo.path",
+    "jadpo.path_key",
 ];
 
 fn traces_of(payload: &Value) -> Vec<Trace> {
@@ -229,6 +235,8 @@ fn traces_of(payload: &Value) -> Vec<Trace> {
                     .and_then(Value::as_i64),
                 failure: text(&attrs, "jadpo.failure"),
                 fault,
+                path: text(&attrs, "jadpo.path"),
+                path_key: text(&attrs, "jadpo.path_key"),
                 at_ms: start / 1_000_000,
                 ms: u64::try_from(end.saturating_sub(start) / 1_000_000).unwrap_or(u64::MAX),
                 spans: spans
@@ -268,6 +276,7 @@ pub struct Filters {
     failure: Option<String>,
     slower_than: Option<(String, u64)>,
     request: Option<String>,
+    path: Option<String>,
 }
 
 impl Filters {
@@ -295,6 +304,7 @@ impl Filters {
             failure: call.value("--failure").map(str::to_string),
             slower_than,
             request: call.value("--request").map(str::to_string),
+            path: call.value("--path").map(str::to_string),
         })
     }
 
@@ -316,6 +326,7 @@ impl Filters {
                     .map(|(written, _)| written.clone()),
             ),
             ("--request", self.request.clone()),
+            ("--path", self.path.clone()),
         ]
         .into_iter()
         .filter_map(|(flag, value)| Some(Fact::plain(format!("{flag} {}", value?))))
@@ -356,6 +367,9 @@ impl Filters {
                     .request_id
                     .as_deref()
                     .is_some_and(|id| id.starts_with(wanted))
+            })
+            && self.path.as_deref().is_none_or(|wanted| {
+                trace.path.as_deref() == Some(wanted) || trace.path_key.as_deref() == Some(wanted)
             })
     }
 }
@@ -420,7 +434,7 @@ fn command(call: &Call, which: Which) -> Reply {
             which,
             format!("`jadpo {}` takes no `{extra}`", which.name()),
             format!(
-                "`jadpo {}` lists what `jadpo dev` kept, chosen by its filters: `--route`, `--action`, `--domain`, `--failure`, `--slower-than` and `--request`.",
+                "`jadpo {}` lists what `jadpo dev` kept, chosen by its filters: `--route`, `--action`, `--domain`, `--failure`, `--slower-than` and `--request`, and `jadpo traces` and `jadpo logs` `--path`.",
                 which.name()
             ),
             format!(
@@ -745,6 +759,8 @@ fn metric_chosen(payload: &Value, filters: &Filters) -> bool {
         status: None,
         failure,
         fault: None,
+        path: None,
+        path_key: None,
         at_ms: 0,
         ms,
         spans: names

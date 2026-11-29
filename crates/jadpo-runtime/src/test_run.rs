@@ -295,6 +295,13 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         for paths in crate::record::paths(&ctx.paths_taken(), executor.places()) {
             record.push(paths);
         }
+        for (route, id) in ctx.request_paths() {
+            record.push(Entry::RequestPath {
+                route: route.clone(),
+                path: id.path.clone(),
+                key: id.key.clone(),
+            });
+        }
     }
     let mut usage = fake.usage();
     usage.extend(ai.usage());

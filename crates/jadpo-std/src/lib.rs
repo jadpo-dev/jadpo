@@ -89,6 +89,7 @@ pub mod names;
 mod num;
 mod operations;
 pub mod outgoing;
+pub mod path_ids;
 pub mod percentage;
 pub mod policy;
 pub mod privacy;

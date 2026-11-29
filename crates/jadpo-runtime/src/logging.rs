@@ -295,6 +295,11 @@ pub(crate) fn rejected(ctx: &Ctx<'_>, failure: &Failure, route: Option<&str>) {
         "request_id".to_string(),
         ctx.request_id().map_or(Json::Null, Json::from),
     );
+    // The path the request took (area 16, "Path IDs"; chunk E1).
+    if let Some(id) = ctx.path_id() {
+        fields.insert("path".to_string(), Json::from(id.path.as_str()));
+        fields.insert("path_key".to_string(), Json::from(id.key.as_str()));
+    }
     host.log("failure.rejected", fields);
 }
 
