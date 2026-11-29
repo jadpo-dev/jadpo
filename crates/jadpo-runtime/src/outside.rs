@@ -340,6 +340,15 @@ pub(crate) async fn send(
         Err(Unanswered::Failure(failure)) => crate::spans::Ended::failed(failure),
         Err(Unanswered::Fault(kind)) => crate::spans::Ended::Fault(kind.classification()),
     };
+    // The request ID its provider answered with, in the header its
+    // package names (chunk O2).
+    if let Some(id) = call
+        .request
+        .as_ref()
+        .and_then(|request| request.answered.take())
+    {
+        ctx.span_request_id(begun, id);
+    }
     ctx.span_end(begun, None, ended);
     sent
 }

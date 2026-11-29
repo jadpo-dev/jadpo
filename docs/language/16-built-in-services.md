@@ -1907,9 +1907,11 @@ naming the variable to set.
 - **Traces.** One span for each request, named after its route (`POST
   /todos`), and under it one for each action (`create_todo`), query
   (`todos_for_owner`), read, write and provider call, nested as they
-  ran. An incoming `traceparent` header is continued. A delivery
-  carries the trace of the action that emitted its event, but schedule
-  runs and deliveries don't send spans of their own yet.
+  ran. A request's trace is its own, and continues a caller's
+  `traceparent` only for a trusted caller
+  ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)).
+  A delivery carries the trace of the action that emitted its event, but
+  schedule runs and deliveries don't send spans of their own yet.
 - **Metrics.** Each request's duration by route, status and failure
   (`http.server.request.duration`), each action's
   (`jadpo.run.duration`), each query's, read's and write's
@@ -1935,6 +1937,113 @@ naming the variable to set.
 Health checks send nothing, and a payload the collector refuses or
 doesn't answer is counted in the host's log as `telemetry.send_failed`,
 never sent twice.
+
+### Trace context and request IDs from outside
+
+Jadpo's own `request_id` and trace stay primary. Every request gets both,
+whatever its caller sends, so a caller can't choose which trace a request
+joins or make two requests share an id. What a caller sends about its own
+trace is kept beside them:
+
+- **A trusted caller's `traceparent` is continued.** `trusted_callers:`
+  lists the services, by their `subject:` as text
+  ([Services](08-identity.md#services)), that are other apps of the same
+  installation. A request one of them signs in with its key, or the token
+  its key was exchanged for, on a route that signs its caller in, is a
+  span of the trace its `traceparent` names, so a request through several
+  of your apps reads as one trace.
+- **Anyone else's is linked.** A request from any other caller, signed in
+  or not, starts a trace of its own, and its root span carries a span link
+  to the trace its `traceparent` named. The collector shows the two side by
+  side, and neither can rewrite the other.
+- **Other schemes' IDs are kept, never merged.** A request's B3 trace id
+  (`b3`, or `X-B3-TraceId`), Jaeger's `uber-trace-id`, `X-Amzn-Trace-Id`'s
+  root, `X-Cloud-Trace-Context`'s trace id, `X-Request-Id`,
+  `X-Correlation-Id` and Cloudflare's `cf-ray` are each kept on its root
+  span as `jadpo.external_id.<source>`: `b3`, `uber_trace_id`,
+  `amzn_trace_id`, `cloud_trace_context`, `request_id`, `correlation_id`
+  and `cf_ray`. Search for one in the collector and you find every request
+  it came with, so an id a client reuses finds all of them.
+- **A provider's own request ID goes on its call.** A package names the
+  header its provider's answers carry a request ID in, and the one its
+  webhooks carry one in ([`provider.jadpo`](11-integrations.md#how-the-api-is-reached-providerjadpo)):
+  Stripe's `Request-Id`, GitHub's `X-GitHub-Delivery`. Each call's span
+  keeps the ID its answer carried, and a webhook's request the ID its
+  delivery carried once its signature checks, as
+  `jadpo.provider.request_id`, which is what the provider's support asks
+  for.
+
+```jadpo check project=trace-context file=app.jadpo
+use accounts/entities { Service }
+use accounts/types { ServiceStatus }
+
+application {
+    telemetry: {
+        trusted_callers: ["orders", "billing"]
+    }
+}
+
+principal {
+    service: {
+        subject: Service.name
+        active: Service.status == ServiceStatus.active
+    }
+}
+```
+
+```jadpo check project=trace-context file=authentication.jadpo hidden
+authentication {
+    service_key: {}
+}
+```
+
+```jadpo check project=trace-context file=domains/accounts/types/service_status.jadpo hidden
+/// Whether another app may still call in.
+type ServiceStatus = Enum {
+    active
+    disabled
+}
+```
+
+```jadpo check project=trace-context file=domains/accounts/entities/service.jadpo hidden migrate=initial
+use accounts/types { ServiceStatus }
+
+/// Another app of the installation that calls this one.
+entity Service {
+    id: Uuid
+    name: Text {
+        unique: true
+        max_length: 100
+    }
+    status: ServiceStatus
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+    }
+}
+```
+
+Here a request the `orders` app signs in with its key continues the trace
+it names; a partner's, signed in as another service, is linked. A list
+with no services signing in with a key, or anything but text in it, is
+[`telemetry.settings_invalid`](../errors/telemetry.settings_invalid.md).
+With no `trusted_callers:`, and with no `telemetry:` section, every
+caller's trace is linked.
+
+Every one of these headers is the caller's word, so each is read only
+when it comes as one line of at most 256 bytes in its own format: a
+`traceparent` as W3C Trace Context writes it, B3's trace id as 16 or 32
+hex digits, Jaeger's as up to 32, AWS's root as `1-` and 8 and 24 hex
+digits, Google's as 32, a ray as 16 hex digits and its data centre, and
+an ID with no format of its own, as `X-Request-Id`, `X-Correlation-Id`
+and a provider's are, as 1 to 128 visible characters with no spaces.
+Anything else, two lines of one header among it, is refused and never
+stored; the request is answered as if it hadn't been sent.
+
+Jadpo's own calls don't send a `traceparent` yet, so a trace continues
+from a caller that sends one, not yet from one Jadpo app's call to
+another.
 
 ### The manifest protocol
 
@@ -6023,7 +6132,7 @@ The errors this page describes are built with the feature they belong to.
 | Documents | Not built yet: the application's `documents:` is `toolchain.not_built_yet` where it is written. |
 | Bot protection | Not built yet: the application's `bot_check:` and a route's are `toolchain.not_built_yet` where they are written. |
 | Outgoing webhooks | Partly built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on the entity whose `webhooks:` lists them, each with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). Not built yet: the records of a second entity registering addresses. |
-| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, which no test has yet run under workerd; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Not built yet: spans of schedule runs and deliveries of their own, `jadpo.path` and `jadpo.path_key`, which come with path IDs on requests, the queue's size and its oldest delivery's age, which come with a tick's metrics, a request id from outside, and telemetry in the developer console. |
+| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, which no test has yet run under workerd; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: spans of schedule runs and deliveries of their own, `jadpo.path` and `jadpo.path_key`, which come with path IDs on requests, the queue's size and its oldest delivery's age, which come with a tick's metrics, a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
 | Path IDs | Not built yet for requests. Each body's ways are numbered, and the gate compares the paths each test's bodies took when it runs them interpreted and compiled, but no request carries a `path` or a `path_key`, and `jadpo path` isn't built. |
 | Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through MCP. |
 

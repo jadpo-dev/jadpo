@@ -38,7 +38,13 @@ use crate::types::{Const, Prim, TypeView};
 pub const SECTION: &str = "telemetry";
 
 /// What `telemetry:` holds.
-const KEYS: [&str; 4] = ["endpoint", "credential", "send", "detail"];
+const KEYS: [&str; 5] = [
+    "endpoint",
+    "credential",
+    "send",
+    "detail",
+    "trusted_callers",
+];
 const CREDENTIAL_KEYS: [&str; 2] = ["header", "value"];
 const SEND_KEYS: [&str; 3] = ["traces", "metrics", "logs"];
 const DETAIL_KEYS: [&str; 2] = ["full_traces", "samples"];
@@ -51,6 +57,11 @@ const METRIC_KEYS: [&str; 1] = ["by"];
 pub const FILE: &str = crate::thresholds::FILE;
 
 const SECTION_REASON: &str = "`telemetry:` sends the app's traces, metrics and logs over OpenTelemetry's protocol: `endpoint:` is a `Url` setting, `credential:` a header's name and a secret setting, `send:` which signals go out and `detail:` how much of each request. Leave `endpoint:` and `credential:` out to read `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`.";
+
+const TRUSTED_REASON: &str = "`trusted_callers:` lists the services, by their `subject:`, that are other apps of the same installation: a request one of them signs in with its key continues the trace its `traceparent` names. Any other caller's request starts a trace of its own, linked to the one it named, since a header anyone can send would otherwise decide which trace a request joins.";
+
+/// The longest subject `trusted_callers:` lists, in bytes.
+const MOST_TRUSTED_SUBJECT: usize = 255;
 
 const METRIC_REASON: &str = "A metric is declared in a domain's `monitoring.jadpo` as `metric name = Counter { by: [label] }`: a `Counter`, a count that only rises, a `Measure`, a distribution, or a `Gauge`, a value at a moment. `by:` names its labels, which code gives as enums or `Bool`, so the number of series stays bounded.";
 
@@ -65,6 +76,9 @@ pub struct Section {
     pub credential: Option<(String, String)>,
     pub send: Send,
     pub detail: Detail,
+    /// `trusted_callers:`, the subjects of the services whose
+    /// `traceparent` is continued (chunk O2), each once, as written.
+    pub trusted_callers: Vec<String>,
     /// Where it is written.
     pub at: Option<Span>,
     pub problems: Vec<Diagnostic>,
@@ -87,6 +101,7 @@ impl Section {
             }),
             send: self.send,
             detail: self.detail.clone(),
+            trusted_callers: self.trusted_callers.clone(),
         })
     }
 }
@@ -182,6 +197,7 @@ impl Reader<'_, '_, '_> {
                 Some("credential") => self.credential(&option),
                 Some("send") => self.send(&option),
                 Some("detail") => self.detail(&option),
+                Some("trusted_callers") => self.trusted_callers(&option),
                 _ => self.unknown(&key, "telemetry:", &KEYS),
             }
         }
@@ -375,6 +391,62 @@ impl Reader<'_, '_, '_> {
                 _ => self.unknown(&key, "detail:", &DETAIL_KEYS),
             }
         }
+    }
+
+    /// `trusted_callers:` (chunk O2): the services, by their `subject:`,
+    /// another app of the same installation signs in as, whose
+    /// `traceparent` a request continues. Each is text, and the app must
+    /// sign services in with a key, or nothing could match.
+    fn trusted_callers(&mut self, member: &ast::Member) {
+        let at = self.value_span(member);
+        let listed = match member.value().map(|v| Const::from_expr(&v)) {
+            Some(Const::List(items)) => items
+                .into_iter()
+                .map(|item| match item {
+                    Const::Str(text)
+                        if !text.trim().is_empty()
+                            && text.len() <= MOST_TRUSTED_SUBJECT
+                            && text == text.trim() =>
+                    {
+                        Some(text)
+                    }
+                    _ => None,
+                })
+                .collect::<Option<Vec<String>>>(),
+            _ => None,
+        };
+        let Some(listed) = listed else {
+            self.out.problems.push(
+                Diagnostic::new(
+                    &rule::TELEMETRY_SETTINGS_INVALID,
+                    "`telemetry:`'s `trusted_callers:` must list services by their subject",
+                )
+                .at(at, "not a list of text")
+                .reason(TRUSTED_REASON)
+                .next("Write each trusted service's `subject:` as text, such as `trusted_callers: [\"orders\"]`"),
+            );
+            return;
+        };
+        if crate::identity::identity(self.db, self.project)
+            .keys_store()
+            .is_none()
+        {
+            self.out.problems.push(
+                Diagnostic::new(
+                    &rule::TELEMETRY_SETTINGS_INVALID,
+                    "`trusted_callers:` names services, but no service signs in",
+                )
+                .at(at, "no service can be one of these")
+                .reason(TRUSTED_REASON)
+                .next("Declare `service:` in `principal { }` and `service_key: {}` in `authentication { }`, or remove `trusted_callers:`"),
+            );
+            return;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        self.out.trusted_callers = listed
+            .into_iter()
+            .filter(|subject| seen.insert(subject.clone()))
+            .collect();
     }
 
     fn full_traces(&mut self, member: &ast::Member) {

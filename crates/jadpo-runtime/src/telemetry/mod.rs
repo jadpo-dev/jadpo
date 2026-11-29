@@ -23,6 +23,7 @@
 //!   dev`, to the files it keeps on the machine ([`Keep`]), whether or not
 //!   anything is sent.
 
+pub mod incoming;
 pub mod otlp;
 
 use std::cell::RefCell;
@@ -496,6 +497,11 @@ pub struct Invocation<'a> {
     /// caller's `traceparent` named one.
     pub trace: Option<crate::outbox::Trace>,
     pub parent: Option<[u8; 8]>,
+    /// The trace context its caller named and didn't have continued,
+    /// which its root span links to, and the attributes that span keeps
+    /// from outside (chunk O2).
+    pub link: Option<crate::outbox::Trace>,
+    pub outside: &'a [(String, String)],
     /// When it started, in milliseconds since 1970 on the host's clock,
     /// and on its monotonic clock, which its spans are timed on.
     pub start_ms: i64,

@@ -319,6 +319,7 @@ impl jadpo_runtime::telemetry::Transport for NativeFetch {
                 timeout_ms,
                 reading: Default::default(),
                 repeatable: false,
+                answered: Default::default(),
             };
             match self.fetch(&request).await {
                 Ok(answer) => Ok(answer.status),
@@ -1025,6 +1026,7 @@ mod tests {
             timeout_ms: 5000,
             reading: Reading::default(),
             repeatable: false,
+            answered: Default::default(),
         }
     }
 
