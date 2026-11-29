@@ -1934,12 +1934,45 @@ impl<'p> Ctx<'p> {
 fn stack_low() -> bool {
     let here = 0u8;
     let at = std::ptr::addr_of!(here) as usize;
+    DEEPEST_AT.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
     at < crate::WASM_STACK_RESERVE
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn stack_low() -> bool {
     false
+}
+
+/// The least address of the module's own stack a callable has been
+/// entered at since [`reset_deepest_stack`]: what [`stack_low`] read.
+#[cfg(target_arch = "wasm32")]
+static DEEPEST_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// How much of a WebAssembly module's own stack, in bytes, was in use at
+/// the deepest a callable was entered since [`reset_deepest_stack`], as
+/// [`Ctx::enter`] measures what is left: [`crate::WASM_STACK_BYTES`] less
+/// that. A test Worker answers it with each run, so a test can hold the
+/// routes it runs to a share of the stack (docs/compiler-runtime.md §2.6,
+/// "Route tests on workerd"). Natively, and before any callable, it is 0.
+#[cfg(target_arch = "wasm32")]
+pub fn deepest_stack() -> usize {
+    match DEEPEST_AT.load(std::sync::atomic::Ordering::Relaxed) {
+        usize::MAX => 0,
+        at => crate::WASM_STACK_BYTES.saturating_sub(at),
+    }
+}
+
+/// How much of a WebAssembly module's own stack was in use at the deepest
+/// a callable was entered: natively, where there is none, 0.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn deepest_stack() -> usize {
+    0
+}
+
+/// Starts [`deepest_stack`]'s measure again.
+pub fn reset_deepest_stack() {
+    #[cfg(target_arch = "wasm32")]
+    DEEPEST_AT.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg(test)]

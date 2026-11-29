@@ -9,7 +9,7 @@
 //! with the `testing` feature, as the native harness does, beside a test
 //! Worker's crate whose `fetch` is `jadpo_host_workers::testing::fetch`
 //! over those programs; builds it for `wasm32-unknown-unknown` in the dev
-//! profile, offline, in a workspace it keeps, so a run with nothing
+//! profile, linked with a deployable's stack, offline, in a workspace it keeps, so a run with nothing
 //! changed compiles nothing; binds the module with wasm-bindgen's library
 //! (`jadpo_codegen::workers::bind`); and serves it under the workerd
 //! pinned in `tools/fixtures/workers/`, its network the machine's own and nothing
@@ -25,6 +25,7 @@
 //! Worker's lines with how it ended and the rows its stores held, is
 //! compared with the interpreter's ([`crate::differential::compare`]).
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -153,6 +154,12 @@ fn worker(work: &Path, sources: &Path) -> Result<PathBuf, Problem> {
         )
         .as_bytes(),
     )?;
+    // The stack a Workers deployable is linked with, so what runs here is
+    // what production runs (docs/compiler-runtime.md §2.6).
+    write(
+        &work.join("worker/build.rs"),
+        jadpo_codegen::deployable::stack_script().as_bytes(),
+    )?;
     write(
         &work.join("worker/src/lib.rs"),
         "//! A test Worker: each request runs one test of the programs it holds\n\
@@ -239,6 +246,7 @@ fn compare(
                 tests: 0,
                 passed: 0,
                 requests: 0,
+                stack: 0,
             });
         }
         ran => done(ran)?,
@@ -253,6 +261,7 @@ fn compare(
             tests: 0,
             passed: 0,
             requests: 0,
+            stack: 0,
         });
     }
     let generated = Arc::clone(&interpreted.generated);
@@ -266,6 +275,7 @@ fn compare(
         program,
         server,
         databases: databases.as_ref(),
+        stack: Cell::new(0),
     };
     let mut ran: Vec<(Test, TestRecord, bool)> = Vec::new();
     for result in &interpreted.results {
@@ -273,6 +283,7 @@ fn compare(
         let (record, passed) = remote.test(&result.test, made).map_err(Problem::Harness)?;
         ran.push((result.test.clone(), record, passed));
     }
+    let stack = remote.stack.get();
     drop(databases);
     let recorded: Vec<(&Test, Option<&TestRecord>)> = ran
         .iter()
@@ -285,6 +296,7 @@ fn compare(
         tests,
         passed: ran.iter().filter(|(_, _, passed)| *passed).count(),
         requests: 0,
+        stack,
     })
 }
 
@@ -294,6 +306,8 @@ struct Remote<'r> {
     program: usize,
     server: &'r Server,
     databases: Option<&'r TestDatabases>,
+    /// The most stack any run so far had in use ([`Answered::stack`]).
+    stack: Cell<usize>,
 }
 
 impl Remote<'_> {
@@ -405,7 +419,10 @@ impl Remote<'_> {
                 self.workerd.log()
             ));
         }
-        Answered::read(&body).map_err(|why| format!("the test Worker's answer: {why}: {body}"))
+        let answered = Answered::read(&body)
+            .map_err(|why| format!("the test Worker's answer: {why}: {body}"))?;
+        self.stack.set(self.stack.get().max(answered.stack));
+        Ok(answered)
     }
 }
 
@@ -584,6 +601,7 @@ mod tests {
             crashed: false,
             effects: Vec::new(),
             answers: Vec::new(),
+            stack: 0,
         }
     }
 
