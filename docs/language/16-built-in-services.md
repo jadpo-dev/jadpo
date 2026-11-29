@@ -1468,8 +1468,9 @@ test "issuing an invoice leaves an entry in its history" {
 ```
 
 - Each entry is written in the same transaction as the change, in the
-  same store, so a change can't happen without its entry. Entries are
-  only ever added: nothing in your code changes or removes one.
+  same store, so a change can't happen without its entry, a change a
+  delete's cascade makes included. Entries are only ever added: nothing in
+  your code changes or removes one.
 - "Who" is the principal, the signed-in caller. For schedules and
   subscribers it is the application, together with the trace of the
   request that emitted the event, so a change made later is traced back
@@ -1631,6 +1632,7 @@ Each entry is an `AuditEntry`:
 | `action` | The outermost action the change was made through, by name |
 | `request` | The request's id, when a request made the change |
 | `trace` | The W3C trace id it was made in, which a subscriber keeps from the request that emitted its event |
+| `cause_entity`, `cause_id` | For a change a delete's cascade made, the entity, by name, and the `id` of the record whose delete made it; `none` for a change made directly ([Changes a delete's cascade makes](#changes-a-deletes-cascade-makes)) |
 | `fields` | Each changed field, an `AuditFieldChange`: its name, `field`, and its text `before` and `after`, `none` where it had no value |
 
 This test issues an invoice, notes a payment, and reads both changes
@@ -1728,6 +1730,11 @@ test "another clerk sees each change without the discount" {
 }
 ```
 
+A route can't send a history as it is: an `AuditEntry` isn't an
+`Output`, so `output: Page<AuditEntry>` is
+[`route.output_not_output`](../errors/route.output_not_output.md). An
+action builds an `Output` of its own from the entries it reads.
+
 ### Retention and erasure
 
 The entity's built-in purge schedule
@@ -1739,9 +1746,13 @@ leaves its history until the history's own retention ends. The purge
 schedule's own deletions and clearings write no entry.
 
 A person's erasure deletes the history of every record it deletes, in
-the same statement ([Erasure](15-personal-data.md#erasure)). The
-permissions report lists which entities are audited
-([The permissions report](09-policy.md#the-permissions-report)).
+the same statement ([Erasure](15-personal-data.md#erasure)), and in the
+history of every record it keeps puts `<erased>` in place of each value
+that was theirs ([Erasure and the records it keeps](#erasure-and-the-records-it-keeps)).
+The copies of a field with its own `retention:` go on its schedule
+([A field with its own retention](#a-field-with-its-own-retention)). Nothing
+else changes an entry. The permissions report lists which entities are
+audited ([The permissions report](09-policy.md#the-permissions-report)).
 
 A migration never removes an entry
 ([Removing data](05-data.md#removing-data)). What an entry holds of a
@@ -1784,11 +1795,14 @@ Its `data` is the entry's fields as JSON: `entity`, `record_id`, then
 `at` and every field of the entry, each time as RFC 3339 text and each
 enum as its value's name.
 
-A [sealed field](15-personal-data.md#encrypted-fields) is in a history as
-having changed, with no value before or after, so a history in clear holds
-nothing the field sealed.
+## What an audit trail keeps
+<!-- topic: what-an-audit-trail-keeps -->
 
-### What the audit trail doesn't keep yet
+What an audited entity's history keeps of personal data, files, passwords
+and fields with a retention of their own, and what deleting or erasing
+records does to it.
+
+### Personal data in a history
 
 A field marked `personal:`, or of a standard type that is personal data
 whatever holds it, such as a `PhoneNumber` or an `Email`, is kept in its
@@ -1796,28 +1810,424 @@ history as a keyed hash, as logs keep it
 ([Marked fields in logs](15-personal-data.md#marked-fields-in-logs)), so the
 history shows that an email changed, not what it was.
 
-Each of these is `toolchain.not_built_yet` where it is written, so no
-value is copied into a history that the pages don't yet say how to keep
-or remove:
+A [sealed field](15-personal-data.md#encrypted-fields) is in a history as
+having changed, with no value before or after, so a history in clear holds
+nothing the field sealed.
 
-- A `File` field, and a field with a `retention:` of its own, whose value
-  the history would keep past it.
-- A person's record removed other than by their erasure: by a `delete`
-  in code, by its own `retention:` or its lifecycle's `purge:`, or by a
-  cascade from another entity's. Its history would outlive it beyond the
-  reach of the person's erasure. A lifecycle's `delete` transition keeps
-  the record, so it is fine.
-- A `delete` whose cascade deletes, or whose `OnDelete.cleared` changes,
-  an audited record: the database makes that change, with no entry.
-  Make the reference `OnDelete.restricted` and change those records
-  first.
-- An erasure that keeps an audited record, anonymised or retained, whose
-  history would still hold the reference to the person.
+A `Password` is never in a history, since no record holds one
+([How a secret is kept](19-standard-library.md#how-a-secret-is-kept)). A field
+holding its `PasswordHash`, however deep, is in a history as a sealed field
+is, as having changed with no value before or after. So no history, no
+`AuditEntryRecorded` and no route built from one ever carries a password or
+its hash.
 
-Nor can a route send a history as it is: an `AuditEntry` isn't an
-`Output`, so `output: Page<AuditEntry>` is
-[`route.output_not_output`](../errors/route.output_not_output.md). An
-action builds an `Output` of its own from the entries it reads.
+### Files in a history
+
+A `File` field's entry holds the file's id, name, size and digest, never its
+bytes, nor the store and key they are kept under. Its `before` and `after` are
+that JSON:
+
+```text
+{"id":"0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d","name":"prices.csv","size":18,"digest":"5f0c…"}
+```
+
+The `id` is the file's own, the one its key is made from, `name` is `null`
+for a file your app put, `size` is in bytes, and `digest` is the BLAKE3 hash
+of its bytes, which its ETag is made from. A `File` inside a structured
+field, such as a `List<File>`, is kept the same way however deep. Erasure
+deletes a file's bytes as it deletes or clears the field holding it
+([Deleting and erasing](#deleting-and-erasing)), and a marked `File` field is a
+keyed hash in the history like any marked field, which erasure replaces as
+it replaces the person's other values (below).
+
+### A field with its own retention
+
+A history keeps a field's value no longer than the field's own `retention:`
+does ([On a field](15-personal-data.md#on-a-field)). The purge schedule run
+that clears the value on a record clears it from that record's entries too,
+and each entry loses its copy at the first run once the field's `since:`, as
+it was when the entry was written, is longer ago than `after:`, whether its
+record is still there or not. The entry stays, with the field listed as
+changed and no value before or after.
+
+Here the address a visitor signed up from is kept for 30 days, on the record
+and in its history alike:
+
+```jadpo check project=audit-field-retention
+config {
+    signup_ip_retention: Duration {
+        default: 30d
+    }
+    visitor_audit_retention: Duration {
+        default: 2557d
+    }
+}
+
+entity Visitor {
+    id: Uuid
+    decline data.personal_unread: "Read by code this example leaves out"
+    signup_ip: IpAddress? {
+        personal: PersonalData.online
+        retention: {
+            after: config.signup_ip_retention
+            since: created_at
+        }
+    }
+    created_at: Instant {
+        generated: Generated.on_create
+    }
+
+    person: true
+
+    audit: {
+        retention: {
+            after: config.visitor_audit_retention
+        }
+    }
+}
+```
+
+Once a visitor signed up more than 30 days ago, `signup_ip` is `none` on the
+record and in every entry of its history, which still says it changed.
+
+### Deleting a person's records
+
+A record that belongs to a person ([The person](15-personal-data.md#the-person))
+is deleted in code as any other is, and its history is kept as any deleted
+record's is: the delete's entry says which record went, who removed it and
+when, and the entries before it keep their values until the history's own
+`retention:` ends. Erasing the person later reaches neither, since the record
+is gone; erasure deletes the history only of the records it deletes itself
+([Retention and erasure](#retention-and-erasure)). A record the purge schedule
+removes, by its `retention:`, its lifecycle's `purge:` or a cascade from
+another's, goes with no entry, as every record the purge removes does. A
+lifecycle's `delete` transition keeps the record, so it is an `.updated`
+entry.
+
+A shop's customers are people. Each order is theirs, deleted with them, and their
+feedback is kept without them once they are erased.
+
+`app.jadpo`:
+
+```jadpo check project=audit-people file=app.jadpo
+application {
+    connections: {
+        erasures: {
+            driver: Driver.disk
+            path: "/var/lib/shop/erasures"
+        }
+    }
+    privacy: {
+        erasure_log: {
+            store: erasures
+        }
+    }
+}
+```
+
+```jadpo check project=audit-people file=config.jadpo hidden
+config {
+    audit_retention: Duration {
+        default: 2557d
+    }
+}
+```
+
+```jadpo check project=audit-people file=domains/shop/types/handle.jadpo hidden
+/// What a customer goes by.
+type Handle = Text {
+    max_length: 40
+}
+```
+
+```jadpo check project=audit-people file=domains/shop/types/ordered_item.jadpo hidden
+/// What was ordered.
+type OrderedItem = Text {
+    max_length: 80
+}
+```
+
+```jadpo check project=audit-people file=domains/shop/types/author_name.jadpo hidden
+/// The name a customer's feedback is left under.
+type AuthorName = Text {
+    max_length: 80
+}
+```
+
+```jadpo check project=audit-people file=domains/shop/failures/handle_taken.jadpo hidden
+/// Someone has that handle already.
+type HandleTaken = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+`domains/shop/entities/customer.jadpo`:
+
+```jadpo check project=audit-people file=domains/shop/entities/customer.jadpo
+use shop/types { Handle }
+
+/// Someone who buys, and may be erased.
+entity Customer {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        delete: [Access.public]
+    }
+
+    person: true
+}
+```
+
+`domains/shop/entities/order.jadpo`:
+
+```jadpo check project=audit-people file=domains/shop/entities/order.jadpo
+use shop/entities { Customer }
+use shop/types { OrderedItem }
+
+/// Something a customer ordered, whose every change is kept.
+entity Order {
+    id: Uuid
+    customer_id: Customer.id {
+        on_delete: OnDelete.cascade
+    }
+    item: OrderedItem
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        delete: [Access.public]
+    }
+
+    audit: {
+        retention: {
+            after: config.audit_retention
+        }
+    }
+}
+```
+
+`domains/shop/entities/feedback.jadpo`, whose `author_name` is marked:
+
+```jadpo check project=audit-people file=domains/shop/entities/feedback.jadpo migrate=initial
+use shop/entities { Customer }
+use shop/types { AuthorName }
+
+/// What a customer thought, kept without them once they are erased.
+entity Feedback {
+    id: Uuid
+    customer_id: Customer.id? {
+        on_delete: OnDelete.cleared
+    }
+    author_name: AuthorName? {
+        personal: PersonalData.identifying
+    }
+    stars: Int
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+
+    audit: {
+        retention: {
+            after: config.audit_retention
+        }
+    }
+}
+```
+
+```jadpo check project=audit-people file=domains/shop/actions/register_customer.jadpo hidden
+use shop/entities { Customer }
+use shop/failures { HandleTaken }
+
+/// Adds a customer.
+action register_customer(handle: Customer.handle) fails HandleTaken -> Customer {
+    return attempt Customer.create {
+        set: {
+            handle: handle
+        }
+        conflict: {
+            Customer.handle: HandleTaken
+        }
+    }
+}
+```
+
+```jadpo check project=audit-people file=domains/shop/actions/order_item.jadpo hidden
+use shop/entities { Customer, CustomerNotFound, Order }
+
+/// Orders something for a customer.
+action order_item(customer_id: Customer.id, item: Order.item) fails CustomerNotFound -> Order {
+    return attempt Order.create {
+        set: {
+            customer_id: customer_id
+            item: item
+        }
+    }
+}
+```
+
+```jadpo check project=audit-people file=domains/shop/actions/leave_feedback.jadpo hidden
+use shop/entities { Customer, CustomerNotFound, Feedback }
+
+/// Keeps a customer's feedback.
+action leave_feedback(
+    customer_id: Customer.id,
+    author_name: Feedback.author_name,
+    stars: Feedback.stars
+) fails CustomerNotFound -> Feedback {
+    return attempt Feedback.create {
+        set: {
+            customer_id: customer_id
+            author_name: author_name
+            stars: stars
+        }
+    }
+}
+```
+
+`domains/shop/actions/cancel_order.jadpo`, an ordinary delete:
+
+```jadpo check project=audit-people file=domains/shop/actions/cancel_order.jadpo
+use shop/entities { Order, OrderNotFound }
+
+/// Cancels an order.
+action cancel_order(order_id: Order.id) fails OrderNotFound -> Unit {
+    attempt Order.delete(order_id)
+}
+```
+
+`domains/shop/actions/cancel_order.test.jadpo`:
+
+```jadpo check project=audit-people file=domains/shop/actions/cancel_order.test.jadpo
+use shop/entities { Customer, Order }
+use shop/actions { order_item, register_customer }
+
+test "a cancelled order's history is kept" {
+    var ada: Customer = attempt register_customer("ada")
+    var order: Order = attempt order_item(ada.id, "teapot")
+    attempt cancel_order(order.id)
+    var page: Page<AuditEntry> = Order.history(order.id)
+    assert list.map(page.items, entry -> entry.change) == [AuditChange.deleted, AuditChange.created]
+    assert list.map(page.items, entry -> entry.action) == ["cancel_order", "order_item"]
+}
+```
+
+### Changes a delete's cascade makes
+
+A `delete` in your code whose cascade deletes an audited record, or whose
+`OnDelete.cleared` reference changes one, writes an entry for each record it
+changes, in the same transaction, however deep the cascade goes. A record it
+deletes has a `.deleted` entry, holding its values before as any delete's
+does; a record it keeps has an `.updated` entry holding what the database
+changed, the reference `none` after. Each names the delete that caused it:
+`cause_entity` is the deleted record's entity, by name, and `cause_id` its
+`id`. The purge schedule's deletions, and what they cascade to, write none.
+
+`domains/shop/actions/remove_customer.jadpo` deletes a customer, which deletes
+their orders and clears `customer_id` on their feedback:
+
+```jadpo check project=audit-people file=domains/shop/actions/remove_customer.jadpo
+use shop/entities { Customer, CustomerNotFound }
+
+/// Removes a customer, with their orders.
+action remove_customer(customer_id: Customer.id) fails CustomerNotFound -> Unit {
+    attempt Customer.delete(customer_id)
+}
+```
+
+`domains/shop/actions/remove_customer.test.jadpo`:
+
+```jadpo check project=audit-people file=domains/shop/actions/remove_customer.test.jadpo
+use shop/entities { Customer, Feedback, Order }
+use shop/actions { leave_feedback, order_item, register_customer }
+
+test "each change a delete's cascade makes is kept, with the delete that made it" {
+    var ada: Customer = attempt register_customer("ada")
+    var order: Order = attempt order_item(ada.id, "teapot")
+    var feedback: Feedback = attempt leave_feedback(ada.id, "Ada", 5)
+    attempt remove_customer(ada.id)
+    var order_history: Page<AuditEntry> = Order.history(order.id)
+    assert list.map(order_history.items, entry -> entry.change) == [
+        AuditChange.deleted,
+        AuditChange.created
+    ]
+    assert list.map(order_history.items, entry -> entry.action) == ["remove_customer", "order_item"]
+    assert list.map(order_history.items, entry -> entry.cause_entity) == ["Customer", none]
+    assert list.map(order_history.items, entry -> entry.cause_id) == [ada.id, none]
+    var feedback_history: Page<AuditEntry> = Feedback.history(feedback.id)
+    assert list.map(feedback_history.items, entry -> entry.change) == [
+        AuditChange.updated,
+        AuditChange.created
+    ]
+    assert list.map(
+        feedback_history.items,
+        entry -> list.map(entry.fields, change -> change.field)
+    ) == [["customer_id"], ["customer_id", "author_name", "stars"]]
+    assert list.map(feedback_history.items, entry -> entry.cause_id) == [ada.id, none]
+}
+```
+
+### Erasure and the records it keeps
+
+An erasure that keeps an audited record, anonymised or retained, keeps its
+history: each entry still says what kind of change it was, who made it,
+when and through which action. In every entry, each value that was the
+erased person's becomes the text `<erased>`: the reference to them, and each
+marked field erasure clears on the record, which on a retained record is
+none. Every other value stays. No reference's or marked field's value can
+read `<erased>`, since each is a UUID or a hash. The erasure writes no entry
+of its own, since who erased a person is an
+[access record](15-personal-data.md#access-records), and a record it deletes
+takes its history with it.
+
+`domains/shop/actions/forget_customer.jadpo`:
+
+```jadpo check project=audit-people file=domains/shop/actions/forget_customer.jadpo
+use shop/entities { Customer, CustomerNotFound }
+
+/// Erases a customer.
+action forget_customer(customer_id: Customer.id) fails CustomerNotFound -> Unit {
+    attempt Customer.erase(customer_id)
+}
+```
+
+`domains/shop/actions/forget_customer.test.jadpo`:
+
+```jadpo check project=audit-people file=domains/shop/actions/forget_customer.test.jadpo
+use shop/entities { Customer, Feedback, Order }
+use shop/actions { leave_feedback, order_item, register_customer }
+
+test "erasing a customer keeps their feedback's history without them" {
+    var ada: Customer = attempt register_customer("ada")
+    var order: Order = attempt order_item(ada.id, "teapot")
+    var feedback: Feedback = attempt leave_feedback(ada.id, "Ada", 5)
+    attempt forget_customer(ada.id)
+    var feedback_history: Page<AuditEntry> = Feedback.history(feedback.id)
+    assert list.map(feedback_history.items, entry -> entry.change) == [AuditChange.created]
+    var kept_changes: List<AuditFieldChange> = list.flatten(
+        list.map(feedback_history.items, entry -> entry.fields)
+    )
+    assert list.map(kept_changes, change -> change.field) == ["customer_id", "author_name", "stars"]
+    assert list.map(list.keep_first(kept_changes, 1), change -> change.after) == ["<erased>"]
+    assert list.map(list.keep_last(kept_changes, 1), change -> change.after) == ["5"]
+    var order_history: Page<AuditEntry> = Order.history(order.id)
+    assert order_history.items == []
+}
+```
+
+The feedback's history still says it was created, with three fields, and the
+reference to Ada reads `<erased>`, as her name's hash does in a deployed app;
+its stars stay as they were.
+
+A copy of an entry already sent as `AuditEntryRecorded` keeps what it held,
+as every event does
+([When it runs](15-personal-data.md#when-it-runs)).
 
 ## Telemetry
 <!-- topic: telemetry -->
@@ -5541,11 +5951,11 @@ wrote. The other ways a value leaves or arrives refuse one too:
 | A setting in `config.jadpo` or a package's `settings:` | `configuration.type_unsupported`, `package.provider_invalid` |
 | A feature flag | `flag.declaration_invalid` |
 | A search's fields | `search.settings_invalid` |
-| A field an audit trail keeps | `toolchain.not_built_yet` |
 
 A `File` field on an `EmailMessage`, and a list, set or map of them, is sent
 as attachments, the bytes rather than the store and key
-([Attachments](#attachments)).
+([Attachments](#attachments)). An audited entity's history keeps a `File` as
+its id, name, size and digest ([Files in a history](#files-in-a-history)).
 
 A program reads none of its parts. `file.key`, and `file.nope`, are
 `type.field_on_non_record`, in code and in a template.
@@ -6131,7 +6541,7 @@ The errors this page describes are built with the feature they belong to.
 | Outside calls | Built: the one place in the runtime every capability's calls go through, with a delivery that hands its event to a capability, parked as `outcome_unknown` when a send without a key may have acted ([How every outside call is made safe](#how-every-outside-call-is-made-safe)). |
 | Files | Partly built. Built: the `files` capability's first part, its calls made the same way: `Driver.disk` and [`Driver.s3`](#the-s3-driver) connections, `File` fields, `store.put`, `store.read` with its whole-read cap and its two errors, the disk driver `jadpo dev` keeps files with and the in-memory store a test's are in, which the file helpers' reads walk ([Data formats](19-standard-library.md#data-formats-json-csv-tsv-and-json-lines); [File fields, `put`, `read` and the disk driver](#file-fields-put-read-and-the-disk-driver)); every write of a `File` field holding the file to the field's `store:`, `types:` and `max_size:` ([What a write checks](#what-a-write-checks)); the pieces the file helpers' writes put, joined into one file or dropped by the store ([How an export writes its file](#how-an-export-writes-its-file)); and a gzip file unpacked as the file helpers read it, up to `max_unpacked_size:` ([Reading gzip](#reading-gzip)). A native deployable's disk driver keeps each store at its `path:`, made the app's user's alone as it starts, a root other users can write to not built, and a write below `free_space_floor:` answering `storage_full`, in `jadpo dev` too; `jadpo check` refuses a `path:` that is relative or inside the project ([`connection.disk_path_invalid`](../errors/connection.disk_path_invalid.md)); and the manifest lists the disk stores that keep a deployable on one server ([The disk driver](#the-disk-driver)). A file's bytes are deleted once no record holds it, after the change commits, through the generated subscriber `files <store>`, and a day after a `put` when no record ever held them, a person's erasure and retention included, a `File` inside a structured field held as a `File` field's is ([Deleting and erasing](#deleting-and-erasing)). The floor is a monitoring threshold ([Monitoring](#monitoring)). A `File` an `Output` or a person's export reaches goes out as a signed link valid for five minutes, served from the disk with single ranges, `If-Range` and an ETag from the file's hash ([Downloading](#downloading)). A client's file reaches a store through a [slot](#uploading), single or [in parts](#large-uploads-go-in-parts): `Entity.field_upload()`, the disk driver's upload address, and a `FileUpload` attached by an ordinary create or update. A test keeps a fixture file in its in-memory store with `fixture_file`, and tells the store to fail every call or every write ([Files](13-testing.md#files)). `jadpo files` lists a store's files on either driver, or `jadpo dev`'s copy, shows, gets and puts one, and copies every file and the erasure log from one store into another, a disk store's folder among them ([`jadpo files`](14-tooling.md#jadpo-files)). A `File` an operation's `input:` or a webhook's `reply:` holds is sent as its bytes ([What a `File` holds](#what-a-file-holds)), and fields in entities of two databases may name one store of files, each counting its own records' holders ([Deleting and erasing](#deleting-and-erasing)). Not built yet: image variants and scanning when an app needs them, the application's `scanning:` being `toolchain.not_built_yet` where it is written. |
 | Flags | Partly built: `flags { }` of `Bool` and enum flags with their `default:`, `owner:` and `expires:`; `flags.<name>` in actions, tests and a route's `run:` arguments, worked out for the caller from `jadpo_flags` in `flags: { store: }`, held in each server's memory and fixed for the operation; a test's `flags:`; `flag.unknown`, `flag.read_context` and `flag.expired` ([Flag rules: declaring, reading, testing](#flag-rules-declaring-reading-testing)). `jadpo flags list`, `set`, `reset` and `remove`, each change logged in `jadpo_flag_changes`; `flag.value_untested`; and `client: true` with each API's `GET /flags` ([Flag rules: changing, listing, removing](#flag-rules-changing-listing-removing)). A person's erasure takes their `id` out of `jadpo_flags` and `jadpo_flag_changes`, and `jadpo migrate new --drop jadpo_flags` drops both once the last flag has gone ([The log](#the-log), [Removing](#removing)). Not built yet: named tenants, which wait for tenancy to be settled for flags. |
-| Audit | Partly built: an entity's `audit:`, an entry in the same transaction as each change, `history` with the record's `read` grant and the fields the caller can read, retention by the purge schedule, entries deleted with their record by erasure, `AuditEntryRecorded` to subscribers and through `publishing` ([Sending audit entries elsewhere](#sending-audit-entries-elsewhere)), and the permissions report's line ([Audit trail](#audit-trail)). Not built yet: what [What the audit trail doesn't keep yet](#what-the-audit-trail-doesnt-keep-yet) lists, each `toolchain.not_built_yet` where it is written. |
+| Audit | Built, interpreted and compiled: an entity's `audit:`, an entry in the same transaction as each change, a change a delete's cascade makes included, linked to the delete by `cause_entity` and `cause_id` ([Changes a delete's cascade makes](#changes-a-deletes-cascade-makes)); `history` with the record's `read` grant and the fields the caller can read; retention by the purge schedule, and a field's own retention blanking the history's copies of it ([A field with its own retention](#a-field-with-its-own-retention)); a `File` kept as its id, name, size and digest ([Files in a history](#files-in-a-history)); a marked field as a keyed hash, and a sealed field and a `PasswordHash` as changed with no value ([Personal data in a history](#personal-data-in-a-history)); a person's records deleted in code ([Deleting a person's records](#deleting-a-persons-records)); entries deleted with their record by erasure, and `<erased>` in place of the person's values in the history of each record it keeps ([Erasure and the records it keeps](#erasure-and-the-records-it-keeps)); `AuditEntryRecorded` to subscribers and through `publishing` ([Sending audit entries elsewhere](#sending-audit-entries-elsewhere)); and the permissions report's line ([Audit trail](#audit-trail)). |
 | Search | Partly built: on PostgreSQL, `search: { fields: language: }` with its generated column, GIN index and migrations, `matches` with a `SearchText`, the best matches first in keyset pages, and policy over every search ([Search](#search)). Not built yet: an engine's `store:`, `toolchain.not_built_yet` where it is written, and `jadpo search reindex`, which come with the `search` capability's packages. |
 | Documents | Not built yet: the application's `documents:` is `toolchain.not_built_yet` where it is written. |
 | Bot protection | Not built yet: the application's `bot_check:` and a route's are `toolchain.not_built_yet` where they are written. |

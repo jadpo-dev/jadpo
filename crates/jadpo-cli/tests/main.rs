@@ -25,6 +25,7 @@ mod ai_stream;
 mod any_object;
 mod approval;
 mod audit;
+mod audit_kept;
 mod backfills;
 mod background_budget;
 mod batch_calls;

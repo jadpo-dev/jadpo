@@ -1143,6 +1143,13 @@ impl Plan {
             if let Some(audit) = &mut plan.audit {
                 audit.subscribers = audit_subscribers.clone();
             }
+            for reached in plan
+                .cascades
+                .iter_mut()
+                .flat_map(|cascades| &mut cascades.reached)
+            {
+                reached.plan.subscribers = audit_subscribers.clone();
+            }
         }
         let histories = audit::histories(db, project, &mut types, &json_types);
         let history_ids: HashMap<Key, u32> = histories
