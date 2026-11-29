@@ -4451,6 +4451,7 @@ fn table_of(
                         column: name.clone(),
                         values,
                         geography: false,
+                        rules: None,
                     },
                 );
             }
@@ -4473,6 +4474,7 @@ fn table_of(
                             .map(String::from)
                             .collect(),
                         geography: true,
+                        rules: None,
                     },
                 );
             }

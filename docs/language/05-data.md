@@ -1839,8 +1839,10 @@ Structured fields, recursive ones included, are stored whole as `jsonb`,
 in the API's JSON, which caches and Redis entities hold too
 ([Structured values](#structured-values)).
 
-The database enforces types, required fields, keys and references. The
-application checks each field's own rules. A variant, and a field or a
+The database enforces types, required fields, keys and references, and
+holds each field's variants, bounds and lengths as a `CHECK` constraint
+([A field's rules in the database](#a-fields-rules-in-the-database)).
+The application checks every rule, those included. A variant, and a field or a
 variant inside a value stored as JSON, is stored by the name it was born
 with, so renaming one keeps what is stored
 ([What a rename keeps](#what-a-rename-keeps)).
@@ -1993,9 +1995,84 @@ As with any refit, a server still on the old build may write a value the
 field no longer allows after its row was refitted; such a value is a
 fault when read, as any stored value that breaks its rules is
 ([A stored value is checked when it is read](#a-stored-value-is-checked-when-it-is-read)).
+The database's check keeps allowing it until the next migration
+([A field's rules in the database](#a-fields-rules-in-the-database)).
 
 An older snapshot that doesn't record what fields allow has it recorded by
 the next migration, with nothing to decide.
+
+### A field's rules in the database
+
+Each field kept in a column holds what PostgreSQL can test of its rules
+in one `CHECK` constraint, `<table>_<column>_rules`: an enum's variants, a
+number's `min:` and `max:`, and a text's or bytes' `min_length:` and
+`max_length:`, a text counting characters as Jadpo does. A pattern, a
+format and a built-in type's own check (`Email`) are the application's
+alone, since PostgreSQL's regular expressions aren't Jadpo's, and so is
+every rule of a field kept as JSON or encrypted. `none` breaks no check.
+So a value written around Jadpo is refused as it is written, not only
+when it is read.
+
+```jadpo check project=rules-in-the-database file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=rules-in-the-database file=domains/workshop/types/stars.jadpo hidden
+/// How well a tool works.
+type Stars = Int {
+    min: 1
+    max: 5
+}
+```
+
+```jadpo check project=rules-in-the-database file=domains/workshop/entities/tool.jadpo migrate=initial
+use workshop/types { Stars }
+
+entity Tool {
+    id: Uuid
+    name: Text {
+        max_length: 40
+    }
+    stars: Stars
+}
+```
+
+The first migration makes the table with its checks:
+
+```sql
+ALTER TABLE "tool" ADD CONSTRAINT "tool_name_rules" CHECK (char_length("name") <= 40);
+ALTER TABLE "tool" ADD CONSTRAINT "tool_stars_rules" CHECK ("stars" >= 1 AND "stars" <= 5);
+```
+
+On a table that has rows, a check is added `NOT VALID`, which holds every
+row written from then on without reading one, then proved against the
+rows already there in a step of its own, which locks out neither reads
+nor writes. While stored values break it, `jadpo migrate apply` is
+refused, naming how many and never a value. The check stays, holding
+every new write, and the next run carries on from the proof once those
+records are given values the field allows.
+
+When what a field allows changes, its check changes so that neither
+build has a write refused: the one still running while the migration is
+applied, and the one deployed after it.
+
+- **A change that allows more**, such as `max: 10`, widens the check in
+  its own migration, before the new build runs, since every value the old
+  build writes is allowed by both.
+- **A change that allows less**, a refit, keeps the check it had in the
+  refit's own migration, since a server still on the old build may write
+  a value the narrower rule refuses. The next migration made after it
+  carries the narrower check. So deploy the build carrying a refit before
+  making the next migration. The check waiting is no drift: `jadpo check`
+  doesn't report it, and it never makes a migration of its own.
+- **A change both ways**, such as `min: 2` and `max: 10` from `min: 1`
+  and `max: 5`, holds what either build allows, `min: 1` and `max: 10`,
+  until the next migration.
+
+A retired field's check stays while its column does, for servers still
+on the old build. An older snapshot, written before the database held
+fields' rules, has its checks added by the next migration, each added
+`NOT VALID` and then proved.
 
 ### A stored value is checked when it is read
 
@@ -2021,7 +2098,9 @@ again. A field a migration retires has no declaration left, so a backfill
 reads it as its built-in type alone.
 
 **A row that breaks a rule.** A row written around Jadpo that breaks a
-rule is a defect naming the field and the rule as written, never the
+rule, a pattern or a format, or one PostgreSQL's check doesn't hold yet
+([A field's rules in the database](#a-fields-rules-in-the-database)), is
+a defect naming the field and the rule as written, never the
 value: `` a stored `Tool.stars` that breaks `max: 5` ``. So the fault
 behind a 500 or a stopped backfill names what to fix and leaks nothing.
 `none` breaks no rule. A backfill stops as it does on any defect, naming
@@ -2035,9 +2114,6 @@ break.
 A query compares a stored value as code compares it, part for part in
 named columns and as its JSON in a `jsonb` column
 ([Values kept in several columns or as JSON](06-reads-and-writes.md#values-kept-in-several-columns-or-as-json)).
-
-Not built yet: `CHECK` constraints holding fields' rules in the
-database.
 
 ## Structured values
 <!-- topic: structured-values -->
@@ -3109,7 +3185,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Lifecycles | Built. |
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |
-| `CHECK` constraints holding fields' rules in the database | Not built yet. |
+| `CHECK` constraints holding fields' rules in the database | Built: variants, bounds and lengths, widened at once and narrowed by the migration after a refit ([A field's rules in the database](#a-fields-rules-in-the-database)). |
 | Standard types stored in named columns, and the standard collections | Built: each is stored, read back, and compared and ordered in a query as code compares and orders it. |
 | Manifest nodes | Built: a node for each entity's placement, unique rule, index and reference, with `references` edges between entities, one for each system table and migration snapshot, and one for each lifecycle and transition (`lifecycle Todo`, `transition Todo.delete`, with its `when:`, whether it can refuse a record and the fields it sets). |
 | Removing data | Built: retiring a field or an entity, moving an entity to another store and `--drop`, each needing its [acceptance](18-records-and-manifest.md#acceptances) ([Removing data](#removing-data)). Copying an entity's records to its new store is yours to do. |
