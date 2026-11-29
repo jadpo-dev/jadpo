@@ -147,8 +147,14 @@ pub struct WritePlan {
     pub files: Vec<FileCheck>,
     /// For a write of an audited entity: the entry it records in the same
     /// transaction (area 16, "Audit trail"; chunk B11). A person's erasure
-    /// records none; it deletes the entries of every record it deletes.
+    /// records none; it deletes the entries of every record it deletes,
+    /// and erases what was theirs in those of the records it keeps.
     pub audit: Option<crate::audit::AuditPlan>,
+    /// For a delete whose cascade deletes or changes audited records: the
+    /// entry it records for each, in the same transaction (area 16,
+    /// "Changes a delete's cascade makes"; chunk B16).
+    #[serde(default)]
+    pub cascades: Option<crate::audit::CascadePlan>,
     /// A person's erasure (area 15; chunk P4c): by the first column of each
     /// row its statement returns, the person entity's name, each row a
     /// person whose `PersonErased` commits with it.
@@ -340,6 +346,11 @@ pub enum PurgeKind {
     /// An audited entity's `audit: { retention: }` (area 16, "Audit
     /// trail"; chunk B11): its history's entries older than its `after:`.
     Audit,
+    /// A field's `retention:` on an audited entity, the field by name (area
+    /// 16, "A field with its own retention"; chunk B16): its copies in the
+    /// history, blanked where the `since:` each was kept under is older
+    /// than its `after:`.
+    AuditField(String),
 }
 
 /// How many rows one batch of the field key's re-seal rewrites (area 15,
@@ -391,7 +402,12 @@ pub struct PurgePlan {
     /// sign-in state of someone who signs in; for
     /// [`PurgeKind::FieldRetention`], an `UPDATE` clearing the field where
     /// it holds a value and `since:` is before the cutoff, setting every
-    /// `Generated.on_change` field to the run's time.
+    /// `Generated.on_change` field to the run's time, and on an audited
+    /// entity blanking the copies its history's entries of those records
+    /// hold; for [`PurgeKind::Audit`], a `DELETE` of entries written before
+    /// the cutoff; for [`PurgeKind::AuditField`], an `UPDATE` of entries
+    /// blanking each copy of the field kept since before the cutoff, each
+    /// returning its `"seq"`.
     pub sql: String,
     pub params: Vec<PurgeParam>,
     /// The lifecycle's `after:`, in milliseconds; 0 when a setting gives it
@@ -418,6 +434,9 @@ impl PurgePlan {
                 format!("the retention of `{}.{field}`", self.entity)
             }
             PurgeKind::Audit => format!("the retention of `{}`'s history", self.entity),
+            PurgeKind::AuditField(field) => {
+                format!("the retention of `{}.{field}` in its history", self.entity)
+            }
         }
     }
 }

@@ -52,9 +52,9 @@
 //!   hidden like one a lifecycle hides, until the entity's `retention:`
 //!   ends it. Only a query saying `include_erased: true` finds it
 //!   (`data::queries`).
-//! - **What isn't built yet** is refused where `User.erase` is called, so
-//!   no erasure is ever partial: keeping an audited record, whose history
-//!   would still hold what erasure clears.
+//! - **An audited record** erasure keeps keeps its history, each value of
+//!   the person's in it erased (area 16, "Erasure and the records it
+//!   keeps"; chunk B16), as `jadpo-plan` writes the statement.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -87,9 +87,6 @@ pub struct Erasure {
     /// `restricted` reference that doesn't say has answered
     /// `data.erase_required`: what it can find.
     pub reach: BTreeSet<String>,
-    /// What it would reach that isn't built yet, each as the end of a
-    /// sentence saying why: what refuses `User.erase` where it is called.
-    pub unbuilt: Vec<String>,
     /// What it does in each store, by the store's name: the person's own
     /// and each other store with a record that refers to the person (chunk
     /// P4c). The fields above cover every store, for the checks; these
@@ -409,17 +406,6 @@ fn erasure_of(
         let Some(entity) = model.entity(&name) else {
             continue;
         };
-        // A kept record's history still holds what it held while it was
-        // the person's (area 16, "Audit trail"; chunk B11), which the
-        // pages don't yet say erasure rewrites.
-        if entity.audit.is_some()
-            && let Some(first) = references.first()
-        {
-            out.unbuilt.push(format!(
-                "erasing a `{person}` keeps each `{name}` whose `{}` refers to them, and the history its `audit:` keeps would still hold that reference",
-                first.field
-            ));
-        }
         let anonymised = references
             .iter()
             .any(|reference| reference.outcome == Outcome::Anonymised);
@@ -455,11 +441,6 @@ fn erasure_of(
         };
         if !entity.keeps_erased() || !within(entity) {
             continue;
-        }
-        if entity.audit.is_some() {
-            out.unbuilt.push(format!(
-                "erasing a `{person}` keeps each `{name}` it reaches field by field, and the history its `audit:` keeps would still hold what that clears"
-            ));
         }
         let retained = |field: &FieldModel| {
             field.reference.is_none() && field.erase == Some(Outcome::Retained)

@@ -318,12 +318,38 @@ pub fn facts_at(body: &Body) -> Vec<(Fact, (u32, u32))> {
 #[salsa::tracked(returns(ref))]
 pub fn body_facts<'db>(db: &'db dyn Db, project: Project, callable: Callable<'db>) -> BodyFacts {
     let checked = typed_body(db, project, callable);
+    let registry = crate::graph::registry(db, project);
     BodyFacts {
         key: checked.key.clone(),
         facts: facts_of(&checked.body)
             .into_iter()
-            .map(|(fact, _)| fact)
+            .map(|(fact, _)| named_now(registry, fact))
             .collect(),
+    }
+}
+
+/// `fact` with each entity and field it names by the name it has now,
+/// which the checks that read it look policies and models up by: a typed
+/// body's keys hold born names (area 18, "Stable identity").
+fn named_now(registry: &jadpo_graph::Registry, fact: Fact) -> Fact {
+    let entity = |born: &str| registry.now_name(&Key::new(jadpo_graph::Kind::Entity, born));
+    match fact {
+        Fact::Gets(born) => Fact::Gets(entity(&born)),
+        Fact::Uploads(born) => Fact::Uploads(entity(&born)),
+        Fact::LooksUp(born) => Fact::LooksUp(entity(&born)),
+        Fact::Writes(mut write) => {
+            let born = std::mem::take(&mut write.entity);
+            for field in &mut write.set {
+                let now = registry.now_name(&Key::new(
+                    jadpo_graph::Kind::Field,
+                    &format!("{born}.{field}"),
+                ));
+                *field = now.rsplit('.').next().unwrap_or(&now).to_string();
+            }
+            write.entity = entity(&born);
+            Fact::Writes(write)
+        }
+        other => other,
     }
 }
 
