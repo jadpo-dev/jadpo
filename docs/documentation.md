@@ -52,6 +52,7 @@ area page lists it under `## Errors`.
 | Standard types | each type's own words in `crates/jadpo-std/src/standard/pages/`, with its shape, JSON, storage and operations from the compiler's data and its golden file, rendered by the compiler (`jadpo help <Type>`, `jadpo help types --json`) |
 | Teaching projects | `examples/` |
 | The agent skill: how a coding agent writes Jadpo apps | `docs/agent-skill/SKILL.md` |
+| The Claude Code plugin that holds the skill, and the marketplace that lists it | `docs/agent-skill/.claude-plugin/plugin.json`, `docs/agent-skill/README.md`, `.claude-plugin/marketplace.json` |
 
 ## Topic IDs
 
@@ -396,6 +397,33 @@ builds `/.well-known/agent-skills/index.json` from the front matter: for
 each skill its `name`, `description`, `type` (`skill-md`), `url` and
 `digest` (`sha256:` and the hex digest of the file). `/v/<version>/…`
 serves the release's own copy. The site's `llms.txt` links the skill.
+
+So each link of the skill goes to a release's page: one to the newest
+copy, to the latest release's, and one under `/v/X.Y/` to the newest
+release of that line. The docs check refuses a link to a topic, guide,
+Learn page, landing page, error page or the primer that the release has
+no page for, reading the release's pages from its tag's own files, so a
+topic added on `main` is linked only once a release has it. On the
+release pull request the release is the bundle being built, which the
+check already holds, and a clone without the tags checks nothing. A
+command's or a standard type's page comes from the release's compiler,
+which the check doesn't have, so it doesn't hold those.
+
+### The Claude Code plugin
+
+`docs/agent-skill/` is also a Claude Code plugin, `jadpo`, holding the
+skill as written: `.claude-plugin/plugin.json` is its manifest, and a
+`SKILL.md` at a plugin's root loads as its one skill, so there is no
+copy to keep in step. Its `README.md` says what the plugin does and how
+to install it. The repository is the plugin's marketplace, also `jadpo`:
+`.claude-plugin/marketplace.json` at its root lists the plugin with the
+source `./docs/agent-skill`, so `claude plugin marketplace add
+jadpo-dev/jadpo` adds it and `claude plugin install jadpo@jadpo`
+installs it. The manifest's `version` is Jadpo's: release-please writes
+it with the others (`release-please-config.json`), and
+`tools/release/versions.py --check` fails while it differs from
+`Cargo.toml`'s, so an installed plugin is offered an update at each
+release.
 
 ## How an agent uses it
 

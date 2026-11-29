@@ -91,6 +91,7 @@ import argparse
 import atexit
 import hashlib
 import html
+import io
 import json
 import os
 import re
@@ -99,6 +100,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -2474,6 +2476,34 @@ def check_skill(root=ROOT):
     return problems
 
 
+# The Claude Code plugin that holds the skill as written, and the marketplace
+# that lists it (docs/documentation.md, "The Claude Code plugin").
+PLUGIN_MANIFEST = SKILL.parent / '.claude-plugin/plugin.json'
+MARKETPLACE = Path('.claude-plugin/marketplace.json')
+
+
+def plugin_problems(root=ROOT):
+    """Problems with the Claude Code plugin: the skill's folder holds its
+    manifest, named as the skill is, and the repository's marketplace lists
+    a plugin of that name at the skill's folder."""
+    problems = []
+    name = SKILL_IN_BUNDLE.parent.name
+    manifest = root / PLUGIN_MANIFEST
+    if not manifest.exists():
+        problems.append(f'{PLUGIN_MANIFEST} is missing: it makes the skill\'s folder a Claude Code plugin')
+    elif json.loads(manifest.read_text()).get('name') != name:
+        problems.append(f'{PLUGIN_MANIFEST} names the plugin "{json.loads(manifest.read_text()).get("name")}", '
+                        f'not "{name}", the skill\'s name')
+    marketplace = root / MARKETPLACE
+    if not marketplace.exists():
+        problems.append(f'{MARKETPLACE} is missing: it lets `claude plugin marketplace add` add the repository')
+        return problems
+    entries = [entry for entry in json.loads(marketplace.read_text()).get('plugins', []) if entry.get('name') == name]
+    if [entry.get('source') for entry in entries] != [f'./{SKILL.parent}']:
+        problems.append(f'{MARKETPLACE} lists no plugin "{name}" with the source "./{SKILL.parent}", the skill\'s folder')
+    return problems
+
+
 # `jadpo` and a command, then perhaps its action: not `app.jadpo`'s word.
 SKILL_COMMAND = re.compile(r'(?<![\w.])jadpo ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?')
 
@@ -2499,6 +2529,86 @@ def skill_command_problems(commands, root=ROOT):
             if m.group(2) and first.get('kind') == 'choice' and actions and m.group(2) not in actions:
                 problems.append(f'{SKILL}:{number}: tells an agent to run `jadpo {m.group(1)} {m.group(2)}`, '
                                 f'which isn\'t one of its actions ({", ".join(sorted(actions))})')
+    return problems
+
+
+# A link of the skill's to the site, perhaps already under a release's `/v/X.Y/`.
+SKILL_SITE_LINK = re.compile(r'https://jadpo\.dev(?:/v/(\d+\.\d+))?(/[^\s)\]`\'",]*)')
+# The kinds of page a release's own files give by ID. Commands and standard
+# types come from the release's compiler, which the docs check doesn't have.
+RELEASED_KINDS = {'primer', 'learn', 'guide', 'topic', 'landing', 'error'}
+RELEASE_TAG = re.compile(r'v(\d+\.\d+)\.(\d+)')
+
+
+def release_tags(root=ROOT):
+    """The releases this clone has, as their tags, `vX.Y.Z`; none when it
+    isn't a clone or was made without them."""
+    listed = subprocess.run(['git', 'tag', '--list', 'v*'], cwd=root, capture_output=True, text=True)
+    return [tag for tag in listed.stdout.split() if RELEASE_TAG.fullmatch(tag)] if listed.returncode == 0 else []
+
+
+def released_pages(tag, root=ROOT):
+    """The site's addresses, with no `.md`, of the pages a tagged release's
+    bundle holds of RELEASED_KINDS, read from the release's own files: the
+    primer, the Learn path, the guides, the topics and the IDs they had
+    before a rename, the reference's landing pages and the error pages. None
+    when this clone doesn't have the tag."""
+    archive = subprocess.run(['git', 'archive', '--format=tar', tag, 'docs'], cwd=root, capture_output=True)
+    if archive.returncode:
+        return None
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = Path(scratch)
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            tar.extractall(tree, filter='data')
+        found = {'/docs/primer'} if (tree / 'docs/primer.md').exists() else set()
+        areas = [('topic', Page(path, {})) for path in sorted((tree / 'docs/language').glob('[0-9][0-9]-*.md'))]
+        learn = [('learn', LearnPage(path, {}, root=tree)) for path in sorted((tree / 'docs/learn').glob('*.md'))]
+        guides = [('guide', GuidePage(path, {}, root=tree)) for path in sorted((tree / 'docs/guides').glob('*.md'))]
+        for kind, page in areas + learn + guides:
+            for topic in page.topics():
+                found.update(site_path(kind, page_id) for page_id in [topic['id'], *topic['aliases']] if page_id)
+        manifest = tree / reference_manifest.MANIFEST
+        if manifest.exists():
+            found.update(site_path('landing', page_id) for page_id in
+                         re.findall(r'^id = "([^"]+)"$', manifest.read_text(), flags=re.MULTILINE))
+        found.update(site_path('error', path.stem) for path in (tree / 'docs/errors').glob('*.md'))
+    return found
+
+
+def skill_release_problems(built, version, root=ROOT, tags=None, released=released_pages):
+    """Each link of the agent skill to a page that the release it goes to
+    doesn't have (issue #771). The bundle puts a link to the latest release's
+    page under the bundle's own `/v/X.Y/`, and a link already under `/v/X.Y/`
+    stays, so each goes to the newest release of its line: a topic added on
+    `main` since is missing there until the next release. A line this commit
+    is releasing, as on the release pull request, is the bundle being built,
+    whose pages the docs check already holds; a clone without the tags checks
+    nothing."""
+    path = root / SKILL
+    minor = re.match(r'(\d+\.\d+)\.\d+', version or '')
+    if not path.exists() or not minor:
+        return []
+    kinds = {site_path(kind, page_id): kind for kind, page_id, *_ in built if kind in SITE_PATHS and page_id}
+    tags = release_tags(root) if tags is None else tags
+    newest = {}
+    for tag in sorted(tags, key=lambda tag: int(RELEASE_TAG.fullmatch(tag).group(2))):
+        newest[RELEASE_TAG.fullmatch(tag).group(1)] = tag
+    if f'v{version}' not in tags:
+        newest.pop(minor.group(1), None)
+    problems, releases = [], {}
+    for number, text in enumerate(path.read_text().split('\n'), 1):
+        for m in SKILL_SITE_LINK.finditer(text):
+            line = m.group(1) or minor.group(1)
+            page = m.group(2).split('#')[0].rstrip('.:;').removesuffix('.md')
+            tag = newest.get(line)
+            if '<' in page or '{' in page or kinds.get(page) not in RELEASED_KINDS or tag is None:
+                continue
+            if tag not in releases:
+                releases[tag] = released(tag, root)
+            if releases[tag] is not None and page not in releases[tag]:
+                problems.append(f'{SKILL}:{number}: links {m.group(0).rstrip(".:;")}, which the site serves at '
+                                f'https://jadpo.dev/v/{line}{page}.md, and release {tag[1:]} has no such page: '
+                                f'link it once a release has it (issue #771)')
     return problems
 
 
@@ -2635,6 +2745,7 @@ def check_structure(pages, errors, catalogue, commands=(), root=ROOT, learn=(), 
     problems += agent_reading_problems(built, root)
     problems += read_once_problems(built, root)
     problems += skill_command_problems(commands, root)
+    problems += skill_release_problems(built, bundle.version, root)
     files = markdown_files(root)
     problems += check_links(files, root)
     problems += check_help_lines(files, catalogue, root)
@@ -3138,7 +3249,7 @@ def main():
         print(f'  FAIL {problem}')
     if compile_examples:
         print(f'{len(type_pages)} standard type page(s); every example compiled and run')
-    for problem in check_skill() + check_releases():
+    for problem in check_skill() + plugin_problems() + check_releases():
         failed = True
         print(f'  FAIL {problem}')
     primer = Primer(PRIMER, catalogue) if PRIMER.exists() else None

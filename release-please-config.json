@@ -22,6 +22,11 @@
           "type": "json",
           "path": "editors/vscode/package.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "docs/agent-skill/.claude-plugin/plugin.json",
+          "jsonpath": "$.version"
         }
       ]
     }

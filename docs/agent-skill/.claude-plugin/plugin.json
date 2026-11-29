@@ -1,0 +1,14 @@
+{
+  "name": "jadpo",
+  "displayName": "Jadpo",
+  "version": "0.6.0",
+  "description": "Write and change apps in the Jadpo programming language: where its docs are, how to check and test an app, and when to ask the app's owner.",
+  "author": {
+    "name": "Jadpo",
+    "url": "https://jadpo.dev"
+  },
+  "homepage": "https://jadpo.dev",
+  "repository": "https://github.com/jadpo-dev/jadpo",
+  "license": "Apache-2.0",
+  "keywords": ["jadpo", "programming-language", "backend", "web"]
+}

@@ -51,6 +51,7 @@ without checking who may see it: each is a compile error like this one.
 - [Documentation](https://jadpo.dev/docs): the primer, the language reference and a page for every compiler error.
 - [Install](https://jadpo.dev/install)
 - [For coding agents](https://jadpo.dev/agents): a prompt to paste in and the order to read the docs in. An agent can start from [llms.txt](https://jadpo.dev/llms.txt).
+- Claude Code: `claude plugin marketplace add jadpo-dev/jadpo`, then `claude plugin install jadpo@jadpo`, installs the [agent skill](docs/agent-skill/SKILL.md) as a plugin.
 
 ## Status
 
