@@ -196,12 +196,7 @@ The application itself is built in the jadpo.dev repository against
 [the registry protocol](language/11-integrations.md#the-registry-protocol);
 these chunks are what is left on either side.
 
-- [ ] **R10b What an app's contract run sends** `opus · high`: area
-  11, "What a release shows" and "The registry protocol". The app's opt-in,
-  and `jadpo test --kind contract` reporting an answer a package can no longer
-  decode to `POST decode-failures` with `jadpo_registry::report::shape_of`.
-  Done when a contract run against a local registry sends the shape and no
-  value, and the setting that opts in is on its area page.
+- [x] **R10b What an app's contract run sends**: [Reporting what a package can't decode](language/11-integrations.md#reporting-what-a-package-cant-decode), [`package.decode_reports_invalid`](errors/package.decode_reports_invalid.md) and the decision in [the notes](language/notes/11-integrations.md).
 - [ ] **R11 What the registry application has left** **needs a maintainer**
   to start the jadpo.dev session, after R10: area 14, "Suggestions" and "The
   suggestions report"; `docs/registry/tasks.md`. `POST fingerprints/query`
@@ -389,13 +384,7 @@ work below (Richard, 2026-11-08).
       type changed by the rename pattern, and backfills in Jadpo reading
       and filling values held in several columns or as JSON, in area 5,
       "Changing a column's type" and "How a backfill runs", and its notes.
-    - [ ] **Q3c `CHECK` constraints holding fields' rules** `opus · high`
-      **needs a maintainer** before building: area 5, "A stored value is
-      checked when it is read" and "Changing what a field allows". The
-      database holding each field's bounds, lengths and variants as it
-      holds its type. The decision: when a refit's narrower rule becomes a
-      check, since a server still on the old build may write a value it
-      refuses. Split from Q3b (2026-11-13).
+    - [x] **Q3c `CHECK` constraints holding fields' rules**: area 5, "A field's rules in the database", and its notes, "When a refit's narrower rule becomes a check".
     - [x] **Q12 Unique values with an empty part**: area 5, "A value with
       an empty part", and its notes, "Unique over empty parts".
     - [x] **Q4 A `geo.` condition in an include or an aggregate**: an
@@ -454,29 +443,8 @@ work below (Richard, 2026-11-08).
     use: a vendor stays an endpoint and a header. E1, in item 3, puts path
     IDs on requests.
     - [x] **O1 The `telemetry:` section**: area 16, "Telemetry", "Custom metrics" and its notes; area 17, "Traces, metrics and logs in development"; area 14, "`jadpo traces`, `jadpo metrics` and `jadpo logs`"; compiler-runtime §2.6, "Telemetry".
-    - [ ] **O2 Trace context and outside request IDs** `opus · high`
-      **needs a maintainer** before building: area 16, "Telemetry"; area
-      7, where `x-request-id` is written; area 11, "How provider calls are
-      made" and "How webhooks are received". Today an incoming
-      `traceparent` is always continued, and request IDs in any other
-      format are dropped. Recommended: Jadpo's own `request_id` and trace
-      stay primary; a caller listed as trusted (another app of the same
-      installation) has its `traceparent` continued, and any other gets a
-      new trace with a span link to its own; B3, Jaeger's
-      `uber-trace-id`, `X-Amzn-Trace-Id`, `X-Cloud-Trace-Context`,
-      `X-Request-Id`, `X-Correlation-Id` and `cf-ray` are read and kept as
-      searchable `jadpo.external_id.<source>` attributes, never merged, so
-      a reused ID finds several requests; and a package declares the
-      header its provider's answers and webhooks carry a request ID in
-      (Stripe's `Request-Id`, GitHub's `X-GitHub-Delivery`), kept on the
-      call's span.
-    - [ ] **O3 The build manifest as an open protocol** `opus · high`
-      **needs a maintainer** before building: area 16, "What is sent";
-      area 18, "The manifest". A deploy uploads each build's manifest, but
-      the pages don't say where or in what form. Recommended: a published
-      endpoint and format, with a conformance test like the registry
-      protocol's, so any monitoring product decodes `jadpo.path`, source
-      locations and the build id the same way.
+    - [x] **O2 Trace context and outside request IDs**: area 16, "Trace context and request IDs from outside" and its notes; area 11, "How the API is reached: `provider.jadpo`" and "How webhooks are received"; area 7, "How failures reach the client"; compiler-runtime §2.6, "Trace context from outside".
+    - [x] **O3 The build manifest as an open protocol**: area 16, "The manifest protocol" and its notes; area 14, "`jadpo manifest`"; area 18, "Production builds"; compiler-runtime §2.6, "The manifest protocol".
     - [ ] **O4 Who may read an app's telemetry** **needs a maintainer**:
       area 9; area 18, "The manifest". A service showing telemetry to
       readers with different permissions needs the app's roles and what

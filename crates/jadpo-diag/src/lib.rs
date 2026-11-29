@@ -202,6 +202,8 @@ rules! {
         "A `jadpo logs` command is given something it doesn't take, or a filter or level it can't read";
     CLI_LSP_ARGUMENTS: "cli.lsp_arguments", area 14, Error, Agent,
         "A `jadpo lsp` command is given an argument, which it doesn't take";
+    CLI_MANIFEST_ARGUMENTS: "cli.manifest_arguments", area 14, Error, Agent,
+        "A `jadpo manifest` command names no action, one it doesn't have, a deployable the app doesn't declare, or no address to check";
     CLI_METRICS_ARGUMENTS: "cli.metrics_arguments", area 14, Error, Agent,
         "A `jadpo metrics` command is given something it doesn't take, or a filter it can't read";
     CLI_MIGRATE_ARGUMENTS: "cli.migrate_arguments", area 14, Error, Agent,
@@ -702,6 +704,10 @@ rules! {
         "A declaration is in a folder that doesn't hold its kind";
     LIBRARY_SIMILAR_EXISTS: "library.similar_exists", area 1, Declinable, Agent,
         "A function does the same as a library function that already exists";
+    MANIFEST_PROTOCOL_MISMATCH: "manifest.protocol_mismatch", area 14, Error, Agent,
+        "A monitoring product's endpoint answers the manifest protocol's requests differently from the protocol";
+    MANIFEST_SEND_FAILED: "manifest.send_failed", area 14, Error, Human,
+        "A build's manifest had nowhere to go, or the endpoint `jadpo manifest send` gives it to couldn't be reached or refused it";
     MIGRATION_APPLY_FAILED: "migration.apply_failed", area 14, Error, Human,
         "Applying the project's migrations to a database stopped at a step that failed";
     MIGRATION_BACKFILL_CAN_FAIL: "migration.backfill_can_fail", area 5, Error, Agent,
@@ -738,6 +744,8 @@ rules! {
         "A package's action does something package code may not";
     PACKAGE_ADVISORY: "package.advisory", area 14, Error, Human,
         "An advisory is against a declaration of an installed package that the app reaches";
+    PACKAGE_DECODE_REPORTS_INVALID: "package.decode_reports_invalid", area 11, Error, Agent,
+        "Application's `packages:` sets `report_decode_failures:` to something other than `true` or `false`";
     PACKAGE_DIGEST_MISMATCH: "package.digest_mismatch", area 11, Error, Human,
         "The files of an installed package in `packages/` have been changed, added or removed since it was installed";
     PACKAGE_EMAILS_FOLDER: "package.emails_folder", area 11, Error, Agent,

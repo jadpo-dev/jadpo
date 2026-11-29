@@ -837,6 +837,7 @@ fn prepared(
                 },
                 // Set when the call takes it.
                 repeatable: false,
+                answered: Default::default(),
             });
         }
         Via::Package {

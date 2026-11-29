@@ -191,6 +191,7 @@ async fn embedded(
                     },
                     // Set when the call takes it.
                     repeatable: false,
+                    answered: Default::default(),
                 },
                 0..texts.len(),
             )]

@@ -201,6 +201,17 @@ fn statement(url: &str, sql: &str, params: &[SqlValue]) {
     });
 }
 
+/// Drops the checks holding fields' rules (chunk Q3c), so rows can be
+/// written around Jadpo that break them: as in a database whose checks
+/// a person dropped, or one a refit's next migration hasn't narrowed yet.
+fn without_rule_checks(url: &str) {
+    statement(
+        url,
+        "DO $$ DECLARE c record; BEGIN FOR c IN SELECT conrelid::regclass::text AS t, conname FROM pg_constraint WHERE contype = 'c' AND conname LIKE '%\\_rules' LOOP EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', c.t, c.conname); END LOOP; END $$",
+        &[],
+    );
+}
+
 /// What the action `name` gives with `args`.
 fn call(program: &Program, host: &Harness, name: &str, args: Vec<Value>) -> Outcome {
     let runtime = jadpo_host_native::Runtime::new().expect("runtime");
@@ -244,6 +255,7 @@ fn a_row_edited_outside_jadpo_to_break_a_fields_rule_is_a_defect_on_every_read()
         .expect("database");
     let applied = jadpo(&root, &["migrate", "apply", "--url", &url]);
     assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
+    without_rule_checks(&url);
     let (shed, tool) = (uuid(1), uuid(2));
     statement(
         &url,
@@ -445,6 +457,7 @@ fn a_nearest_querys_record_is_held_to_its_fields_rules() {
         .expect("database");
     let applied = jadpo(&root, &["migrate", "apply", "--url", &url]);
     assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
+    without_rule_checks(&url);
     statement(
         &url,
         "INSERT INTO help_article (id, title, body_meaning) VALUES ($1, 'Refunds', '[1,0,0]')",
@@ -494,6 +507,7 @@ fn a_backfill_in_jadpo_reading_a_value_that_breaks_its_rule_stops() {
         .expect("database");
     let applied = jadpo(&root, &["migrate", "apply", "--url", &url]);
     assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
+    without_rule_checks(&url);
     statement(
         &url,
         "INSERT INTO todo (id, title) VALUES ($1, 'Rye loaf'), ($2, 'A title kept far too secretly long')",

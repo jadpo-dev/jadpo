@@ -450,6 +450,7 @@ mod tests {
             event_id: "id".into(),
             event_type: "type".into(),
             occurred_at: None,
+            request_id_header: None,
             store: "main".into(),
             events: Vec::new(),
         }

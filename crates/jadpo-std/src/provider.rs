@@ -692,6 +692,11 @@ pub struct ConnectionPlan {
     pub credential: Option<CredentialPlan>,
     /// The header [`CredentialScheme::Header`] sends the credential in.
     pub credential_header: Option<String>,
+    /// The header the provider's answers carry a request ID in, as its
+    /// package's `request_id_header:` names it (chunk O2): kept on each
+    /// call's span.
+    #[serde(default)]
+    pub request_id_header: Option<String>,
     /// The fixed headers every request carries, each its name and value
     /// (chunk 5.5v7).
     pub headers: Vec<(String, String)>,
@@ -1010,6 +1015,11 @@ pub struct WebhookPlan {
     pub event_id: String,
     pub event_type: String,
     pub occurred_at: Option<String>,
+    /// The header each delivery carries the provider's request ID in, as
+    /// its package's `webhooks: { request_id_header: }` names it (chunk
+    /// O2): kept on the request's root span.
+    #[serde(default)]
+    pub request_id_header: Option<String>,
     /// The store the events and the ids already received are kept in.
     pub store: String,
     /// Each event the package declares, by its `wire_name:`.

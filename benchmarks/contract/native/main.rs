@@ -487,6 +487,7 @@ mod tests {
             timeout_ms: 1000,
             reading: Default::default(),
             repeatable: true,
+            answered: Default::default(),
         };
         Runtime::new().expect("runtime").block_on(async {
             assert!(matches!(
@@ -521,6 +522,7 @@ mod tests {
             timeout_ms: 1000,
             reading: Default::default(),
             repeatable: true,
+            answered: Default::default(),
         };
         let runtime = Runtime::new().expect("runtime");
         runtime.block_on(async {
