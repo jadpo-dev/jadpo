@@ -41,6 +41,14 @@
 //! nothing of it applied. A run stopped during a check starts it again,
 //! since a check records nothing. With a backfill, those values are
 //! rewritten instead, in batches recorded as a backfill's are.
+//!
+//! A check holding a field's rules added to a table with rows (area 5, "A
+//! field's rules in the database"; chunk Q3c) is added `NOT VALID` and
+//! proved in a step of its own, so the migration runs in steps too: the
+//! step first counts the stored values the check refuses and, while there
+//! are any, refuses the migration naming how many, never a value. The
+//! check already holds every row written since it was added, and the next
+//! run carries on from that step.
 
 use std::ops::ControlFlow;
 
@@ -161,6 +169,21 @@ pub struct Standing {
     pub pending: Vec<String>,
 }
 
+/// `name` proves the check holding `field`'s rules, `rules` as written
+/// (`` `max: 5` ``), and `rows` stored values break them, never a value
+/// (area 5, "A field's rules in the database"; chunk Q3c). The check holds
+/// every row written since it was added; the step that counted them
+/// rolled back, and the next run carries on from it. `find` is the query
+/// giving their `id`s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Breaks {
+    pub name: String,
+    pub field: String,
+    pub rules: String,
+    pub rows: u64,
+    pub find: String,
+}
+
 /// Why migrations could not be applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MigrateError {
@@ -240,6 +263,10 @@ pub enum MigrateError {
         records: Vec<String>,
         of: u64,
     },
+    /// Stored values break the rules of a check a migration proves (area
+    /// 5, "A field's rules in the database"; chunk Q3c), boxed so every
+    /// result carrying the error stays small.
+    Breaks(Box<Breaks>),
     /// A migration needs `extension` at version `least` or later, and the
     /// database server offers `found`: pgvector 0.8.0 for an HNSW index,
     /// whose `nearest` queries run with its iterative scans (area 21,
@@ -330,7 +357,7 @@ pub async fn migrate_with(
                 return Err(error);
             }
         };
-        if migration.has_batches() {
+        if migration.has_steps() {
             transaction.rollback().await?;
             match in_steps(
                 database,
@@ -397,12 +424,36 @@ async fn batch_checking_keys(
     name: &str,
     sql: &str,
 ) -> Result<(), MigrateError> {
-    if !sql.contains(jadpo_std::migration::DUPLICATES_MARKER) {
+    if !sql.contains(jadpo_std::migration::DUPLICATES_MARKER)
+        && !sql.contains(jadpo_std::migration::BREAKS_MARKER)
+    {
         return Ok(transaction.batch(sql).await?);
     }
     for piece in jadpo_std::migration::split_at_searches(sql) {
         match piece {
             SearchPiece::Sql(sql) => transaction.batch(&sql).await?,
+            // Stored values a field's rules refuse, before the check
+            // holding them is proved (chunk Q3c).
+            SearchPiece::Breaks {
+                field,
+                rules,
+                query,
+            } => {
+                let rows = transaction.query(&query, &[]).await?;
+                let count = match rows.first().and_then(|row| row.first()) {
+                    Some(SqlValue::Int8(n)) => u64::try_from(*n).unwrap_or(0),
+                    _ => 0,
+                };
+                if count > 0 {
+                    return Err(MigrateError::Breaks(Box::new(Breaks {
+                        name: name.to_string(),
+                        field,
+                        rules,
+                        rows: count,
+                        find: query.replacen("SELECT count(*)", "SELECT \"id\"", 1),
+                    })));
+                }
+            }
             SearchPiece::Duplicates { rule, query } => {
                 let rows = transaction.query(&query, &[]).await?;
                 let Some(first) = rows.first() else {

@@ -675,3 +675,8 @@ solved
 # reads as a guess at `include_hidden:` (chunk 10.11d)
 archived
 binned
+
+# Programming vocabulary: an AI model's tool calls and a verifier's tools, which
+# area 5's example of a field's rules in the database names an entity `Tool`
+# (chunk Q3c)
+tool

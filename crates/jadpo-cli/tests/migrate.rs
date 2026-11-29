@@ -571,7 +571,9 @@ fn allowing_less_replaces_the_stored_values_no_longer_allowed() {
          ('00000000-0000-7000-8000-000000000002', 'small', 'short') RETURNING \"id\"",
     );
 
-    // A variant added allows more: a migration with nothing to run.
+    // A variant added allows more: a migration that only widens its
+    // check, at once, since every value the old build writes is allowed
+    // by both (chunk Q3c).
     write(
         &root,
         size,
@@ -588,7 +590,7 @@ fn allowing_less_replaces_the_stored_values_no_longer_allowed() {
     assert!(
         grown
             .stdout
-            .contains("no statements: nothing in the database changes"),
+            .contains("4 statements: drop constraint, add check, count stored values its field's rules refuse, check every stored value keeps its field's rules"),
         "{}",
         grown.stdout
     );
