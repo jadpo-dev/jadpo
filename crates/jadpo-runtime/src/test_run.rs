@@ -295,13 +295,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         for paths in crate::record::paths(&ctx.paths_taken(), executor.places()) {
             record.push(paths);
         }
-        for (route, id) in ctx.request_paths() {
-            record.push(Entry::RequestPath {
-                route: route.clone(),
-                path: id.path.clone(),
-                key: id.key.clone(),
-            });
-        }
+        keep_request_paths(record, &ctx);
     }
     let mut usage = fake.usage();
     usage.extend(ai.usage());
@@ -315,6 +309,19 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         usage,
         effects: fake.effects(),
         answers,
+    }
+}
+
+/// Keeps the path of each request the test made in its record (chunk
+/// E1): out of line, so a test's run keeps no room for it on its stack.
+#[inline(never)]
+fn keep_request_paths(record: &crate::record::Record, ctx: &Ctx<'_>) {
+    for (route, id) in ctx.request_paths() {
+        record.push(Entry::RequestPath {
+            route: route.clone(),
+            path: id.path.clone(),
+            key: id.key.clone(),
+        });
     }
 }
 

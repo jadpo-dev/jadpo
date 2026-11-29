@@ -39,6 +39,13 @@ pub trait Executor {
         Plan::NONE
     }
 
+    /// What a request's path reads of each callable's frames, by callable
+    /// number (area 16, "Path IDs"; chunk E1): none, for an executor that
+    /// only runs callables, whose requests' paths name their routes alone.
+    fn path_shapes(&self) -> &[jadpo_std::path_ids::Shape] {
+        &[]
+    }
+
     /// What the HTTP component answers the program's routes with (area 7):
     /// its plan's route table and codecs ([`Plan::app`]), read and written
     /// by the codec walk, as the interpreter does. Compiled code gives its

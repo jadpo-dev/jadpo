@@ -235,8 +235,7 @@ impl Logged {
 fn path(answered: &Answered<'_>) -> Value {
     answered
         .response
-        .path
-        .as_ref()
+        .path()
         .map_or(Value::Null, |id| Value::from(id.path.as_str()))
 }
 
@@ -244,8 +243,7 @@ fn path(answered: &Answered<'_>) -> Value {
 fn path_key(answered: &Answered<'_>) -> Value {
     answered
         .response
-        .path
-        .as_ref()
+        .path()
         .map_or(Value::Null, |id| Value::from(id.key.as_str()))
 }
 

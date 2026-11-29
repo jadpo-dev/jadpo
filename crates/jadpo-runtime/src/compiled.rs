@@ -355,6 +355,10 @@ impl Executor for Program {
         self.loaded.plan()
     }
 
+    fn path_shapes(&self) -> &[jadpo_std::path_ids::Shape] {
+        self.loaded.path_shapes()
+    }
+
     /// Each route read and written by its typed entry (chunk 8.1p), in a
     /// deployable as in a route test (chunk 8.4c).
     fn app(&self) -> crate::http::App<'_> {

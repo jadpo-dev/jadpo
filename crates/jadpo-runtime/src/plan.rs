@@ -49,6 +49,13 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// What a request's path reads of each callable's frames, by callable
+    /// number (area 16, "Path IDs"; chunk E1): apart from [`Loaded::plan`]'s
+    /// view, which the stack holds copies of while a request is answered.
+    pub fn path_shapes(&self) -> &[jadpo_std::path_ids::Shape] {
+        &self.plan.paths
+    }
+
     /// Each of `plan`'s validators, compiled, by number: what every
     /// thread's [`Loaded`] shares, so a project's patterns are compiled
     /// once.
@@ -137,7 +144,6 @@ impl Loaded {
             metrics: &plan.metrics,
             thresholds: &plan.thresholds,
             buckets: Some(&plan.buckets),
-            paths: &plan.paths,
             #[cfg(feature = "testing")]
             testing: Some(&plan.testing),
         }
@@ -223,9 +229,6 @@ pub struct Plan<'a> {
     /// Each duration a threshold names, by what it watches: its duration
     /// histogram's buckets.
     pub buckets: Option<&'a BTreeMap<String, Vec<u64>>>,
-    /// What a request's path reads of each callable's frames, by callable
-    /// number (area 16, "Path IDs"; chunk E1).
-    pub paths: &'a [jadpo_std::path_ids::Shape],
     /// The dev and test section (chunk 8.1e): each test's key and what it
     /// gives itself, and the recordings.
     #[cfg(feature = "testing")]
@@ -273,7 +276,6 @@ impl Plan<'static> {
         metrics: &[],
         thresholds: &[],
         buckets: None,
-        paths: &[],
         #[cfg(feature = "testing")]
         testing: None,
     };

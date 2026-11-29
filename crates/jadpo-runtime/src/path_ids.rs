@@ -29,9 +29,78 @@ pub struct PathId {
     pub key: String,
 }
 
+/// The paths a context keeps: its bodies' for a test's record (chunk
+/// 9.3), and those of the requests it answers.
+#[derive(Debug, Default)]
+pub struct Tracked {
+    pub(crate) test: Option<crate::paths::PathLog>,
+    pub(crate) request: Recording,
+}
+
+impl Tracked {
+    pub(crate) fn track_test(&mut self) {
+        self.test = Some(crate::paths::PathLog::default());
+    }
+
+    /// Whether anything is kept: a test's paths, or a request's.
+    pub(crate) fn tracking(&self) -> bool {
+        self.test.is_some() || self.request.recording()
+    }
+
+    #[inline(never)]
+    pub(crate) fn enter(&mut self, callable: u32, site: u32) {
+        if let Some(log) = &mut self.test {
+            log.enter(callable);
+        }
+        self.request.enter(callable, site);
+    }
+
+    #[inline(never)]
+    pub(crate) fn leave(&mut self, stopped: Option<u32>) {
+        if let Some(log) = &mut self.test {
+            log.leave();
+        }
+        self.request.leave(stopped);
+    }
+
+    #[inline(never)]
+    pub(crate) fn branch(&mut self, region: u32, increment: u64) {
+        if let Some(log) = &mut self.test {
+            log.branch(region, increment);
+        }
+        self.request.branch(region, increment);
+    }
+
+    #[inline(never)]
+    pub(crate) fn turn(&mut self, region: u32) {
+        if let Some(log) = &mut self.test {
+            log.turn(region);
+        }
+        self.request.turn(region);
+    }
+
+    #[inline(never)]
+    pub(crate) fn turned(&mut self, region: u32) {
+        if let Some(log) = &mut self.test {
+            log.turned(region);
+        }
+        self.request.turned(region);
+    }
+
+    #[inline(never)]
+    pub(crate) fn cut(&mut self, region: u32, site: u32) {
+        if let Some(log) = &mut self.test {
+            log.cut(region, site);
+        }
+        self.request.cut(region, site);
+    }
+}
+
 /// What a context keeps of the paths of the requests it answers: the one
 /// being recorded, the last written, and, for a test's record, each one
-/// answered.
+/// answered. Each hook is out of line, so the frames of the executors'
+/// calls, which a WebAssembly module's stack holds one of per call deep,
+/// keep no room for recording.
 #[derive(Debug, Default)]
 pub struct Recording {
     path: Option<RequestPath>,
@@ -41,6 +110,7 @@ pub struct Recording {
 
 impl Recording {
     /// Starts recording a request's path: see [`RequestPath::new`].
+    #[inline(never)]
     pub(crate) fn start(&mut self, route: u32, routes: u32, key: &str, root: Option<u32>) {
         self.path = Some(RequestPath::new(route, routes, key, root));
         self.written = None;
@@ -51,36 +121,42 @@ impl Recording {
         self.path.is_some()
     }
 
+    #[inline(never)]
     pub(crate) fn enter(&mut self, callable: u32, site: u32) {
         if let Some(path) = &mut self.path {
             path.enter(callable, site);
         }
     }
 
+    #[inline(never)]
     pub(crate) fn leave(&mut self, stopped: Option<u32>) {
         if let Some(path) = &mut self.path {
             path.leave(stopped);
         }
     }
 
+    #[inline(never)]
     pub(crate) fn branch(&mut self, region: u32, increment: u64) {
         if let Some(path) = &mut self.path {
             path.branch(region, increment);
         }
     }
 
+    #[inline(never)]
     pub(crate) fn turn(&mut self, region: u32) {
         if let Some(path) = &mut self.path {
             path.turn(region);
         }
     }
 
+    #[inline(never)]
     pub(crate) fn turned(&mut self, region: u32) {
         if let Some(path) = &mut self.path {
             path.turned(region);
         }
     }
 
+    #[inline(never)]
     pub(crate) fn cut(&mut self, region: u32, site: u32) {
         if let Some(path) = &mut self.path {
             path.cut(region, site);
@@ -88,6 +164,7 @@ impl Recording {
     }
 
     /// The path written, once, from what was recorded.
+    #[inline(never)]
     pub(crate) fn finish(&mut self, shapes: &[Shape]) -> Option<Box<PathId>> {
         if let Some(mut path) = self.path.take() {
             self.written = Some(Box::new(path.finish(shapes)));
@@ -101,6 +178,7 @@ impl Recording {
 
     /// The request whose route is `route` was answered: its path is kept
     /// when `keep`, and forgotten for the next.
+    #[inline(never)]
     pub(crate) fn answered(&mut self, route: &str, keep: bool) {
         if let Some(id) = self.written.take()
             && keep

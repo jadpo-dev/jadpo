@@ -214,13 +214,18 @@ pub struct Response {
     pub outside: Option<Box<crate::telemetry::incoming::Outward>>,
     /// What its code recorded through `telemetry.` (chunk O1); never sent.
     pub recorded: crate::telemetry::Recorded,
-    /// The path it took, when it took a route (area 16, "Path IDs"; chunk
-    /// E1): what its root span and its failure's and fault's events carry;
-    /// never sent.
-    pub path: Option<Box<crate::path_ids::PathId>>,
 }
 
 impl Response {
+    /// The path it took, when it took a route (area 16, "Path IDs"; chunk
+    /// E1): what its root span and its failure's and fault's events carry;
+    /// never sent. Kept with what its root span keeps from outside, so a
+    /// response, which the stack holds a copy of at every level of
+    /// answering, grows by nothing.
+    pub fn path(&self) -> Option<&crate::path_ids::PathId> {
+        self.outside.as_ref()?.path.as_ref()
+    }
+
     /// The first header called `name`, compared without case.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
@@ -453,7 +458,7 @@ pub async fn serve_request(
     response.spans = ctx.take_spans();
     response.recorded = ctx.take_recorded();
     if ctx.watching() {
-        hand_on_timeline(&ctx, host, &id, response.path.as_deref());
+        hand_on_timeline(&ctx, host, &id, response.path());
     }
     response
 }
@@ -522,7 +527,7 @@ async fn answer_request(
     let trace = trace_started(ctx, request);
     let mut response = respond(app, executor, ctx, request, request_id, ready).await;
     trace_answered(ctx, &mut response, trace);
-    path_answered(executor, ctx, &mut response);
+    path_answered(ctx, &mut response);
     response.client = ctx.client().map(str::to_string);
     response.refused = ctx.take_sign_in_refused();
     response
@@ -565,19 +570,36 @@ fn trace_answered(ctx: &mut Ctx<'_>, response: &mut Response, trace: crate::outb
     response.outside = outside.outward();
 }
 
-/// Writes the path of the request being answered, once its action has
-/// ended (chunk E1): out of line, so the plan's view it reads the shapes
-/// from takes no room on the stack the request's work runs on.
+/// Starts recording the path of the request route `number`, `route`,
+/// answers (chunk E1): out of line, so answering a request keeps no room
+/// for it on the stack.
 #[inline(never)]
-fn path_written(executor: &dyn Executor, ctx: &mut Ctx<'_>) {
-    ctx.finish_path(executor.plan().paths);
+fn record_route_path(ctx: &mut Ctx<'_>, app: &App<'_>, number: u32, route: &RoutePlan) {
+    let root = match route.run {
+        Run::Action(callable) => Some(callable),
+        _ => None,
+    };
+    let routes = u32::try_from(app.table.routes.len()).unwrap_or(u32::MAX);
+    ctx.record_path(number, routes, &route.key, root);
 }
 
-/// The path `response`'s request took, written once its route has run
-/// (area 16, "Path IDs"; chunk E1), and kept for a test's record.
+/// Writes the path of the request being answered, once its action has
+/// ended (chunk E1), out of line.
 #[inline(never)]
-fn path_answered(executor: &dyn Executor, ctx: &mut Ctx<'_>, response: &mut Response) {
-    response.path = ctx.finish_path(executor.plan().paths);
+fn path_written(executor: &dyn Executor, ctx: &mut Ctx<'_>) {
+    ctx.finish_path(executor.path_shapes());
+}
+
+/// The path `response`'s request took (area 16, "Path IDs"; chunk E1),
+/// kept for a test's record. Its route's action wrote it as it ended
+/// ([`path_written`]), so what is left to write here entered no frame and
+/// needs no shapes; answering a request holds nothing more across its
+/// waits for it, which a WebAssembly module's stack has little room for.
+#[inline(never)]
+fn path_answered(ctx: &mut Ctx<'_>, response: &mut Response) {
+    if let Some(path) = ctx.finish_path(&[]) {
+        response.outside.get_or_insert_with(Box::default).path = Some(*path);
+    }
     if let Some(route) = &response.route {
         ctx.keep_request_path(route);
     }
@@ -788,15 +810,7 @@ async fn route_request(
     };
     // The path it takes is recorded from here (area 16, "Path IDs";
     // chunk E1).
-    ctx.record_path(
-        number,
-        u32::try_from(app.table.routes.len()).unwrap_or(u32::MAX),
-        &route.key,
-        match route.run {
-            Run::Action(callable) => Some(callable),
-            _ => None,
-        },
-    );
+    record_route_path(ctx, app, number, route);
     // Work that never waits checks the deadline as it runs.
     ctx.set_deadline(Some(u64::from(route.deadline_ms)));
     let mut response = run_route(app, executor, ctx, request, request_id, (number, route)).await;
@@ -1784,8 +1798,10 @@ async fn run_with_caller(
                 return response;
             }
             First::Left(Ok(_)) | First::Right(()) => {
-                // Whatever was running is dropped, its transaction with it.
+                // Whatever was running is dropped, its transaction with it,
+                // and its path written as far as it went (chunk E1).
                 ctx.abandon();
+                path_written(executor, ctx);
                 if claimed.get()
                     && let Some(guard) = &guard
                 {
@@ -2346,7 +2362,6 @@ fn json_response(status: u16, code: &str, body: Vec<u8>) -> Response {
         trace: None,
         outside: None,
         recorded: crate::telemetry::Recorded::default(),
-        path: None,
     }
 }
 

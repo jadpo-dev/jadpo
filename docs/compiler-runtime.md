@@ -3181,19 +3181,25 @@ build's `routes`, in table order (chunk E1, below).
 
 **Request paths** (area 16, "Path IDs"; chunk E1). The plan holds each
 callable's `jadpo_std::path_ids::Shape` (`RuntimePlan::paths`, made by
-`jadpo_graph::flow::shape` from the body and its numbering): the radix of
-each digit its frame writes, its calls to bodies by site with their
-callees, and its identity, a hash of its key and content digest. The HTTP
+`jadpo_graph::flow::shape` from the body and its numbering, which an
+executor gives through `Executor::path_shapes`): the radix of each digit
+its frame writes, its calls to bodies by site with their callees, and its
+identity, a hash of its key and content digest. The HTTP
 component starts a request's `path_ids::RequestPath` once its route is
 found (`Ctx::record_path`), and every `Ctx::enter`, `leave`,
 `leave_stopped`, `branch`, `turn`, `turned` and `cut` both executors
 already make adds to it, kept by frame: compiled code now makes those
 calls in every build, not only a test's. A frame left by a stop is left
 with `leave_stopped`, which keeps the site the frame stood at. The path
-is written once the action ends (`Ctx::finish_path`), before its
-failure's event, as a mixed-radix number in decimal and a key,
-`jadpo_std::path_ids::write`, and carried on the response
-(`Response::path`) to the root span, `operation.failed` and the timeline.
+is written once the action ends (`Ctx::finish_path`, in the route's run),
+before its failure's event, as a mixed-radix number in decimal and a key,
+`jadpo_std::path_ids::write`, and carried with what the root span keeps
+from outside (`Response::path`) to the root span, `operation.failed` and
+the timeline. Its state is one box on `Ctx` with a test's paths
+(`path_ids::Tracked`), its hooks are out of line, and nothing answering a
+request holds across a wait grows for it: in a WebAssembly module's debug
+build every such word is held once for each future around it, and the
+guest house's route tests on workerd come within its stack's reserve.
 A test keeps each request's path in its record (`Entry::RequestPath`),
 so the differential run compares every route test's paths across the
 executors. `jadpo_graph::flow::Flow` is a callable's shape with its

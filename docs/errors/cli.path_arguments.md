@@ -49,6 +49,9 @@ its failure's or fault's event has them as `build` and `path`, and
 jadpo path dev 37
 ```
 
+It now draws the way that request went: its route, each frame and each
+choice, to where it returned or stopped.
+
 **If the build isn't this source's**, check out the commit it was built
 from, which the same event names as `commit`, and draw the path there:
 
@@ -56,6 +59,9 @@ from, which the same event names as `commit`, and draw the path there:
 git checkout 8d113e6
 jadpo path b_9a1f03c6d2e4 4177
 ```
+
+There the build is this source's, so the path draws as the deployed
+request went.
 
 ## Related
 

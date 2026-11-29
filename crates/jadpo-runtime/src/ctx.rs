@@ -348,10 +348,10 @@ pub struct Ctx<'p> {
     ai_spent: (u32, u64),
     /// The paths its bodies took, while a test's record keeps them
     /// ([`Ctx::track_paths`]; chunk 9.3).
-    paths: Option<Box<crate::paths::PathLog>>,
-    /// The path the request being answered takes (area 16, "Path IDs";
-    /// chunk E1), boxed so a context that answers none holds one word.
-    route_path: Option<Box<crate::path_ids::Recording>>,
+    /// And the path of the request being answered (area 16, "Path IDs";
+    /// chunk E1): both boxed together, so a context holds one word for
+    /// them, which a WebAssembly module's stack has little room for.
+    paths: Option<Box<crate::path_ids::Tracked>>,
     /// What it did: a span for each action, read, write and outside call,
     /// in the order each started (chunk 10.3c).
     spans: crate::spans::Spans,
@@ -443,7 +443,6 @@ impl<'p> Ctx<'p> {
             streams: Vec::new(),
             ai_spent: (0, 0),
             paths: None,
-            route_path: None,
             spans: crate::spans::Spans::default(),
             recorded: crate::telemetry::Recorded::default(),
         }
@@ -1312,10 +1311,7 @@ impl<'p> Ctx<'p> {
             site: Frame::ENTRY,
         });
         if let Some(paths) = &mut self.paths {
-            paths.enter(callable);
-        }
-        if let Some(path) = &mut self.route_path {
-            path.enter(callable, site);
+            paths.enter(callable, site);
         }
         Ok(())
     }
@@ -1324,10 +1320,7 @@ impl<'p> Ctx<'p> {
     pub fn leave(&mut self) {
         self.frames.pop();
         if let Some(paths) = &mut self.paths {
-            paths.leave();
-        }
-        if let Some(path) = &mut self.route_path {
-            path.leave(None);
+            paths.leave(None);
         }
     }
 
@@ -1337,10 +1330,7 @@ impl<'p> Ctx<'p> {
         let site = self.frames.last().map_or(Frame::ENTRY, |frame| frame.site);
         self.frames.pop();
         if let Some(paths) = &mut self.paths {
-            paths.leave();
-        }
-        if let Some(path) = &mut self.route_path {
-            path.leave(Some(site));
+            paths.leave(Some(site));
         }
     }
 
@@ -1350,17 +1340,13 @@ impl<'p> Ctx<'p> {
     /// test's record (docs/compiler-runtime.md §2.5, "Differential test";
     /// chunk 9.3).
     pub fn track_paths(&mut self) {
-        self.paths = Some(Box::default());
+        self.paths.get_or_insert_with(Box::default).track_test();
     }
 
     /// Whether the paths its bodies take are kept: for a test's record, or
     /// for the request being answered.
     pub fn tracks_paths(&self) -> bool {
-        self.paths.is_some()
-            || self
-                .route_path
-                .as_ref()
-                .is_some_and(|path| path.recording())
+        self.paths.as_ref().is_some_and(|paths| paths.tracking())
     }
 
     /// The current frame took a branch, left through a `return` or worked
@@ -1370,9 +1356,6 @@ impl<'p> Ctx<'p> {
         if let Some(paths) = &mut self.paths {
             paths.branch(region, increment);
         }
-        if let Some(path) = &mut self.route_path {
-            path.branch(region, increment);
-        }
     }
 
     /// A turn of the current frame's region `region` starts: a `for`'s
@@ -1381,18 +1364,12 @@ impl<'p> Ctx<'p> {
         if let Some(paths) = &mut self.paths {
             paths.turn(region);
         }
-        if let Some(path) = &mut self.route_path {
-            path.turn(region);
-        }
     }
 
     /// A turn of the current frame's region `region` ran to its end.
     pub fn turned(&mut self, region: u32) {
         if let Some(paths) = &mut self.paths {
             paths.turned(region);
-        }
-        if let Some(path) = &mut self.route_path {
-            path.turned(region);
         }
     }
 
@@ -1402,9 +1379,6 @@ impl<'p> Ctx<'p> {
         if let Some(paths) = &mut self.paths {
             paths.cut(region, site);
         }
-        if let Some(path) = &mut self.route_path {
-            path.cut(region, site);
-        }
     }
 
     /// From here on, the path of the request being answered is recorded
@@ -1413,8 +1387,9 @@ impl<'p> Ctx<'p> {
     /// callable `root`.
     #[inline(never)]
     pub fn record_path(&mut self, route: u32, routes: u32, key: &str, root: Option<u32>) {
-        self.route_path
+        self.paths
             .get_or_insert_with(Box::default)
+            .request
             .start(route, routes, key, root);
     }
 
@@ -1426,12 +1401,12 @@ impl<'p> Ctx<'p> {
         &mut self,
         shapes: &[jadpo_std::path_ids::Shape],
     ) -> Option<Box<crate::path_ids::PathId>> {
-        self.route_path.as_mut()?.finish(shapes)
+        self.paths.as_mut()?.request.finish(shapes)
     }
 
     /// The path of the request being answered, once it is written.
     pub fn path_id(&self) -> Option<&crate::path_ids::PathId> {
-        self.route_path.as_ref()?.written()
+        self.paths.as_ref()?.request.written()
     }
 
     /// Keeps the path of the request just answered by route `route` for a
@@ -1439,15 +1414,17 @@ impl<'p> Ctx<'p> {
     /// for the next request.
     #[inline(never)]
     pub fn keep_request_path(&mut self, route: &str) {
-        let keep = self.paths.is_some();
-        if let Some(path) = &mut self.route_path {
-            path.answered(route, keep);
+        if let Some(paths) = &mut self.paths {
+            let keep = paths.test.is_some();
+            paths.request.answered(route, keep);
         }
     }
 
     /// Each request's path a test's record keeps, by route, in order.
     pub fn request_paths(&self) -> &[(String, crate::path_ids::PathId)] {
-        self.route_path.as_ref().map_or(&[], |path| path.kept())
+        self.paths
+            .as_ref()
+            .map_or(&[], |paths| paths.request.kept())
     }
 
     /// Every path its bodies took, each open frame closed first; nothing
@@ -1455,7 +1432,8 @@ impl<'p> Ctx<'p> {
     pub fn paths_taken(&mut self) -> Vec<crate::paths::Taken> {
         self.paths
             .as_mut()
-            .map(|paths| paths.taken())
+            .and_then(|paths| paths.test.as_mut())
+            .map(|log| log.taken())
             .unwrap_or_default()
     }
 
