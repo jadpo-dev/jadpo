@@ -927,6 +927,88 @@ fn to_goes_with_a_package_from_the_registry() {
     );
 }
 
+#[test]
+fn update_to_plans_a_chosen_release_a_downgrade_included() {
+    let world = installed("registry-plan-to");
+    second_release(&world, &days_ago(1));
+
+    // A release still waiting its three days, planned before it is taken.
+    let ahead = with(
+        &world.url,
+        &world.app,
+        &["package", "update", "postcodes", "--to", "2.1.0", "--plan"],
+    );
+    assert_eq!(ahead.code, 0, "{}{}", ahead.stdout, ahead.stderr);
+    assert!(
+        ahead
+            .stdout
+            .starts_with("Planned Postcodes.v2 from 2.0.0 to 2.1.0, nothing changed\n"),
+        "{}",
+        ahead.stdout
+    );
+    assert!(
+        ahead
+            .stdout
+            .contains("jadpo package update postcodes --to 2.1.0  takes 2.1.0"),
+        "{}",
+        ahead.stdout
+    );
+    assert!(
+        std::fs::read_to_string(world.app.join("jadpo.lock"))
+            .unwrap()
+            .contains("version 2.0.0"),
+    );
+
+    // Back again: the change record runs backwards, worked out from the
+    // two surfaces, since the registry's records run forwards.
+    let taken = with(
+        &world.url,
+        &world.app,
+        &["package", "update", "postcodes", "--to", "2.1.0"],
+    );
+    assert_eq!(taken.code, 0, "{}{}", taken.stdout, taken.stderr);
+    let lock = std::fs::read_to_string(world.app.join("jadpo.lock")).unwrap();
+    let back = with(
+        &world.url,
+        &world.app,
+        &["package", "update", "postcodes", "--to", "2.0.0", "--plan"],
+    );
+    assert_eq!(back.code, 0, "{}{}", back.stdout, back.stderr);
+    assert!(
+        back.stdout
+            .starts_with("Planned Postcodes.v2 from 2.1.0 back to 2.0.0, nothing changed\n"),
+        "{}",
+        back.stdout
+    );
+    assert!(
+        back.stdout.contains("Change record, 2.1.0 to 2.0.0"),
+        "{}",
+        back.stdout
+    );
+    assert!(back.stdout.contains("type OutwardCode"), "{}", back.stdout);
+    assert!(back.stdout.contains("removed"), "{}", back.stdout);
+    assert!(
+        back.stdout
+            .contains("jadpo package update postcodes --to 2.0.0  takes 2.0.0"),
+        "{}",
+        back.stdout
+    );
+    assert_eq!(
+        std::fs::read_to_string(world.app.join("jadpo.lock")).unwrap(),
+        lock
+    );
+    let (document, code) = json(
+        &world.url,
+        &world.app,
+        &["package", "update", "postcodes", "--to", "2.0.0", "--plan"],
+    );
+    assert_eq!(code, 0);
+    assert_eq!(document["data"]["downgrade"], true);
+    assert_eq!(document["data"]["from"], "2.1.0");
+    assert_eq!(document["data"]["version"], "2.0.0");
+    assert_eq!(document["data"]["change_record"][0]["change"], "removed");
+}
+
 // --- search ----------------------------------------------------------------
 
 #[test]
