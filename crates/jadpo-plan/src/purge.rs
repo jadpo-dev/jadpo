@@ -575,6 +575,11 @@ pub(crate) fn reseals(
                 ),
                 update: text::reseal_update(&entity.table, &field.column),
                 count: text::reseal_count(&entity.table, &field.column),
+                probe: text::reseal_probe(
+                    &entity.table,
+                    &field.column,
+                    jadpo_std::write::KEY_PROBE,
+                ),
             });
         }
         // The secrets of the addresses its records register for outgoing
@@ -588,6 +593,7 @@ pub(crate) fn reseals(
                 select: text::reseal_select(table, "secret", jadpo_std::write::RESEAL_BATCH),
                 update: text::reseal_update(table, "secret"),
                 count: text::reseal_count(table, "secret"),
+                probe: text::reseal_probe(table, "secret", jadpo_std::write::KEY_PROBE),
             });
         }
     }
@@ -604,6 +610,7 @@ pub(crate) fn reseals(
                 select: text::reseal_select(table, column, jadpo_std::write::RESEAL_BATCH),
                 update: text::reseal_update(table, column),
                 count: text::reseal_count(table, column),
+                probe: text::reseal_probe(table, column, jadpo_std::write::KEY_PROBE),
             });
         }
     }
