@@ -2325,6 +2325,14 @@ impl Walk<'_> {
                 }
                 self.with_pc(out)
             }
+            Expr::Map { entries } => {
+                let mut out = Prov::default();
+                for (key, value) in entries {
+                    out.union(&self.eval(flow, key));
+                    out.union(&self.eval(flow, value));
+                }
+                self.with_pc(out)
+            }
             Expr::Binary { op, lhs, rhs } => {
                 let mut out = self.eval(flow, lhs);
                 let right = self.eval(flow, rhs);

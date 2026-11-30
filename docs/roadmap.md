@@ -453,16 +453,7 @@ work below (Richard, 2026-11-08).
       "Caches".
     - [x] **Q10 Entities and geometries in Redis**: area 5, "Entities in Redis", and its notes; area 6, "Reading and writing entities in Redis"; area 16, "How an entity is kept"; area 20, "What is built"; compiler-runtime, "Entities in Redis".
     - [x] **Q9b Record caches**: area 5, "A record cache", and its notes, "Record caches, as built"; area 9, "Caches and personal data"; area 15, "Sensitive fields"; compiler-runtime, "Record caches".
-    - [ ] **Q13 A map literal with entries** `opus · high`: area 2, "A map
-      literal" and "Collections"; area 3, "Constants"; area 19, "Maps" and
-      "`LocalisedText`". `["key": value]` where a map is expected, typed
-      from its place, keys only literals and variants
-      (`type.map_literal_key`), a repeated key `type.invalid_literal`, a
-      named map's lengths checked while compiling, held by a constant,
-      formatted as a list's items, on both executors. Done when the page's
-      delivery charges are a `check` block whose tests pass interpreted
-      and compiled, and area 19's notes on building maps with `map.with`
-      say what is true.
+    - [x] **Q13 A map literal with entries**: area 2, "A map literal", and its notes, "A map literal as built"; area 19, "Maps" and "`LocalisedText`"; `docs/errors/type.map_literal_key.md`.
     - [ ] **Q14 Rules across an entity's fields** `opus · high`: area 5,
       "Rules across an entity's fields" and "A field's rules in the
       database"; area 6, "When a write is refused" and "A one-step update
