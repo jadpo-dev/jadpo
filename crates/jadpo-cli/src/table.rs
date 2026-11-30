@@ -1826,8 +1826,8 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo flags set banner_style --split old=50,new=50",
             },
             Example {
-                description: "Turn a flag decided by tenant on for one company",
-                command: "jadpo flags set new_invoices --tenants 0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d",
+                description: "Turn a flag decided by tenant on for one tenant",
+                command: "jadpo flags set beta_banner --tenants 0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d",
             },
             Example {
                 description: "Remove a flag every user has had on for a week",

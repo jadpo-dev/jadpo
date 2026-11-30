@@ -330,7 +330,7 @@ impl Reader<'_, '_> {
                                 format!("`by:` on `{name}` isn't a `FlagKey`"),
                             )
                             .at(at, "not a `FlagKey`")
-                            .reason("`by:` says what a flag's rules are decided by: `FlagKey.user`, the default, gives named users and a share of users their values; `FlagKey.tenant` gives them to named companies and a share of companies, each read naming the company it is for.")
+                            .reason("`by:` says what a flag's rules are decided by: `FlagKey.user`, the default, gives named users and a share of users their values; `FlagKey.tenant` gives them to named tenants and a share of tenants, each read naming the tenant it is for.")
                             .next("Write `by: FlagKey.tenant`, or leave `by:` out for `FlagKey.user`"),
                         );
                     }
@@ -871,7 +871,7 @@ pub fn problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     flag.by_at.clone().unwrap_or_else(|| flag.expires_at.clone()),
                     "no tenant to decide it by",
                 )
-                .reason("`by: FlagKey.tenant` gives each customer company its own value, so it needs the tenant root policy names with `tenant:`; this app's `policy.jadpo` names none.")
+                .reason("`by: FlagKey.tenant` gives each tenant its own value, so it needs the tenant root policy names with `tenant:`; this app's `policy.jadpo` names none.")
                 .next(format!(
                     "Name the tenant with `tenant:` in root `policy {{ }}`, or remove `by:` from `{name}`"
                 )),

@@ -78,12 +78,12 @@ flags {
 
 type InvoiceLayout = Enum {
     classic
-    modern
+    banded
 }
 
 action layout_for(company_id: Company.id) -> InvoiceLayout {
     if (flags.new_invoices) {
-        return InvoiceLayout.modern
+        return InvoiceLayout.banded
     }
     return InvoiceLayout.classic
 }
@@ -159,7 +159,7 @@ Here it is the company the action was given:
 ```jadpo fragment
 action layout_for(company_id: Company.id) -> InvoiceLayout {
     if (flags.new_invoices(company_id)) {
-        return InvoiceLayout.modern
+        return InvoiceLayout.banded
     }
     return InvoiceLayout.classic
 }

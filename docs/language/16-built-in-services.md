@@ -353,7 +353,7 @@ type CompanyRole = Enum {
 /// How an invoice is laid out.
 type InvoiceLayout = Enum {
     classic
-    modern
+    banded
 }
 ```
 
@@ -364,8 +364,8 @@ use billing/types { InvoiceLayout }
 /// An invoice as its company's members see it.
 type InvoiceView = Output {
     pick: [Invoice.id, Invoice.title]
-    printed: InvoiceLayout?
-    layout: InvoiceLayout
+    printed_as: InvoiceLayout?
+    appears_in: InvoiceLayout
 }
 ```
 
@@ -447,7 +447,7 @@ entity Invoice {
         on_delete: OnDelete.cascade
     }
     title: Label
-    printed: InvoiceLayout?
+    printed_as: InvoiceLayout?
 
     policy: {
         create: [CompanyRole.owner]
@@ -546,7 +546,7 @@ action raise_invoice(input: RaiseInvoice) fails CompanyNotFound -> InvoiceView {
         set: {
             company_id: input.company_id
             title: input.title
-            printed: none
+            printed_as: none
         }
     }
     emit InvoiceRaised {
@@ -556,8 +556,8 @@ action raise_invoice(input: RaiseInvoice) fails CompanyNotFound -> InvoiceView {
     return InvoiceView {
         id: invoice.id
         title: invoice.title
-        printed: invoice.printed
-        layout: choose_layout(invoice)
+        printed_as: invoice.printed_as
+        appears_in: choose_layout(invoice)
     }
 }
 ```
@@ -570,10 +570,10 @@ use billing/actions { choose_layout }
 /// Prints an invoice in its company's layout.
 action print_invoice(invoice_id: Invoice.id) fails InvoiceNotFound -> Unit {
     var invoice: Invoice = attempt Invoice.get(invoice_id)
-    var layout: InvoiceLayout = choose_layout(invoice)
+    var print_as: InvoiceLayout = choose_layout(invoice)
     Invoice.update(invoice) {
         set: {
-            printed: layout
+            printed_as: print_as
         }
     }
 }
@@ -590,8 +590,8 @@ action show_invoice(invoice_id: Invoice.id) fails InvoiceNotFound -> InvoiceView
     return InvoiceView {
         id: invoice.id
         title: invoice.title
-        printed: invoice.printed
-        layout: choose_layout(invoice)
+        printed_as: invoice.printed_as
+        appears_in: choose_layout(invoice)
     }
 }
 ```
@@ -631,7 +631,7 @@ use billing/types { InvoiceLayout }
 /// The layout an invoice is printed with, chosen for its company.
 action choose_layout(invoice: Invoice) -> InvoiceLayout {
     if (flags.new_invoices(invoice.company_id)) {
-        return InvoiceLayout.modern
+        return InvoiceLayout.banded
     }
     return InvoiceLayout.classic
 }
@@ -662,13 +662,13 @@ use billing/entities { Company, CompanyMembership, Member }
 use billing/types { CompanyRole, InvoiceLayout, InvoiceView }
 use billing/actions { RaiseInvoice, add_member, found_company, raise_invoice, register }
 
-test "an invoice is printed and shown in the classic layout by default" {
+test "an invoice is printed_as and shown in the classic appears_in by default" {
     var ann: Member = attempt register("ann")
     var bob: Member = attempt register("bob")
     var northwind: Company = found_company("Northwind", Principal.user(ann))
     var viewer: CompanyMembership = attempt add_member(northwind.id, bob.id, CompanyRole.viewer)
     assert viewer.role == CompanyRole.viewer
-    var raised: InvoiceView = attempt raise_invoice(
+    var first_bill: InvoiceView = attempt raise_invoice(
         RaiseInvoice {
             company_id: northwind.id
             title: "March"
@@ -678,46 +678,46 @@ test "an invoice is printed and shown in the classic layout by default" {
         method: HttpMethod.get
         path: "/invoices/{invoice_id}"
         params: {
-            invoice_id: raised.id
+            invoice_id: first_bill.id
         }
         as: Principal.user(bob)
     }
     assert seen.status == 200
     assert seen.output == InvoiceView {
-        id: raised.id
+        id: first_bill.id
         title: "March"
-        printed: InvoiceLayout.classic
-        layout: InvoiceLayout.classic
+        printed_as: InvoiceLayout.classic
+        appears_in: InvoiceLayout.classic
     }
 }
 
-test "a company given the new invoices has them printed and shown in it" {
+test "a company given the new invoices has them printed_as and shown in it" {
     flags: {
         new_invoices: true
     }
     var ann: Member = attempt register("ann")
     var northwind: Company = found_company("Northwind", Principal.user(ann))
-    var raised: InvoiceView = attempt raise_invoice(
+    var first_bill: InvoiceView = attempt raise_invoice(
         RaiseInvoice {
             company_id: northwind.id
             title: "March"
         }
     )
-    assert raised.layout == InvoiceLayout.modern
+    assert first_bill.appears_in == InvoiceLayout.banded
     var seen: Response = request {
         method: HttpMethod.get
         path: "/invoices/{invoice_id}"
         params: {
-            invoice_id: raised.id
+            invoice_id: first_bill.id
         }
         as: Principal.user(ann)
     }
     assert seen.status == 200
     assert seen.output == InvoiceView {
-        id: raised.id
+        id: first_bill.id
         title: "March"
-        printed: InvoiceLayout.modern
-        layout: InvoiceLayout.modern
+        printed_as: InvoiceLayout.banded
+        appears_in: InvoiceLayout.banded
     }
 }
 ```

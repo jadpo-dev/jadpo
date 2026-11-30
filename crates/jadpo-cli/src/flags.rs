@@ -396,7 +396,7 @@ fn named(call: &Call, flag: &Flag) -> Result<Vec<String>, Reply> {
                     "`{name}` says `by: FlagKey.tenant`: everyone in a company gets the value set for it, so a named user would never be read."
                 ),
                 format!(
-                    "Name the companies with `--tenants <id>,…`, as `jadpo flags set {name} --tenants <id>`"
+                    "Name the tenants with `--tenants <id>,…`, as `jadpo flags set {name} --tenants <id>`"
                 ),
             )
         } else {

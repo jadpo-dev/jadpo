@@ -122,7 +122,7 @@ use billing/types { InvoiceLayout }
 /// The layout an invoice is printed with, chosen for its company.
 action choose_layout(invoice: Invoice) -> InvoiceLayout {
     if (flags.new_invoices(invoice.company_id)) {
-        return InvoiceLayout.modern
+        return InvoiceLayout.banded
     }
     return InvoiceLayout.classic
 }
@@ -134,16 +134,16 @@ action choose_layout(invoice: Invoice) -> InvoiceLayout {
 use billing/types { InvoiceLayout, InvoiceView }
 use billing/actions { RaiseInvoice, found_company, raise_invoice, register }
 
-test "an invoice is in the classic layout by default" {
+test "an invoice is in the classic appears_in by default" {
     var ann: Member = attempt register("ann")
     var northwind: Company = found_company("Northwind", Principal.user(ann))
-    var raised: InvoiceView = attempt raise_invoice(
+    var first_bill: InvoiceView = attempt raise_invoice(
         RaiseInvoice {
             company_id: northwind.id
             title: "March"
         }
     )
-    assert raised.layout == InvoiceLayout.classic
+    assert first_bill.appears_in == InvoiceLayout.classic
 }
 
 test "a company given the new invoices has them" {
@@ -152,13 +152,13 @@ test "a company given the new invoices has them" {
     }
     var ann: Member = attempt register("ann")
     var northwind: Company = found_company("Northwind", Principal.user(ann))
-    var raised: InvoiceView = attempt raise_invoice(
+    var first_bill: InvoiceView = attempt raise_invoice(
         RaiseInvoice {
             company_id: northwind.id
             title: "March"
         }
     )
-    assert raised.layout == InvoiceLayout.modern
+    assert first_bill.appears_in == InvoiceLayout.banded
 }
 "#,
     ),
@@ -212,10 +212,10 @@ use billing/actions { choose_layout }
 /// Prints an invoice in its company's layout.
 action print_invoice(invoice_id: Invoice.id) fails InvoiceNotFound -> Unit {
     var invoice: Invoice = attempt Invoice.get(invoice_id)
-    var layout: InvoiceLayout = choose_layout(invoice)
+    var print_as: InvoiceLayout = choose_layout(invoice)
     Invoice.update(invoice) {
         set: {
-            printed: layout
+            printed_as: print_as
         }
     }
 }
@@ -240,7 +240,7 @@ action raise_invoice(input: RaiseInvoice) fails CompanyNotFound -> InvoiceView {
         set: {
             company_id: input.company_id
             title: input.title
-            printed: none
+            printed_as: none
         }
     }
     emit InvoiceRaised {
@@ -250,8 +250,8 @@ action raise_invoice(input: RaiseInvoice) fails CompanyNotFound -> InvoiceView {
     return InvoiceView {
         id: invoice.id
         title: invoice.title
-        printed: invoice.printed
-        layout: choose_layout(invoice)
+        printed_as: invoice.printed_as
+        appears_in: choose_layout(invoice)
     }
 }
 "#,
@@ -287,8 +287,8 @@ action show_invoice(invoice_id: Invoice.id) fails InvoiceNotFound -> InvoiceView
     return InvoiceView {
         id: invoice.id
         title: invoice.title
-        printed: invoice.printed
-        layout: choose_layout(invoice)
+        printed_as: invoice.printed_as
+        appears_in: choose_layout(invoice)
     }
 }
 "#,
@@ -370,7 +370,7 @@ entity Invoice {
         on_delete: OnDelete.cascade
     }
     title: Label
-    printed: InvoiceLayout?
+    printed_as: InvoiceLayout?
 
     policy: {
         create: [CompanyRole.owner]
@@ -535,7 +535,7 @@ type CompanyRole = Enum {
         r#"/// How an invoice is laid out.
 type InvoiceLayout = Enum {
     classic
-    modern
+    banded
 }
 "#,
     ),
@@ -547,8 +547,8 @@ use billing/types { InvoiceLayout }
 /// An invoice as its company's members see it.
 type InvoiceView = Output {
     pick: [Invoice.id, Invoice.title]
-    printed: InvoiceLayout?
-    layout: InvoiceLayout
+    printed_as: InvoiceLayout?
+    appears_in: InvoiceLayout
 }
 "#,
     ),
@@ -725,23 +725,23 @@ pub(crate) fn one_company_gets_its_flag(root: &Path, url: &str, send: &Send<'_>)
         parsed(&body)
     };
     let northwinds = raise(&ann, &northwind);
-    assert_eq!(northwinds["layout"], "modern", "{northwinds}");
+    assert_eq!(northwinds["appears_in"], "banded", "{northwinds}");
     let northwinds = northwinds["id"].as_str().expect("an id").to_string();
     let contosos = raise(&carol, &contoso);
-    assert_eq!(contosos["layout"], "classic", "{contosos}");
+    assert_eq!(contosos["appears_in"], "classic", "{contosos}");
     let contosos = contosos["id"].as_str().expect("an id").to_string();
     eventually("the subscriber prints both", || {
-        shown(&ann, &northwinds)["printed"] != Value::Null
-            && shown(&carol, &contosos)["printed"] != Value::Null
+        shown(&ann, &northwinds)["printed_as"] != Value::Null
+            && shown(&carol, &contosos)["printed_as"] != Value::Null
     });
     for token in [&ann, &bob] {
         let seen = shown(token, &northwinds);
-        assert_eq!(seen["layout"], "modern", "{seen}");
-        assert_eq!(seen["printed"], "modern", "{seen}");
+        assert_eq!(seen["appears_in"], "banded", "{seen}");
+        assert_eq!(seen["printed_as"], "banded", "{seen}");
     }
     let seen = shown(&carol, &contosos);
-    assert_eq!(seen["layout"], "classic", "{seen}");
-    assert_eq!(seen["printed"], "classic", "{seen}");
+    assert_eq!(seen["appears_in"], "classic", "{seen}");
+    assert_eq!(seen["printed_as"], "classic", "{seen}");
 
     // `GET /flags` answers a company's flag to its members alone.
     assert_eq!(
