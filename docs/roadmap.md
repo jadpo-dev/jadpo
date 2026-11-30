@@ -447,15 +447,24 @@ work below (Richard, 2026-11-08).
       permission to ship its tables; checking `UnLocode`, `IataAirport`,
       `IcaoAirport`, `IataAirline` and `Icd10Code` against their lists, on
       licences that allow shipping them.
-    - [ ] **L2 When an application needs it** `opus · high`: area 19, "`json_lines`",
-      "Storing an event", "Age ratings", "Sizes" and "Barcodes, amounts and
-      ratings"; area 11, "Webhooks that need a reply", "How a package provides a
-      capability" and "Queues"; area 21, "A package filling `ai`"; area 16, "`jadpo
-      email check-domain`" and "The score's checks". Legacy encodings; a calendar
-      file's writer; more age-rating bodies, size systems and symbologies; an
-      XML byte format; two kinds of mail through two connections; Kafka as a
-      built-in driver; Gemini's envelope; a provider's own DNS records; the
-      unsubscribe check, with bulk mail.
+    - [x] **L2a Age ratings, sizes and symbologies**: area 19, "Age ratings", "Sizes" and "Barcodes, amounts and ratings", and its notes' decisions "More age-rating bodies", "More size systems" and "More symbologies".
+    - [ ] **L2b Legacy encodings in the file readers** `opus · high`: area 19,
+      "`csv`" and "`json_lines`". Reading the legacy encodings a format
+      declares.
+    - [ ] **L2c A calendar file's writer** `opus · high`: area 19, "Calendar
+      events" and "Storing an event". RFC 5545's line folding and carriage
+      returns, and `UID` and `DTSTAMP` from the app's own identity and times.
+    - [ ] **L2d An XML byte format** `opus · high`: area 11, "Webhooks that
+      need a reply". Twilio's TwiML replies.
+    - [ ] **L2e Two kinds of mail, and bulk mail** `opus · high`: area 11,
+      "How a package provides a capability"; area 16, "The score's checks".
+      Two kinds of mail through two connections; the unsubscribe check, with
+      bulk mail.
+    - [ ] **L2f A provider's own DNS records** `opus · high`: area 16, "`jadpo
+      email check-domain`".
+    - [ ] **L2g Kafka as a built-in driver** `opus · high`: area 11, "Queues".
+    - [ ] **L2h Gemini's envelope** `opus · high`: area 21, "A package filling
+      `ai`".
     - [ ] **L3 Language questions the pages leave open** **needs a maintainer**:
       each needs a decision, recorded on its area page, before it can be built.
       A map literal with entries and a rule on an entity (area 2); clearing only

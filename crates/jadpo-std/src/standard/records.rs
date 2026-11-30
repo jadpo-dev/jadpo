@@ -118,14 +118,49 @@ pub const CODE_128_PATTERN: &str = r"[\x20-\x7E]{1,80}";
 /// holds at its lowest error correction.
 pub const QR_CODE_PATTERN: &str = r"[\t\n\r\x20-\x7E\xA0-\xFF]{1,2953}";
 
+/// Code 39's data (ISO/IEC 16388) as Jadpo takes it: 1 to 80 of its 43
+/// characters, the digits, the capital letters, the space and `-` `.` `$`
+/// `/` `+` `%`, without the `*` that starts and stops a symbol or Full
+/// ASCII's pairs. The standard sets no length; 80 is Code 128's.
+pub const CODE_39_PATTERN: &str = r"[0-9A-Z \-.$/+%]{1,80}";
+
+/// A Data Matrix's data (ISO/IEC 16022, ECC 200) in Base 256 encodation,
+/// whose characters are ISO 8859-1's when no ECI names another set: 1 to
+/// 1,556 of its printable characters, tabs and line breaks, the most a 144
+/// × 144 symbol holds.
+pub const DATA_MATRIX_PATTERN: &str = r"[\t\n\r\x20-\x7E\xA0-\xFF]{1,1556}";
+
+/// A PDF417 symbol's data (ISO/IEC 15438) in Byte Compaction: 1 to 1,108
+/// printable ASCII characters, tabs and line breaks, the most a symbol
+/// holds at its lowest error correction. ASCII, the characters every
+/// default its readers have used agrees on, as boarding passes (IATA
+/// Resolution 792) and driving licences (AAMVA) hold it.
+pub const PDF417_PATTERN: &str = r"[\t\n\r\x20-\x7E]{1,1108}";
+
+/// An Aztec code's data (ISO/IEC 24778) in byte mode, whose characters are
+/// ISO 8859-1's when no ECI names another set: 1 to 1,914 of its printable
+/// characters, tabs and line breaks, the most a 32-layer symbol holds.
+pub const AZTEC_PATTERN: &str = r"[\t\n\r\x20-\x7E\xA0-\xFF]{1,1914}";
+
 /// `Barcode`'s variants, by symbology: the retail codes GS1 checks (ISO/IEC
 /// 15420), Code 128 (ISO/IEC 15417), on most shipping labels, and the QR
-/// code (ISO/IEC 18004).
+/// code (ISO/IEC 18004); and, from chunk L2a, Code 39 (ISO/IEC 16388), on
+/// parts and in defence logistics, Data Matrix (ISO/IEC 16022), on
+/// medicines and small parts, PDF417 (ISO/IEC 15438), on boarding passes
+/// and driving licences, and the Aztec code (ISO/IEC 24778), on rail and
+/// airline tickets.
 pub const BARCODE_VARIANTS: &[(&str, &[(&str, Part)])] = &[
     ("ean13", &[("data", Part::Standard("Ean13"))]),
     ("upc_a", &[("data", Part::Standard("UpcA"))]),
     ("code128", &[("data", Part::Matching(CODE_128_PATTERN))]),
     ("qr_code", &[("data", Part::Matching(QR_CODE_PATTERN))]),
+    ("code39", &[("data", Part::Matching(CODE_39_PATTERN))]),
+    (
+        "data_matrix",
+        &[("data", Part::Matching(DATA_MATRIX_PATTERN))],
+    ),
+    ("pdf417", &[("data", Part::Matching(PDF417_PATTERN))]),
+    ("aztec", &[("data", Part::Matching(AZTEC_PATTERN))]),
 ];
 
 /// What a barcode encodes, by its symbology: a choice, sent tagged, stored
@@ -158,6 +193,16 @@ pub const BARCODE_ENTRY: StandardType = StandardType {
                 r#"{"tag":"qr_code","data":"https://example.com/a1"}"#,
                 "https://example.com/a1",
             ),
+            (r#"{"tag":"code39","data":"CODE 39"}"#, "CODE 39"),
+            (
+                r#"{"tag":"data_matrix","data":"Crème brûlée"}"#,
+                "Crème brûlée",
+            ),
+            (
+                r#"{"tag":"pdf417","data":"M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100"}"#,
+                "M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100",
+            ),
+            (r#"{"tag":"aztec","data":"Crème"}"#, "Crème"),
         ],
         &[
             // A GTIN's check digit, a character Code 128 has no code for,
@@ -166,9 +211,14 @@ pub const BARCODE_ENTRY: StandardType = StandardType {
             r#"{"tag":"code128","data":"Crème"}"#,
             r#"{"tag":"qr_code","data":"🍰"}"#,
             r#"{"tag":"code128","data":""}"#,
+            // A lower-case letter Code 39 has no code for, a character
+            // PDF417's ASCII hasn't, one an Aztec code's byte mode hasn't.
+            r#"{"tag":"code39","data":"ctn"}"#,
+            r#"{"tag":"pdf417","data":"Crème"}"#,
+            r#"{"tag":"aztec","data":"🍰"}"#,
             // A symbology it doesn't name, no data, data as a number, no
             // tag.
-            r#"{"tag":"code39","data":"CTN"}"#,
+            r#"{"tag":"maxicode","data":"CTN"}"#,
             r#"{"tag":"ean13"}"#,
             r#"{"tag":"ean13","data":4006381333931}"#,
             r#""4006381333931""#,
@@ -347,12 +397,27 @@ pub const RATING_ENTRY: StandardType = StandardType {
 };
 
 /// `ClothingSizeSystem`'s variants, by the code a label writes: the UK's,
-/// continental Europe's and the US's sizes.
-pub const CLOTHING_SIZE_SYSTEMS: &[(&str, &str)] = &[("uk", "UK"), ("eu", "EU"), ("us", "US")];
+/// continental Europe's (Germany's numbering, which most of the continent
+/// labels with) and the US's sizes; and, from chunk L2a, France's and
+/// Italy's, a garment's label giving each beside the EU's since each
+/// numbers the same garment differently, Japan's (JIS L 4005) and
+/// Australia's.
+pub const CLOTHING_SIZE_SYSTEMS: &[(&str, &str)] = &[
+    ("uk", "UK"),
+    ("eu", "EU"),
+    ("us", "US"),
+    ("fr", "FR"),
+    ("it", "IT"),
+    ("jp", "JP"),
+    ("au", "AU"),
+];
 
 /// `ShoeSizeSystem`'s variants, by the code a box writes: the UK's,
-/// continental Europe's Paris points and the US's sizes.
-pub const SHOE_SIZE_SYSTEMS: &[(&str, &str)] = &[("uk", "UK"), ("eu", "EU"), ("us", "US")];
+/// continental Europe's Paris points and the US's sizes; and, from chunk
+/// L2a, Japan's (JIS S 5037), the foot's length in centimetres in steps of
+/// 5 mm. Australia's shoes are sized in the UK's and the US's systems.
+pub const SHOE_SIZE_SYSTEMS: &[(&str, &str)] =
+    &[("uk", "UK"), ("eu", "EU"), ("us", "US"), ("jp", "JP")];
 
 /// A clothing size as a label writes it in its system: a whole number up
 /// to three digits, the US's `00`, or a letter size from `XXS` to `5XL`.
@@ -367,8 +432,16 @@ pub const CLOTHING_SIZE_SYSTEM_ENTRY: StandardType = system(
     CLOTHING_SIZE_SYSTEM,
     CLOTHING_SIZE_SYSTEMS,
     examples(
-        &[("UK", "UK"), ("EU", "EU"), ("US", "US")],
-        &["FR", "Europe", "UK ", ""],
+        &[
+            ("UK", "UK"),
+            ("EU", "EU"),
+            ("US", "US"),
+            ("FR", "FR"),
+            ("IT", "IT"),
+            ("JP", "JP"),
+            ("AU", "AU"),
+        ],
+        &["CN", "DE", "Europe", "UK ", ""],
     ),
 );
 
@@ -377,8 +450,8 @@ pub const SHOE_SIZE_SYSTEM_ENTRY: StandardType = system(
     SHOE_SIZE_SYSTEM,
     SHOE_SIZE_SYSTEMS,
     examples(
-        &[("UK", "UK"), ("EU", "EU"), ("US", "US")],
-        &["JP", "Mondopoint", "US-M", ""],
+        &[("UK", "UK"), ("EU", "EU"), ("US", "US"), ("JP", "JP")],
+        &["MP", "Mondopoint", "AU", "US-M", ""],
     ),
 );
 
@@ -408,9 +481,13 @@ pub const CLOTHING_SIZE_ENTRY: StandardType = StandardType {
             ("US 00", "US 00"),
             ("US M", "US M"),
             ("UK 3XL", "UK 3XL"),
+            ("FR 38", "FR 38"),
+            ("IT 42", "IT 42"),
+            ("JP 9", "JP 9"),
+            ("AU 12", "AU 12"),
         ],
         &[
-            "UK10", "UK  10", "UK m", "UK 010", "UK XXXL", "FR 38", "10", "",
+            "UK10", "UK  10", "UK m", "UK 010", "UK XXXL", "CN 38", "10", "",
         ],
     ),
     release: FIRST_RELEASE,
@@ -441,8 +518,9 @@ pub const SHOE_SIZE_ENTRY: StandardType = StandardType {
             ("EU 42", "EU 42"),
             ("US 9", "US 9"),
             ("EU 38.5", "EU 38.5"),
+            ("JP 26.5", "JP 26.5"),
         ],
-        &["UK 7,5", "UK 7.25", "UK 07", "JP 26", "EU42", "US 9.0", ""],
+        &["UK 7,5", "UK 7.25", "UK 07", "MP 270", "EU42", "US 9.0", ""],
     ),
     release: FIRST_RELEASE,
     signals: crate::standard::NO_SIGNALS,
