@@ -952,7 +952,12 @@ missing = "`services`, `dev grants`, `search reindex` and the debugging commands
 [[group.page.section]]
 id = "the-jadpo-command"
 title = "The jadpo command"
-commands = ["new", "check", "fmt", "test", "build", "dev"]
+commands = ["new", "check", "fmt", "test"]
+
+[[group.page.section]]
+id = "building-running-and-ci"
+title = "Building, running and CI"
+commands = ["build", "dev", "ci"]
 
 [[group.page.section]]
 id = "commands-for-looking-into-and-changing-code"

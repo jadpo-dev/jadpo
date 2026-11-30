@@ -14,6 +14,8 @@ mod before;
 mod build;
 mod calls;
 mod check;
+mod ci;
+mod ci_init;
 mod commands;
 mod completion;
 pub mod config;

@@ -43,6 +43,7 @@ mod caches;
 mod call_snapshots;
 mod capability_deliveries;
 mod check;
+mod ci;
 mod circuit_breaker;
 mod cli;
 mod client_address;

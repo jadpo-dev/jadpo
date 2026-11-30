@@ -214,6 +214,40 @@ pub const MIGRATE_ACTIONS: &[Value] = &[
     },
 ];
 
+/// What `jadpo ci` does besides running every step (area 14).
+pub const CI_ACTIONS: &[Value] = &[Value {
+    name: "init",
+    description: "Write the file a CI service runs `jadpo ci` from",
+}];
+
+/// The CI services `jadpo ci init` and `jadpo new --ci` write for.
+pub const CI_HOSTS: &[Value] = &[
+    Value {
+        name: "github",
+        description: "GitHub Actions: .github/workflows/jadpo.yml",
+    },
+    Value {
+        name: "gitlab",
+        description: "GitLab CI: .gitlab-ci.yml",
+    },
+];
+
+/// What `jadpo new --ci` takes: a host, or none.
+pub const NEW_CI: &[Value] = &[
+    Value {
+        name: "github",
+        description: "GitHub Actions: .github/workflows/jadpo.yml, the default",
+    },
+    Value {
+        name: "gitlab",
+        description: "GitLab CI: .gitlab-ci.yml",
+    },
+    Value {
+        name: "none",
+        description: "No CI file",
+    },
+];
+
 /// What `jadpo api` does (areas 7 and 18).
 pub const API_ACTIONS: &[Value] = &[Value {
     name: "update",
@@ -588,6 +622,58 @@ pub static COMMANDS: &[Command] = &[
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
         ],
         run: commands::build,
+    },
+    Command {
+        name: "ci",
+        synonyms: &[],
+        group: "Build and check",
+        summary: "Run what a change must pass",
+        description: "Run, in order and each with CI set, `jadpo check`, `jadpo fmt --check`, every \
+                      test, every deployable's build and, when the app has a package from the \
+                      registry, `jadpo package audit`, stopping at the first that fails. The screen \
+                      is the failing step's findings, as that command shows them, then each step \
+                      and its state; `--json` holds each step's result. `init github` writes \
+                      .github/workflows/jadpo.yml and `init gitlab` .gitlab-ci.yml, which install \
+                      jadpo, keep its cache, check out the whole history and run `jadpo ci` on every \
+                      push and pull or merge request, with read access to the repository and no \
+                      secrets. The file is the project's once written: one already there is left as \
+                      it is.",
+        arguments: &[
+            Argument {
+                name: "action",
+                description: "init, to write a CI service's file; every step when left out",
+                required: false,
+                values: Values::Fixed(CI_ACTIONS),
+            },
+            Argument {
+                name: "host",
+                description: "The CI service whose file init writes",
+                required: false,
+                values: Values::Fixed(CI_HOSTS),
+            },
+        ],
+        flags: &[],
+        examples: &[
+            Example {
+                description: "Run everything CI runs, here",
+                command: "jadpo ci",
+            },
+            Example {
+                description: "Write the workflow GitHub runs it from",
+                command: "jadpo ci init github",
+            },
+            Example {
+                description: "Write the file GitLab runs it from",
+                command: "jadpo ci init gitlab",
+            },
+        ],
+        arguments_rule: &rule::CLI_CI_ARGUMENTS,
+        raises: &[
+            &rule::TOOLCHAIN_CI_FILE_EXISTS,
+            &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::ci,
     },
     Command {
         name: "fmt",
@@ -2915,14 +3001,21 @@ pub static COMMANDS: &[Command] = &[
                       written. Beside them: an AGENTS.md saying what Jadpo is and where its docs \
                       are, a .gitignore keeping build/ out of git, and a .gitattributes keeping \
                       record diffs readable. A folder that holds anything is refused, and nothing \
-                      in it is changed.",
+                      in it is changed. It writes GitHub's workflow running `jadpo ci`, \
+                      .github/workflows/jadpo.yml, its one hidden folder; `--ci gitlab` writes \
+                      .gitlab-ci.yml instead, and `--ci none` neither.",
         arguments: &[Argument {
             name: "name",
             description: "The project's folder, made if it doesn't exist",
             required: true,
             values: Values::Path,
         }],
-        flags: &[],
+        flags: &[Flag {
+            name: "--ci",
+            value: Some("<host>"),
+            description: "The CI file to write: github, gitlab or none",
+            values: NEW_CI,
+        }],
         examples: &[
             Example {
                 description: "Start a project in a new folder",
@@ -2931,6 +3024,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Start one in the empty folder you're in",
                 command: "jadpo new .",
+            },
+            Example {
+                description: "Start one that GitLab runs `jadpo ci` for",
+                command: "jadpo new my-app --ci gitlab",
             },
         ],
         arguments_rule: &rule::CLI_NEW_ARGUMENTS,
