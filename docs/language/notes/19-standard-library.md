@@ -127,7 +127,7 @@ operations on it live in a package or on another page.
 | A digest is `Bytes` | `hash.sha256` gives `Bytes`, written as text by `encoding` |
 | `crypto` | Ten operations with no algorithm choices: XChaCha20-Poly1305 with a required `context:`, Argon2id with `PasswordCheck.correct_outdated`, HMAC-SHA-256 checked in constant time, Ed25519, JWT and TOTP checks; keys are opaque settings written `key: config.<name>`, a compiler-owned place; `crypto.public_key` gives a `PrivateKey` setting's public half |
 | A `PasswordHash` never leaves the server | It is stored as its PHC string, but refused in an `Output`, a request's `Input`, a failure's fields and `json.write` and `json.read`, as `type.password_hash_exposed` or `type.mismatch` |
-| JWTs | `crypto.verify_jwt` verifies EdDSA, RS256 and ES256, verification only, each key's own algorithm; `as:` decodes the claims into an application's `Object`, a field named for a registered claim filled with the value checked; a `Jwt` is a secret value |
+| JWTs | `crypto.verify_jwt` verifies EdDSA, RS256 and ES256, verification only, each key's own algorithm, and HS256 under a shared secret given as `secret:`; `as:` decodes the claims into an application's `Object`, a field named for a registered claim filled with the value checked; a `Jwt` is a secret value |
 | Encrypted fields | An `encrypted: true` field setting, specified in area 15, with one application key, kept out of indexes, unique rules, filters, ordering, search and logs; per-person keys stay out |
 | Randomness | A generated `random` namespace, actions only, seeded per test, recorded for replay, with `random.token` and `random.code` |
 | No gates or bits | No logic gates beyond `and`, `or`, `not` (`!=` is exclusive or); no bitwise operations |
@@ -141,6 +141,9 @@ operations on it live in a package or on another page.
 | Text operations from the held-out runs | Richard accepted the recommendation, 2026-11-23 (chunk 10.3): `text` gains `normalise(value, form:)` with `NormalForm.nfc` and `NormalForm.nfkc`; `index_of` and `last_index_of`, `Int?` in code points from 0, `none` when absent, `""` at 0 and last at the length, so `slice` cuts from the position; `trim_start`, `trim_end` and `pad_end`, mirroring `trim` and `pad_start`; `truncate(value, length)`, the name agents reach for, which ends a cut text in `…` counted inside `length`, so it is never longer than `length` or than the text, and `""` at 0; and `equals_ignoring_case` and `contains_ignoring_case`. Agents in 10.2 wrote each by hand, or reached for one that wasn't there. An `ellipsis:` option and grapheme-aware cutting were left out, one way each |
 | SQL forms of the new text operations | Richard accepted the recommendation, 2026-11-23: a form where one is exact and an index can hold it: `ltrim` and `rtrim` with the `White_Space` characters, `rpad` as `pad_start`'s `lpad`, `truncate` as a `CASE` with `left`, `index_of` as `strpos` less one, `NULLIF` giving `NULL` for `none`, and `last_index_of` through `reverse`. None for `normalise`, since PostgreSQL's `normalize` follows the Unicode release PostgreSQL was built with, not the runtime's pinned one; and none for the two that ignore case, since PostgreSQL 16's case mapping follows the collation. `index_of` and `last_index_of` may give `none`, so a query's condition doesn't compare them |
 | What ignoring case means | Richard accepted the recommendation, 2026-11-23: Unicode's simple case folding (CaseFolding.txt's `C` and `S` entries), one code point for one, in every locale, through the pinned ICU4X release: `É` matches `é`, the three sigmas match, `ß` doesn't match `ss`. Full folding was weighed and left out: it changes length, so a query's pattern can't stand for it code point by code point, and code and query would part. PostgreSQL's `ILIKE` was weighed and left out: its lowering follows the database's collation, and under `"C"` changes ASCII letters only, so `É` wouldn't match `é` |
+| Which HMAC `verify_totp` uses | Decided by Richard, who accepted Claude's recommendation, 2026-11-27: HMAC-SHA-1 by default, RFC 6238's default and the one authenticator apps make, with SHA-256 and SHA-512 selectable through `algorithm:`. SHA-1 is permitted only inside the TOTP HMAC, which doesn't rest on SHA-1's broken collision resistance, and stays unavailable as a general hash. Tested against RFC 6238 Appendix B's codes for all three |
+| How `verify_totp` is called | Chosen in chunk P10 (2026-11-28), Claude's recommendation, for Richard's review: `crypto.verify_totp(code, secret, algorithm:, digits:)`, `algorithm:` a built-in enum `TotpAlgorithm` (`sha1`, `sha256`, `sha512`) as `NormalForm` is, and `digits:` 6 to 8, proved as `random.code`'s `length` is, 6 when left out. A code of another length never holds, rather than its length choosing the digits, so a code's last six digits can't sign in where codes are eight. 30-second steps from the Unix epoch (RFC 6238's `X` and `T0`), one step either side, all three compared in constant time; it reads the clock, so only actions call it |
+| HS256's shared secret | Chosen in chunk P10 (2026-11-28), Claude's recommendation, for Richard's review: `crypto.verify_jwt(token, secret:)`, a `SecretText` in place of `keys:`, one of the two (`type.argument_count` for both or neither). A shared secret comes from the issuer, so it is a secret value typed once and kept sealed, as a `TotpSecret` is, not a key held as data, which only `crypto.new_key` makes and nothing can share. Its UTF-8 is the HMAC key, as a `SigningKey`'s text is; under 32 bytes it checks no token (RFC 7518 §3.2); it checks HS256 alone, and a `kid` narrows nothing |
 
 ## The opening topics to SQL forms
 
@@ -422,6 +425,12 @@ cryptography" and "Signed tokens" topics.
   on crates pinned exactly: `chacha20poly1305` 0.11.0, `argon2` 0.6.0,
   `hmac` 0.13.0 over `sha2` 0.11.1, and `ed25519-dalek` 3.0.0 with its
   precomputed tables.
+- `verify_totp` is beside them: HOTP's dynamic truncation over `hmac`
+  with `sha1` 0.11.0, already pinned for Twilio's webhook signatures, or
+  `sha2`'s SHA-256 and SHA-512. A key held as data reaches `sign`,
+  `public_key` and `hmac` as a setting's does, through the one entry point
+  both executors run, which RFC 8032's and RFC 4231's answers are checked
+  through.
 
 ### Signed tokens
 
@@ -429,6 +438,8 @@ cryptography" and "Signed tokens" topics.
   `jadpo-value`'s `jwt` module. RS256 and ES256 are on `rsa` 0.9.10 and
   `p256` 0.14.0 with its `ecdsa` feature, pinned exactly, both without
   `std`, so neither reads randomness and both build for wasm32.
+- HS256 under a shared secret is `crypto`'s HMAC-SHA-256, compared in
+  constant time, so it adds no crate.
 - Both only verify: RUSTSEC-2023-0071 (Marvin), open against every `rsa`
   release, leaks a private key through the timing of decryption and
   signing, which nothing here does with RSA.
@@ -479,8 +490,8 @@ Behind the area page's "Secret values", "Security records", "Randomness", "Encod
   table's are.
 - **`random.token` is in `random`, not `crypto`,** because the test
   seed is: `random` is what a test seeds.
-- **No base32 operation.** No scenario needs base32 but TOTP, which is a
-  package.
+- **No base32 operation.** No scenario needs base32 but TOTP, whose
+  `TotpSecret` reads its own Base32, which `crypto.verify_totp` decodes.
 - **No compression operation.** gzip is allowed only inside the file
   readers (the batch helpers), with `max_unpacked_size:`.
 - **No dynamic JSON value.** No scenario needs a JSON value of no type: a
@@ -518,8 +529,7 @@ Nine scenario applications, listed below the matrix, were used to find what
 the standard library needs. The coverage matrix follows; each gap is fixed
 on the area page or left out with a reason.
 
-● covered on this page or by another area; ◐ waits on keys held as data
-("Language gaps"), not built yet; blank: not needed.
+● covered on this page or by another area; blank: not needed.
 
 | Group | Shop | Bookings | Delivery | Property | SaaS | CMS | IoT | Admin | AI |
 |---|---|---|---|---|---|---|---|---|---|
@@ -532,7 +542,7 @@ on the area page or left out with a reason.
 | `Money` | ● | | | ● | ● | | | | |
 | `text` | ● | | | ● | | ● | | ● | ● |
 | `hash`, `encoding` | ● | ● | ● | | ● | | | | |
-| `crypto` | | | | | ● | | ◐ | | |
+| `crypto` | | | | | ● | | ● | | |
 | `random` | ● | ● | ● | | | | | | |
 | `json` in memory | | | | | ● | | | ● | ● |
 | File formats | ● | | ● | ● | | ● | ● | ● | |
@@ -550,8 +560,8 @@ the latest per key, `list.group_by` and `list.last`; spread and distance,
 `Decimal` maths; JSON in memory, `json.read` and `json.write`; locale
 order for editors, `locale:` on `sort_by`; cross-field rules, aggregate
 queries and keys held as data, the language changes below; geospatial
-and AI, areas 20 and 21. Left out with a reason: bits (device packages),
-TOTP (a package), calendar files (a package).
+and AI, areas 20 and 21. Left out with a reason: bits (device packages)
+and calendar files (a package).
 
 ### The nine scenario applications
 
@@ -653,7 +663,7 @@ each operation is described in its section of the
 | A record's raw JSON for support | `json.write` |
 | Counts by status | Aggregate queries ([Counts, sums and groups](../06-reads-and-writes.md#counts-sums-and-groups)) |
 | Roles | `set.contains` |
-| Two-factor codes | TOTP package; passkeys or a provider ([Ways to sign in](../08-identity.md#ways-to-sign-in)) |
+| Two-factor codes | `crypto.verify_totp` against a sealed `TotpSecret`; passkeys or a provider ([Ways to sign in](../08-identity.md#ways-to-sign-in)) |
 
 **9. Support assistant with retrieval (AI)**
 
@@ -678,8 +688,7 @@ below lists each one, the page it lives on and the operations it makes possible.
 Nothing is left out because the language can't do it: each gap is
 either left out by design (with its reason, above and in the next table)
 or closed by a language change, with the operations it unblocks on this
-page. Only `crypto.verify_totp` and HS256 are not built yet
-([the roadmap](../../roadmap.md)).
+page.
 
 | Gap | Fix | Owning area | Unblocks |
 |---|---|---|---|
@@ -688,7 +697,7 @@ page. Only `crypto.verify_totp` and HS256 are not built yet
 | Inline functions of two values | Two parameters, `(a, b) -> ...`, for standard operations only (area 3) | 3 | `list.zip_with`, `map.filter`, `map.map_values` |
 | Maths without a `Float` | Maths on `Decimal` with `scale:` and `rounding:`, deterministic everywhere; still no `Float` | 2 | 8 `decimal` operations; geospatial distance |
 | Using a secret without reading it | Opaque key settings, used only as a `crypto` call's `key:` | 10 | `crypto` |
-| Keys held as data (per device, per person) | A key-type field, kept sealed, or a `var` holding `crypto.new_key`, usable only as `key:`; built. "Code never makes a key" narrowed to "code never builds a key from a value it can see" (Richard, 2026-11-01). `crypto.verify_totp` and HS256 are the next chunk | 10, 15 | Per-device signatures, `crypto.verify_totp`, `crypto.verify_jwt` with a shared secret (HS256), storing a `TotpSecret` or a `SecretText` |
+| Keys held as data (per device, per person) | A key-type field, kept sealed, or a `var` holding `crypto.new_key`, usable only as `key:`; built. "Code never makes a key" narrowed to "code never builds a key from a value it can see" (Richard, 2026-11-01). `crypto.verify_totp` and HS256 are built on it (chunk P10) | 10, 15 | Per-device signatures, `crypto.verify_totp`, `crypto.verify_jwt` with a shared secret (HS256), storing a `TotpSecret` or a `SecretText` |
 | Randomness | Generated `random`, actions only, seeded in tests, recorded for replay | 10, 13, 17 | `random.*`, `encrypt`, `hash_password` |
 | Locale order and case | `locale:` on `list.sort_by`, `text.lower` and `text.upper`, through ICU4X's collator and case mapping (two more crates of the pinned ICU4X) | 10 | Locale sorting and case |
 | Values formatted for people in code | The contract's `text.format`, giving `PresentationText`, for every standard type | 10 | Showing numbers, money, quantities and addresses in code |
@@ -713,7 +722,7 @@ page. Only `crypto.verify_totp` and HS256 are not built yet
 | Dynamic keys on records | A field is its own type and carries its own policy and marks | `Map` |
 | A dynamic JSON value | No scenario needs one | `json.read(..., as:)`; `Text` to pass on |
 | CSV in memory | One way to read rows | `csv.read` through a store |
-| MD5, SHA-1 | Broken | A package (area 11) |
+| MD5 and SHA-1 as hashes | Broken | A package (area 11); SHA-1 is used only inside `crypto.verify_totp`'s HMAC |
 | Bitwise operations | Flags read better as a set; device formats belong in their package | `Set<Enum>` |
 | Fetching exchange rates | Outside data with a time and a source | A provider package; `money.convert` applies a rate the app holds |
 | Gender, sex at birth | Contested, and personal data | The app's own type, marked sensitive (area 15) |

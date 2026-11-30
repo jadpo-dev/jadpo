@@ -791,17 +791,19 @@ public type ApiKey = Text {}
 public type BearerToken = Text {}
 
 /// An authenticator's shared secret (area 19, RFC 6238): 16 to 64 bytes
-/// as RFC 4648 Base32 in upper case, unpadded. A secret value, stored
-/// once keys held as data arrive.
+/// as RFC 4648 Base32 in upper case, unpadded. A secret value, stored only
+/// sealed, which `crypto.verify_totp` checks a code against.
 public type TotpSecret = Text {}
 
 /// Any other secret text (area 19): 1 to 8,192 characters. A secret value,
-/// never sent, logged, stored or shown.
+/// never sent, logged or shown and stored only sealed; `crypto.verify_jwt`
+/// takes one as the `secret:` an issuer shares for HS256.
 public type SecretText = Text {}
 
 /// The code a person types from an authenticator app, a text message or an
 /// email (area 19, RFC 4226 and RFC 6238): six to eight digits, a leading
-/// zero kept. A secret value, checked when it arrives and never kept.
+/// zero kept. A secret value, checked when it arrives, with
+/// `crypto.verify_totp` for an authenticator's, and never kept.
 public type OneTimeCode = Text {}
 
 /// A SHA-256 digest (area 19, FIPS 180-4): the 32 bytes `hash.sha256`

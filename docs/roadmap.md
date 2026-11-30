@@ -255,15 +255,7 @@ work below (Richard, 2026-11-08).
    (area 19, "Encrypted fields" and "Language gaps this page depends on")
    and `crypto.verify_totp`: split by size (2026-10-31) into P1 to P12,
    taken in order.
-   - [ ] **P10 What keys held as data allow** `opus · high` after P9:
-     area 19, "Hashing and cryptography" and "Signed tokens".
-     `crypto.verify_totp` (RFC 6238's vectors, one step either side),
-     HS256 in `crypto.verify_jwt` with a shared secret held as data, and
-     signatures with a key per device. To settle with a maintainer
-     first: which HMAC `verify_totp` uses, since the page allows no
-     SHA-1, RFC 6238's default, and points two-factor codes at a package.
-     Done when each is checked against its standard's known answers on
-     both executors and built for WebAssembly.
+   - [x] **P10 What keys held as data allow**: area 19, "One-time codes", "A key is never a value" and "A shared secret: HS256", and its notes, "Which HMAC `verify_totp` uses", "How `verify_totp` is called" and "HS256's shared secret".
 2. Remaining built-in services (area 16): files, flags, audit, search
    and monitoring thresholds, with the `ThresholdChange` acceptance for a
    threshold raised or removed: split by size (2026-10-31) into B1 to

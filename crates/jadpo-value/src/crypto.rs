@@ -8,6 +8,7 @@
 //! | `hash_password`, `verify_password` | Argon2id (RFC 9106) at OWASP's parameters, kept as a PHC string |
 //! | `hmac`, `verify_hmac` | HMAC-SHA-256 (RFC 2104, RFC 4231), checked in constant time |
 //! | `sign`, `verify_signature` | Ed25519 (RFC 8032), verified strictly |
+//! | `verify_totp` | TOTP (RFC 6238) over HOTP (RFC 4226), HMAC-SHA-1 unless the call names SHA-256 or SHA-512 |
 //!
 //! A key reaches an operation as a [`Key`], an opaque value either
 //! executor passes for a call's `key:` (chunk 10.3d): a key setting's, by
@@ -44,7 +45,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use hmac::{Hmac, Mac};
 use jadpo_std::standard::security::{
     ARGON2_HASH_BYTES, ARGON2_LANES, ARGON2_MEMORY_KIB, ARGON2_PASSES, ARGON2_SALT_BYTES,
-    PASSWORD_CHECK, read_phc,
+    ONE_TIME_CODE_DIGITS, PASSWORD_CHECK, decode_base32, read_phc,
 };
 use jadpo_std::{KEY_SIZE, RuleKey};
 use sha2::Sha256;
@@ -510,6 +511,87 @@ pub fn verify_signature(value: &[u8], signature: &[u8], public_key: &str) -> boo
         .is_ok()
 }
 
+/// The seconds one TOTP step lasts, RFC 6238's default `X`, which
+/// authenticator apps use; steps count from the Unix epoch (`T0` = 0).
+pub const TOTP_STEP_SECONDS: i64 = 30;
+
+/// The HMAC of a one-time code (RFC 6238 §1.2), `crypto.verify_totp`'s
+/// `algorithm:`. SHA-1 is RFC 6238's default and the authenticator apps',
+/// and is used here alone: nothing else in Jadpo hashes with it (decided
+/// by Richard, who accepted Claude's recommendation, 2026-11-27).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TotpAlgorithm {
+    Sha1,
+    Sha256,
+    Sha512,
+}
+
+impl TotpAlgorithm {
+    /// The `TotpAlgorithm` variant named `name`.
+    pub fn named(name: &str) -> Option<TotpAlgorithm> {
+        match name {
+            "sha1" => Some(TotpAlgorithm::Sha1),
+            "sha256" => Some(TotpAlgorithm::Sha256),
+            "sha512" => Some(TotpAlgorithm::Sha512),
+            _ => None,
+        }
+    }
+}
+
+/// HOTP's value for `counter` under `secret` (RFC 4226 §5.3): the HMAC of
+/// the counter's eight bytes, big-endian, dynamically truncated to 31 bits,
+/// as `digits` decimal digits with leading zeros kept.
+fn hotp(secret: &[u8], counter: u64, algorithm: TotpAlgorithm, digits: u32) -> Option<String> {
+    fn mac<M: Mac + KeyInit>(secret: &[u8], counter: u64) -> Option<Vec<u8>> {
+        let mac = <M as KeyInit>::new_from_slice(secret).ok()?;
+        Some(
+            mac.chain_update(counter.to_be_bytes())
+                .finalize()
+                .into_bytes()
+                .to_vec(),
+        )
+    }
+    let hash = match algorithm {
+        TotpAlgorithm::Sha1 => mac::<Hmac<sha1::Sha1>>(secret, counter)?,
+        TotpAlgorithm::Sha256 => mac::<HmacSha256>(secret, counter)?,
+        TotpAlgorithm::Sha512 => mac::<Hmac<sha2::Sha512>>(secret, counter)?,
+    };
+    let offset = usize::from(*hash.last()? & 0x0f);
+    let part: [u8; 4] = hash.get(offset..offset + 4)?.try_into().ok()?;
+    let binary = u32::from_be_bytes(part) & 0x7fff_ffff;
+    let value = binary % 10u32.checked_pow(digits)?;
+    Some(format!("{value:0width$}", width = digits as usize))
+}
+
+/// `crypto.verify_totp(code, secret, algorithm:, digits:)` at `now` (an
+/// instant's milliseconds): whether `code` is the TOTP value (RFC 6238 §4)
+/// `secret` gives at `now`'s 30-second step, or at the step before or
+/// after it, for a clock a step out (RFC 6238 §5.2). A code of another
+/// length than `digits` never holds. All three steps' values are worked
+/// out and each is compared in constant time, so how long a check takes
+/// says nothing of which step, if any, matched. A step before the epoch
+/// gives no value.
+pub fn verify_totp(
+    code: &str,
+    secret: &[u8],
+    algorithm: TotpAlgorithm,
+    digits: u32,
+    now: i64,
+) -> bool {
+    let step = now.div_euclid(1000).div_euclid(TOTP_STEP_SECONDS);
+    let mut matched = false;
+    for counter in [step - 1, step, step + 1] {
+        let Ok(counter) = u64::try_from(counter) else {
+            continue;
+        };
+        let Some(expected) = hotp(secret, counter, algorithm, digits) else {
+            continue;
+        };
+        matched |= same_secret(code.as_bytes(), expected.as_bytes());
+    }
+    matched
+}
+
 /// A `Text`'s UTF-8 or a value built on `Bytes`.
 fn bytes_of(value: &Value) -> Result<&[u8], Fault> {
     match value {
@@ -540,6 +622,20 @@ fn bytes_value(bytes: &[u8]) -> Value {
     Value::Bytes(std::rc::Rc::from(bytes))
 }
 
+/// What `verify_jwt`'s values say to check a token against: its `keys:`
+/// or its `secret:`, a `SecretText` whose UTF-8 is the HMAC key (chunk
+/// P10), one of the two, which the checker holds a call to.
+pub fn trusted<'a>(keys: &'a Value, secret: &'a Value) -> Result<crate::jwt::Trusted<'a>, Fault> {
+    match (keys, secret) {
+        (Value::List(keys), Value::None) => Ok(crate::jwt::Trusted::Keys(keys)),
+        (Value::None, Value::Secret(secret)) => {
+            Ok(crate::jwt::Trusted::Secret(secret.expose().as_bytes()))
+        }
+        (Value::None, Value::Text(secret)) => Ok(crate::jwt::Trusted::Secret(secret.as_bytes())),
+        _ => Err(Fault::Shape),
+    }
+}
+
 /// Whether `op` is one of `crypto`'s, which the runtime's entry point for
 /// effects runs through [`run`] with the key its call names, for either
 /// executor.
@@ -557,6 +653,7 @@ pub fn is_crypto(op: Op) -> bool {
             | Op::CryptoVerifyJwt
             | Op::CryptoVerifyPassword
             | Op::CryptoVerifySignature
+            | Op::CryptoVerifyTotp
     )
 }
 
@@ -601,19 +698,58 @@ pub fn run(
         )),
         // Without `as:`, whose claims of the application's own type the
         // runtime reads with the plan's codecs ([`crate::jwt::verify_jwt_as`]).
-        (Op::CryptoVerifyJwt, [token, Value::List(keys), issuer, audience, ..]) => {
+        (Op::CryptoVerifyJwt, [token, keys, issuer, audience, rest @ ..]) => {
             let option = |value: &Value| match value {
                 Value::None => Ok(None),
                 Value::Text(text) => Ok(Some(text.to_string())),
                 _ => Err(Fault::Shape),
             };
-            crate::jwt::verify_jwt(
-                secret_of(token)?,
-                keys,
-                option(issuer)?.as_deref(),
-                option(audience)?.as_deref(),
+            let secret = rest.get(1).unwrap_or(&Value::None);
+            let (issuer, audience) = (option(issuer)?, option(audience)?);
+            match trusted(keys, secret)? {
+                crate::jwt::Trusted::Keys(keys) => crate::jwt::verify_jwt(
+                    secret_of(token)?,
+                    keys,
+                    issuer.as_deref(),
+                    audience.as_deref(),
+                    now,
+                ),
+                crate::jwt::Trusted::Secret(secret) => crate::jwt::verify_jwt_with_secret(
+                    secret_of(token)?,
+                    secret,
+                    issuer.as_deref(),
+                    audience.as_deref(),
+                    now,
+                ),
+            }
+        }
+        (Op::CryptoVerifyTotp, [code, secret, algorithm, digits]) => {
+            let algorithm = match algorithm {
+                Value::None => TotpAlgorithm::Sha1,
+                Value::Variant(variant) => {
+                    TotpAlgorithm::named(&variant.name).ok_or(Fault::Shape)?
+                }
+                _ => return Err(Fault::Shape),
+            };
+            let digits = match digits {
+                Value::None => ONE_TIME_CODE_DIGITS.0 as u32,
+                Value::Int(digits) => u32::try_from(*digits)
+                    .ok()
+                    .filter(|digits| {
+                        (ONE_TIME_CODE_DIGITS.0..=ONE_TIME_CODE_DIGITS.1)
+                            .contains(&(*digits as usize))
+                    })
+                    .ok_or(Fault::Shape)?,
+                _ => return Err(Fault::Shape),
+            };
+            let secret = decode_base32(secret_of(secret)?).ok_or(Fault::Shape)?;
+            Ok(Value::Bool(verify_totp(
+                secret_of(code)?,
+                &secret,
+                algorithm,
+                digits,
                 now,
-            )
+            )))
         }
         _ => Err(Fault::Shape),
     }
@@ -1136,5 +1272,199 @@ mod tests {
         )
         .expect("checked");
         assert_eq!(check, PasswordCheck::Wrong.value());
+    }
+
+    // --- one-time codes (chunk P10) --------------------------------------
+
+    /// RFC 6238's seeds: 20, 32 and 64 bytes of ASCII digits, as Base32.
+    const TOTP_SHA1: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    const TOTP_SHA256: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA";
+    const TOTP_SHA512: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA";
+
+    /// RFC 6238, Appendix B: each time, in seconds, and its eight-digit
+    /// codes under SHA-1, SHA-256 and SHA-512.
+    const RFC_6238: [(i64, [&str; 3]); 6] = [
+        (59, ["94287082", "46119246", "90693936"]),
+        (1_111_111_109, ["07081804", "68084774", "25091201"]),
+        (1_111_111_111, ["14050471", "67062674", "99943326"]),
+        (1_234_567_890, ["89005924", "91819424", "93441116"]),
+        (2_000_000_000, ["69279037", "90698825", "38618901"]),
+        (20_000_000_000, ["65353130", "77737706", "47863826"]),
+    ];
+
+    fn totp_seed(text: &str) -> Vec<u8> {
+        decode_base32(text).expect("Base32")
+    }
+
+    const TOTP_ALGORITHMS: [(TotpAlgorithm, &str); 3] = [
+        (TotpAlgorithm::Sha1, TOTP_SHA1),
+        (TotpAlgorithm::Sha256, TOTP_SHA256),
+        (TotpAlgorithm::Sha512, TOTP_SHA512),
+    ];
+
+    #[test]
+    fn totp_gives_rfc_6238_s_answers() {
+        assert_eq!(totp_seed(TOTP_SHA1), b"12345678901234567890");
+        assert_eq!(totp_seed(TOTP_SHA256), b"12345678901234567890123456789012");
+        assert_eq!(
+            totp_seed(TOTP_SHA512),
+            b"1234567890123456789012345678901234567890123456789012345678901234"
+        );
+        for (seconds, codes) in RFC_6238 {
+            for ((algorithm, seed), code) in TOTP_ALGORITHMS.into_iter().zip(codes) {
+                let seed = totp_seed(seed);
+                let step = u64::try_from(seconds / TOTP_STEP_SECONDS).expect("a step");
+                assert_eq!(
+                    hotp(&seed, step, algorithm, 8).as_deref(),
+                    Some(code),
+                    "{algorithm:?} at {seconds}"
+                );
+                assert!(
+                    verify_totp(code, &seed, algorithm, 8, seconds * 1000),
+                    "{algorithm:?} at {seconds}"
+                );
+                // The six digits an authenticator app shows are the last
+                // six, from the same value.
+                assert!(verify_totp(&code[2..], &seed, algorithm, 6, seconds * 1000));
+                // Another algorithm's code, or the right code with the
+                // wrong number of digits, never holds.
+                assert!(!verify_totp(code, &seed, algorithm, 6, seconds * 1000));
+                assert!(!verify_totp(
+                    &code[2..],
+                    &seed,
+                    algorithm,
+                    8,
+                    seconds * 1000
+                ));
+            }
+            assert!(!verify_totp(
+                codes[0],
+                &totp_seed(TOTP_SHA1),
+                TotpAlgorithm::Sha256,
+                8,
+                seconds * 1000
+            ));
+        }
+    }
+
+    #[test]
+    fn a_code_holds_one_step_either_side_and_no_further() {
+        // `07081804` is step 0x23523EC's (1111111080 to 1111111109).
+        let seed = totp_seed(TOTP_SHA1);
+        let at =
+            |seconds: i64| verify_totp("07081804", &seed, TotpAlgorithm::Sha1, 8, seconds * 1000);
+        assert!(!at(1_111_111_049), "two steps early");
+        assert!(at(1_111_111_050), "a step early");
+        assert!(at(1_111_111_080));
+        assert!(at(1_111_111_109));
+        assert!(at(1_111_111_139), "a step late");
+        assert!(!at(1_111_111_140), "two steps late");
+        // Milliseconds round down to the step their second is in.
+        assert!(verify_totp(
+            "07081804",
+            &seed,
+            TotpAlgorithm::Sha1,
+            8,
+            1_111_111_139_999
+        ));
+        assert!(!verify_totp(
+            "07081804",
+            &seed,
+            TotpAlgorithm::Sha1,
+            8,
+            1_111_111_140_000
+        ));
+        // Before the epoch no step has a code, and at its first step the
+        // step before is left out.
+        assert!(!verify_totp(
+            "94287082",
+            &seed,
+            TotpAlgorithm::Sha1,
+            8,
+            -31_000
+        ));
+        assert!(verify_totp("94287082", &seed, TotpAlgorithm::Sha1, 8, 0));
+    }
+
+    #[test]
+    fn verify_totp_runs_as_both_executors_call_it() {
+        let call = |code: &str, secret: &str, algorithm: Value, digits: Value, seconds: i64| {
+            run(
+                Op::CryptoVerifyTotp,
+                &[
+                    Value::Secret(crate::secret::Secret::new("OneTimeCode", code)),
+                    Value::Secret(crate::secret::Secret::new("TotpSecret", secret)),
+                    algorithm,
+                    digits,
+                ],
+                None,
+                &mut seeded(9),
+                seconds * 1000,
+            )
+        };
+        let variant = |name: &str| {
+            Value::Variant(std::rc::Rc::new(crate::value::Variant {
+                ty: std::rc::Rc::from("TotpAlgorithm"),
+                ordinal: 0,
+                name: std::rc::Rc::from(name),
+                fields: Vec::new(),
+            }))
+        };
+        // SHA-1 and six digits unless the call says otherwise.
+        assert_eq!(
+            call("050471", TOTP_SHA1, Value::None, Value::None, 1_111_111_111),
+            Ok(Value::Bool(true))
+        );
+        assert_eq!(
+            call(
+                "14050471",
+                TOTP_SHA1,
+                Value::None,
+                Value::Int(8),
+                1_111_111_111
+            ),
+            Ok(Value::Bool(true))
+        );
+        assert_eq!(
+            call(
+                "67062674",
+                TOTP_SHA256,
+                variant("sha256"),
+                Value::Int(8),
+                1_111_111_111
+            ),
+            Ok(Value::Bool(true))
+        );
+        assert_eq!(
+            call(
+                "99943326",
+                TOTP_SHA512,
+                variant("sha512"),
+                Value::Int(8),
+                1_111_111_111
+            ),
+            Ok(Value::Bool(true))
+        );
+        assert_eq!(
+            call(
+                "99943326",
+                TOTP_SHA512,
+                variant("sha256"),
+                Value::Int(8),
+                1_111_111_111
+            ),
+            Ok(Value::Bool(false))
+        );
+        // Digits the checker refuses are a defect, never a guess.
+        assert_eq!(
+            call(
+                "05047",
+                TOTP_SHA1,
+                Value::None,
+                Value::Int(5),
+                1_111_111_111
+            ),
+            Err(Fault::Shape)
+        );
     }
 }

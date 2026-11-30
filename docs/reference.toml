@@ -301,6 +301,7 @@ topics = [
   "bytes",
   "encodings",
   "hashing-and-cryptography",
+  "one-time-codes",
   "signed-tokens",
   "randomness",
   "data-formats-json-csv-tsv-and-json-lines",

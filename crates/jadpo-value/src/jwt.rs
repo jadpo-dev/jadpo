@@ -12,6 +12,13 @@
 //!   token whose header names its algorithm, so `none`, `HS256` (the
 //!   confusion of a public key for a shared secret) and a key of one kind
 //!   named for a token of another all fail `invalid_signature`.
+//! - **A shared secret checks HS256 alone** (chunk P10). Given a secret
+//!   the issuer shares in place of the keys, a token holds only when its
+//!   header names `HS256` and its signature is the HMAC-SHA-256 of its
+//!   signing input under the secret (RFC 7518 §3.2), compared in constant
+//!   time; a secret shorter than the hash, 32 bytes, checks no token, as
+//!   RFC 7518 §3.2 requires, and a token naming any other algorithm fails
+//!   `invalid_signature` before anything is computed.
 //! - **Keys come only from the call.** A header's `jwk`, `jku`, `x5u` and
 //!   `x5c` are never read; its `kid` only narrows which of the given keys
 //!   are tried. A header with `crit` names an extension nothing here
@@ -382,6 +389,29 @@ fn claim_pattern(text: &str) -> bool {
     (1..=1024).contains(&count) && !text.chars().any(char::is_control)
 }
 
+/// What a call checks a token's signature against: a key set's public
+/// keys (`keys:`), each with its own algorithm, or a secret the issuer
+/// shares (`secret:`, chunk P10), with HS256 alone.
+#[derive(Clone, Copy)]
+pub enum Trusted<'a> {
+    Keys(&'a [Value]),
+    Secret(&'a [u8]),
+}
+
+impl fmt::Debug for Trusted<'_> {
+    /// Never the secret.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Trusted::Keys(keys) => f.debug_tuple("Keys").field(&keys.len()).finish(),
+            Trusted::Secret(_) => f.write_str("Secret"),
+        }
+    }
+}
+
+/// The fewest bytes a shared secret checks a token with: HS256's hash
+/// output, which RFC 7518 §3.2 says a key MUST be at least as long as.
+pub const HS256_SECRET_MIN_BYTES: usize = 32;
+
 /// `crypto.verify_jwt(token, keys:, issuer:, audience:)` at `now` (an
 /// instant's milliseconds): the token's registered claims as a
 /// `JwtClaims`, or the condition it fails, for the call's `attempt`.
@@ -392,7 +422,20 @@ pub fn verify_jwt(
     audience: Option<&str>,
     now: i64,
 ) -> Result<Value, Fault> {
-    verified(token, keys, issuer, audience, now).map(|(claims, _)| claims)
+    verified(token, Trusted::Keys(keys), issuer, audience, now).map(|(claims, _)| claims)
+}
+
+/// `crypto.verify_jwt(token, secret:, issuer:, audience:)` at `now`
+/// (chunk P10): as [`verify_jwt`], with the token's signature checked as
+/// HS256 under `secret`, the bytes the issuer shares, and nothing else.
+pub fn verify_jwt_with_secret(
+    token: &str,
+    secret: &[u8],
+    issuer: Option<&str>,
+    audience: Option<&str>,
+    now: i64,
+) -> Result<Value, Fault> {
+    verified(token, Trusted::Secret(secret), issuer, audience, now).map(|(claims, _)| claims)
 }
 
 /// [`verify_jwt`]'s claims, and every claim the token makes besides, as
@@ -405,7 +448,7 @@ pub fn verify_jwt_members(
     audience: Option<&str>,
     now: i64,
 ) -> Result<(Value, serde_json::Map<String, Json>), Fault> {
-    verified(token, keys, issuer, audience, now)
+    verified(token, Trusted::Keys(keys), issuer, audience, now)
 }
 
 /// `crypto.verify_jwt(token, keys:, issuer:, audience:, as:)` at `now`
@@ -417,14 +460,14 @@ pub fn verify_jwt_members(
 /// `mismatch` with its problem.
 pub fn verify_jwt_as(
     token: &str,
-    keys: &[Value],
+    trusted: Trusted<'_>,
     issuer: Option<&str>,
     audience: Option<&str>,
     now: i64,
     codecs: &Codecs<'_>,
     codec: CodecId,
 ) -> Result<Value, Refusal> {
-    let (registered, members) = verified(token, keys, issuer, audience, now)?;
+    let (registered, members) = verified(token, trusted, issuer, audience, now)?;
     let named = claim_names(codecs, codec);
     let mut custom: serde_json::Map<String, Json> = members
         .into_iter()
@@ -538,6 +581,10 @@ fn compact(token: &str) -> Result<Compact<'_>, Fault> {
     })
 }
 
+/// The one algorithm a shared secret checks with: HMAC with SHA-256
+/// (RFC 7518 §3.2).
+const HS256: &str = "HS256";
+
 /// Rejects independently invalid token structure before provider I/O.
 /// It reads strict JSON structure only, never trusts a claim or a token
 /// URL, and does not replace signature, issuer, audience or time checks.
@@ -557,7 +604,7 @@ pub fn preflight_jwt(token: &str) -> Result<(), Fault> {
 /// makes, once its signature, times, issuer and audience hold.
 fn verified(
     token: &str,
-    keys: &[Value],
+    trusted: Trusted<'_>,
     issuer: Option<&str>,
     audience: Option<&str>,
     now: i64,
@@ -576,13 +623,22 @@ fn verified(
     // Only a key used with the algorithm the header names is tried, with
     // that key's own algorithm: `none` and every algorithm no key is used
     // with find none.
-    let signed_by_a_key = keys
-        .iter()
-        .filter(|key| checks_signatures(key))
-        .filter_map(key_of)
-        .filter(|key| kid.is_none_or(|kid| key.kid == Some(kid)))
-        .filter(|key| key.algorithm == algorithm)
-        .any(|key| verifies(&key, signed.as_bytes(), &signature));
+    let signed_by_a_key = match trusted {
+        Trusted::Keys(keys) => keys
+            .iter()
+            .filter(|key| checks_signatures(key))
+            .filter_map(key_of)
+            .filter(|key| kid.is_none_or(|kid| key.kid == Some(kid)))
+            .filter(|key| key.algorithm == algorithm)
+            .any(|key| verifies(&key, signed.as_bytes(), &signature)),
+        // A shared secret is the issuer's and the app's alone, one key, so
+        // a `kid` narrows nothing; it signs with HS256 and nothing else.
+        Trusted::Secret(secret) => {
+            algorithm == HS256
+                && secret.len() >= HS256_SECRET_MIN_BYTES
+                && crate::crypto::signed_by(secret, &[signed.as_bytes()], &signature)
+        }
+    };
     if !signed_by_a_key {
         return Err(refused(RuleKey::InvalidSignature));
     }
@@ -1325,7 +1381,7 @@ mod tests {
         let read = |token: &str| {
             verify_jwt_as(
                 token,
-                &provider_keys(),
+                Trusted::Keys(&provider_keys()),
                 Some("https://id.example.com"),
                 Some("clinic"),
                 NOW,
@@ -1369,5 +1425,141 @@ mod tests {
                 "{token}"
             );
         }
+    }
+
+    // --- a shared secret: HS256 (chunk P10) ------------------------------
+
+    /// RFC 7515 §A.1's HMAC key, the 64 bytes its `k` holds.
+    fn rfc_7515_secret() -> Vec<u8> {
+        decode_base64url(
+            "AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow",
+        )
+        .expect("RFC 7515's key")
+    }
+
+    /// The secret a partner shares as text, whose UTF-8 is the key, and
+    /// the tokens made with it: `PARTNER_GENUINE` claims `member-42` for
+    /// `clinic` until an hour after `NOW`, by `https://partner.example.com`.
+    const PARTNER_SECRET: &[u8] = b"partner-shared-secret-0123456789abcdef";
+    const PARTNER_GENUINE: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItNDIiLCJhdWQiOiJjbGluaWMiLCJleHAiOjE3OTIzMTc2MDAsImlhdCI6MTc5MjMxMzk0MH0.hQgXwdqilL7b7BMq-GBfhIqitrZS75ZoKmdreJS0ZV8";
+    /// The same claims under another secret.
+    const PARTNER_OTHER_SECRET: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItNDIiLCJhdWQiOiJjbGluaWMiLCJleHAiOjE3OTIzMTc2MDAsImlhdCI6MTc5MjMxMzk0MH0.z20GOIzmY72iv-fjsvnt2Q9oZ151MUXUyxQN3QnoVZM";
+    /// The genuine signature on claims changed to `member-1`.
+    const PARTNER_ALTERED: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItMSIsImF1ZCI6ImNsaW5pYyIsImV4cCI6MTc5MjMxNzYwMCwiaWF0IjoxNzkyMzEzOTQwfQ.hQgXwdqilL7b7BMq-GBfhIqitrZS75ZoKmdreJS0ZV8";
+    /// A header naming HS384, which a shared secret never checks.
+    const PARTNER_HS384: &str = "eyJhbGciOiJIUzM4NCIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3BhcnRuZXIuZXhhbXBsZS5jb20iLCJzdWIiOiJtZW1iZXItNDIiLCJhdWQiOiJjbGluaWMiLCJleHAiOjE3OTIzMTc2MDAsImlhdCI6MTc5MjMxMzk0MH0.8R67FhUPCxWKhDGi8gqmZ5uWhBWQaox2hek9KKWKMsc";
+
+    #[test]
+    fn a_shared_secret_checks_rfc_7519_s_example() {
+        // RFC 7519 §3.1, signed as RFC 7515 §A.1 signs it, before it
+        // expires at 2011-03-22T18:43:00Z.
+        let claims = verify_jwt_with_secret(
+            RFC_7519,
+            &rfc_7515_secret(),
+            Some("joe"),
+            None,
+            RFC_7515_NOW,
+        )
+        .expect("RFC 7519's example");
+        let Value::Record(record) = claims else {
+            panic!("claims");
+        };
+        assert_eq!(record.get("iss"), Some(&Value::text("joe")));
+        assert_eq!(record.get("exp"), Some(&Value::Instant(1_300_819_380_000)));
+        // The secret's other bytes, a changed byte, and after its expiry.
+        let mut other = rfc_7515_secret();
+        other[0] ^= 1;
+        assert_eq!(
+            verify_jwt_with_secret(RFC_7519, &other, None, None, RFC_7515_NOW),
+            Err(Fault::Broke(RuleKey::InvalidSignature))
+        );
+        assert_eq!(
+            verify_jwt_with_secret(
+                RFC_7519,
+                &rfc_7515_secret(),
+                None,
+                None,
+                RFC_7515_NOW + 120_000
+            ),
+            Err(Fault::Broke(RuleKey::Expired))
+        );
+        // A key set never checks it, whichever key it holds.
+        assert_eq!(
+            verify_jwt(RFC_7519, &keys(), None, None, RFC_7515_NOW),
+            Err(Fault::Broke(RuleKey::InvalidSignature))
+        );
+    }
+
+    #[test]
+    fn a_shared_secret_checks_hs256_and_nothing_else() {
+        let checked =
+            |token: &str| verify_jwt_with_secret(token, PARTNER_SECRET, None, Some("clinic"), NOW);
+        let Ok(Value::Record(record)) = checked(PARTNER_GENUINE) else {
+            panic!("the partner's token");
+        };
+        assert_eq!(record.get("sub"), Some(&Value::text("member-42")));
+        for token in [
+            PARTNER_OTHER_SECRET,
+            PARTNER_ALTERED,
+            PARTNER_HS384,
+            // Signed with a private key, or with none at all: a shared
+            // secret checks HS256 alone.
+            GOOD,
+            ALG_NONE,
+            ALG_NONE_UPPER,
+            // A public key's text taken for a shared secret.
+            HS256_PUBLIC_TEXT,
+        ] {
+            assert_eq!(
+                checked(token),
+                Err(Fault::Broke(RuleKey::InvalidSignature)),
+                "{token}"
+            );
+        }
+        // The times, the issuer and the audience still hold it to them.
+        assert_eq!(
+            verify_jwt_with_secret(PARTNER_GENUINE, PARTNER_SECRET, None, Some("pharmacy"), NOW),
+            Err(Fault::Broke(RuleKey::WrongAudience))
+        );
+        assert_eq!(
+            verify_jwt_with_secret(
+                PARTNER_GENUINE,
+                PARTNER_SECRET,
+                Some("https://id.example.com"),
+                Some("clinic"),
+                NOW
+            ),
+            Err(Fault::Broke(RuleKey::WrongIssuer))
+        );
+        assert_eq!(
+            verify_jwt_with_secret(
+                PARTNER_GENUINE,
+                PARTNER_SECRET,
+                None,
+                Some("clinic"),
+                NOW + 3_600_000 + 30_000
+            ),
+            Err(Fault::Broke(RuleKey::Expired))
+        );
+    }
+
+    #[test]
+    fn a_secret_shorter_than_the_hash_checks_no_token() {
+        // RFC 7518 §3.2: a key at least as long as the hash, 32 bytes. The
+        // token made under the short secret is refused all the same.
+        let short = &PARTNER_SECRET[..HS256_SECRET_MIN_BYTES - 1];
+        let header = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+        let payload = PARTNER_GENUINE.split('.').nth(1).expect("claims");
+        let signed = format!("{header}.{payload}");
+        let mac = crate::crypto::mac(short, &[signed.as_bytes()]);
+        let token = format!("{signed}.{}", crate::encoding::to_base64url(&mac));
+        assert_eq!(
+            verify_jwt_with_secret(&token, short, None, Some("clinic"), NOW),
+            Err(Fault::Broke(RuleKey::InvalidSignature))
+        );
+        let exact = &PARTNER_SECRET[..HS256_SECRET_MIN_BYTES];
+        let mac = crate::crypto::mac(exact, &[signed.as_bytes()]);
+        let token = format!("{signed}.{}", crate::encoding::to_base64url(&mac));
+        assert!(verify_jwt_with_secret(&token, exact, None, Some("clinic"), NOW).is_ok());
     }
 }
