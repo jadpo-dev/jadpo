@@ -269,7 +269,22 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .cloned(),
             );
             out.extend(naming_problems(db, project, file).iter().cloned());
-            out.extend(resolve_file(db, project, file).iter().cloned());
+            // A name a package's `use` line brought in from the app is that
+            // line's `package.reads_app`, said once (area 11).
+            let read_in = package_use_names(db, project, file);
+            out.extend(
+                resolve_file(db, project, file)
+                    .iter()
+                    .filter(|problem| {
+                        problem.rule.id != rule::PACKAGE_READS_APP.id
+                            || !read_in.iter().any(|name| {
+                                problem
+                                    .message
+                                    .starts_with(&format!("`{name}` is the app's"))
+                            })
+                    })
+                    .cloned(),
+            );
             out.extend(import_problems(db, project, file).iter().cloned());
             out.extend(usage_problems(db, project, file).iter().cloned());
             out.extend(
@@ -654,4 +669,24 @@ pub(crate) fn or_list(items: &[String]) -> String {
         [only] => only.clone(),
         [init @ .., last] => format!("{} or {last}", init.join(", ")),
     }
+}
+
+/// The names a package's file lists on its `use` lines: each one reads the
+/// app, since package code writes its own names bare, and the line says so.
+fn package_use_names(db: &dyn Db, project: Project, file: jadpo_db::File) -> Vec<String> {
+    if jadpo_db::location(db, project, file)
+        .ownership
+        .package()
+        .is_none()
+    {
+        return Vec::new();
+    }
+    let Some(source) = tree::source(db, file) else {
+        return Vec::new();
+    };
+    imports::use_lines(jadpo_syntax::ast::AstNode::syntax(&source))
+        .into_iter()
+        .flat_map(|line| line.names.map(|names| names.entries).unwrap_or_default())
+        .map(|(name, _, _)| name)
+        .collect()
 }

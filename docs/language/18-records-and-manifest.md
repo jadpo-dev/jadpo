@@ -1011,6 +1011,9 @@ anything is installed, beside what each change record entry reaches in the
 app and the compile errors and migration that would follow
 ([How packages are installed and
 linked](11-integrations.md#how-packages-are-installed-and-linked)).
+With `--to <version>` it plans that release, an older one included: going
+back reads `from 2.1.0 back to 2.0.0`, and its change record is worked out
+from the two surfaces, since the registry's run forwards.
 
 ### Which packages have a newer release: `jadpo package outdated`
 
@@ -1020,18 +1023,40 @@ each, so you can choose which to move first:
 - the release installed;
 - the release `jadpo package update` would take: the newest of the same
   major version at least three days old, or one marked urgent;
-- the newest release of a later major version, which `update --to` takes;
-- each advisory against the release installed, and whether the app
-  reaches it, as `jadpo package audit` says.
+- the newest release of a later major version, which `jadpo package add
+  <name> --to <version>` installs beside it, since a new major is a new
+  package;
+- each advisory against the release installed. Whether the app reaches it
+  is `jadpo package audit`'s to say, since working that out checks the app.
 
-It asks the registry for registry packages and the repository's tags for
-git packages, and says `not checked` for a folder or a linked checkout. It
-changes nothing and compiles nothing: `jadpo package update <name> --plan`
-is the plan for one package. It passes whatever it finds, since an update
-waiting is no fault, and a registry or repository it can't reach is said
-on that package's line. It takes `--json`.
+It asks the registry for registry packages and reads the `v<version>` tags
+of a git package's repository by name, and says `not checked` for a folder
+or a linked checkout. It reads only what they say: it changes nothing,
+compiles nothing, runs no package code and downloads no package. `jadpo
+package update <name> --plan` is the plan for one package, and with `--to
+<version>` for a chosen release, an older one included. It passes whatever
+it finds, since an update waiting is no fault, and a registry or repository
+it can't reach is said on that package's line. It takes `--json`.
 
-Not built yet: `jadpo package outdated`.
+```text
+  package                installed  update                new major  source
+  AmazonSqs.v2012_11_05  1.0.0      1.1.0                 2.0.0      git
+  Postcodes.v1           1.0.0      not checked           –          folder
+  Postcodes.v2           2.0.0      not checked           –          folder
+  Resend.v1              1.0.0      1.1.0  1.2.0 waiting  2.0.0      registry
+
+Advisories
+  ADV-3         Resend.v1, 1.0.0 to 1.0.0: Sends the reply-to header unescaped.
+
+✓ 2 of 4 packages have a newer release  1 advisory · 2 not checked
+
+→ jadpo package audit  says whether the app reaches each advisory
+```
+
+`update` is the release `jadpo package update` takes, `urgent` beside one
+it takes before its three days are up, and the newest still waiting them
+beside it as `waiting`; `--json` gives the day it is taken from. A source
+it can't reach reads `can't be reached` under `update`.
 
 ## Production builds
 <!-- topic: production-builds -->
@@ -1205,8 +1230,9 @@ that the path number can't be decoded.
 | Build stamp | Built for native and Workers deployables: `jadpo build` writes the build id (`b_` and twelve hex digits of a SHA-256 over the deployable's program digest, the compiler, the target and `jadpo.lock`), the commit, whether the tree was modified, the compiler, the deployable and the target into the binary or module as a constant, and every event it logs carries them ([A native deployable](14-tooling.md#a-native-deployable), [A Workers deployable](14-tooling.md#a-workers-deployable)). `jadpo check` writes the manifest's `source` (`commit`, left out when git doesn't track the project, and `modified`) and `deployables`, each deployable's target, build id and the disk stores that keep it on one server (`one_server`), which digests a declared deployable's declaration too, so two deployables of one app never share one ([Declared deployables](14-tooling.md#declared-deployables)); a project with errors has none. |
 | Approval | Built: `jadpo approval` builds the before side, keeps its manifest and writes [the report](17-debugging-and-review.md#reviewing-a-change) to `build/review/`. |
 | `jadpo inspect` | Built: the manifest from the graph `jadpo check` builds, or one node and its fields ([Tools](14-tooling.md#jadpo-inspect)). |
-| Package upgrade plans and `jadpo incident` | Not built yet. |
-| `jadpo package outdated` | Not built yet: every installed package's newer releases and advisories, listed ([Which packages have a newer release](#which-packages-have-a-newer-release-jadpo-package-outdated)). |
+| Package upgrade plans | Built: `jadpo package update <name> --plan`, with `--to <version>` for a chosen release, an older one included ([Package upgrades](#package-upgrades)). |
+| `jadpo package outdated` | Built: every installed package's newer releases and advisories, listed from the registry and git tags alone ([Which packages have a newer release](#which-packages-have-a-newer-release-jadpo-package-outdated)). |
+| `jadpo incident` | Not built yet. |
 
 ## Errors
 
