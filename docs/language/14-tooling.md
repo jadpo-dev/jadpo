@@ -1200,6 +1200,7 @@ language.
 |---|---|
 | `jadpo migrate new <purpose>` / `apply` / `status` | Writes, runs and lists migrations |
 | `jadpo seed <name>` | Fills the development database from a seed |
+| `jadpo call <name>` | Runs one query or action on your machine, JSON in and out |
 | `jadpo config move <constant>` | Makes a constant a setting |
 | `jadpo config set <field>` / `check` | Sets or checks your local settings in `.env.local` |
 | `jadpo config generate <field>` | Writes a new key into a pipe, never to a terminal |
@@ -1261,6 +1262,18 @@ where, as a test's failure does: the failure or fault, its code, the
 calls that led there, and that what its earlier calls committed stays
 (`seed.failed`). A database that isn't on this machine is refused before
 anything runs (`seed.production_refused`).
+
+### `jadpo call`
+
+`jadpo call <name>` runs one query or action against the database on
+this machine and prints what it answers as JSON
+([Running a query or action](17-debugging-and-review.md#running-a-query-or-action-jadpo-call)).
+`--input` holds its arguments, one JSON object of its parameters by
+name; `--as <user id>` signs in as that user, and without it the caller
+isn't signed in; `--rollback` rolls back what an action writes. The
+database is found as `jadpo seed` finds it, and one that isn't on this
+machine is refused before anything runs (`call.production_refused`), as
+is one with migrations not yet applied (`call.unavailable`).
 
 ### `jadpo config move`
 
@@ -2411,7 +2424,7 @@ naming the nearest rule.
 
 Not built yet: the debugging commands of [Debugging and
 review](17-debugging-and-review.md), which are proposed there:
-`jadpo watch`, `jadpo call`,
+`jadpo watch`,
 `jadpo console`, `jadpo mcp` and `jadpo replay`;
 and `jadpo privacy requests` ([Personal data](15-personal-data.md)). Also
 `jadpo incident [file | -]`,
@@ -4680,6 +4693,7 @@ yet, or that other commands replace.
 | `cli.approval_arguments` | `approval` | A `jadpo approval` command is given an argument it doesn't take, names a `--before` git doesn't know, or has nothing to compare with |
 | `cli.batches_arguments` | `batches` | A `jadpo batches` command names an action it doesn't have, no id or an id no batch run has, or a state or page it doesn't list |
 | `cli.build_arguments` | `build` | A `jadpo build` command names a deployable the app doesn't have, or more than one |
+| `cli.call_arguments` | `call` | A `jadpo call` command names no query or action, one the project doesn't declare, input that isn't a JSON object, or a user `--as` can't sign in as |
 | `cli.calls_arguments` | `calls` | A `jadpo calls` command names an action it doesn't have, a call the log doesn't hold, or an answer without its operation |
 | `cli.check_arguments` | `check` | A `jadpo check` command names a path that isn't there or isn't a `.jadpo` file, or a `--before` git doesn't know |
 | `cli.ci_arguments` | `ci` | A `jadpo ci` command names an action other than `init`, or `init` names no host or one it doesn't write for |
@@ -4767,6 +4781,8 @@ against one.
 |---|---|---|
 | `ai.usage_unavailable` | `ai usage` | The app's AI usage couldn't be read from its database, because it can't be reached or has no table for it yet |
 | `batches.unavailable` | `batches` | The app's batch runs couldn't be read or cancelled in their database, because it can't be reached or has no table for them yet |
+| `call.production_refused` | `call` | A query or action was run with `jadpo call` against a database that isn't on this machine, which may be production |
+| `call.unavailable` | `call` | The database `jadpo call` runs against couldn't be reached or has migrations not yet applied, so nothing was run |
 | `deliveries.not_found` | `deliveries` | The id given to `jadpo deliveries` matches no delivery or schedule run in the database |
 | `deliveries.unavailable` | `deliveries` | The app's deliveries couldn't be read from their database, because it can't be reached or has no table for them yet |
 | `deliveries.wrong_state` | `deliveries` | A delivery or schedule run was asked to do something its state rules out, such as cancelling one that has already failed |
@@ -4801,7 +4817,7 @@ Each row says what is built and what is specified but not built yet.
 | Error messages | Built: one error per mistake, in the field order [Error messages](#error-messages) gives, `impact` only when it says something, edits on the next step where one exists, and help links to each error's page on the site. |
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Partly built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
-| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `package outdated`, `services`, `dev grants`, `search reindex`, `trace`, `traces`, `metrics`, `logs`, `watch`, `call`, `console`, `mcp`, `replay` and `incident`. |
+| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `package outdated`, `services`, `dev grants`, `search reindex`, `trace`, `traces`, `metrics`, `logs`, `watch`, `console`, `mcp`, `replay` and `incident`. |
 | Language server | Partly built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init` ([Generated CI](#generated-ci)). |

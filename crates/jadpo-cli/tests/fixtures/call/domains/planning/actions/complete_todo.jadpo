@@ -1,0 +1,16 @@
+use planning/entities { Todo }
+use planning/failures { TodoNotFound }
+use planning/types { CompletedTodo }
+
+/// Marks a todo done.
+action complete_todo(todo_id: Todo.id) fails TodoNotFound -> CompletedTodo {
+    var done: Todo = attempt Todo.update(todo_id) {
+        set: {
+            completed_at: clock.now
+        }
+    }
+    return CompletedTodo {
+        id: done.id
+        completed_at: done.completed_at
+    }
+}

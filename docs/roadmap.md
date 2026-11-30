@@ -299,15 +299,7 @@ work below (Richard, 2026-11-08).
    - [x] **E0 The request timeline and `jadpo trace`**: area 17, "The request timeline in `jadpo dev`" and its "What is built", and its notes, "How the request timeline is kept and read"; area 13, "Keeping a failed test's database: `--keep-failed`"; area 16, "The inbox page".
    - [x] **E0b The other forms of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` reads its answers"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
    - [x] **E0c `test new --from` and `--from-event`**: area 17, "Capturing a failing request as a test" and its "What is built", and its notes, "How a captured test is written"; `cli.test_arguments`.
-   - [ ] **E0d `jadpo call`** `opus · high` after E0c: area 17, "Running a
-     query or action: `jadpo call`", "Policy always applies" and "Writes,
-     on your machine only". One query or action against the local
-     database, `--input` JSON in and JSON out, `--as <user id>` through
-     the generated principal, no caller otherwise, `--rollback`, refused
-     against an environment marked production, each call recorded in the
-     timeline so `jadpo trace` shows it. Done when the page's two examples
-     run, a refused grant answers as through a route, and `--rollback`
-     leaves the database as it was.
+   - [x] **E0d `jadpo call`**: area 17, "Running a query or action: `jadpo call`", "Policy always applies" and "Writes, on your machine only", and its notes, "How `jadpo call` runs"; area 14, "`jadpo call`".
    - [ ] **E0e Mapped `.jadpo` stacks and `jadpo incident`** `opus · high`
      after E0d: area 17, "Errors point at the `.jadpo` line" and
      "Production incidents after the code has changed"; area 18,

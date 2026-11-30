@@ -873,24 +873,43 @@ impl Shown<'_> {
                 )),
             ];
         }
-        let path = crate::dev::shorten(document["path"].as_str().unwrap_or_default());
         let status = document["status"].as_u64().unwrap_or_default();
         let token = match status {
             200..=399 => Token::Success,
             400..=499 => Token::Warning,
             _ => Token::Failure,
         };
-        let mut line = vec![
-            Bit::Bold(format!(
-                "{} {path}",
-                document["method"].as_str().unwrap_or_default()
-            )),
-            text("  "),
-            Bit::Painted(token, status.to_string()),
-        ];
-        if let Some(code) = document["code"].as_str() {
-            line.push(text(format!(" {code}")));
-        }
+        // A call `jadpo call` ran (chunk E0d): what it ran, and what a
+        // route would have answered.
+        let mut line = if let Some(call) = document["call"].as_object() {
+            let mut line = vec![Bit::Bold(format!(
+                "call {}",
+                call.get("name").and_then(Value::as_str).unwrap_or_default()
+            ))];
+            line.push(text("  "));
+            match document["code"].as_str() {
+                Some(code) => {
+                    line.push(Bit::Painted(token, status.to_string()));
+                    line.push(text(format!(" {code}")));
+                }
+                None => line.push(Bit::Painted(Token::Success, "ok".to_string())),
+            }
+            line
+        } else {
+            let path = crate::dev::shorten(document["path"].as_str().unwrap_or_default());
+            let mut line = vec![
+                Bit::Bold(format!(
+                    "{} {path}",
+                    document["method"].as_str().unwrap_or_default()
+                )),
+                text("  "),
+                Bit::Painted(token, status.to_string()),
+            ];
+            if let Some(code) = document["code"].as_str() {
+                line.push(text(format!(" {code}")));
+            }
+            line
+        };
         if let Some(ms) = document["ms"].as_u64() {
             line.push(muted(format!("  {ms} ms")));
         }

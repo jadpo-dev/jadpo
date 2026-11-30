@@ -1278,10 +1278,17 @@ impl Kept<'_> {
     }
 
     fn headline(document: &Value) -> String {
-        let path = crate::dev::shorten(document["path"].as_str().unwrap_or_default());
+        // A call `jadpo call` ran (chunk E0d), by what it ran.
+        let what = match document["call"]["name"].as_str() {
+            Some(name) => format!("call {name}"),
+            None => format!(
+                "{} {}",
+                document["method"].as_str().unwrap_or_default(),
+                crate::dev::shorten(document["path"].as_str().unwrap_or_default())
+            ),
+        };
         let mut line = format!(
-            "{} {path} answered {}",
-            document["method"].as_str().unwrap_or_default(),
+            "{what} answered {}",
             document["status"].as_u64().unwrap_or_default()
         );
         if let Some(code) = document["code"].as_str() {

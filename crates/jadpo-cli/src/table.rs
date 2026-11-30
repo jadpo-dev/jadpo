@@ -909,6 +909,71 @@ pub static COMMANDS: &[Command] = &[
         run: commands::seed,
     },
     Command {
+        name: "call",
+        synonyms: &[],
+        group: "Data",
+        summary: "Run one query or action on your machine",
+        description: "Runs one query or action against the database on this machine (area 17), \
+                      its arguments from --input, one JSON object of the parameters by name, and \
+                      prints what it answers as JSON: the value, or the failure's envelope as a \
+                      route would send it. --as <user id> signs in as that user through the same \
+                      principal a route builds; without it the caller isn't signed in. Policy \
+                      always applies, so what works here works through a route. --rollback runs \
+                      an action and rolls it back, leaving the database as it was. The database \
+                      is found as `jadpo seed` finds it and must be on this machine: one anywhere \
+                      else may be production, and is refused before anything runs. Every call is \
+                      kept in `jadpo dev`'s timelines, so `jadpo trace` and `jadpo why` read it.",
+        arguments: &[Argument {
+            name: "name",
+            description: "The query or action, with its domain when two share a name",
+            required: true,
+            values: Values::Fixed(&[]),
+        }],
+        flags: &[
+            Flag {
+                name: "--as",
+                value: Some("user-id"),
+                description: "Sign in as this user, by their id",
+                values: &[],
+            },
+            Flag {
+                name: "--input",
+                value: Some("json"),
+                description: "The arguments, one JSON object",
+                values: &[],
+            },
+            Flag {
+                name: "--rollback",
+                value: None,
+                description: "Roll back what an action writes",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "The database to run against, on this machine",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Run a query as a user",
+                command: "jadpo call list_entries --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7",
+            },
+            Example {
+                description: "Try an action and roll it back",
+                command: "jadpo call close_entry --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7 --input '{\"entry_id\":\"0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8df1\"}' --rollback",
+            },
+        ],
+        arguments_rule: &rule::CLI_CALL_ARGUMENTS,
+        raises: &[
+            &rule::CALL_PRODUCTION_REFUSED,
+            &rule::CALL_UNAVAILABLE,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::call,
+    },
+    Command {
         name: "sql",
         synonyms: &[],
         group: "Data",

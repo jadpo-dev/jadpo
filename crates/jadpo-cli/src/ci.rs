@@ -185,6 +185,19 @@ fn finished(reply: Reply, took: Duration) -> Finished {
             diagnostics,
             sources,
         ),
+        // `jadpo call`'s answer, which no step runs: its stderr's blocks.
+        Reply::Answered {
+            stderr,
+            data,
+            failed,
+            ..
+        } => (
+            !failed,
+            stderr.into_blocks(),
+            Some(data),
+            Vec::new(),
+            BTreeMap::new(),
+        ),
         // No step opens a session or writes to a pipe.
         Reply::Session(_) | Reply::Pipe(_) => (true, Vec::new(), None, Vec::new(), BTreeMap::new()),
     };

@@ -140,6 +140,10 @@ rules! {
         "An API in `apis:` has a setting an API doesn't take";
     BATCHES_UNAVAILABLE: "batches.unavailable", area 14, Error, Human,
         "The app's batch runs couldn't be read or cancelled in their database, because it can't be reached or has no table for them yet";
+    CALL_PRODUCTION_REFUSED: "call.production_refused", area 14, Error, Human,
+        "A query or action was run with `jadpo call` against a database that isn't on this machine, which may be production";
+    CALL_UNAVAILABLE: "call.unavailable", area 14, Error, Human,
+        "The database `jadpo call` runs against couldn't be reached or has migrations not yet applied, so nothing was run";
     CLI_ACCEPTANCE_ARGUMENTS: "cli.acceptance_arguments", area 14, Error, Agent,
         "A `jadpo acceptance` command names no action, one it doesn't have, or no purpose for `new`";
     CLI_AI_ARGUMENTS: "cli.ai_arguments", area 14, Error, Agent,
@@ -152,6 +156,8 @@ rules! {
         "A `jadpo batches` command names an action it doesn't have, no id or an id no batch run has, or a state or page it doesn't list";
     CLI_BUILD_ARGUMENTS: "cli.build_arguments", area 14, Error, Agent,
         "A `jadpo build` command names a deployable the app doesn't have, or more than one";
+    CLI_CALL_ARGUMENTS: "cli.call_arguments", area 14, Error, Agent,
+        "A `jadpo call` command names no query or action, one the project doesn't declare, input that isn't a JSON object, or a user `--as` can't sign in as";
     CLI_CALLS_ARGUMENTS: "cli.calls_arguments", area 14, Error, Agent,
         "A `jadpo calls` command names an action it doesn't have, a call the log doesn't hold, or an answer without its operation";
     CLI_CHECK_ARGUMENTS: "cli.check_arguments", area 14, Error, Agent,
