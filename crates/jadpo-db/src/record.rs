@@ -86,6 +86,7 @@ pub const API: Kind = Kind {
         "message",
         "output",
         "query",
+        "rate_limit",
         "redirect",
         "sends",
         "settle",

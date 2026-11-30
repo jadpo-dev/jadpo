@@ -1,0 +1,9 @@
+authentication {
+    browser_session: {
+        cookie: "planning_session"
+    }
+    external_token: {
+        issuer: config.issuer
+        audience: config.audience
+    }
+}

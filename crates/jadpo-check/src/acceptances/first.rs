@@ -90,6 +90,7 @@ pub fn notice_list(db: &dyn Db, project: Project) -> Vec<Notice> {
         compare::lock(jadpo_db::LOCK, "", &now, own, &mut found);
         out.extend(found.iter().map(|need| from_need(need, &now)));
         from_erasure(db, project, &mut out);
+        from_rate_limits(db, project, &mut out);
     }
     // What is judged is said as a decision, and what a person has given a
     // reason for is decided.
@@ -348,6 +349,20 @@ fn from_network(now: &str, out: &mut Vec<Notice>) {
             })
             .map(|need| from_need(need, now)),
     );
+}
+
+/// Each route or API whose rate limits are off (area 16, "Turning a limit
+/// off"): a decision even in a first commit, since it widens what a caller
+/// may do as a sign-in setting past its limit does.
+fn from_rate_limits(db: &dyn Db, project: Project, out: &mut Vec<Notice>) {
+    if !crate::routes::routes_clean(db, project) {
+        return;
+    }
+    for (api, text) in crate::routes::record::record_texts(db, project) {
+        let mut found = Vec::new();
+        compare::rate_limits(api, &crate::routes::record::path(api), "", text, &mut found);
+        out.extend(found.iter().map(|need| from_need(need, text)));
+    }
 }
 
 /// Each connection that keeps personal data after a person is erased: read

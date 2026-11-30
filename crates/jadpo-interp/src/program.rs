@@ -69,6 +69,13 @@ impl Prepared {
         Prepared::from_plan(Plan::with_backfills(db, project))
     }
 
+    /// [`Prepared::checked_with_backfills`], with what `jadpo call` reads
+    /// and writes each query's and action's values with
+    /// ([`Plan::for_calls`]; chunk E0d).
+    pub fn checked_for_calls(db: &dyn Db, project: Project) -> Arc<Prepared> {
+        Prepared::from_plan(Plan::for_calls(db, project))
+    }
+
     /// Reads `project`, which the caller has checked has no errors.
     pub fn checked(db: &dyn Db, project: Project) -> Arc<Prepared> {
         Prepared::from_plan(Plan::build(db, project))

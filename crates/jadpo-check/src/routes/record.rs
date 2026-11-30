@@ -12,6 +12,8 @@
 //! one kind of caller says which (`caller user`), and a route a person
 //! confirms with a passkey says so (`confirm passkey`), beside the
 //! `…/confirmation` the runtime answers for it (`generated confirmation`).
+//! A route, or an API in its `api` entry, whose rate limits are turned
+//! off says so (`rate_limit none`, area 16), the change a person accepts.
 //!
 //! The record is the wire contract, so a field shows what a client sends
 //! or reads (`Text { max_length: 200 }`), not the name of the type behind
@@ -36,6 +38,10 @@ use crate::lookups::Lookup;
 
 /// The folder records live in.
 pub const FOLDER: &str = "api";
+
+/// The line under a route, or an API's `api` entry, whose rate limits are
+/// off.
+pub const RATE_LIMIT_NONE: &str = "rate_limit none";
 
 /// An API's record file: `api/main.jadpo_record`.
 pub fn path(api: &str) -> String {
@@ -128,6 +134,11 @@ pub fn record_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
                 .is_some_and(|api| api.idempotency == jadpo_std::Idempotency::Required)
             {
                 head.push("idempotency required");
+            }
+            // Its routes that write no limit of their own are limited by
+            // nothing (area 16, "Turning a limit off").
+            if apis.get(&api).and_then(|api| api.rate_limit) == Some(super::limit::Written::Off) {
+                head.push(RATE_LIMIT_NONE);
             }
             let mut entries = Vec::new();
             if !head.members.is_empty() {
@@ -602,6 +613,11 @@ fn write(
                 "confirm {}",
                 jadpo_std::Confirmation::Passkey.name()
             ));
+        }
+        // A route whose limits are off (area 16, "Turning a limit off"):
+        // a caller may send as many requests as they like.
+        if route.rate_limit == Some(super::limit::Written::Off) {
+            entry.push(RATE_LIMIT_NONE);
         }
         if let Some(input) = &route.input {
             if let Some(key) = declaration_key(lookup, input) {

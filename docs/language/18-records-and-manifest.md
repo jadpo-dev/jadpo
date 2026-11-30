@@ -710,6 +710,7 @@ commit holds it, it goes: from then on it is compared.
 | `PolicyChange.sign_in_loosened` | A commit holds it |
 | An entity shared by every tenant | `PolicyChange.shared_entity_added` | A commit holds it |
 | An own source in `packages:` | `PolicyChange.own_source_added` | A commit holds it |
+| A route or an API whose rate limits are off | `PolicyChange.rate_limit_removed` | A commit holds it |
 | A third party's package from git | `PackageChange.git_source` | A commit holds it |
 | A connection reaching a host someone else runs: not the app's own database or cache, which every app has | `NetworkChange.host_added` | A commit holds it |
 
@@ -873,6 +874,7 @@ Each change the compiler reports, and the subject it names:
 | `ApiChange.event_removed` | `planning.TodoCompleted` | An event is gone from its domain's event record |
 | `PolicyChange.route_public` | `"main GET /books"` | A route that needed a signed-in caller is open to anyone |
 | `PolicyChange.confirmation_removed` | `"main POST /payouts/{payout_id: Uuid}/send"` | A route that needed the person's passkey no longer asks for it ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey)) |
+| `PolicyChange.rate_limit_removed` | `"main POST /restocks"`, or `main` | A route's entry in the API record says `rate_limit none` where it didn't, or an API's `api main` entry does; a new route or API that says it too ([Turning a limit off](16-built-in-services.md#turning-a-limit-off-rate_limit-none)) |
 | `PolicyChange.widened` | `library.Book.read`, `library.Book.cost.read`, `lending.borrow` | A caller is added to an entity's or a field's grant, or to a listed action's or query's line; or a field's own list now follows its record's |
 | `PolicyChange.restriction_removed` | `library.Book.cost` | A field's own row, its `server_only`, or its `generated` or `immutable` is gone, from a field that is still there |
 | `PolicyChange.tenancy_loosened` | `library.Book`, or `tenant` | An entity that belonged to the tenant is shared by every tenant, or the app's tenant is gone |

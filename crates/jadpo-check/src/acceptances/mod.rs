@@ -248,6 +248,14 @@ fn api_needs(db: &dyn Db, project: Project, before: &BeforeSide, out: &mut Vec<N
             .trim_end_matches(format::EXTENSION);
         compare::api(api, path, text, after.get(api).map(String::as_str), out);
     }
+    // An API new in this change compares nothing, but one whose rate
+    // limits are off still needs a person (area 16, "Turning a limit off").
+    for (api, text) in after {
+        let path = crate::routes::record::path(api);
+        if before.text(&path).is_none() {
+            compare::rate_limits(api, &path, "", text, out);
+        }
+    }
 }
 
 fn event_needs(
@@ -576,6 +584,10 @@ fn said(change: &str, family: &Family) -> (&'static str, &'static str) {
         "PolicyChange.confirmation_removed" => (
             "no longer confirming a route with a passkey lets a stolen session through",
             "A signed-in session alone now runs a request that needed the person's own passkey.",
+        ),
+        "PolicyChange.rate_limit_removed" => (
+            "turning a rate limit off lets a caller send as many requests as they like",
+            "Nothing of Jadpo's limits how often it is called; only a credential it refuses still counts against its address.",
         ),
         "PolicyChange.widened" => (
             "widening who can do what needs a person",

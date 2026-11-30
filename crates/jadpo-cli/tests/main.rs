@@ -40,6 +40,7 @@ mod blank_bodies;
 mod build;
 mod build_reports;
 mod caches;
+mod call;
 mod call_snapshots;
 mod capability_deliveries;
 mod captured_tests;

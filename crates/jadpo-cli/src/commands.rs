@@ -12,6 +12,7 @@ pub use crate::api::api;
 pub use crate::approval::approval;
 pub use crate::batches::batches;
 pub use crate::build::build;
+pub use crate::call::call;
 pub use crate::calls::calls;
 pub use crate::check::check;
 pub use crate::ci::ci;
