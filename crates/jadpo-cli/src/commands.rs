@@ -31,13 +31,14 @@ pub use crate::manifest::manifest;
 pub use crate::migrate::migrate;
 pub use crate::new::new;
 pub use crate::package::package;
+pub use crate::path::path;
 pub use crate::privacy::privacy;
 pub use crate::records::records;
 pub use crate::rename::rename;
 pub use crate::routes::routes;
 use crate::run::{Call, Reply, Session, both, either, quoted, unknown_topic};
 pub use crate::runs::runs;
-pub use crate::schedules::{schedules, why};
+pub use crate::schedules::schedules;
 pub use crate::seed::seed;
 pub use crate::sql::sql;
 use crate::suggest::nearest;
@@ -47,6 +48,7 @@ pub use crate::telemetry::{logs, metrics, traces};
 pub use crate::test::test;
 pub use crate::trace::trace;
 pub use crate::translations::translations;
+pub use crate::why::why;
 
 pub fn help(call: &Call) -> Reply {
     match call.arguments.as_slice() {

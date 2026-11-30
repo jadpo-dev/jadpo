@@ -58,6 +58,8 @@ mod s3;
 /// A sealed field and its key's rotation (chunk P9).
 mod sealed;
 mod sends;
+/// Telemetry, and while the collector is down (chunks O1 and O6).
+mod telemetry;
 
 /// `jadpo` with `args` in `root`, which must succeed.
 fn jadpo(root: &Path, args: &[&str]) -> jadpo_cli::Output {

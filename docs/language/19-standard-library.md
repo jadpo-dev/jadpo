@@ -2016,8 +2016,10 @@ that changes a map gives you a new one.
   list literal written where a set is expected is a set
   ([Collections](02-values-and-types.md#collections)). A named map type's
   `min_length` checks that literal's length (`type.invalid_literal`).
-  Add entries with `map.with`. There is no map literal with entries, so a
-  list with items in it, where a map is expected, is `type.mismatch`.
+  Add entries with `map.with`. A map literal with entries,
+  `["rye": 450]` ([A map literal](02-values-and-types.md#a-map-literal)),
+  isn't built yet, so a list with items in it, where a map is expected, is
+  `type.mismatch`.
 - **Named types.** As for lists, an operation that gives `V?`, `Set<K>`
   or `List<V>` keeps the named type of the keys or values. It doesn't
   keep a named map type, because `without` can break that type's
@@ -6252,8 +6254,10 @@ de seigle"}`, rather than a list of entries, so each locale has one entry
 by construction.
 
 Code builds one from a map, `LocalisedText(map.with(...))`, as it builds
-any named map of your application's, since there is no map literal with
-entries ([Named collection construction](02-values-and-types.md#named-collection-construction)).
+any named map of your application's
+([Named collection construction](02-values-and-types.md#named-collection-construction)),
+until a map literal with entries is built
+([A map literal](02-values-and-types.md#a-map-literal)).
 
 Its keys are `Locale`s like any other. One read from a request or from
 JSON is a locale your application supports: an unsupported tag breaks

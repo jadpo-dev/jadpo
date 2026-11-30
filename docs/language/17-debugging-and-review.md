@@ -248,28 +248,39 @@ $ jadpo why req_0b1e
 GET /todos/0192… answered 404 todo_not_found
   Todo 0192… exists, but policy concealed it (area 4: hidden looks absent)
   read: [owner_id]          owner_id is user 0192…a7; caller is user 0192…c3   no match
-  policy   domains/planning/entities/todo.jadpo:14
+  policy   domains/planning/entities/todo.jadpo:31
 
 $ jadpo why Todo 0192…f1 --as 0192…a7
 Todo 0192…f1 is not visible to normal reads
   lifecycle visible: deleted_at == none   deleted_at is 2026-10-11T08:02:00Z
   purged after config.soft_delete_retention (30d), on 2026-11-10
-  lifecycle  domains/planning/entities/todo.jadpo:22
+  lifecycle  domains/planning/entities/todo.jadpo:15
 
 $ jadpo why evt_7c21
 TodoCompleted from req_9a40 (complete_todo, committed)
-  update_statistics   succeeded, 1 attempt, 12 ms
-  send_reminder       not subscribed: listens for ReminderDue
+  update_statistics   succeeded, 1 attempt, 12 ms   domains/planning/subscribers/update_statistics.jadpo:6
+  send_reminder       not subscribed: listens for ReminderDue   domains/planning/subscribers/send_reminder.jadpo:6
 
 $ jadpo why req_5d3e --query todos_for_owner
 todos_for_owner served from cache `cache` (age 14 s, keep: 60 s)
   display read on GET /todos; your own write was older than the copy (area 6)
+  cache    domains/planning/queries/todos_for_owner.jadpo:10
 ```
 
-Each answer ends with the `.jadpo` place that made the decision. On your
-machine, `jadpo why` reads what `jadpo dev` recorded and the local
-database. For production, it reads a log event you exported, as
-`jadpo incident` does, so it can only explain what the logs recorded.
+Each answer ends with the `.jadpo` place that made the decision: the
+grant list or the `visible:` line, each subscriber's `on:`, the query's
+`cache:`. On your machine, `jadpo why` reads what `jadpo dev` recorded
+and the local database. For production, it reads a log event you
+exported, as `jadpo incident` does, so it can only explain what the logs
+recorded.
+
+A request's id is the one its `jadpo dev` line and its `x-request-id`
+header give, or any start of it. `jadpo why <request id>` names each event
+the request emitted by its id, `evt_` and the last 8 hex digits of its
+outbox row, and a delivery's id is the last 8 hex digits `jadpo
+deliveries` shows. A record is named by its entity and its id, or any
+start of it, and `--as` by the user's id. An id nothing kept is
+`cli.why_arguments`, naming the nearest that is.
 
 ## The request timeline in `jadpo dev`
 <!-- topic: the-request-timeline-in-jadpo-dev -->
@@ -294,6 +305,7 @@ req_0b1f  GET /todos/board                       200   9 ms   2 queries
 $ jadpo trace req_0b1e
 POST /todos/0192…/done  409 todo_already_done  6 ms  as user 0192…a7
   route     domains/planning/routes/todos.jadpo:33
+  path      61 · pk_2f6c0e9b41a7d358
   action    complete_todo             6 ms  domains/planning/actions/complete_todo.jadpo:7
     query   find_todo                 5 ms  1 row
             SELECT … FROM "todo" WHERE "id" = $1
@@ -302,11 +314,13 @@ POST /todos/0192…/done  409 todo_already_done  6 ms  as user 0192…a7
   wrote nothing; no events emitted
 ```
 
-The line gives the route, the caller, and each action, query and write
-nested as it ran, with its time, its rows and each statement it sent, its
-parameters under it. A write that committed and the events it emitted
-end it, with a `then` line for each subscriber the events ran and how it
-went (`then  read_added  succeeded  20 ms  on TodoAdded`). Statements and
+The line gives the route, the caller, the path the request took
+([Path IDs](16-built-in-services.md#path-ids)), which `jadpo path dev`
+draws, and each action, query and write nested as it ran, with its
+time, its rows and each statement it sent, its parameters under it. A
+write that committed and the events it emitted end it, with a `then`
+line for each subscriber the events ran and how it went
+(`then  read_added  succeeded  20 ms  on TodoAdded`). Statements and
 values are cut to fit the screen: `--full` shows them whole, and
 `--json` gives the timeline's document. In a terminal, `2 queries` on the
 request's line is `▲ 2 queries` in the warning colour, and the failure
@@ -532,7 +546,10 @@ the call log:
 
 Each command takes the same filters, which choose requests: by route
 (`--route "POST /todos"`), action, domain, failure, slowness
-(`--slower-than 200ms`) and request id. Metrics and logs are those of the
+(`--slower-than 200ms`) and request id; `jadpo traces` and `jadpo logs`
+also by the path a request took, `--path` with its number or its key
+([Path IDs](16-built-in-services.md#path-ids)), which a metric doesn't
+carry. Metrics and logs are those of the
 requests chosen, and `jadpo logs --level warn` lists only the levels at
 or above. `--follow` keeps printing as new entries arrive, and `--json`
 gives the output as data. Here a greeter has answered three visitors and
@@ -578,10 +595,7 @@ nothing kept yet, each says `No traces yet` and points at `jadpo dev`;
 with filters that match nothing, `No traces match` and the filters. A
 filter it can't read is
 [`cli.traces_arguments`](../errors/cli.traces_arguments.md), and so on for the
-other two.
-`--path` comes with path IDs on requests
-([Path IDs](16-built-in-services.md#path-ids)), and the developer console
-will show the same data.
+other two. The developer console will show the same data.
 
 ## Capturing a failing request as a test
 <!-- topic: capturing-a-failing-request-as-a-test -->
@@ -935,8 +949,9 @@ personal value in a report follows the rules for
 | `jadpo why <schedule>` | Built: it answers why a schedule didn't run ([Watching schedules](12-jobs-and-events.md#watching-schedules)). |
 | `jadpo approval` | Partly built: the report in `build/review/` in [this page's order](#reviewing-a-change), the before side built from git and its manifest kept in `build/before/<commit>/`, and the personal-data report's difference, a connection at a time. Not built yet: the rest of that difference, which comes with the rest of that report, and a package's service and a bot check, which come with those features. |
 | The request timeline and `jadpo trace` | Partly built: `jadpo dev` keeps each request's timeline, the last 500 in `build/dev/timelines.jsonl`, and each attempt at a delivery it set off in `build/dev/deliveries.jsonl`; a request that ran more than one query, or a query no index serves, is flagged on its line (`▲ 2 queries · no index`); `jadpo trace <id>` shows the route, the caller, each action, query and write with its time, rows, SQL and parameters, each provider call with what was sent and answered and where the answer came from, each step's state, the failure and where it was raised, the outcome and the events emitted, and each subscriber run with its state, from any start of a request's or trace's id; `--full` and `--json`; `jadpo test --keep-failed` keeps a failed test's trace in `build/test/traces/`, named in its report; a caught mail names the `jadpo trace` command for the request that sent it. Not built yet: an enum's variant among a statement's parameters is hashed as text is, since a statement's parameters carry no type; a step shows the states its record keeps (answered, replayed, failed, in doubt, diverged, outcome unknown), not `recorded` or `sent` while it is under way; a write refused for a changed revision shows its code, not the revisions; a subscriber's run shows its state and time, not its own queries. |
-| Mapped `.jadpo` stacks, `jadpo incident`, the other forms of `why`, `test new --from` and `call` | Not built yet. |
+| The other forms of `jadpo why` | Partly built: `jadpo why <request id>` (policy concealing or refusing a record, a lifecycle hiding one, a route that needs signing in, a failure the app's own code raised, the reads a cache served and the events emitted), `--query`, `<event id>`, `<delivery id>` and `<Entity> <id> --as <user>`, read from what `jadpo dev` keeps and the local database. Not built yet: a role or a field on a line under root `policy { actions: }` is said to be unread, and how a role's holder signed in, which `requires:` asks for, can't be seen; a production log event, which comes with `jadpo incident`. |
+| Mapped `.jadpo` stacks, `jadpo incident`, `test new --from` and `call` | Not built yet. |
 | `jadpo dev grants add` | Not built yet. |
 | The developer console, MCP (`jadpo mcp`) and the review web view | Not built yet. |
-| `jadpo traces`, `metrics` and `logs` | Partly built: what `jadpo dev` keeps of each request's telemetry, filtered and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). Not built yet: `--path`, which comes with path IDs on requests. |
+| `jadpo traces`, `metrics` and `logs` | Partly built: what `jadpo dev` keeps of each request's telemetry, filtered and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). Not built yet: `jadpo metrics --path`, which comes with metrics for each path. |
 | `jadpo watch`; path coverage, production counts in review, `jadpo replay` and query cost | Not built yet. |

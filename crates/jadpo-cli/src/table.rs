@@ -2185,6 +2185,49 @@ pub static COMMANDS: &[Command] = &[
         run: commands::trace,
     },
     Command {
+        name: "path",
+        synonyms: &[],
+        group: "Look things up",
+        summary: "Draw the way a request went",
+        description: "Draws the way one request went through the app from its path alone \
+                      (area 16, \"Path IDs\"): the route, each action and function it ran, \
+                      each choice and the line it took, the ways each loop's turns took, the \
+                      queries and writes on the way, and where each returned or stopped. A \
+                      request's telemetry carries its build as `jadpo.build` and its path as \
+                      `jadpo.path`, and its failure's and fault's events `path`; `dev` is the \
+                      build `jadpo dev` runs. It reads the path against that build's manifest, \
+                      as the manifest protocol gives a monitoring product, so it draws what the \
+                      product would; a build this source doesn't make can't be drawn.",
+        arguments: &[
+            Argument {
+                name: "build",
+                description: "The build the request ran: `dev`, or a build id",
+                required: true,
+                values: Values::Fixed(&[]),
+            },
+            Argument {
+                name: "path",
+                description: "The path the request carries, as `jadpo.path`",
+                required: true,
+                values: Values::Fixed(&[]),
+            },
+        ],
+        flags: &[],
+        examples: &[
+            Example {
+                description: "Draw a path `jadpo dev` recorded",
+                command: "jadpo path dev 37",
+            },
+            Example {
+                description: "Draw a path a deployed build recorded",
+                command: "jadpo path b_9a1f03c6d2e4 4177",
+            },
+        ],
+        arguments_rule: &rule::CLI_PATH_ARGUMENTS,
+        raises: &[&rule::TOOLCHAIN_PROJECT_NOT_FOUND],
+        run: commands::path,
+    },
+    Command {
         name: "traces",
         synonyms: &[],
         group: "Look things up",
@@ -2197,7 +2240,7 @@ pub static COMMANDS: &[Command] = &[
                       trace, whatever `telemetry: { detail: }` sends, the last 500 in build/dev/, \
                       which is never committed.",
         arguments: &[],
-        flags: TELEMETRY_FLAGS,
+        flags: TRACES_FLAGS,
         examples: &[
             Example {
                 description: "See the requests the app answered",
@@ -2350,29 +2393,74 @@ pub static COMMANDS: &[Command] = &[
         name: "why",
         synonyms: &[],
         group: "Look things up",
-        summary: "Explain why a schedule didn't run",
-        description: "Answers why a schedule didn't run, or how its last run went (area 17), from its \
-                      state and run records: it is paused, a run still holds its lease, a lost run \
-                      held its lease past its expiry, ticks stopped arriving, or its last run failed, \
-                      with the failure's code and kind. The answer comes first, then its facts, then \
-                      the .jadpo place the schedule is declared in. Requests, events and records \
-                      come with debugging (area 17).",
-        arguments: &[Argument {
-            name: "name",
-            description: "The schedule's name",
-            required: true,
-            values: Values::Schedule,
-        }],
-        flags: &[Flag {
-            name: "--url",
-            value: Some("url"),
-            description: "The database the schedules' state is in",
-            values: &[],
-        }],
-        examples: &[Example {
-            description: "Find out why a schedule hasn't run",
-            command: "jadpo why nightly_digest",
-        }],
+        summary: "Explain a decision the language made",
+        description: "Explains one decision the language made for you (area 17), from what the \
+                      compiler knows, what jadpo dev kept and the local database, saying so when it \
+                      doesn't know, and ends with the .jadpo place that made it. A request's id \
+                      (req_…) says whether policy concealed or refused a record, a lifecycle hid \
+                      one, the route needed signing in, or the app's own code failed, and which \
+                      reads a cache served and which events it emitted; --query says where one \
+                      query's read came from. An event's id (evt_…) says which subscribers ran \
+                      for it and why others didn't; a delivery's id, each attempt. A record and a \
+                      caller (<Entity> <id> --as <user>) says whether normal reads see it and \
+                      which grant lists were checked against which facts. A schedule's name says \
+                      why it didn't run, or how its last run went.",
+        arguments: &[
+            Argument {
+                name: "subject",
+                description: "A request, event or delivery id, an entity, or a schedule's name",
+                required: true,
+                values: Values::Schedule,
+            },
+            Argument {
+                name: "id",
+                description: "With an entity, the record's id",
+                required: false,
+                values: Values::Fixed(&[]),
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--query",
+                value: Some("name"),
+                description: "Where a request's query read came from",
+                values: &[],
+            },
+            Flag {
+                name: "--as",
+                value: Some("user"),
+                description: "The user a record's grants are checked for",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "The database to read from",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Find out why a request answered as it did",
+                command: "jadpo why req_0b1e",
+            },
+            Example {
+                description: "Find out where a query's read came from",
+                command: "jadpo why req_5d3e --query open_notes",
+            },
+            Example {
+                description: "See which subscribers ran for an event",
+                command: "jadpo why evt_7c21",
+            },
+            Example {
+                description: "See why someone can't read a record",
+                command: "jadpo why Invoice 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1df1 --as 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7",
+            },
+            Example {
+                description: "Find out why a schedule hasn't run",
+                command: "jadpo why nightly_digest",
+            },
+        ],
         arguments_rule: &rule::CLI_WHY_ARGUMENTS,
         raises: &[
             &rule::SCHEDULES_UNAVAILABLE,
@@ -3204,6 +3292,12 @@ const REQUEST_FLAG: Flag = Flag {
     description: "Only the request whose id starts so",
     values: &[],
 };
+const PATH_FLAG: Flag = Flag {
+    name: "--path",
+    value: Some("path"),
+    description: "Only requests that took this path or key",
+    values: &[],
+};
 const FOLLOW_FLAG: Flag = Flag {
     name: "--follow",
     value: None,
@@ -3221,6 +3315,19 @@ const TELEMETRY_FLAGS: &[Flag] = &[
     FOLLOW_FLAG,
 ];
 
+/// `jadpo traces`' flags: the shared filters and the path a request took,
+/// which its root span carries and a metric doesn't (chunk E1).
+const TRACES_FLAGS: &[Flag] = &[
+    ROUTE_FLAG,
+    ACTION_FLAG,
+    DOMAIN_FLAG,
+    FAILURE_FLAG,
+    SLOWER_FLAG,
+    REQUEST_FLAG,
+    PATH_FLAG,
+    FOLLOW_FLAG,
+];
+
 /// `jadpo logs`' flags: the shared filters and the lowest level listed.
 const LOG_FLAGS: &[Flag] = &[
     ROUTE_FLAG,
@@ -3229,6 +3336,7 @@ const LOG_FLAGS: &[Flag] = &[
     FAILURE_FLAG,
     SLOWER_FLAG,
     REQUEST_FLAG,
+    PATH_FLAG,
     FOLLOW_FLAG,
     Flag {
         name: "--level",

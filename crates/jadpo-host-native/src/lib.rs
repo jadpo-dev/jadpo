@@ -74,6 +74,7 @@ mod signals;
 pub mod spamassassin;
 pub mod tls;
 mod tracked;
+pub mod unsent;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

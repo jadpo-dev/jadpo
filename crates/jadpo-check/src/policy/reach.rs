@@ -318,17 +318,17 @@ pub fn query_reads(db: &dyn Db, project: Project, name: &str) -> Vec<String> {
 }
 
 /// One effect a route reaches, with the grants that decide it.
-struct Reached {
+pub(super) struct Reached {
     entity: String,
     effect: Effect,
-    grants: Vec<Grant>,
+    pub(super) grants: Vec<Grant>,
     /// Whether the entity's records belong to a tenant.
-    tenant: bool,
+    pub(super) tenant: bool,
     /// For a field whose own `policy:` narrows the record's: its name.
     field: Option<String>,
     /// Whether the field is changed only when the request supplies it
     /// ([`Act::MaySet`]).
-    may: bool,
+    pub(super) may: bool,
     /// The line under `actions:` whose grants these are, as written, when
     /// a listed action's own body writes the record.
     line: Option<String>,
@@ -357,7 +357,7 @@ pub(super) fn calls_from(db: &dyn Db, project: Project, run: &str) -> Vec<String
 /// Everything the route running `action` (or the query `query`) reaches,
 /// with the grants deciding each; and whether it reaches any entity or
 /// signs anyone in.
-fn reached(
+pub(super) fn reached(
     db: &dyn Db,
     project: Project,
     access: &Policies<'_>,

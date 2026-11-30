@@ -1,0 +1,36 @@
+use accounts/entities { User }
+use planning/types { TodoTitle }
+
+/// A todo, which only its owner sees.
+entity Todo {
+    id: Uuid
+    owner_id: User.id {
+        on_delete: OnDelete.cascade
+    }
+    title: TodoTitle
+    deleted_at: Instant?
+
+    // A deleted todo is hidden, then purged.
+    lifecycle: {
+        visible: deleted_at == none
+        transitions: {
+            delete: {
+                when: deleted_at == none
+                set: {
+                    deleted_at: clock.now
+                }
+            }
+        }
+        purge: {
+            after: config.soft_delete_retention
+            since: deleted_at
+        }
+    }
+
+    policy: {
+        read: [owner_id]
+        create: [owner_id]
+        update: [owner_id]
+        delete: [owner_id]
+    }
+}

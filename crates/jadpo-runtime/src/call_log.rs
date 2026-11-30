@@ -74,6 +74,12 @@ pub struct DeliveryAttempt<'a> {
     pub trace: Option<[u8; 16]>,
     /// How long the attempt took on the host's monotonic clock.
     pub ms: Option<u64>,
+    /// Its event's outbox row, which `jadpo why <event id>` finds it by
+    /// (chunk E0b).
+    pub outbox: [u8; 16],
+    /// The code its failure or fault ended it with, when it didn't
+    /// succeed.
+    pub code: Option<&'a str>,
 }
 
 /// Where a host keeps its development call log.

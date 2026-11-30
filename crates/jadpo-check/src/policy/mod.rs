@@ -45,6 +45,7 @@ pub mod proof;
 pub mod reach;
 pub mod report;
 pub mod requires;
+pub mod sight;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

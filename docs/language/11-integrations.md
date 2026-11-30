@@ -1943,6 +1943,18 @@ values or sends data to a host it may already reach.
 - **A name is never reused**, after a yank, a takedown or a publisher
   leaving. A name close to a popular one under another publisher, or to a
   reserved brand, needs Jadpo's approval.
+- **A provider's own package is marked so.** A publisher may prove it
+  holds a domain, with a DNS record the registry checks. A provider
+  package whose every host is under a domain its publisher proved, such
+  as `@stripe/stripe` reaching only `api.stripe.com`, is marked as the
+  provider's own: `jadpo package add`, `show` and `search` print it beside
+  the publisher, and the registry's answer for the package says so. A
+  reserved brand name, such as `Stripe`, goes only to a publisher who
+  proved the brand's domain, or to `@jadpo`. The provider publishes from
+  its own repository like anyone, and the registry serves the archive its
+  verifier checked, by digest, as it serves every release, so an app
+  installs it from the registry and needs no acceptance for a package
+  from git. `official` stays the mark of Jadpo's own `@jadpo/…` packages.
 - **A publisher is a person or an organisation.** An organisation's owners
   manage its members and packages; its releasers confirm releases; other
   members see pending releases. An organisation with two owners needs both
@@ -2157,8 +2169,9 @@ would change.
 
 The registry at jadpo.dev does what this topic describes, apart from these:
 compatibility runs against Jadpo's pre-releases, telling a publisher what
-`jadpo fix` would change, signing its log's heads, and keeping and showing
-the reports an app's contract runs send. Accounts are open to a short list of people for now; anyone can search
+`jadpo fix` would change, signing its log's heads, keeping and showing
+the reports an app's contract runs send, and a publisher proving a domain,
+with the mark of a provider's own package. Accounts are open to a short list of people for now; anyone can search
 and install.
 
 ## The registry protocol
@@ -4389,6 +4402,18 @@ written once and tested, without reaching into the apps that install it.
   Package events travel through the app's outbox like any other.
 - **Package code runs only when started**: by the app calling it, or by
   the outside world through a webhook or a poll the app subscribes to.
+- **A package reads only its own code.** Its `use` lines name its own
+  folders, and it may use the built-in types and the standard library, but
+  nothing of the app that installs it: not `shared/`, a domain, a root
+  file or another package. So a package means the same in every app, and
+  the verifier, which checks it with no app at all, checks what each app
+  runs. A value of the app's reaches a package only as an argument of the
+  package's own types, or as an `AnyObject`
+  ([Other built-in types](02-values-and-types.md#other-built-in-types)).
+  The app's own integration in `shared/providers/` follows the same rule,
+  so it can be published unchanged. A `use` line that reaches out of the
+  package is `package.reads_app`. Not built yet: that error; until it is,
+  keep a package's `use` lines to its own folders.
 
 A package's API can also be a container Jadpo runs, which isn't built yet:
 [Running a service in a container](#running-a-service-in-a-container).

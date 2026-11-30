@@ -3333,6 +3333,69 @@ the failure ends its caller too, up to a `match` that undoes both, or up
 to the outermost action, which rolls back. [An import that skips duplicates](#an-import-that-skips-duplicates)
 uses this to carry on past each create a unique rule refuses.
 
+### A change made from an old copy
+
+Someone opens a todo to edit it, and before they save, someone else
+changes it. Without a check, the first save writes over the second and
+nobody is told. An entity whose records people change from a copy they
+read earlier keeps a version, and a change says which version it was
+made from:
+
+```jadpo fragment
+entity Todo {
+    id: Uuid
+    title: TodoTitle
+    version: RecordVersion
+}
+
+type TodoChanged = Failure {
+    kind: FailureKind.conflict
+}
+
+type RenameTodo = Input {
+    title: Todo.title
+    version: Todo.version
+}
+
+action rename_todo(todo_id: Todo.id, input: RenameTodo) fails TodoNotFound, TodoChanged -> Todo {
+    return attempt Todo.update(todo_id) {
+        expected_version: input.version
+        set: {
+            title: input.title
+        }
+        conflict: {
+            Todo.version: TodoChanged
+        }
+    }
+}
+```
+
+- **`RecordVersion` is kept by Jadpo.** It is 1 when the record is
+  created, and one more after every change Jadpo makes to it, in that
+  change's own statement: an update, a patch, a transition, a counter, a
+  backfill and an erasure. Code never sets it, and an entity has at most
+  one.
+- **The client keeps the version it read.** An `Output` picks it, so the
+  client gets it with the record, and sends it back in the body of its
+  change, in an `Input` field typed `Todo.version`.
+- **`expected_version:`** on an update, a transition or a delete, by `id`
+  or of a loaded record, lets the write go ahead only while the stored
+  version is that one. It is checked in the write's own statement, so two
+  changes made from one copy can't both win. Another version is the
+  conflict the write maps under `Todo.version` in `conflict:`, a 409, with
+  no catch-all; a record that isn't there is still its not-found failure.
+- **Only where you ask.** A write without `expected_version:` changes the
+  record whatever version it holds, as a counter, a job or an import
+  should. Only the writes a person makes from a copy say which one they
+  saw.
+- **In the body, not a header.** Jadpo sends no `ETag` and reads no
+  `If-Match` ([Conditional headers](07-http.md#conditional-headers)), so
+  the version is a field like any other, in OpenAPI, the API record and a
+  route test.
+
+Not built yet: `RecordVersion` and `expected_version:`. Until they are, a
+change made from an old copy writes over a newer one.
+
 ## An import that skips duplicates
 <!-- topic: an-import-that-skips-duplicates -->
 
@@ -4463,6 +4526,7 @@ var owners: List<OwnerView> = identity.users_by_ids(owner_ids)
 | Everything else on this page | Built. |
 | Where a read comes from | Built: a route's display read of a query with `cache:` comes from its cache, and one of a record by `id` from its entity's record cache, each skipped by a later revision ("Where a read comes from"). |
 | Entities in Redis | Built: every read and write the table in "Reading and writing entities in Redis" allows, natively and on Workers. |
+| A record's version (`RecordVersion`, `expected_version:`) | Not built yet: a change made from an old copy refused as a conflict ([A change made from an old copy](#a-change-made-from-an-old-copy)). |
 
 ## Errors
 
