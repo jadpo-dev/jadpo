@@ -624,12 +624,109 @@ fn a_package_s_code_sees_only_its_own_names() {
         "packages/postcodes/v2/types/fee.jadpo",
         "/// A fee.\npublic type Fee = Object {\n    amount: Coins\n}\n",
     );
-    let found = installed(&with(&[pence, uses]));
-    assert!(
-        found.iter().any(|p| p.contains(
-            "packages/postcodes/v2/types/fee.jadpo semantic.unknown_name: `Coins` isn't declared"
-        )),
-        "{found:#?}"
+    // A name only the app declares is the app's, and the package can't
+    // read it: said as that, never as a name to correct to itself.
+    assert_eq!(
+        installed(&with(&[pence, uses])),
+        vec![
+            "packages/postcodes/v2/types/fee.jadpo package.reads_app: `Coins` is the app's, not the package's"
+                .to_string()
+        ]
+    );
+}
+
+/// Each problem as `path rule: message` for the app's own integration
+/// `shared/providers/acme/v1/` holding `extra`, beside the installed
+/// package and the app's `shared/` and `main` domain.
+fn own_integration(extra: &[(&'static str, &'static str)]) -> Vec<String> {
+    let mut files = with(&[
+        (
+            "shared/types/coins.jadpo",
+            "/// An amount in whole coins.\ntype Coins = Int {\n    min: 0\n}\n",
+        ),
+        (
+            "domains/main/types/note.jadpo",
+            "/// A note.\npublic type Note = Text {\n    max_length: 40\n}\n",
+        ),
+        (
+            "shared/providers/acme/v1/package.jadpo",
+            "/// Acme's fees.\npackage Acme.v1 {\n    licence: Licence.mit\n    jadpo: \"1.0\"\n}\n",
+        ),
+    ]);
+    files.extend_from_slice(extra);
+    installed(&files)
+        .into_iter()
+        .filter(|problem| {
+            problem.contains("/v1/types/fee.jadpo") || problem.contains("/v2/types/fee.jadpo")
+        })
+        .collect()
+}
+
+#[test]
+fn a_use_line_leaving_a_package_is_refused_with_its_page() {
+    // `shared/`, a domain, a root file and another package: each is the
+    // app's, so a package means something different in every app.
+    let found = own_integration(&[(
+        "shared/providers/acme/v1/types/fee.jadpo",
+        "use shared/types { Coins }\n\n/// A fee.\npublic type Fee = Object {\n    amount: Int\n}\n",
+    )]);
+    assert_eq!(
+        found,
+        vec![
+            "shared/providers/acme/v1/types/fee.jadpo package.reads_app: `use shared/types` reads the app, outside package `Acme`"
+                .to_string()
+        ]
+    );
+    for (line, folder) in [
+        ("use main/types { Note }", "main/types"),
+        ("use main", "main"),
+        ("use app { Nothing }", "app"),
+        ("use packages/postcodes", "packages/postcodes"),
+    ] {
+        let text =
+            format!("{line}\n\n/// A fee.\npublic type Fee = Object {{\n    amount: Int\n}}\n");
+        let found = own_integration(&[(
+            "shared/providers/acme/v1/types/fee.jadpo",
+            Box::leak(text.into_boxed_str()),
+        )]);
+        assert_eq!(
+            found,
+            vec![format!(
+                "shared/providers/acme/v1/types/fee.jadpo package.reads_app: `use {folder}` reads the app, outside package `Acme`"
+            )],
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn an_installed_package_reading_the_app_is_refused_the_same_way() {
+    let found = own_integration(&[(
+        "packages/postcodes/v2/types/fee.jadpo",
+        "use shared/types { Coins }\n\n/// A fee.\npublic type Fee = Object {\n    amount: Coins\n}\n",
+    )]);
+    assert_eq!(
+        found,
+        vec![
+            // `Coins` itself is that line's to report, said once.
+            "packages/postcodes/v2/types/fee.jadpo package.reads_app: `use shared/types` reads the app, outside package `Postcodes`"
+                .to_string(),
+        ]
+    );
+}
+
+#[test]
+fn a_package_writing_another_package_s_name_reads_the_app() {
+    let found = own_integration(&[(
+        "shared/providers/acme/v1/types/fee.jadpo",
+        "/// A fee.\npublic type Fee = Object {\n    postcode: Postcodes.UkPostcode\n}\n",
+    )]);
+    assert_eq!(
+        found,
+        vec![
+            "shared/providers/acme/v1/types/fee.jadpo package.reads_app: `Postcodes` is another package the app installs, not package `Acme`'s"
+                .to_string()
+        ]
     );
 }
 

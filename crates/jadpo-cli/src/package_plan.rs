@@ -159,9 +159,20 @@ pub(crate) fn plan(
     let now = jadpo_db::load_files(root.to_path_buf(), &files);
     let then = jadpo_db::load_files(root.to_path_buf(), &candidate);
 
+    // Going back to an older release: the registry's change records run
+    // forwards, so what moving back changes is worked out from the two
+    // surfaces, as for a package from a folder or git.
+    let old_version = version_of(&line.source).unwrap_or("").to_string();
+    let downgrade = matches!(
+        (
+            jadpo_registry::names::Version::parse(&old_version),
+            jadpo_registry::names::Version::parse(&verified.version),
+        ),
+        (Ok(was), Ok(now)) if now < was
+    );
     // The change record and what each entry reaches, on the app as it is:
     // what the app uses is read on the before side (area 18).
-    let record = match notes {
+    let record = match notes.filter(|_| !downgrade) {
         Some(notes) => notes
             .record
             .iter()
@@ -191,13 +202,14 @@ pub(crate) fn plan(
     );
     let review = upgrades::review(&review_side(root), &candidate_side(&candidate));
 
-    let old_version = version_of(&line.source).unwrap_or("").to_string();
     let name = folder_name(&line.package);
     let mut screen = Screen::new().with(Block::Status {
         outcome: Outcome::Success,
         text: format!(
-            "Planned {} from {old_version} to {}, nothing changed",
-            line.package, verified.version
+            "Planned {} from {old_version} {}to {}, nothing changed",
+            line.package,
+            if downgrade { "back " } else { "" },
+            verified.version
         ),
         rows: {
             let mut status = vec![
@@ -351,7 +363,15 @@ pub(crate) fn plan(
             }
         )));
     }
-    screen.push(Block::summary(Outcome::Success, "upgrade planned", facts));
+    screen.push(Block::summary(
+        Outcome::Success,
+        if downgrade {
+            "downgrade planned"
+        } else {
+            "upgrade planned"
+        },
+        facts,
+    ));
     let mut command = format!("jadpo package update {name}");
     if to.is_some() {
         command.push_str(&format!(" --to {}", verified.version));
@@ -364,6 +384,7 @@ pub(crate) fn plan(
         ("version", Json::from(verified.version.as_str())),
         ("source", Json::from(source_words(source).as_str())),
         ("updated", false.into()),
+        ("downgrade", downgrade.into()),
         (
             "change_record",
             Json::array(record.iter().zip(&reached).map(|(entry, reached)| {

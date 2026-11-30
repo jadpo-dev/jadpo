@@ -790,6 +790,8 @@ rules! {
         "A package has resources but no `provider.jadpo`";
     PACKAGE_PROVIDER_TRANSLATIONS: "package.provider_translations", area 11, Error, Agent,
         "A provider package carries translations";
+    PACKAGE_READS_APP: "package.reads_app", area 11, Error, Agent,
+        "A package's code reaches out of the package, to `shared/`, a domain, a root file or another package the app installs";
     PACKAGE_RESERVED_NAME: "package.reserved_name", area 11, Error, Agent,
         "An app's own integration takes a name kept for an official package";
     PACKAGE_STANDARD_CANDIDATE: "package.standard_candidate", area 11, Declinable, Agent,
