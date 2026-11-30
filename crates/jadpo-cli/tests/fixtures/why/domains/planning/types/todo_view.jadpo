@@ -1,0 +1,6 @@
+use planning/entities { Todo }
+
+/// A todo as its owner sees it.
+type TodoView = Output {
+    pick: [Todo.id, Todo.title]
+}
