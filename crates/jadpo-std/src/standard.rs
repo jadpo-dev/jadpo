@@ -36,7 +36,6 @@ pub mod jwk;
 pub mod lists;
 pub mod markup;
 pub mod media;
-pub mod modulus;
 pub mod named;
 pub mod opening_hours;
 pub mod pages;
@@ -2802,6 +2801,28 @@ pub fn variant_stored<'v>(ty: &str, stored: &'v str) -> &'v str {
         .map_or(stored, |(name, _)| name)
 }
 
+/// The standard types whose codes come from a list Jadpo doesn't ship,
+/// each with the list: its owner's licence doesn't let a compiler carry
+/// it, so the type checks only its published form, and a package that
+/// ships the list checks membership (area 19, "Checking a code against its
+/// list"; decided by Richard, 2026-11-29).
+pub const UNSHIPPED_LISTS: &[(&str, &str)] = &[
+    ("IataAirline", "IATA's list of airline designators"),
+    ("IataAirport", "IATA's list of airports"),
+    ("IcaoAirport", "ICAO's list of location indicators"),
+    ("Icd10Code", "the ICD-10 classification"),
+    ("UnLocode", "the UN/LOCODE list"),
+];
+
+/// The list a standard type's codes come from when Jadpo doesn't ship it
+/// ([`UNSHIPPED_LISTS`]); `None` for every other type.
+pub fn unshipped_list(name: &str) -> Option<&'static str> {
+    UNSHIPPED_LISTS
+        .iter()
+        .find(|(listed, _)| *listed == name)
+        .map(|(_, list)| *list)
+}
+
 /// The standard type called `name`, looked up once in a table by name,
 /// since every boundary asks for a value's entry (chunk 5.5w3).
 pub fn standard_type(name: &str) -> Option<&'static StandardType> {
@@ -3229,6 +3250,27 @@ mod tests {
         sorted.dedup();
         assert_eq!(names, sorted);
         assert_eq!(names.len(), 259, "the 259 standard types built so far");
+    }
+
+    #[test]
+    fn every_unshipped_list_belongs_to_a_text_type_without_one() {
+        let names: Vec<&str> = UNSHIPPED_LISTS.iter().map(|(name, _)| *name).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(names, sorted);
+        for (name, _) in UNSHIPPED_LISTS {
+            let entry = standard_type(name).expect("a standard type");
+            assert!(
+                matches!(entry.holds, Holds::Text { .. }),
+                "{name} is held as text"
+            );
+        }
+        assert_eq!(
+            unshipped_list("IataAirport"),
+            Some("IATA's list of airports")
+        );
+        assert_eq!(unshipped_list("Iban"), None);
     }
 
     #[test]
