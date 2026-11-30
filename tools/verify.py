@@ -383,6 +383,10 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         Step('benchmark verifier contracts', 'lint', [python, '-m', 'unittest', 'discover', '-s', 'benchmarks/harness', '-p', 'test_*.py']),
         Step('agent-changes harness controls', 'lint', [python, '-m', 'unittest', 'discover', '-s', 'benchmarks/agent-changes', '-p', 'test_*.py']),
         Step('benchmark trusted proxy controls', 'lint', ['node', '--test', 'benchmarks/harness/golden_proxy.test.mjs']),
+        # What the review page's copy button may copy, that its flow chart's
+        # lines pass over no declaration, and that the page's script
+        # compiles (area 17, "The web view"; chunk U1).
+        Step('review page copy controls and chart lines', 'lint', ['node', '--test', 'crates/jadpo-cli/src/review_page/request.test.mjs', 'crates/jadpo-cli/src/review_page/route.test.mjs']),
         Step('benchmark load correctness', 'lint', ['cargo', 'test', '--locked', '--manifest-path', 'benchmarks/load/Cargo.toml', '--bin', 'load', '--test', 'protocol'], lane='cargo'),
         Step('benchmark load formatting', 'lint', ['rustfmt', '--edition', '2024', '--check', 'benchmarks/load/src/bin/load.rs', 'benchmarks/load/tests/protocol.rs'], lane='cargo'),
         Step('focused benchmark fixture', 'docs', [python, 'benchmarks/harness/check_fixture.py'], jadpo=True),

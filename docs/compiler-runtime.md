@@ -1059,6 +1059,27 @@ decisions themselves are `acceptances::needs`, the same list `check` judges,
 each carrying its plain words and the callers it lets in from where its
 record is read.
 
+**The review page** (chunk U1, area 17, "The web view") is
+`jadpo-cli`'s `review_page`. `jadpo approval` writes it beside the report
+from the report's JSON, which now carries `graph`
+(`jadpo_check::approval::graph`): each node a changed declaration, a
+decision's path or newly reached code touches, with one step around each,
+its edges and what the change did to them, and each path step's, source
+change's and newly reached declaration's key. The page carries that JSON,
+the report's other parts with the terminal's counts, and the source of
+each file the report names, read from disk and, for the base, through
+`before::texts_at`'s `git cat-file --batch`, within a budget. Its style and
+script (`review_page/page.css`, `request.js`, `route.js` and `page.js`) are
+inline, pinned by SHA-256 in its policy with Trusted Types, and the data's
+`<`, `>`, `&` and line separators are escaped. `request.js`, what the copy
+button may copy, and `route.js`, which lays the flow chart's lines in the
+gutters between its columns and the gaps between its declarations, have
+their own tests in Node (`request.test.mjs`, and `route.test.mjs`, which
+checks that no line passes over a declaration across random charts), and
+the page's script starts with both, which the Rust tests check. A source with
+errors writes the page from its diagnostics instead and removes the
+report an earlier run left.
+
 Records are never judged against the base (area 18, "Checking a
 record"): a view Jadpo could have written that disagrees with the source
 is out of date, whatever the base says, so `jadpo check` builds no base
