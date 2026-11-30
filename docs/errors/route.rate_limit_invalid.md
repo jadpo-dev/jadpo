@@ -254,8 +254,44 @@ The route now takes 5 requests a minute from each caller, and answers 429
 to more.
 
 **If something else already limits the route**, such as a gateway in front
-of your own services, `rate_limit: none` turns its limits off, and `jadpo
-check` asks for a person's acceptance
+of your own services, turn its limits off:
+
+```jadpo fragment
+rate_limit: none
+```
+
+```jadpo check project=e-route-rate-limit-off hidden
+type MemoView = Output {
+    text: Text
+}
+
+action keep_memo() -> MemoView {
+    return MemoView {
+        text: "kept"
+    }
+}
+
+policy {
+    actions: {
+        keep_memo: [Access.public]
+    }
+}
+
+routes Memos {
+    prefix: /memos
+
+    POST / {
+        authentication: RouteAuthentication.none
+        rate_limit: none
+        output: MemoView
+        run: keep_memo()
+    }
+}
+```
+
+The route then takes any number of requests, and `jadpo check` asks for a
+person's acceptance, `PolicyChange.rate_limit_removed`, once the change is
+compared with your default branch
 ([Turning a limit off](../language/16-built-in-services.md#turning-a-limit-off-rate_limit-none)).
 
 ## Related

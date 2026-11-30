@@ -241,18 +241,8 @@ type ProxyHops = Int {
 
 A route that something else already counts, such as one only your own
 services call through a gateway, can drop Jadpo's limits with
-`rate_limit: none`, on the route or on an API in `app.jadpo`:
-
-```jadpo fragment
-POST / {
-    authentication: [AuthenticationMethod.service_key]
-    rate_limit: none
-    input: RestockBatch
-    output: RestockReceived
-    status: SuccessStatus.accepted
-    run: take_restock(input)
-}
-```
+`rate_limit: none` in place of the `rate_limit:` block, on the route or on
+an API in `app.jadpo`.
 
 It lets a caller send as many requests as they like, so `jadpo check` fails
 until a person accepts it, `"main POST /restocks":
