@@ -1055,6 +1055,9 @@ pub fn serve_unwatched_to(
         }
     };
     let telemetry_lock = Arc::new(Mutex::new(()));
+    // What the collector can't be sent while it is down waits on this
+    // machine, as a native deployable's does (chunk O6).
+    let unsent = exporting.as_ref().map(|_| dev_unsent(&root));
     // The stores, and their migrations applied.
     let mut disposable = None;
     let urls = match stores(&first, args.url.as_deref(), &mut disposable) {
@@ -1144,6 +1147,7 @@ pub fn serve_unwatched_to(
     let make_inbox_lock = Arc::new(Mutex::new(()));
     let make_exporting = exporting.clone();
     let make_telemetry_lock = Arc::clone(&telemetry_lock);
+    let make_unsent = unsent.clone();
     let make: MakeHandler = Arc::new(move |worker: &WorkerThread| {
         let current = Current {
             shared: Arc::clone(&make_shared),
@@ -1200,6 +1204,7 @@ pub fn serve_unwatched_to(
                 &make_root,
                 &make_telemetry_lock,
                 make_exporting.as_deref(),
+                make_unsent.clone(),
             )));
         if let Some(issuer) = make_seed
             .as_deref()
@@ -1574,12 +1579,26 @@ fn upper_first(text: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Where `jadpo dev --export-telemetry` keeps what its collector can't be
+/// sent (chunk O6): `build/dev/telemetry/unsent/`, on disk as a native
+/// deployable's, or memory when that folder can't be used.
+fn dev_unsent(root: &Path) -> Arc<dyn jadpo_runtime::telemetry::unsent::Unsent + Send + Sync> {
+    match jadpo_host_native::unsent::OnDisk::at(
+        &root.join("build/dev/telemetry/unsent"),
+        jadpo_host_native::unsent::DISK_BOUND,
+    ) {
+        Ok(disk) => Arc::new(disk),
+        Err(_) => Arc::new(jadpo_runtime::telemetry::unsent::InMemory::default()),
+    }
+}
+
 /// One worker's telemetry: kept in `build/dev/telemetry/`, and sent where
-/// `exporting` says.
+/// `exporting` says, keeping what can't be sent in `unsent`.
 fn dev_telemetry(
     root: &Path,
     lock: &Arc<Mutex<()>>,
     exporting: Option<&Exporting>,
+    unsent: Option<Arc<dyn jadpo_runtime::telemetry::unsent::Unsent + Send + Sync>>,
 ) -> jadpo_runtime::telemetry::Telemetry {
     let resource = jadpo_runtime::telemetry::Resource {
         service: root.file_name().map_or_else(
@@ -1596,6 +1615,10 @@ fn dev_telemetry(
     let telemetry = jadpo_runtime::telemetry::Telemetry::new(resource).keeping(Rc::new(
         crate::telemetry::DevTelemetry::new(root, Arc::clone(lock)),
     ));
+    let telemetry = match unsent {
+        Some(unsent) => telemetry.keeping_unsent(Rc::new(unsent)),
+        None => telemetry,
+    };
     match exporting {
         Some((endpoint, headers, plan)) => telemetry.sending(jadpo_runtime::telemetry::Sending {
             endpoint: endpoint.clone(),
