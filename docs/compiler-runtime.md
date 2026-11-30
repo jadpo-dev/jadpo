@@ -2147,7 +2147,11 @@ the context; each site maps to a `.jadpo` file and line through a table
 from the graph (a static array in compiled code). A fault renders its
 frames from that stack, with `runtime: <component>` for the runtime's own
 work, so nothing depends on unwinding or debug information, which Workers
-does not keep (area 18). Path numbers come from the same branch increments
+does not keep (area 18). A request's `operation.failed` adds its route's
+frame last (`deployable::request_stack`), names the component from the
+fault's kind (`FaultKind::component`), counts a recursion once and cuts
+past 40 frames; each host's panic hook logs `runtime.panicked` with the
+component its Rust file is, never the file or the message (chunk E0e). Path numbers come from the same branch increments
 in both. `jadpo-runtime`'s `Ctx` keeps the stack
 (`enter(callable, site)`, `leave`), `fault` and `fail` capture it, and
 `Places` turns a frame into `file:line  label`; past `MAX_DEPTH` (1,000)
@@ -6925,7 +6929,8 @@ release-please's and dist's workflows make releases
   an id. `jadpo check` writes each deployable's target and build id, with
   the commit and whether the tree was modified, in the manifest. `jadpo
   incident` therefore needs only `check` of the stamped commit with the
-  stamped compiler, not rustc.
+  stamped compiler, not rustc: it keeps each commit's build ids and
+  placed declarations in `build/incident/<commit>.json` (chunk E0e).
 - **Toolchain pinning.** Each Jadpo release pins one Rust toolchain and
   ships the runtime crates' `Cargo.lock`. `jadpo build` writes a
   `rust-toolchain.toml` into the generated crate, builds `--locked` and

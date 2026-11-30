@@ -331,6 +331,9 @@ fn isolate(deployable: &Deployable, host: &WorkersHost) -> Option<Rc<Isolate>> {
 /// logs every problem that stops it.
 fn start(deployable: &Deployable, host: &WorkersHost) -> Option<Rc<Isolate>> {
     let log = Log::new(deployable.stamp, js::log);
+    // A panic is logged as `runtime.panicked`, its frame the part of
+    // Jadpo it happened in, never its message (area 17).
+    log.on_panic();
     match started(deployable, host) {
         Ok((program, values)) => {
             let variable = |name: &str| host.variable(name);

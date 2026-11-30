@@ -2460,16 +2460,19 @@ site hides are left out. `--json` gives the rule's facts and the page's
 Markdown. A word with a `.` that is no rule is `cli.unknown_command`,
 naming the nearest rule.
 
+`jadpo incident [file | -]` explains a runtime event from a file, from
+standard input (`pbpaste | jadpo incident -`, or a log stream piped in),
+or, with no argument in a terminal, from text pasted at a prompt. It finds
+the Jadpo events inside the surrounding log text, groups them by request,
+and names each one's line in the build that ran and where that code is
+now ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)).
+`--full` lists every place and request.
+
 Not built yet: the debugging commands of [Debugging and
 review](17-debugging-and-review.md), which are proposed there:
 `jadpo watch`,
 `jadpo console`, `jadpo mcp` and `jadpo replay`;
-and `jadpo privacy requests` ([Personal data](15-personal-data.md)). Also
-`jadpo incident [file | -]`,
-which explains a runtime event from a file, from standard input
-(`pbpaste | jadpo incident -`, or a log stream piped in), or, with no
-argument in a terminal, from text pasted at a prompt. It finds the Jadpo
-events inside the surrounding log text and groups them by request.
+and `jadpo privacy requests` ([Personal data](15-personal-data.md)).
 
 ## Formatting
 <!-- topic: formatting -->
@@ -4720,8 +4723,8 @@ delivery descriptor, which the language doesn't have.
 These are the errors about the command line itself: a command, an action
 or a flag Jadpo doesn't have, or an argument or a value a command can't
 use. Each names what the command takes, and its page shows a run. The
-rows for `incident`, `schema` and `watch` belong to commands not built
-yet, or that other commands replace.
+rows for `schema` and `watch` belong to commands not built yet, or that
+other commands replace.
 
 | Rule | Raised by | What it means |
 |---|---|---|
@@ -4754,14 +4757,8 @@ yet, or that other commands replace.
 | `cli.fmt_arguments` | `fmt` | A `jadpo fmt` command names a path that isn't there or isn't a `.jadpo` file |
 | `cli.help_arguments` | `help` | A `jadpo help` command names more than one command or rule, or a topic the docs don't have |
 | `cli.impact_arguments` | `impact` | A `jadpo impact` command names no declaration, one the project doesn't have, or a name two domains share |
-| `cli.incident_arguments` | `incident` | Incident command has invalid arguments |
-| `cli.incident_invalid` | `incident` | Runtime event is not a valid enrichment input |
-| `cli.incident_manifest_invalid` | `incident` | Local build manifest is not valid JSON |
-| `cli.incident_manifest_missing` | `incident` | Local build manifest is missing |
-| `cli.incident_manifest_stale` | `incident` | Local build manifest does not match current sources |
-| `cli.incident_operation_unknown` | `incident` | Runtime operation is absent from the local manifest |
-| `cli.incident_read_failed` | `incident` | Runtime event file could not be read |
-| `cli.incident_revision_mismatch` | `incident` | Runtime event and local source revisions differ |
+| `cli.incident_arguments` | `incident` | A `jadpo incident` command is given more than one file, one it can't read, or nothing where there is no terminal to give text at |
+| `cli.incident_invalid` | `incident` | The log text `jadpo incident` was given holds no deployable's `operation.failed` or `failure.rejected` event |
 | `cli.inspect_arguments` | `inspect` | A `jadpo inspect` command names a declaration the project doesn't have, or a name two domains share |
 | `cli.logs_arguments` | `logs` | A `jadpo logs` command is given something it doesn't take, or a filter or level it can't read |
 | `cli.lsp_arguments` | `lsp` | A `jadpo lsp` command is given an argument, which it doesn't take |
@@ -4855,7 +4852,7 @@ Each row says what is built and what is specified but not built yet.
 | Error messages | Built: one error per mistake, in the field order [Error messages](#error-messages) gives, `impact` only when it says something, edits on the next step where one exists, and help links to each error's page on the site. |
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Partly built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
-| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `package outdated`, `services`, `dev grants`, `search reindex`, `trace`, `traces`, `metrics`, `logs`, `watch`, `console`, `mcp`, `replay` and `incident`. |
+| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `package outdated`, `services`, `dev grants`, `search reindex`, `trace`, `traces`, `metrics`, `logs`, `watch`, `console`, `mcp` and `replay`. |
 | Language server | Partly built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init` ([Generated CI](#generated-ci)). |

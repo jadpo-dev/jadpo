@@ -292,17 +292,7 @@ work below (Richard, 2026-11-08).
    - [x] **E0b The other forms of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` reads its answers"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
    - [x] **E0c `test new --from` and `--from-event`**: area 17, "Capturing a failing request as a test" and its "What is built", and its notes, "How a captured test is written"; `cli.test_arguments`.
    - [x] **E0d `jadpo call`**: area 17, "Running a query or action: `jadpo call`", "Policy always applies" and "Writes, on your machine only", and its notes, "How `jadpo call` runs"; area 14, "`jadpo call`".
-   - [ ] **E0e Mapped `.jadpo` stacks and `jadpo incident`** `opus · high`
-     after E0d: area 17, "Errors point at the `.jadpo` line" and
-     "Production incidents after the code has changed"; area 18,
-     "Production builds" and "Stable identity"; area 14's paragraph on
-     `jadpo incident`. The compiler's source map, every logged frame rewritten
-     to `.jadpo` on the native target and WebAssembly alike, runtime
-     frames as `runtime: <component>`; the commit in the build stamp;
-     `jadpo incident [file | -]` finding the events in log text, naming
-     the line then and now by stable identity, or saying it changed, was
-     removed or split. Done when the page's fault event and incident
-     screen come out of a compiled deployable on both targets.
+   - [x] **E0e Mapped `.jadpo` stacks and `jadpo incident`**: area 17, "Errors point at the `.jadpo` line" and "Production incidents after the code has changed", and its notes, "How a stack is mapped and `jadpo incident` explains an event"; area 18, "Production builds" and "A production incident traced to source"; area 14, "Commands for debugging, editors and help".
    - [x] **E1 Path IDs on requests and `jadpo path`**: area 16, "Path IDs" and "The manifest protocol", and its notes, "How a request's path is written" to "`jadpo path`"; area 14, "`jadpo path`"; compiler-runtime §2.6, "Request paths".
    - [ ] **E1b Path coverage, production evidence and replay**
      `opus · xhigh` after E1, split from it (2026-11-29) once requests
