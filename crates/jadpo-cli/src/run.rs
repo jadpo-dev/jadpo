@@ -126,6 +126,15 @@ pub enum Reply {
     /// What a pipe is given and nothing else, a new key's text (`jadpo config
     /// generate`): no document ever wraps it, so `--json` is refused.
     Pipe(String),
+    /// A document on stdout exactly as given, what follows it on stderr,
+    /// and the data for `--json` (`jadpo call`, area 17): fails, with no
+    /// diagnostic, when what it answered is a failure.
+    Answered {
+        stdout: String,
+        stderr: Screen,
+        data: Json,
+        failed: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -434,6 +443,28 @@ pub(crate) fn finish(
                 stdout: text,
                 stderr: String::new(),
                 code: 0,
+                session: None,
+            };
+        }
+        Reply::Answered {
+            stdout,
+            stderr,
+            data,
+            failed,
+        } => {
+            let code = u8::from(failed);
+            if json {
+                return Output {
+                    stdout: document(name, Some(data), &[], &(), asked),
+                    stderr: String::new(),
+                    code,
+                    session: None,
+                };
+            }
+            return Output {
+                stdout,
+                stderr: stderr.render(&Style::detect(env, false, choice, Stream::Stderr)),
+                code,
                 session: None,
             };
         }

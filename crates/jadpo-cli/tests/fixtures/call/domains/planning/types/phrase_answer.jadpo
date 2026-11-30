@@ -1,0 +1,7 @@
+/// Whether a pass phrase was the right one.
+type PhraseAccepted = Bool {}
+
+/// What checking a pass phrase answers.
+type PhraseAnswer = Output {
+    accepted: PhraseAccepted
+}

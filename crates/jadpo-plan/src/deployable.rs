@@ -230,7 +230,7 @@ impl Plan {
     /// The plan holding what `keep` says.
     pub fn kept(db: &dyn Db, project: Project, keep: &Keep) -> Result<Plan, Unkept> {
         let every = Pruning::new(keep, None);
-        let first = Plan::build_with(db, project, false, Some(&every));
+        let first = Plan::build_with(db, project, false, false, Some(&every));
         let mut settings = every.asked.into_inner();
         // What the runtime reads by a setting's name rather than its
         // number: signing in's keys and origin, and the proxies in front.
@@ -242,7 +242,7 @@ impl Plan {
                 .map(str::to_string),
         );
         let kept = Pruning::new(keep, Some(settings));
-        let mut plan = Plan::build_with(db, project, false, Some(&kept));
+        let mut plan = Plan::build_with(db, project, false, false, Some(&kept));
         let mut unkept = kept.unkept.into_inner();
         unkept.extend(plan.unkept_by_key());
         unkept.extend(

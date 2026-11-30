@@ -39,6 +39,7 @@ pub use crate::routes::routes;
 use crate::run::{Call, Reply, Session, both, either, quoted, unknown_topic};
 pub use crate::runs::runs;
 pub use crate::schedules::schedules;
+pub use crate::call::call;
 pub use crate::seed::seed;
 pub use crate::sql::sql;
 use crate::suggest::nearest;

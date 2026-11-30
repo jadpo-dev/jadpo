@@ -1689,6 +1689,25 @@ pub(crate) fn prepare_allowing(
     run: bool,
     allowed: &dyn Fn(&Diagnostic) -> bool,
 ) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
+    prepare_built(root, env, run, allowed, false)
+}
+
+/// [`prepare`] for `jadpo call` (area 17; chunk E0d): its plan holds what
+/// each query's and action's values are read and written with.
+pub(crate) fn prepare_for_calls(
+    root: &Path,
+    env: &Environment,
+) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
+    prepare_built(root, env, true, &|_| false, true)
+}
+
+fn prepare_built(
+    root: &Path,
+    env: &Environment,
+    run: bool,
+    allowed: &dyn Fn(&Diagnostic) -> bool,
+    calls: bool,
+) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
     let loaded = jadpo_db::load(root);
     let (db, project) = (&loaded.db, loaded.project);
     let diagnostics = jadpo_check::check(db, project);
@@ -1746,7 +1765,11 @@ pub(crate) fn prepare_allowing(
     stores.dedup();
     // With the latest migration's backfills worked out in Jadpo, which
     // applying its migrations runs (chunk 5.6b2).
-    let prepared = Prepared::checked_with_backfills(db, project);
+    let prepared = if calls {
+        Prepared::checked_for_calls(db, project)
+    } else {
+        Prepared::checked_with_backfills(db, project)
+    };
     let known = Arc::new(crate::trace::Known::of(db, project));
     let routes = prepared.plan().routes().routes.len();
     let (config, configured, unset) = if run {

@@ -51,7 +51,9 @@ pub fn seed(call: &Call) -> Reply {
     // The project as `jadpo dev` runs it: checked, with its settings.
     let ready = match crate::dev::prepare(&root, &call.environment, true) {
         Ok(ready) => ready,
-        Err((problems, sources)) => return blocked(&root, &cwd, problems, sources),
+        Err((problems, sources)) => {
+            return blocked(&root, &cwd, problems, sources, "seed stopped");
+        }
     };
     let path = format!("{FOLDER}/{name}.jadpo");
     let plan = ready.prepared.plan();
@@ -67,7 +69,7 @@ pub fn seed(call: &Call) -> Reply {
         ));
     };
     let id = id as u32;
-    let addresses = match databases(call, &root, &ready) {
+    let addresses = match databases(call, &root, &ready, "seed", &rule::CLI_SEED_ARGUMENTS) {
         Ok(addresses) => addresses,
         Err(reply) => return reply,
     };
@@ -243,11 +245,12 @@ fn unavailable(message: String, reason: String) -> Diagnostic {
 }
 
 /// The project's errors, drawn as `jadpo check` draws them.
-fn blocked(
+pub(crate) fn blocked(
     root: &Path,
     cwd: &Path,
     problems: Vec<Diagnostic>,
     sources: BTreeMap<String, String>,
+    outcome: &str,
 ) -> Reply {
     let shown = jadpo_db::shown_root(cwd, root);
     let mut screen = Screen::new();
@@ -257,7 +260,7 @@ fn blocked(
     let errors = problems.len();
     screen.push(Block::summary(
         Shown::Failure,
-        "seed stopped",
+        outcome,
         [Fact::problem(crate::schedules::plural(
             errors as u64,
             "error",
@@ -275,11 +278,16 @@ fn blocked(
 /// Each store's database: `--url` for a project with one store, else the
 /// address its connection's setting gives, else the one a running `jadpo
 /// dev` started for it; each secured as its connection says.
-fn databases(
+pub(crate) fn databases(
     call: &Call,
     root: &Path,
     ready: &crate::dev::Ready,
+    command: &str,
+    rule: &'static jadpo_diag::Rule,
 ) -> Result<BTreeMap<String, Address>, Reply> {
+    let arguments = |message: String, reason: String, next: String| {
+        Diagnostic::new(rule, message).reason(reason).next(next)
+    };
     let secured = crate::database::securities(ready.prepared.plan().connections(), &ready.config);
     let address = |store: &str, url: String| Address {
         url,
@@ -311,7 +319,7 @@ fn databases(
             .or_else(|| dev.remove(store));
         let Some(url) = url else {
             return Err(Reply::failed(arguments(
-                format!("`jadpo seed` needs the address of the database `{store}`"),
+                format!("`jadpo {command}` needs the address of the database `{store}`"),
                 "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (area 10), and `--url` names a database directly.".to_string(),
                 "Run `jadpo config set <the connection's setting>`, start `jadpo dev`, or add `--url postgresql://localhost/…`".to_string(),
             )));
@@ -324,28 +332,7 @@ fn databases(
 /// Refuses `address` unless every server it names is on this machine
 /// (area 5, "Seeds": a seed refuses a production database).
 fn on_this_machine(store: &str, address: &Address) -> Result<(), Reply> {
-    let database = address.open().map_err(|error| {
-        Reply::failed(unavailable(
-            format!("The address of the database `{store}` can't be read"),
-            format!(
-                "Reading it failed: {}.",
-                crate::schedules::store_error(&error)
-            ),
-        ))
-    })?;
-    let elsewhere: Vec<String> = database
-        .endpoints()
-        .iter()
-        .filter_map(|endpoint| match endpoint {
-            jadpo_drivers::Endpoint::Tcp { host, .. }
-                if !jadpo_std::database_tls::is_this_machine(host) =>
-            {
-                Some(host.clone())
-            }
-            _ => None,
-        })
-        .collect();
-    let Some(host) = elsewhere.first() else {
+    let Some(host) = elsewhere(store, address, unavailable)? else {
         return Ok(());
     };
     Err(Reply::failed(
@@ -361,6 +348,37 @@ fn on_this_machine(store: &str, address: &Address) -> Result<(), Reply> {
             jadpo_diag::Decider::Human,
         ),
     ))
+}
+
+/// The first server `address` names that isn't on this machine (a Unix
+/// socket, `localhost`, `127.0.0.1` or `::1`, as PostgreSQL over TLS
+/// counts them), or `None` when every one is; an address that can't be
+/// read is refused with the diagnostic `unreadable` makes.
+pub(crate) fn elsewhere(
+    store: &str,
+    address: &Address,
+    unreadable: fn(String, String) -> Diagnostic,
+) -> Result<Option<String>, Reply> {
+    let database = address.open().map_err(|error| {
+        Reply::failed(unreadable(
+            format!("The address of the database `{store}` can't be read"),
+            format!(
+                "Reading it failed: {}.",
+                crate::schedules::store_error(&error)
+            ),
+        ))
+    })?;
+    Ok(database
+        .endpoints()
+        .iter()
+        .find_map(|endpoint| match endpoint {
+            jadpo_drivers::Endpoint::Tcp { host, .. }
+                if !jadpo_std::database_tls::is_this_machine(host) =>
+            {
+                Some(host.clone())
+            }
+            _ => None,
+        }))
 }
 
 /// `postgresql://ada:secret@localhost:5432/library?sslmode=…` as
@@ -544,62 +562,10 @@ fn run(
     let ran = jadpo_interp::on_large_stack(move || -> Result<Option<Stopped>, String> {
         let program = jadpo_interp::Program::new(Arc::clone(&prepared)).with_config(&config);
         let runtime = jadpo_host_native::Runtime::new().map_err(|error| error.to_string())?;
-        // Each connection's driver, as `jadpo dev` builds them; files on
-        // this machine's disk, under `.jadpo/files/`.
-        let drivers = jadpo_host_native::Drivers::build(
-            program.runtime_plan().connections,
-            program.started(),
-            &jadpo_host_native::supplies(),
-        );
-        let file_stores: Vec<String> = jadpo_std::connections::files(prepared.plan().connections())
-            .map(|(name, _, _)| name.to_string())
-            .collect();
-        let mut native = jadpo_host_native::NativeHost::new()
-            .with_drivers(drivers)
-            .with_files(
-                DiskFiles::under(root.join(crate::dev::DEV_FILES)),
-                move |connection| file_stores.iter().any(|name| name == connection),
-            );
-        for (store, address) in &addresses {
-            let database = address
-                .open()
-                .map_err(|error| crate::schedules::store_error(&error))?;
-            native = native.with_store(store.clone(), database);
-        }
-        let now = native
+        let host = dev_host(&root, &program, &prepared, &config, &unset, &addresses, false)?;
+        let now = host
             .now_ms()
             .ok_or_else(|| "the system clock can't be read".to_string())?;
-        // Mail caught in the dev inbox, and every provider connection's
-        // calls faked, as `jadpo dev` does them (chunks 7.2d and 7.3c2).
-        let setup = crate::dev_calls::setup(
-            &prepared,
-            &config,
-            &unset,
-            &crate::dev_calls::Session::default(),
-        )
-        .map_err(|problem| problem.message.clone())?;
-        let fakes: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
-            crate::dev_calls::DevProviders::new(&root, Arc::new(Mutex::new(setup))),
-        );
-        let catcher: Rc<dyn jadpo_runtime::capability::Capability> =
-            Rc::new(crate::dev_inbox::Catcher {
-                root: root.clone(),
-                lock: Arc::new(Mutex::new(())),
-                caught: Arc::new(|_: &crate::dev_inbox::Mail| {}),
-                other: Some(Rc::clone(&fakes)),
-                spam: Rc::new(crate::spam::SystemSpamAssassin),
-            });
-        let plan = prepared.plan();
-        let mail = plan.events().emails.connection.clone();
-        let mut host = jadpo_runtime::capability::Faked::new(native);
-        if let Some(mail) = &mail {
-            host = host.with(mail, Rc::clone(&catcher));
-        }
-        for (_, connection, _) in jadpo_std::connections::packages(plan.connections()) {
-            if Some(connection) != mail.as_deref() {
-                host = host.with(connection, Rc::clone(&fakes));
-            }
-        }
         let env = Env {
             seed: None,
             clock: Clock::fixed(now),
@@ -616,6 +582,81 @@ fn run(
         Ok(stopped(&program, &outcome))
     });
     ran.map_err(|error| error.to_string())?
+}
+
+/// The host a seed or a call runs on, as `jadpo dev` builds one: each
+/// connection's driver, each store's database at `addresses`, files on
+/// this machine's disk under `.jadpo/files/`, mail caught in the dev
+/// inbox and every provider connection's calls faked; with `ai_fake`,
+/// every `ai` call answered by the `ai` fake, as `jadpo call` answers it.
+pub(crate) fn dev_host(
+    root: &Path,
+    program: &jadpo_interp::Program,
+    prepared: &Arc<jadpo_interp::Prepared>,
+    config: &Arc<jadpo_runtime::config::ConfigValues>,
+    unset: &crate::dev_calls::Unset,
+    addresses: &BTreeMap<String, Address>,
+    ai_fake: bool,
+) -> Result<jadpo_runtime::capability::Faked<jadpo_host_native::NativeHost>, String> {
+    // Each connection's driver, as `jadpo dev` builds them; files on
+    // this machine's disk, under `.jadpo/files/`.
+    let drivers = jadpo_host_native::Drivers::build(
+        program.runtime_plan().connections,
+        program.started(),
+        &jadpo_host_native::supplies(),
+    );
+    let file_stores: Vec<String> = jadpo_std::connections::files(prepared.plan().connections())
+        .map(|(name, _, _)| name.to_string())
+        .collect();
+    let mut native = jadpo_host_native::NativeHost::new()
+        .with_drivers(drivers)
+        .with_files(
+            DiskFiles::under(root.join(crate::dev::DEV_FILES)),
+            move |connection| file_stores.iter().any(|name| name == connection),
+        );
+    for (store, address) in addresses {
+        let database = address
+            .open()
+            .map_err(|error| crate::schedules::store_error(&error))?;
+        native = native.with_store(store.clone(), database);
+    }
+    // Mail caught in the dev inbox, and every provider connection's
+    // calls faked, as `jadpo dev` does them (chunks 7.2d and 7.3c2).
+    let setup = crate::dev_calls::setup(
+        prepared,
+        config,
+        unset,
+        &crate::dev_calls::Session::default(),
+    )
+    .map_err(|problem| problem.message.clone())?;
+    let fakes: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
+        crate::dev_calls::DevProviders::new(&root, Arc::new(Mutex::new(setup))),
+    );
+    let catcher: Rc<dyn jadpo_runtime::capability::Capability> =
+        Rc::new(crate::dev_inbox::Catcher {
+            root: root.to_path_buf(),
+            lock: Arc::new(Mutex::new(())),
+            caught: Arc::new(|_: &crate::dev_inbox::Mail| {}),
+            other: Some(Rc::clone(&fakes)),
+            spam: Rc::new(crate::spam::SystemSpamAssassin),
+        });
+    let plan = prepared.plan();
+    let mail = plan.events().emails.connection.clone();
+    let mut host = jadpo_runtime::capability::Faked::new(native);
+    // With `ai_fake`, every `ai` call answered by the `ai` fake, ahead of
+    // a package's, as in a test (area 21, "The fake"; chunk E0d).
+    if ai_fake && let Some(ai) = plan.ai() {
+        host = host.with(&ai.connection, Rc::new(jadpo_runtime::ai::AiFake::new()));
+    }
+    if let Some(mail) = &mail {
+        host = host.with(mail, Rc::clone(&catcher));
+    }
+    for (_, connection, _) in jadpo_std::connections::packages(plan.connections()) {
+        if Some(connection) != mail.as_deref() {
+            host = host.with(connection, Rc::clone(&fakes));
+        }
+    }
+    Ok(host)
 }
 
 /// Why `outcome` stopped the seed, or `None` when it ran to its end.

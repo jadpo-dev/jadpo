@@ -101,6 +101,7 @@ mod boundary;
 pub mod breaker;
 pub mod budget;
 pub mod caches;
+pub mod call;
 pub mod call_log;
 pub mod calls;
 pub mod capability;

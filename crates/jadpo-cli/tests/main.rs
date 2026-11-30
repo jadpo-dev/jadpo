@@ -38,6 +38,7 @@ mod batches;
 mod binary;
 mod blank_bodies;
 mod build;
+mod call;
 mod build_reports;
 mod caches;
 mod call_snapshots;

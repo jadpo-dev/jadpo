@@ -12,6 +12,7 @@ mod attestation;
 mod batches;
 mod before;
 mod build;
+mod call;
 mod calls;
 mod capture;
 mod check;
