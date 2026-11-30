@@ -363,6 +363,13 @@ impl Observer for Lines {
             });
         let id = response.header("x-request-id").unwrap_or_default();
         let timeline = self.timelines.borrow_mut().remove(id);
+        // What `jadpo test new --from` replays it with (chunk E0c).
+        if let Some(captured) = timeline
+            .as_deref()
+            .and_then(|timeline| crate::capture::document(answered, timeline))
+        {
+            self.shared.timelines.captured(&captured);
+        }
         let document = timeline.and_then(|timeline| {
             crate::trace::request_document(
                 answered,

@@ -325,7 +325,12 @@ pub static COMMANDS: &[Command] = &[
                       through its connection to the provider's sandbox, the connection's settings read \
                       as jadpo dev reads them, and each of the app's own integrations' conformance \
                       suites through --live; it fails when no case sends an unconfirmed operation \
-                      written from the provider's documentation, and never calls a live API.",
+                      written from the provider's documentation, and never calls a live API. \
+                      jadpo test new --from <request id> writes a route test beside the route that \
+                      replays a request jadpo dev kept: its clock, the records it read as fixtures \
+                      made through their entities' builders, personal fields given generated values, \
+                      its provider calls' answers as fakes: and assertions of what was observed; \
+                      --from-event <file> writes the same from a production event, without fixtures.",
         arguments: &[Argument {
             name: "path",
             description: "A test file, <file>:<line>, or a folder",
@@ -381,11 +386,33 @@ pub static COMMANDS: &[Command] = &[
                 description: "Keep a failed test's database to inspect",
                 values: &[],
             },
+            Flag {
+                name: "--from",
+                value: Some("request id"),
+                description: "With new: replay a request jadpo dev kept",
+                values: &[],
+            },
+            Flag {
+                name: "--from-event",
+                value: Some("file"),
+                description: "With new: replay a logged event's request",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "With new: the database to read records from",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
                 description: "Run every test in the project you are in",
                 command: "jadpo test",
+            },
+            Example {
+                description: "Write a route test that replays a request jadpo dev answered, to reproduce a bug",
+                command: "jadpo test new --from req_0b1e",
             },
             Example {
                 description: "Run the test at line 12 of a file, in the order seed 48213 gives",

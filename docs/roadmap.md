@@ -279,18 +279,7 @@ work below (Richard, 2026-11-08).
    `--from-event`, `call`, mapped `.jadpo` stacks and `jadpo incident`.
    - [x] **E0 The request timeline and `jadpo trace`**: area 17, "The request timeline in `jadpo dev`" and its "What is built", and its notes, "How the request timeline is kept and read"; area 13, "Keeping a failed test's database: `--keep-failed`"; area 16, "The inbox page".
    - [x] **E0b The other forms of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` reads its answers"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
-   - [ ] **E0c `test new --from` and `--from-event`** `opus · high` after
-     E0b: area 17, "Capturing a failing request as a test", "What the
-     captured test holds" and "From a production event"; area 13, "Shared
-     test data: fixtures". `jadpo dev`'s timeline keeping the full request
-     for this alone, in `build/dev/`; a route test written beside the
-     route, replaying it, the records it read as fixtures through the
-     entities' generated operations, personal fields replaced with
-     generated values, provider calls as `fakes:`, asserting what was
-     observed; `--from-event <file>` writing the same without fixtures.
-     Done when the page's captured test is written from a recorded
-     request and fails until its assertion is changed, and no personal
-     value reaches the test file.
+   - [x] **E0c `test new --from` and `--from-event`**: area 17, "Capturing a failing request as a test" and its "What is built", and its notes, "How a captured test is written"; `cli.test_arguments`.
    - [ ] **E0d `jadpo call`** `opus · high` after E0c: area 17, "Running a
      query or action: `jadpo call`", "Policy always applies" and "Writes,
      on your machine only". One query or action against the local

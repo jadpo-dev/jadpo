@@ -13,6 +13,7 @@ mod batches;
 mod before;
 mod build;
 mod calls;
+mod capture;
 mod check;
 mod commands;
 mod completion;

@@ -16,6 +16,13 @@
 //! each event's outbox id, and each display read a cache was asked for,
 //! served or not and why.
 //!
+//! And, for `jadpo test new --from` alone (chunk E0c), what replaying it
+//! needs, whole ([`Captured`]): the route's placeholders and input as they
+//! were read, each record a read gave, and each provider call's answer. It
+//! holds values in full, so only `jadpo dev`'s host hands it on, to a file
+//! on the developer's machine; a `Password` or other secret is never kept,
+//! and its `Debug` shows no value.
+//!
 //! A parameter is shown by area 4's rule for a failure's internal fields
 //! in logs: an identifier, a number, a boolean or a time as its value,
 //! text as its keyed hash, so two values can be told apart without either
@@ -35,6 +42,43 @@ use crate::{LocalFuture, Row, SqlValue, StoreError, Transaction};
 
 /// The version of the timeline document ([`document`]).
 pub const SCHEMA_VERSION: u32 = 1;
+
+/// The most records a request's reads keep for `jadpo test new --from`.
+pub const MOST_RECORDS: usize = 200;
+
+/// What `jadpo test new --from` replays a request with (area 17,
+/// "Capturing a failing request as a test"; chunk E0c), kept whole.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Captured {
+    /// The invocation's clock as the route started, in milliseconds since
+    /// 1970-01-01T00:00:00Z; `None` until a route read its values.
+    pub started: Option<i64>,
+    /// Each placeholder's value, in the path's order.
+    pub params: Vec<Option<jadpo_value::Value>>,
+    /// The route's input, as it was read.
+    pub input: Option<jadpo_value::Value>,
+    /// Each record a read gave, with the table it was read from, at most
+    /// [`MOST_RECORDS`].
+    pub records: Vec<(String, jadpo_value::Value)>,
+    /// Whether a read gave more records than are kept.
+    pub records_dropped: bool,
+    /// Each provider call, in order: the operation as `fakes:` names it
+    /// (`couriers.bookings.create`), and what it answered: its value, or
+    /// the code of the failure it gave.
+    pub calls: Vec<(String, Result<jadpo_value::Value, String>)>,
+}
+
+impl std::fmt::Debug for Captured {
+    /// Never its values.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Captured")
+            .field("started", &self.started)
+            .field("params", &self.params.len())
+            .field("records", &self.records.len())
+            .field("calls", &self.calls.len())
+            .finish_non_exhaustive()
+    }
+}
 
 /// One thing a timeline keeps, in the order it happened.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,6 +174,8 @@ pub struct Timeline {
     /// Who it ran as: `user 0192…`, `service …`.
     pub caller: Option<String>,
     pub raised: Option<Raised>,
+    /// What replaying it needs, for `jadpo test new --from` (chunk E0c).
+    pub captured: Captured,
 }
 
 /// A timeline being kept, shared with the transactions it watches.
@@ -210,6 +256,68 @@ impl Watch {
                     .any(|(name, _)| name == "concealed_by"),
             });
         }
+    }
+
+    /// Keeps a route's values as it read them, with its clock (chunk E0c).
+    pub(crate) fn route_read(
+        &self,
+        started: i64,
+        params: &[Option<jadpo_value::Value>],
+        input: Option<&jadpo_value::Value>,
+    ) {
+        let mut timeline = self.0.timeline.borrow_mut();
+        timeline.captured.started = Some(started);
+        timeline.captured.params = params.to_vec();
+        timeline.captured.input = input.cloned();
+    }
+
+    /// Keeps each record `value`, what `plan` read, gave (chunk E0c).
+    pub(crate) fn records_read(
+        &self,
+        plan: &jadpo_std::read::ReadPlan,
+        value: &jadpo_value::Value,
+    ) {
+        use jadpo_std::read::Cardinality;
+        use jadpo_value::Value;
+        if plan.layer || plan.redis.is_some() {
+            return;
+        }
+        let Some(table) = main_table(&plan.select.sql) else {
+            return;
+        };
+        let items: Vec<&Value> = match (plan.cardinality, value) {
+            (Cardinality::One | Cardinality::Optional, Value::Record(_)) => vec![value],
+            (Cardinality::List, Value::List(items)) => items.iter().collect(),
+            (Cardinality::Page, Value::Record(page)) => match page.get("items") {
+                Some(Value::List(items)) => items.iter().collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        let mut timeline = self.0.timeline.borrow_mut();
+        for item in items {
+            if !matches!(item, Value::Record(_)) {
+                continue;
+            }
+            if timeline.captured.records.len() >= MOST_RECORDS {
+                timeline.captured.records_dropped = true;
+                return;
+            }
+            timeline
+                .captured
+                .records
+                .push((table.clone(), item.clone()));
+        }
+    }
+
+    /// Keeps what a provider call answered (chunk E0c).
+    pub(crate) fn called(&self, operation: String, answer: Result<jadpo_value::Value, String>) {
+        self.0
+            .timeline
+            .borrow_mut()
+            .captured
+            .calls
+            .push((operation, answer));
     }
 
     /// Keeps what a cache did for a display read.
@@ -432,6 +540,36 @@ pub(crate) fn store_name(op: crate::store::StoreOp<'_>) -> String {
         StoreOp::History(_) => "history".to_string(),
         StoreOp::Export(_) => "export".to_string(),
     }
+}
+
+/// The table a statement reads its rows from: the first `FROM "…"` outside
+/// every parenthesis, so a subquery in its select list, such as a grant's,
+/// isn't taken for it, and outside every quoted name or text.
+fn main_table(sql: &str) -> Option<String> {
+    let bytes = sql.as_bytes();
+    let (mut depth, mut at) = (0usize, 0usize);
+    let mut quote: Option<u8> = None;
+    while let Some(&byte) = bytes.get(at) {
+        match quote {
+            Some(open) => {
+                if byte == open {
+                    quote = None;
+                }
+            }
+            None => match byte {
+                b'"' | b'\'' => quote = Some(byte),
+                b'(' => depth += 1,
+                b')' => depth = depth.saturating_sub(1),
+                b'F' if depth == 0 && sql.get(at..)?.starts_with("FROM \"") => {
+                    let rest = sql.get(at + 6..)?;
+                    return Some(rest.split('"').next()?.to_string());
+                }
+                _ => {}
+            },
+        }
+        at += 1;
+    }
+    None
 }
 
 /// The table a `DELETE FROM "todos" …` names.

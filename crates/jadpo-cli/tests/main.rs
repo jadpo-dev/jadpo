@@ -42,6 +42,7 @@ mod build_reports;
 mod caches;
 mod call_snapshots;
 mod capability_deliveries;
+mod captured_tests;
 mod check;
 mod circuit_breaker;
 mod cli;
