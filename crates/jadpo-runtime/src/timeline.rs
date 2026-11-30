@@ -11,6 +11,11 @@
 //! a deployable pays nothing for it. Its transactions are wrapped as they
 //! begin ([`Watch::watched`]), so neither executor adds anything.
 //!
+//! It also keeps what `jadpo why` explains from it (chunk E0b): whether
+//! policy concealed the record the failure that ended it was raised for,
+//! each event's outbox id, and each display read a cache was asked for,
+//! served or not and why.
+//!
 //! A parameter is shown by area 4's rule for a failure's internal fields
 //! in logs: an identifier, a number, a boolean or a time as its value,
 //! text as its keyed hash, so two values can be told apart without either
@@ -49,8 +54,59 @@ pub enum Seen {
     /// A transaction ended: committed or rolled back, and whether it had
     /// written anything.
     Ended { committed: bool, wrote: bool },
-    /// An event written to the outbox, by its type's identity key.
-    Emitted { event: String },
+    /// An event written to the outbox, by its type's identity key, with
+    /// its outbox row's id when the statement gave one.
+    Emitted { event: String, id: Option<String> },
+    /// A route's display read a cache was asked for (area 6, "Where a read
+    /// comes from"; chunk E0b).
+    Cache(Cached),
+}
+
+/// What a cache did for a display read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cached {
+    /// The query's identity key (`query planning.todos_for_owner`), or for
+    /// an entity's record cache, `<Entity> records`.
+    pub key: String,
+    /// The connection the cache is kept in.
+    pub store: String,
+    /// Its `keep:`, in milliseconds.
+    pub keep_ms: u64,
+    /// The write revision the request carried, when it carried one.
+    pub revision: Option<i64>,
+    pub how: CacheHow,
+}
+
+/// Whether a cache served a display read, and why not when it didn't.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheHow {
+    /// Served from a copy read `age_ms` before.
+    Served { age_ms: i64 },
+    /// No copy was kept for it.
+    NoCopy,
+    /// A change committed since the copy was read, so it was cleared.
+    Cleared,
+    /// The request's revision is newer than the copy: the client's own
+    /// write came after it.
+    Newer { age_ms: i64 },
+    /// An argument holds a secret, which is never hashed into a key.
+    Secret,
+    /// The cache couldn't be asked: it didn't answer, or owes a clear.
+    Unanswered,
+}
+
+impl CacheHow {
+    /// As the document writes it.
+    pub fn word(self) -> &'static str {
+        match self {
+            CacheHow::Served { .. } => "served",
+            CacheHow::NoCopy => "no_copy",
+            CacheHow::Cleared => "cleared",
+            CacheHow::Newer { .. } => "newer_revision",
+            CacheHow::Secret => "secret_argument",
+            CacheHow::Unanswered => "unanswered",
+        }
+    }
 }
 
 /// The failure that ended the invocation, and where it was raised.
@@ -59,6 +115,9 @@ pub struct Raised {
     pub name: String,
     pub code: String,
     pub at: Option<Frame>,
+    /// Policy hid the record it was raised for, answering as if it didn't
+    /// exist (area 4, "Concealing records").
+    pub concealed: bool,
 }
 
 /// A timeline as it was kept.
@@ -71,6 +130,8 @@ pub struct Timeline {
     /// Who it ran as: `user 0192…`, `service …`.
     pub caller: Option<String>,
     pub raised: Option<Raised>,
+    /// The path the request took (area 16, "Path IDs"; chunk E1).
+    pub path: Option<crate::path_ids::PathId>,
 }
 
 /// A timeline being kept, shared with the transactions it watches.
@@ -145,8 +206,17 @@ impl Watch {
                 name: failure.name.clone(),
                 code: failure.code.clone(),
                 at: failure.frames.first().copied(),
+                concealed: failure
+                    .internal
+                    .iter()
+                    .any(|(name, _)| name == "concealed_by"),
             });
         }
+    }
+
+    /// Keeps what a cache did for a display read.
+    pub(crate) fn cached(&self, cached: Cached) {
+        self.0.timeline.borrow_mut().seen.push(Seen::Cache(cached));
     }
 
     /// What it has kept so far.
@@ -167,10 +237,21 @@ impl Watch {
         let mut timeline = self.0.timeline.borrow_mut();
         if sql == crate::outbox::INSERT_OUTBOX {
             if let Some(SqlValue::Array(_, keys)) = params.get(1) {
-                for key in keys {
+                let ids: Vec<Option<String>> = match params.first() {
+                    Some(SqlValue::Array(_, ids)) => ids
+                        .iter()
+                        .map(|id| match id {
+                            SqlValue::Uuid(bytes) => Some(crate::read::uuid_text(bytes)),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for (at, key) in keys.iter().enumerate() {
                     if let SqlValue::Text(event) = key {
                         timeline.seen.push(Seen::Emitted {
                             event: event.clone(),
+                            id: ids.get(at).cloned().flatten(),
                         });
                     }
                 }
@@ -391,6 +472,8 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
     let mut outside = Vec::new();
     let mut transactions = Vec::new();
     let mut emitted = Vec::new();
+    let mut events = Vec::new();
+    let mut caches = Vec::new();
     for seen in &timeline.seen {
         match seen {
             Seen::Statement {
@@ -408,8 +491,23 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
             Seen::Ended { committed, wrote } => {
                 transactions.push(json!({ "committed": committed, "wrote": wrote }));
             }
-            Seen::Emitted { event } => {
+            Seen::Emitted { event, id } => {
                 emitted.push(Json::from(bare(event)));
+                events.push(json!({ "id": id, "event": bare(event) }));
+            }
+            Seen::Cache(cached) => {
+                let age = match cached.how {
+                    CacheHow::Served { age_ms } | CacheHow::Newer { age_ms } => Some(age_ms),
+                    _ => None,
+                };
+                caches.push(json!({
+                    "key": cached.key,
+                    "store": cached.store,
+                    "keepMs": cached.keep_ms,
+                    "revision": cached.revision,
+                    "how": cached.how.word(),
+                    "ageMs": age,
+                }));
             }
         }
     }
@@ -479,10 +577,15 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
         "runtimeStatements": outside,
         "transactions": transactions,
         "emitted": emitted,
+        "events": events,
+        "caches": caches,
         "failure": timeline.raised.as_ref().map(|raised| json!({
             "name": raised.name,
             "code": raised.code,
             "place": place(raised.at),
+            "concealed": raised.concealed,
         })),
+        "pathId": timeline.path.as_ref().map(|id| id.path.clone()),
+        "pathKey": timeline.path.as_ref().map(|id| id.key.clone()),
     })
 }

@@ -299,7 +299,7 @@ pub fn traces(
 }
 
 /// The root span's attributes: the request's method, route and status,
-/// its request id and failure, and the app's notes.
+/// its request id, failure and path, and the app's notes.
 fn root_attributes(invocation: &Invocation<'_>) -> Vec<Json> {
     let mut out = Vec::new();
     match invocation.what {
@@ -324,6 +324,12 @@ fn root_attributes(invocation: &Invocation<'_>) -> Vec<Json> {
     }
     if let Some(code) = invocation.failure {
         out.push(text("jadpo.failure", code));
+    }
+    // The path it took (area 16, "Path IDs"; chunk E1), which the build's
+    // manifest decodes.
+    if let Some(id) = invocation.path {
+        out.push(text("jadpo.path", &id.path));
+        out.push(text("jadpo.path_key", &id.key));
     }
     if invocation.spans.dropped() > 0 {
         out.push(int(
@@ -706,6 +712,43 @@ pub fn metrics(resource_of: &Resource, invocation: &Invocation<'_>, plan: Plan<'
     json!({ "resourceMetrics": [{
         "resource": resource(resource_of),
         "scopeMetrics": [{ "scope": scope(resource_of), "metrics": metrics.json(start, end) }],
+    }] })
+}
+
+/// The name of the metric counting what was dropped while the collector
+/// couldn't be reached (chunk O6).
+pub const DROPPED: &str = "jadpo.telemetry.dropped";
+
+/// What was dropped while the collector couldn't be reached, `dropped`,
+/// as one metrics payload: `jadpo.telemetry.dropped`, the payloads
+/// dropped, by `jadpo.signal`, since `start_ms` and up to `end_ms`.
+pub fn dropped(
+    resource_of: &Resource,
+    dropped: crate::telemetry::unsent::Dropped,
+    start_ms: i64,
+    end_ms: i64,
+) -> Json {
+    let mut metrics = Metrics(BTreeMap::new());
+    for (signal, count) in dropped.each() {
+        if count == 0 {
+            continue;
+        }
+        metrics.sum(
+            DROPPED,
+            Some("{payload}"),
+            vec![text("jadpo.signal", signal.word())],
+            Number::Int(i64::try_from(count).unwrap_or(i64::MAX)),
+        );
+    }
+    if let Some(series) = metrics.0.get_mut(DROPPED) {
+        series.description = Some(
+            "Telemetry payloads dropped, oldest first, while the collector couldn't be reached"
+                .to_string(),
+        );
+    }
+    json!({ "resourceMetrics": [{
+        "resource": resource(resource_of),
+        "scopeMetrics": [{ "scope": scope(resource_of), "metrics": metrics.json(start_ms, end_ms) }],
     }] })
 }
 

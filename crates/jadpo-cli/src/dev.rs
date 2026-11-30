@@ -1055,6 +1055,9 @@ pub fn serve_unwatched_to(
         }
     };
     let telemetry_lock = Arc::new(Mutex::new(()));
+    // What the collector can't be sent while it is down waits on this
+    // machine, as a native deployable's does (chunk O6).
+    let unsent = exporting.as_ref().map(|_| dev_unsent(&root));
     // The stores, and their migrations applied.
     let mut disposable = None;
     let urls = match stores(&first, args.url.as_deref(), &mut disposable) {
@@ -1081,6 +1084,14 @@ pub fn serve_unwatched_to(
     // The erasure log replayed, before anything is served (area 15; chunk
     // P4c).
     if let Err(problem) = replay_erasures(&first.prepared, &urls, &secured, &root.join(DEV_FILES)) {
+        report_failure(&mut out, *problem);
+        return 1;
+    }
+    // And the field key checked against what each sealed field holds, so a
+    // restored database sealed with a key `.env.local` doesn't hold stops
+    // here rather than at each read (area 15, "What a restore needs"; chunk
+    // O5).
+    if let Err(problem) = check_field_keys(&first.prepared, &first.config, &urls, &secured) {
         report_failure(&mut out, *problem);
         return 1;
     }
@@ -1144,6 +1155,7 @@ pub fn serve_unwatched_to(
     let make_inbox_lock = Arc::new(Mutex::new(()));
     let make_exporting = exporting.clone();
     let make_telemetry_lock = Arc::clone(&telemetry_lock);
+    let make_unsent = unsent.clone();
     let make: MakeHandler = Arc::new(move |worker: &WorkerThread| {
         let current = Current {
             shared: Arc::clone(&make_shared),
@@ -1200,6 +1212,7 @@ pub fn serve_unwatched_to(
                 &make_root,
                 &make_telemetry_lock,
                 make_exporting.as_deref(),
+                make_unsent.clone(),
             )));
         if let Some(issuer) = make_seed
             .as_deref()
@@ -1574,12 +1587,26 @@ fn upper_first(text: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Where `jadpo dev --export-telemetry` keeps what its collector can't be
+/// sent (chunk O6): `build/dev/telemetry/unsent/`, on disk as a native
+/// deployable's, or memory when that folder can't be used.
+fn dev_unsent(root: &Path) -> Arc<dyn jadpo_runtime::telemetry::unsent::Unsent + Send + Sync> {
+    match jadpo_host_native::unsent::OnDisk::at(
+        &root.join("build/dev/telemetry/unsent"),
+        jadpo_host_native::unsent::DISK_BOUND,
+    ) {
+        Ok(disk) => Arc::new(disk),
+        Err(_) => Arc::new(jadpo_runtime::telemetry::unsent::InMemory::default()),
+    }
+}
+
 /// One worker's telemetry: kept in `build/dev/telemetry/`, and sent where
-/// `exporting` says.
+/// `exporting` says, keeping what can't be sent in `unsent`.
 fn dev_telemetry(
     root: &Path,
     lock: &Arc<Mutex<()>>,
     exporting: Option<&Exporting>,
+    unsent: Option<Arc<dyn jadpo_runtime::telemetry::unsent::Unsent + Send + Sync>>,
 ) -> jadpo_runtime::telemetry::Telemetry {
     let resource = jadpo_runtime::telemetry::Resource {
         service: root.file_name().map_or_else(
@@ -1596,6 +1623,10 @@ fn dev_telemetry(
     let telemetry = jadpo_runtime::telemetry::Telemetry::new(resource).keeping(Rc::new(
         crate::telemetry::DevTelemetry::new(root, Arc::clone(lock)),
     ));
+    let telemetry = match unsent {
+        Some(unsent) => telemetry.keeping_unsent(Rc::new(unsent)),
+        None => telemetry,
+    };
     match exporting {
         Some((endpoint, headers, plan)) => telemetry.sending(jadpo_runtime::telemetry::Sending {
             endpoint: endpoint.clone(),
@@ -2059,6 +2090,66 @@ fn replay_erasures(
         ))
         .map(|_| ())
         .map_err(|stopped| failed(format!("In `{}`: {}.", stopped.store, stopped.why)))
+}
+
+/// Whether the field key this machine gives opens what each sealed field
+/// holds, as a deployable checks as it starts (area 15, "What a restore
+/// needs"; chunk O5).
+fn check_field_keys(
+    prepared: &Arc<Prepared>,
+    config: &ConfigValues,
+    urls: &BTreeMap<String, String>,
+    secured: &BTreeMap<String, jadpo_host_native::Security>,
+) -> Result<(), Box<Diagnostic>> {
+    let program = Program::new(Arc::clone(prepared)).with_config(config);
+    let plan = jadpo_runtime::Executor::plan(&program);
+    if plan.reseals.is_empty() {
+        return Ok(());
+    }
+    let Some(started) = jadpo_runtime::Executor::started(&program) else {
+        return Ok(());
+    };
+    let failed = |title: &str, why: String, next: &str| {
+        Box::new(
+            Diagnostic::new(&rule::CLI_DEV_START_FAILED, title.to_string())
+                .reason(why)
+                .next(next.to_string()),
+        )
+    };
+    let runtime = Runtime::new().map_err(|error| {
+        failed(
+            "The sealed fields couldn't be checked",
+            format!("Starting it failed: {error}."),
+            "Run `jadpo dev` again",
+        )
+    })?;
+    let mut host = jadpo_host_native::NativeHost::new();
+    for (store, url) in urls {
+        let security = secured.get(store).cloned().unwrap_or_default();
+        if let Ok(database) = postgres_secured(url, security) {
+            host = host.with_store(store.clone(), database);
+        }
+    }
+    let checked = runtime.block_on(jadpo_runtime::deployable::check_field_keys(
+        &host, plan, &started,
+    ));
+    let Err(problem) = checked else {
+        return Ok(());
+    };
+    let message = problem["message"].as_str().unwrap_or_default().to_string();
+    Err(if problem["problem"] == "field_key_missing" {
+        failed(
+            "A sealed field holds a value no key this machine has opens",
+            message,
+            "Give the key it was sealed with in `.env.local`, then run `jadpo dev` again",
+        )
+    } else {
+        failed(
+            "The sealed fields couldn't be checked",
+            message,
+            "Check that each store can be reached, then run `jadpo dev` again",
+        )
+    })
 }
 
 /// Applies each store's pending migrations, working out in Jadpo with

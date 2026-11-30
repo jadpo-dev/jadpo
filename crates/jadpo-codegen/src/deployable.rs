@@ -239,22 +239,29 @@ pub fn workspace(plan: &Plan, deployable: &Deployable<'_>) -> Result<Generated, 
             );
             let lib = "deployable/src/lib.rs";
             files.insert(lib.to_string(), printed(lib, worker_rs(deployable))?);
-            // The module's own stack, given at its link alone, so nothing
-            // it depends on builds again (chunk 8.4a).
             files.insert(
                 "deployable/build.rs".to_string(),
-                format!(
-                    "// The module's stack, written by `jadpo build` (docs/compiler-runtime.md §2.6); don't edit it.\n\
-                     fn main() {{\n    \
-                         println!(\"cargo::rustc-link-arg=-zstack-size={}\");\n\
-                     }}\n",
-                    jadpo_std::compiled::WASM_STACK_BYTES
-                )
-                .into_bytes(),
+                stack_script().into_bytes(),
             );
         }
     }
     Ok(Generated { files })
+}
+
+/// The build script that links a WebAssembly module with
+/// [`jadpo_std::compiled::WASM_STACK_BYTES`] of stack, at its link alone,
+/// so nothing it depends on builds again (chunk 8.4a): a Workers
+/// deployable's, and `jadpo test`'s test Worker's, so a test runs on the
+/// stack production has (docs/compiler-runtime.md §2.6, "Route tests on
+/// workerd").
+pub fn stack_script() -> String {
+    format!(
+        "// The module's stack (docs/compiler-runtime.md §2.6), written by Jadpo; don't edit it.\n\
+         fn main() {{\n    \
+             println!(\"cargo::rustc-link-arg=-zstack-size={}\");\n\
+         }}\n",
+        jadpo_std::compiled::WASM_STACK_BYTES
+    )
 }
 
 /// The release profile a deployable is built in (chunk 8.4f; area 14,

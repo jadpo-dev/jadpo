@@ -1742,7 +1742,13 @@ impl<'p> Machine<'p> {
                         );
                     }
                     self.activations.pop();
-                    ctx.leave();
+                    // A `return` leaves its frame as running to its end
+                    // does; anything else stopped it where it is.
+                    if matches!(stop, Stop::Return(_)) {
+                        ctx.leave();
+                    } else {
+                        ctx.leave_stopped();
+                    }
                     let last = self.activations.is_empty();
                     match stop {
                         Stop::Return(value) if last => return Flow::Done(Ok(value)),

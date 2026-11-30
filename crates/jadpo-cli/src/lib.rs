@@ -67,6 +67,7 @@ mod package_recipe;
 mod package_record;
 mod package_release;
 mod package_search;
+mod path;
 mod privacy;
 mod provider_review;
 mod query_report;
@@ -97,5 +98,6 @@ mod type_page;
 mod type_reference;
 pub mod verifier;
 pub mod watch;
+mod why;
 
 pub use run::{Output, Session, run, spinner};

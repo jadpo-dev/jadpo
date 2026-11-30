@@ -479,6 +479,8 @@ pub(crate) fn erasure_plan(
         people,
         log,
         providers,
+        // Its setting's number is the plan's to give (chunk O5).
+        reader: None,
     }
 }
 

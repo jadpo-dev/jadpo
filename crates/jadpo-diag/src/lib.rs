@@ -216,6 +216,8 @@ rules! {
         "A file given to `jadpo package import` is JSON but not an OpenAPI 3.0 or 3.1 document";
     CLI_PACKAGE_UNREADABLE: "cli.package_unreadable", area 14, Error, Agent,
         "A file given to `jadpo package import` isn't there, can't be read, or isn't JSON";
+    CLI_PATH_ARGUMENTS: "cli.path_arguments", area 14, Error, Agent,
+        "A `jadpo path` command isn't given a build and a path, or the build isn't this source's, or the path isn't one of the build's";
     CLI_PRESENTATION_ARGUMENTS: "cli.presentation_arguments", area 14, Error, Agent,
         "A `--color` flag holds something other than `auto`, `always` or `never`, or nothing";
     CLI_PRIVACY_ARGUMENTS: "cli.privacy_arguments", area 14, Error, Agent,
@@ -259,7 +261,7 @@ rules! {
     CLI_VERSION_ARGUMENTS: "cli.version_arguments", area 14, Error, Agent,
         "A `jadpo version` command is given an argument, which it doesn't take";
     CLI_WHY_ARGUMENTS: "cli.why_arguments", area 14, Error, Agent,
-        "A `jadpo why` command names no schedule, one the project doesn't declare, or more than one";
+        "A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, or more than one thing";
     CONFIGURATION_BINDING_EMPTY: "configuration.binding_empty", area 10, Error, Agent,
         "A setting's `binding:` names no environment variable";
     CONFIGURATION_BINDING_INVALID: "configuration.binding_invalid", area 10, Error, Agent,
@@ -378,6 +380,8 @@ rules! {
         "Erasing a person keeps records with `Erasure.retained`, their own or others', but their entity has no `retention:` saying when they go";
     DATA_ERASE_UNREACHED: "data.erase_unreached", area 15, Error, Agent,
         "A field's `erase:` is on a field erasing a person never reaches: one that isn't a reference, or a reference to records erasure never deletes";
+    DATA_ERASURE_LOG_READER_INVALID: "data.erasure_log_reader_invalid", area 15, Error, Agent,
+        "The erasure log's `reader:` reads something other than a `SigningKey` setting of its own";
     DATA_ERASURE_LOG_REQUIRED: "data.erasure_log_required", area 15, Error, Human,
         "An action erases a person, and the application doesn't say where the erasure log is kept, so restoring a backup would bring them back";
     DATA_ERASURE_LOG_STORE: "data.erasure_log_store", area 15, Error, Human,

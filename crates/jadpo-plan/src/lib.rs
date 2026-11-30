@@ -93,6 +93,10 @@ pub struct CallablePlan {
     /// "Bodies"; chunk 9.3): what each branch adds to the path number both
     /// executors keep for a test's record.
     pub paths: jadpo_graph::paths::Paths,
+    /// What a request's path reads of its frames (area 16, "Path IDs";
+    /// chunk E1): the radices its digits have, its calls' callees by
+    /// number, and its identity, a hash of its key and content digest.
+    pub shape: jadpo_std::path_ids::Shape,
     /// Each of the body's sites, decoded, by site number.
     pub sites: Vec<SitePlan>,
     /// The level a transaction of its own begins at, from the graph: for
@@ -1499,6 +1503,17 @@ impl Plan {
                 })
                 .flatten();
             let paths = jadpo_graph::paths::number(&body);
+            let digest = graph
+                .get(&key)
+                .and_then(|node| node.digest.as_ref())
+                .map(jadpo_graph::Digest::short)
+                .unwrap_or_default();
+            let shape = jadpo_graph::flow::shape(
+                &body,
+                &paths,
+                &|callee: &Key| by_key.get(callee).copied(),
+                jadpo_graph::flow::identity(&key, &digest),
+            );
             callables.push(CallablePlan {
                 outbox,
                 store,
@@ -1509,6 +1524,7 @@ impl Plan {
                 label,
                 line,
                 paths,
+                shape,
                 body,
                 sites,
                 isolation,
@@ -1835,6 +1851,22 @@ impl Plan {
         // Each store's share of an erasure clears everything every cache
         // holds (area 15, "What erasure reaches"; chunk Q9).
         events.erasure.clears = caching.everything();
+        // Where the log is served to a backup service's own key, and the
+        // setting that key is (area 15, "What a backup service reads";
+        // chunk O5).
+        let privacy = jadpo_check::privacy::privacy(db, project);
+        events.erasure.reader = events
+            .erasure
+            .log
+            .as_ref()
+            .and(privacy.reader.as_deref())
+            .zip(privacy.reader_path())
+            .and_then(|(name, path)| {
+                Some(jadpo_std::erasure::LogReader {
+                    path,
+                    key: setting_number(name)?,
+                })
+            });
         let schedules = schedules_plan(
             db,
             project,
@@ -2092,6 +2124,10 @@ impl Plan {
             locales: jadpo_check::locales::locales(db, project).plan.clone(),
             translations: jadpo_check::translations::plan(db, project),
             callables: keyed,
+            paths: callables
+                .iter()
+                .map(|callable| callable.shape.clone())
+                .collect(),
             sites,
             actions,
             build: build.clone(),
@@ -2284,6 +2320,50 @@ impl Plan {
 
     pub fn callable(&self, id: u32) -> Option<&CallablePlan> {
         self.callables.get(id as usize)
+    }
+
+    /// The control flow the paths of requests a program made from this
+    /// plan takes decode against (area 16, "Path IDs"; chunk E1): its
+    /// route table in order, each route's place and the action it runs,
+    /// and each callable's flow, by key.
+    pub fn control_flow(&self) -> jadpo_graph::manifest::ControlFlow {
+        let routes = self
+            .runtime()
+            .routes
+            .routes
+            .iter()
+            .map(|route| jadpo_graph::manifest::FlowRoute {
+                id: route.key.clone(),
+                file: route.file.clone(),
+                line: route.line,
+                runs: match route.run {
+                    jadpo_std::http::Run::Action(callable) => self
+                        .callable(callable)
+                        .map(|callable| callable.key.as_str().to_string()),
+                    _ => None,
+                },
+            })
+            .collect();
+        let key_of = |number: u32| {
+            self.callable(number)
+                .map(|callable| callable.key.as_str().to_string())
+        };
+        let flows = self
+            .callables
+            .iter()
+            .map(|callable| {
+                (
+                    callable.key.as_str().to_string(),
+                    jadpo_graph::flow::flow_of(
+                        &callable.body,
+                        &callable.paths,
+                        &callable.shape,
+                        &key_of,
+                    ),
+                )
+            })
+            .collect();
+        jadpo_graph::manifest::ControlFlow { routes, flows }
     }
 
     /// The number of the callable with key `key`.

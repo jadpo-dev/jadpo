@@ -27,6 +27,11 @@ const EXPECTED_TO_FAIL: &[(&str, &str, &str)] = &[
         "area 3 question 11 shows `attempt` inside an expression, which it rejects",
     ),
     (
+        "docs/language/02-values-and-types.md",
+        "Region.mainland: 395,",
+        "a map literal with entries, decided 2026-11-29 (area 2, \"A map literal\"), parses once chunk Q13 builds it",
+    ),
+    (
         "docs/language/06-reads-and-writes.md",
         "route GET /todos {",
         "a lone `route` outside a `routes` group is not decided syntax (area 7)",

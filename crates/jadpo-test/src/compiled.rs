@@ -42,6 +42,10 @@ pub struct Compared {
     /// The requests and values its routes' typed entries read and wrote
     /// as the codec walk does (chunk 8.1p).
     pub requests: usize,
+    /// The most of the module's own stack, in bytes, its tests had in use
+    /// as a callable was entered, when they ran inside the test Worker
+    /// ([`jadpo_runtime::deepest_stack`]); 0 natively.
+    pub stack: usize,
 }
 
 impl fmt::Display for Compared {
@@ -67,6 +71,7 @@ impl Compared {
             tests: tests.parse().ok()?,
             passed: passed.parse().ok()?,
             requests: requests.parse().ok()?,
+            stack: 0,
         })
     }
 }
@@ -157,6 +162,7 @@ pub fn compare<E: Executor + 'static>(
                 tests: 0,
                 passed: 0,
                 requests: 0,
+                stack: 0,
             });
         }
         ran => done(ran)?,
@@ -164,11 +170,37 @@ pub fn compare<E: Executor + 'static>(
     let compiled = done(run_with(options(), make))?;
     let tests = crate::differential(&interpreted, &compiled)
         .map_err(|difference| Problem::Differs(difference.to_string()))?;
+    told_alike(&interpreted, &compiled).map_err(Problem::Differs)?;
     Ok(Compared {
         tests,
         passed: compiled.passed(),
         requests: 0,
+        stack: 0,
     })
+}
+
+/// Whether each test that failed in both runs reports the same of what
+/// ran, its clock and its fakes (chunk W3): the first that doesn't, with
+/// both sides.
+fn told_alike(first: &Run, second: &Run) -> Result<(), String> {
+    for one in &first.results {
+        let Some(two) = second
+            .results
+            .iter()
+            .find(|two| two.test.key == one.test.key)
+        else {
+            continue;
+        };
+        if let (Some(a), Some(b)) = (&one.failure, &two.failure)
+            && a.what_ran != b.what_ran
+        {
+            return Err(format!(
+                "{} ({}:{}) reports what ran differently\n  first:  {:?}\n  second: {:?}",
+                one.test.key, one.test.file, one.test.line, a.what_ran, b.what_ran
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// What a generated crate gives: its compiled program on this thread.
@@ -508,6 +540,7 @@ mod tests {
             tests: 3,
             passed: 2,
             requests: 120,
+            stack: 0,
         };
         assert_eq!(
             compared.to_string(),

@@ -314,20 +314,32 @@ pub const VIN: StandardType = code(
 );
 
 /// A diagnosis's ICD-10 code (WHO, and the national modifications such as
-/// ICD-10-CM that extend it): a letter, two digits and, after a dot, up
-/// to four more characters, as the classification writes it. Checked by
-/// its pattern only.
+/// ICD-10-CM that extend it), by its published form only: a letter and a
+/// digit, as WHO's ICD-10 Volume 2 writes a category's first two
+/// characters; a third character, a digit or, as ICD-10-CM's categories
+/// such as `C4A` and `Z3A` have, a letter; and after a dot up to four more
+/// letters or digits, ICD-10-CM's subcategories and codes of up to seven
+/// characters (its Official Guidelines, Section I.A.2), its placeholder
+/// `X` among them. Whether the classification holds the code isn't
+/// checked: its tabular list isn't shipped.
 pub const ICD10_CODE: StandardType = code(
     "Icd10Code",
-    r"[A-Z][0-9]{2}(?:\.[0-9A-Z]{1,4})?",
+    r"[A-Z][0-9][0-9A-Z](?:\.[0-9A-Z]{1,4})?",
     None,
     CANONICAL,
     Some("health"),
     // Acute myocardial infarction, unspecified, and asthma in WHO's
-    // ICD-10; a fracture's seventh character in ICD-10-CM.
+    // ICD-10; a fracture's seventh character, Merkel cell carcinoma of the
+    // lip and a pregnancy's 20 weeks in ICD-10-CM.
     examples(
-        &[("I21.9", "I21.9"), ("J45", "J45"), ("S52.521A", "S52.521A")],
-        &["I219", "i21.9", "121.9", "I21.", "I21.12345", ""],
+        &[
+            ("I21.9", "I21.9"),
+            ("J45", "J45"),
+            ("S52.521A", "S52.521A"),
+            ("C4A.0", "C4A.0"),
+            ("Z3A.20", "Z3A.20"),
+        ],
+        &["I219", "i21.9", "121.9", "IA1.9", "I21.", "I21.12345", ""],
     ),
 );
 
@@ -362,8 +374,9 @@ pub const SNOMED_CONCEPT: StandardType = code(
     ),
 );
 
-/// An airport's IATA location code: three capitals. IATA's list is sold
-/// under licence, so only the pattern is checked.
+/// An airport's IATA location identifier (IATA Resolution 763): three
+/// capitals. Only the form is checked: IATA's list is sold under licence,
+/// so it isn't shipped.
 pub const IATA_AIRPORT: StandardType = code(
     "IataAirport",
     "[A-Z]{3}",
@@ -378,7 +391,7 @@ pub const IATA_AIRPORT: StandardType = code(
 );
 
 /// An airport's ICAO location indicator (ICAO Doc 7910): four capitals.
-/// ICAO's list is sold, so only the pattern is checked.
+/// Only the form is checked: ICAO's list is sold, so it isn't shipped.
 pub const ICAO_AIRPORT: StandardType = code(
     "IcaoAirport",
     "[A-Z]{4}",
@@ -393,7 +406,8 @@ pub const ICAO_AIRPORT: StandardType = code(
 );
 
 /// An airline's IATA designator (Resolution 762): two letters, or a letter
-/// and a digit either way round. Only the pattern is checked.
+/// and a digit either way round. Only the form is checked: IATA's list of
+/// designators is sold under licence, so it isn't shipped.
 pub const IATA_AIRLINE: StandardType = code(
     "IataAirline",
     "[A-Z][A-Z0-9]|[0-9][A-Z]",

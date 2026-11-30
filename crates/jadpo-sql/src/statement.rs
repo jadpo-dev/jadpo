@@ -1880,6 +1880,17 @@ pub fn reseal_count(table: &str, column: &str) -> String {
     )
 }
 
+/// Whether a value of a sealed column sealed with neither `$1`'s key nor
+/// `$2`'s is among its first and last `sample` values by `id`: a row if so.
+/// Each end reads the primary key's index, so the statement stays quick
+/// however large the table.
+pub fn reseal_probe(table: &str, column: &str, sample: u32) -> String {
+    let (table, column) = (crate::ident(table), crate::ident(column));
+    format!(
+        "SELECT 1 FROM ((SELECT {column} AS \"sealed\" FROM {table} WHERE {column} IS NOT NULL ORDER BY \"id\" LIMIT {sample}) UNION ALL (SELECT {column} FROM {table} WHERE {column} IS NOT NULL ORDER BY \"id\" DESC LIMIT {sample})) AS \"sampled\" WHERE substring(\"sealed\" FROM 3 FOR 4) IS DISTINCT FROM $1 AND substring(\"sealed\" FROM 3 FOR 4) IS DISTINCT FROM $2 LIMIT 1"
+    )
+}
+
 /// `EXISTS (SELECT 1 FROM <table> WHERE <table>.<column> =
 /// <outer>.<outer_column> AND <tests>)`, `NOT EXISTS` when `negated`: the
 /// related records a condition asks for (area 6, "Filtering by a related

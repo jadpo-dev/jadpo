@@ -279,6 +279,19 @@ async fn ready(deployable: &Deployable, host: &WorkersHost, isolate: &Isolate) -
         }
         return false;
     }
+    // So is one sealed with a key the isolate wasn't given (area 15, "What a
+    // restore needs"; chunk O5).
+    if let Some(started) = isolate.program.started()
+        && let Err(problem) =
+            jadpo_runtime::deployable::check_field_keys(host, isolate.program.plan(), &started)
+                .await
+    {
+        isolate.log.event(
+            "runtime.startup_failed",
+            [("problems", Value::Array(vec![problem]))],
+        );
+        return false;
+    }
     if !isolate.current.replace(true) {
         isolate.log.event(
             "runtime.started",
@@ -327,6 +340,9 @@ fn start(deployable: &Deployable, host: &WorkersHost) -> Option<Rc<Isolate>> {
                 &variable,
                 &deployable.stamp,
                 Rc::new(crate::fetch::WorkersFetch::default()),
+                // What the collector can't be sent waits in the isolate's
+                // memory (chunk O6).
+                None,
             )
             .map(Rc::new);
             let program = Rc::new(program);

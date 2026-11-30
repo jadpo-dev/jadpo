@@ -230,6 +230,8 @@ pub(crate) fn delivery_document(attempt: &jadpo_runtime::call_log::DeliveryAttem
         "subscriber": attempt.subscriber,
         "state": attempt.state,
         "ms": attempt.ms,
+        "outbox": jadpo_runtime::uuid_text(&attempt.outbox),
+        "code": attempt.code,
     })
 }
 
@@ -613,6 +615,16 @@ impl Shown<'_> {
             line.push(text(place));
             out.push(line);
         }
+        // The path it took (area 16, "Path IDs"; chunk E1), which `jadpo
+        // path dev <path>` draws.
+        if let Some(path) = document["pathId"].as_str() {
+            let mut line = label(2, "path", None);
+            line.push(text(path));
+            if let Some(key) = document["pathKey"].as_str() {
+                line.push(muted(format!(" · {key}")));
+            }
+            out.push(line);
+        }
         let spans = spans(document);
         let mut calls = self.calls.iter();
         let steps = document["steps"].as_array().cloned().unwrap_or_default();
@@ -857,7 +869,7 @@ impl Shown<'_> {
         }
         let caller = match document["caller"].as_str() {
             Some(caller) => match caller.split_once(' ') {
-                Some((kind, id)) => format!("as {kind} {}", short(id)),
+                Some((kind, id)) => format!("as {kind} {}", short(id.trim_matches('"'))),
                 None => format!("as {caller}"),
             },
             None => "not signed in".to_string(),
