@@ -95,6 +95,96 @@ fn example_project(name: &str, folder: &str) -> Option<PathBuf> {
     (!blocked).then_some(root)
 }
 
+/// A route test of the golden todo's own, which the benchmark keeps none
+/// of: a todo added, edited, read and listed, each through its route as
+/// its owner, so the routes run inside the test Worker past their sign-in.
+const GOLDEN_ROUTES: &str = r#"use todo/entities { User }
+use todo/types { CreateTodo, ListTodos, PatchTodo }
+use todo/fixtures { alice }
+
+test "a todo is added, edited, read and listed over HTTP" {
+    clock: "2026-01-15T12:00:00Z"
+    var owner: User = alice()
+    var added: Response = request {
+        method: HttpMethod.post
+        path: "/todos"
+        input: CreateTodo {
+            title: "Buy milk"
+            due_at: "2026-02-01T00:00:00Z"
+        }
+        as: Principal.user(owner)
+    }
+    match added.output {
+        none -> {
+            assert added.status == 201
+        }
+        some(item) -> {
+            var edited: Response = request {
+                method: HttpMethod.patch
+                path: "/todos/{todo_id}"
+                params: {
+                    todo_id: item.id
+                }
+                input: PatchTodo {
+                    title: "Buy oat milk"
+                    due_at: none
+                }
+                as: Principal.user(owner)
+            }
+            assert edited.status == 200
+            var read: Response = request {
+                method: HttpMethod.get
+                path: "/todos/{todo_id}"
+                params: {
+                    todo_id: item.id
+                }
+                as: Principal.user(owner)
+            }
+            assert read.status == 200
+        }
+    }
+    var listed: Response = request {
+        method: HttpMethod.get
+        path: "/todos"
+        input: ListTodos {}
+        as: Principal.user(owner)
+    }
+    assert listed.status == 200
+    var theirs: Response = request {
+        method: HttpMethod.get
+        path: "/users/{user_id}/todos"
+        params: {
+            user_id: owner.id
+        }
+        as: Principal.user(owner)
+    }
+    assert theirs.status == 200
+}
+"#;
+
+/// The golden todo (`benchmarks/golden-todo/`), its Jadpo project copied
+/// whole into a folder of its own, `folder`, without its TypeScript twin
+/// and with a route test ([`GOLDEN_ROUTES`]); `None` when it doesn't check.
+fn golden_todo(folder: &str) -> Option<PathBuf> {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/golden-todo");
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
+    let _ = fs::remove_dir_all(&root);
+    copy_folder(&from, &root);
+    for twin in ["typescript", "build"] {
+        let _ = fs::remove_dir_all(root.join(twin));
+    }
+    fs::write(
+        root.join("domains/todo/routes/todos.test.jadpo"),
+        GOLDEN_ROUTES,
+    )
+    .expect("a test");
+    let loaded = jadpo_db::load(&root);
+    let blocked = jadpo_check::check(&loaded.db, loaded.project)
+        .iter()
+        .any(jadpo_check::blocks_running);
+    (!blocked).then_some(root)
+}
+
 /// Where the harness for `project` is kept between runs: beside the
 /// build's own folders, so a second run compiles only what changed.
 fn harness_folder(project: &str) -> PathBuf {
@@ -1243,6 +1333,11 @@ fn a_route_tests_spans_are_in_its_record() {
     );
 }
 
+/// The share of a deployable's WebAssembly stack, in percent, that the
+/// deepest callable entry of any route test run in the test Worker may have
+/// in use (docs/compiler-runtime.md §2.6, "Route tests on workerd").
+const STACK_SHARE_PERCENT: usize = 50;
+
 /// Area 7's `todos` and teaching example 23, the repair café: each
 /// project's route tests run on its compiled program inside workerd,
 /// built for wasm32 with the `testing` feature behind a test Worker that
@@ -1256,7 +1351,10 @@ fn a_route_tests_spans_are_in_its_record() {
 /// "Passkeys"), and area 8's payout is confirmed with one. The tests the
 /// compiler generates run there too (chunk W2b): each route's, its
 /// requests sent to the Worker as data, and a person's, its records made
-/// and erased by the Worker's own runtime.
+/// and erased by the Worker's own runtime. The Worker has a deployable's
+/// stack, and each project's deepest use of it, the guest house's first
+/// sign-in and the golden todo's routes among them, is held to
+/// [`STACK_SHARE_PERCENT`] of it.
 #[test]
 fn route_tests_on_workerd_give_the_interpreters_records() {
     if !jadpo_test::live() {
@@ -1312,6 +1410,7 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             "the guest house",
             example_project("27-guest-house", "workerd-guest-house"),
         ),
+        ("the golden todo", golden_todo("workerd-golden-todo")),
         (
             "area 8's first sign-in by token",
             corpus_project(&first_token, "workerd-first-token"),
@@ -1358,6 +1457,43 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
         .iter()
         .map(|compared| (compared.tests, compared.passed))
         .collect();
+    // The test Worker is linked with the stack a deployable is, and each
+    // project's routes, the guest house's first sign-in and the golden
+    // todo's among them, are held to a share of it, so a frame that grows
+    // is caught here long before production runs out (docs/compiler-runtime.md
+    // §2.6, "Route tests on workerd").
+    let headroom = jadpo_runtime::WASM_STACK_BYTES * STACK_SHARE_PERCENT / 100;
+    for ((name, _), compared) in projects.iter().zip(&compared) {
+        println!(
+            "{name}: {} tests, {} KiB of the stack in use at most",
+            compared.tests,
+            compared.stack / 1024
+        );
+    }
+    for ((name, _), compared) in projects.iter().zip(&compared) {
+        assert!(
+            compared.stack <= headroom,
+            "{name}'s tests had {} KiB of the test Worker's stack in use, past the {} KiB, \
+             {STACK_SHARE_PERCENT}% of a deployable's, that its routes are held to",
+            compared.stack / 1024,
+            headroom / 1024
+        );
+    }
+    let measured = |wanted: &str| {
+        projects
+            .iter()
+            .zip(&compared)
+            .find(|((name, _), _)| *name == wanted)
+            .map_or(0, |(_, compared)| compared.stack)
+    };
+    assert!(
+        measured("the guest house") > 0,
+        "the guest house's stack wasn't measured"
+    );
+    assert!(
+        measured("the golden todo") > 0,
+        "the golden todo's stack wasn't measured"
+    );
     // Each project's route tests and the tests generated for it.
     assert_eq!(
         counts,
@@ -1367,6 +1503,7 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             (8, 8),
             (4, 4),
             (12, 12),
+            (19, 19),
             (4, 4),
             (6, 6),
             (5, 5),
