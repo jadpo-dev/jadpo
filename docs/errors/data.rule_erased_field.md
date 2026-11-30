@@ -63,9 +63,10 @@ the fix itself.
 
 ## How to fix it
 
-Check the value where it is written instead, on the `Input` a route
-takes, so a request without one is refused before anything runs, and let
-the stored record lose it when its time is up. `main.jadpo` becomes:
+**If a visitor must give an address when they sign up**, check it where
+it is written instead, on the `Input` a route takes, so a request without
+one is refused before anything runs, and let the stored record lose it
+when its time is up. `main.jadpo` becomes:
 
 ```jadpo check project=e-rule-erased-field-fix
 config {

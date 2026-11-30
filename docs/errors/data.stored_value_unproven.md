@@ -17,6 +17,12 @@ Here `stock` is at most 1000, and the stored value plus 1 could be 1001.
 Jadpo won't decide for you what happens at the limit: either the action
 fails there, or the limit goes.
 
+An update by `id` that leaves a field a rule across the entity's fields
+reads as it is stored checks the rule in its statement too, against the
+stored value
+([Rules across an entity's fields](../language/05-data.md#rules-across-an-entitys-fields)),
+so the rule needs a form PostgreSQL works out as Jadpo does.
+
 ## What it looks like
 
 main.jadpo:
@@ -58,6 +64,61 @@ check failed: 1 error, 1 file
 `(human)` at the end of the `next:` line tells your coding agent to stop
 and ask you which fix you want, because the choice is yours to make: it
 decides what restocking a full product does.
+
+An update by `id` of an entity with a rule across its fields that reads a
+field it leaves as stored looks like this, its rule a `match` on a field
+that may be `none`:
+
+```jadpo check project=e-stored-value-unproven-rule expect=data.stored_value_unproven
+type Nights = Int {
+    min: 1
+    max: 30
+}
+
+type Note = Text {
+    max_length: 80
+}
+
+type TooLong = Failure {
+    kind: FailureKind.conflict
+}
+
+entity Stay {
+    id: Uuid
+    nights: Nights
+    note: Note?
+
+    rule short_when_noted: match note {
+        none -> true
+        some(written) -> nights <= 7
+    }
+}
+
+action lengthen(stay_id: Stay.id, nights: Nights) fails StayNotFound, TooLong -> Stay {
+    return attempt Stay.update(stay_id) {
+        set: {
+            nights: nights
+        }
+        conflict: {
+            Stay.short_when_noted: TooLong
+        }
+    }
+}
+```
+
+```text output
+error: `Stay.update` by `id` leaves `note` as stored, and the database can't check `Stay.short_when_noted`
+ --> main.jadpo:26:20
+   |
+26 |     return attempt Stay.update(stay_id) {
+   |                    ^^^^^^^^^^^ checked by the database
+  reason: A change the database works out from the stored record checks `Stay.short_when_noted` in its statement, against the values stored, and its condition has no SQL form PostgreSQL works out as Jadpo does: it reads a field that may be `none`, one kept as JSON or sealed, or uses a `match`, a call, or an ordering of text.
+  next: Load the record and update it, `Stay.update(<record>)`, so the rule is checked before the statement, or give `note` in `set:` (human)
+  rule: data.stored_value_unproven
+  help: https://jadpo.dev/docs/errors/data.stored_value_unproven
+
+check failed: 1 error, 1 file
+```
 
 ## How to fix it
 
@@ -144,68 +205,8 @@ action restock(product_id: Product.id) fails ProductNotFound -> Product {
 The update stays one statement worked out by the database, and stock has
 no upper limit anywhere it is used.
 
-## A rule across an entity's fields
-
-An update by `id` that leaves a field a rule across the entity's fields
-reads as it is stored checks the rule in its statement, against the
-stored value
-([Rules across an entity's fields](../language/05-data.md#rules-across-an-entitys-fields)).
-A rule PostgreSQL can't work out as Jadpo does, here a `match` on a
-field that may be `none`, can't be checked there:
-
-```jadpo check project=e-stored-value-unproven-rule expect=data.stored_value_unproven
-type Nights = Int {
-    min: 1
-    max: 30
-}
-
-type Note = Text {
-    max_length: 80
-}
-
-type TooLong = Failure {
-    kind: FailureKind.conflict
-}
-
-entity Stay {
-    id: Uuid
-    nights: Nights
-    note: Note?
-
-    rule short_when_noted: match note {
-        none -> true
-        some(written) -> nights <= 7
-    }
-}
-
-action lengthen(stay_id: Stay.id, nights: Nights) fails StayNotFound, TooLong -> Stay {
-    return attempt Stay.update(stay_id) {
-        set: {
-            nights: nights
-        }
-        conflict: {
-            Stay.short_when_noted: TooLong
-        }
-    }
-}
-```
-
-```text output
-error: `Stay.update` by `id` leaves `note` as stored, and the database can't check `Stay.short_when_noted`
- --> main.jadpo:26:20
-   |
-26 |     return attempt Stay.update(stay_id) {
-   |                    ^^^^^^^^^^^ checked by the database
-  reason: A change the database works out from the stored record checks `Stay.short_when_noted` in its statement, against the values stored, and its condition has no SQL form PostgreSQL works out as Jadpo does: it reads a field that may be `none`, one kept as JSON or sealed, or uses a `match`, a call, or an ordering of text.
-  next: Load the record and update it, `Stay.update(<record>)`, so the rule is checked before the statement, or give `note` in `set:` (human)
-  rule: data.stored_value_unproven
-  help: https://jadpo.dev/docs/errors/data.stored_value_unproven
-
-check failed: 1 error, 1 file
-```
-
-Load the stay first, so the rule is checked against the record before
-the statement is sent:
+**If the update leaves a field an entity's rule reads as stored**, load the record
+first, so the rule is checked against it before the statement is sent:
 
 ```jadpo check project=e-stored-value-unproven-rule-fix
 type Nights = Int {
@@ -243,6 +244,9 @@ action lengthen(stay: Stay, nights: Nights) fails TooLong -> Stay {
     }
 }
 ```
+
+Lengthening a stay with a note past 7 nights now fails with `TooLong`
+before anything is sent, checked against the stay as it was loaded.
 
 ## Related
 
