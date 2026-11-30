@@ -9987,6 +9987,13 @@ test "a rating is one of its body's categories" {
     assert given_rating.scheme == ContentRatingScheme.bbfc
     assert film_rating("BBFC PG-13") fails NotARating
     assert film_rating("12A") fails NotARating
+    var australian_rating: ContentRating = attempt film_rating("ACB MA 15+")
+    assert australian_rating.scheme == ContentRatingScheme.acb
+    assert australian_rating.rating == "MA 15+"
+    var series_rating: ContentRating = attempt film_rating("US-TV TV-14")
+    assert series_rating.scheme == ContentRatingScheme.us_tv
+    assert film_rating("ACB MA15+") fails NotARating
+    assert film_rating("USK 15") fails NotARating
 }
 
 test "a timecode is shown in SMPTE's notation, a cue as WebVTT writes it" {
@@ -10118,18 +10125,26 @@ fails by the rule it breaks.
 
 A `ContentRating` is a `scheme` and a `rating`, one of that body's
 categories as it writes them, its rule `rating_of_scheme`. It is written
-`BBFC 12A` or `PEGI 16`, the body's code read ignoring case. It is sent
-as that text and stored as a column each.
+`BBFC 12A` or `PEGI 16`, the body's code read ignoring case and the
+category as the body writes it. It is sent as that text and stored as a
+column each.
 
 The bodies are a standard enum, `ContentRatingScheme`:
 
 - BBFC: U, PG, 12A, 12, 15, 18, R18;
 - the MPA, the MPAA's name since 2019: G, PG, PG-13, R, NC-17;
 - PEGI: 3, 7, 12, 16, 18;
-- ESRB: E, E10+, T, M, AO, RP.
+- ESRB: E, E10+, T, M, AO, RP;
+- the USK, Germany's for games: 0, 6, 12, 16, 18;
+- the ACB, Australia's Classification Board, for films and games: G, PG,
+  M, MA 15+, R 18+, X 18+ (films only), RC, its ages written after a
+  space, `ACB MA 15+`;
+- US television's Parental Guidelines, coded `US-TV`: TV-Y, TV-Y7, TV-G,
+  TV-PG, TV-14, TV-MA, without their content descriptors, so
+  `TV-Y7-FV` is refused.
 
-Other bodies, such as USK, the ACB and US television's, come with a
-later release.
+Other bodies, such as Germany's FSK for films and Japan's CERO, come with
+a later release.
 
 ## Web and software
 <!-- topic: web-and-software -->
@@ -12409,6 +12424,23 @@ test "the other records are read and shown by their standards" {
         data: "4006381333931"
     }
     assert text.format(scanned, locale: Locale.en_gb) == "4006381333931"
+    var boarding_pass: Barcode = Barcode.pdf417 {
+        data: "M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100"
+    }
+    assert text.format(
+        boarding_pass,
+        locale: Locale.en_gb
+    ) == "M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100"
+    var tokyo_shoe: ShoeSize = ShoeSize {
+        system: ShoeSizeSystem.jp
+        size: "26.5"
+    }
+    assert text.from(tokyo_shoe) == "JP 26.5"
+    var paris_size: ClothingSize = ClothingSize {
+        system: ClothingSizeSystem.fr
+        size: "38"
+    }
+    assert text.from(paris_size) == "FR 38"
     var applies_in: Jurisdiction = Jurisdiction.subdivision {
         subdivision: CountrySubdivision.gb_eng
     }
@@ -12633,8 +12665,14 @@ used.
 ### Sizes
 
 **The size systems** are the UK's, continental Europe's and the US's,
-written `UK`, `EU` and `US`. Mondopoint (ISO 9407) and other national
-systems come with a later release.
+written `UK`, `EU` and `US`, for clothes and shoes alike. Clothes also
+have France's, Italy's, Japan's and Australia's, `FR`, `IT`, `JP` and
+`AU`: France and Italy number the same garment differently from the rest
+of the continent, so a label gives each beside `EU`. Shoes also have
+Japan's, `JP`, the foot's length in centimetres in steps of 5 mm (JIS S
+5037), `JP 26.5`; Australia sizes shoes in the UK's and the US's systems.
+Mondopoint (ISO 9407), a length in millimetres, `270`, which no other
+system's sizes reach, and China's sizes come with a later release.
 
 A size is the label in its system, not a measurement. A clothing size is
 a number of up to three digits, the US's `00`, or `XXS` to `5XL`. A shoe
@@ -12651,10 +12689,20 @@ data hold it. Each size is written as the label writes it, `UK 10` or
   GS1 check digit;
 - `code128`, 1 to 80 printable ASCII characters;
 - `qr_code`, 1 to 2,953 characters of ISO 8859-1 in byte mode, as many as
-  a version 40 symbol holds.
+  a version 40 symbol holds;
+- `code39`, 1 to 80 of Code 39's 43 characters: digits, capital letters,
+  the space and `-.$/+%`, without the `*` that starts and stops a symbol;
+- `data_matrix`, 1 to 1,556 characters of ISO 8859-1, as many as a
+  144 × 144 symbol holds;
+- `pdf417`, 1 to 1,108 printable ASCII characters, as many as a symbol
+  holds in byte compaction, as a boarding pass or a driving licence
+  carries them;
+- `aztec`, 1 to 1,914 characters of ISO 8859-1, as many as a 32-layer
+  symbol holds.
 
-It is sent tagged and shown as its data. Other symbologies come with a
-later release.
+It is sent tagged and shown as its data. EAN-8, UPC-E and ITF-14, each
+a GTIN of a length with no standard type of its own, come with a later
+release.
 
 **`UnitQuantity`** is a choice of a count, `each` (UN/ECE Recommendation
 20's `EA`), or an amount by `mass`, `volume`, `length` or `area`, the

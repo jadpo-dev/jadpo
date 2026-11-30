@@ -16,3 +16,23 @@ example US
 text US
 json "US"
 stored 'US'
+
+example FR
+text FR
+json "FR"
+stored 'FR'
+
+example IT
+text IT
+json "IT"
+stored 'IT'
+
+example JP
+text JP
+json "JP"
+stored 'JP'
+
+example AU
+text AU
+json "AU"
+stored 'AU'
