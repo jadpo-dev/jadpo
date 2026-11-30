@@ -261,15 +261,24 @@ pub fn rule_callables<'db>(db: &'db dyn Db, file: File) -> Vec<Callable<'db>> {
     };
     let mut out = Vec::new();
     for (index, decl) in source.decls().enumerate() {
-        let Decl::TypeDecl(decl) = decl else { continue };
-        let base = decl
-            .base()
-            .map(|base| tree::written(base.syntax()))
-            .unwrap_or_default();
-        if !super::shape::FieldsBase::from_base(&base).is_some_and(super::across::has_rules) {
-            continue;
-        }
-        for rule in 0..super::across::rule_members(decl.member_list()).len() {
+        let members = match decl {
+            Decl::TypeDecl(decl) => {
+                let base = decl
+                    .base()
+                    .map(|base| tree::written(base.syntax()))
+                    .unwrap_or_default();
+                if !super::shape::FieldsBase::from_base(&base).is_some_and(super::across::has_rules)
+                {
+                    continue;
+                }
+                decl.member_list()
+            }
+            // An entity's rules across its stored fields (area 5, "Rules
+            // across an entity's fields"; chunk Q14).
+            Decl::EntityDecl(decl) => decl.member_list(),
+            _ => continue,
+        };
+        for rule in 0..super::across::rule_members(members).len() {
             out.push(Callable::new(db, file, index as u32, Some(rule as u32)));
         }
     }
@@ -945,6 +954,30 @@ impl Body<'_> {
             }
             // A rule across an object type's fields (area 2).
             (Decl::TypeDecl(d), Some(index)) => {
+                let rule = super::across::rule_members(d.member_list())
+                    .into_iter()
+                    .nth(index as usize)?;
+                let host = name.clone()?;
+                let rule_name = rule.name().as_ref().and_then(tree::name_text);
+                Target {
+                    syntax: rule.syntax().clone(),
+                    context: Context::Rule,
+                    word: "rule",
+                    name: rule_name.map(|r| format!("{host}.{r}")),
+                    params: None,
+                    fails: None,
+                    contract: false,
+                    result: None,
+                    body: None,
+                    constant: None,
+                    rule: Some((host, rule.condition(), d.member_list())),
+                    backfill: None,
+                }
+            }
+            // A rule across an entity's stored fields (area 5, "Rules
+            // across an entity's fields"; chunk Q14), checked as an
+            // object's is.
+            (Decl::EntityDecl(d), Some(index)) => {
                 let rule = super::across::rule_members(d.member_list())
                     .into_iter()
                     .nth(index as usize)?;
