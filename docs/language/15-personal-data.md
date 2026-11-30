@@ -1465,6 +1465,10 @@ A subscriber to it in an app with no person is
   in another store follow straight after
   ([Records in another store](#records-in-another-store)), each store's
   share clearing the caches again as it commits.
+- **No rule stands in its way.** A rule across an entity's fields may
+  not read a field erasure or retention clears
+  (`data.rule_erased_field`), so the records erasure keeps never break
+  one ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 - **Records with a lifecycle** are removed outright, not soft-deleted.
   Your own code can't do that, but erasure, like purge, is an operation
   the compiler generates, so it can

@@ -1465,7 +1465,9 @@ A field's rules say what one value may be. A rule across fields says how
 the values of one object relate: a booking ends after it starts, a
 discount is below the price. An `Object`, `Input` or `Output` names each
 such rule in its block, and the rule is checked whenever a value of the
-type is made.
+type is made. An entity names rules across its stored fields the same
+way, and every write keeps them
+([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 
 ```jadpo check project=across-fields file=types.jadpo hidden
 type Moment = Instant {}
@@ -1537,7 +1539,8 @@ test "a booking that ends before it starts is refused" {
 - **A query's result type has none** (`query.result_rule`,
   [Reads and writes](06-reads-and-writes.md)). A read has no `attempt` to
   map a broken rule, so the type is refused rather than each row checked as
-  it is read.
+  it is read. An entity's own rules are kept by every write, so a stored
+  record that breaks one is a defect when it is read.
 - **An object literal can break one.** Building a type with rules is a
   construction, mapped as `Type(value)` is
   ([Construction failures by rule](#construction-failures-by-rule)). Each

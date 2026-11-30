@@ -492,52 +492,177 @@ A rule can hold across an entity's stored fields, as one holds across an
 object's ([Rules across fields](02-values-and-types.md#rules-across-fields)):
 a booking never ends before it starts, whichever action writes it.
 
-```jadpo fragment
-type Moment = Instant {}
+```jadpo check project=entity-rules file=app.jadpo hidden
+application {}
+```
 
+```jadpo check project=entity-rules file=domains/stays/types/moment.jadpo hidden
+/// A moment a booking starts or ends.
+type Moment = Instant {}
+```
+
+```jadpo check project=entity-rules file=domains/stays/failures/booking_backwards.jadpo hidden
+/// The booking would end before it starts.
+type BookingBackwards = Failure {
+    kind: FailureKind.conflict
+    message: "A booking ends after it starts."
+}
+```
+
+```jadpo check project=entity-rules file=domains/stays/entities/booking.jadpo migrate=initial
+use stays/types { Moment }
+
+/// A room booked from one moment to another.
 entity Booking {
     id: Uuid
     starts: Moment
     ends: Moment
 
     rule ends_after_start: ends > starts
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
 }
+```
+
+Creating a booking maps the rule, since nothing it is given proves it,
+and so does moving its end by `id`, which leaves `starts` as it is
+stored:
+
+```jadpo check project=entity-rules file=domains/stays/actions/book.jadpo
+use stays/entities { Booking }
+use stays/types { Moment }
+use stays/failures { BookingBackwards }
+
+/// Books a room from `starts` to `ends`.
+action book(starts: Moment, ends: Moment) fails BookingBackwards -> Booking {
+    return attempt Booking.create {
+        set: {
+            starts: starts
+            ends: ends
+        }
+        conflict: {
+            Booking.ends_after_start: BookingBackwards
+        }
+    }
+}
+```
+
+```jadpo check project=entity-rules file=domains/stays/actions/extend.jadpo
+use stays/entities { Booking, BookingNotFound }
+use stays/types { Moment }
+use stays/failures { BookingBackwards }
+
+/// Moves a booking's end, leaving its start as it is stored.
+action extend(booking_id: Booking.id, ends: Moment) fails BookingNotFound, BookingBackwards -> Booking {
+    return attempt Booking.update(booking_id) {
+        set: {
+            ends: ends
+        }
+        conflict: {
+            Booking.ends_after_start: BookingBackwards
+        }
+    }
+}
+```
+
+These tests run on PostgreSQL:
+
+```jadpo check project=entity-rules file=domains/stays/actions/book.test.jadpo
+use stays/entities { Booking }
+use stays/failures { BookingBackwards }
+
+test "a booking that ends before it starts is refused" {
+    assert book("2026-03-02T10:00:00Z", "2026-03-02T09:00:00Z") fails BookingBackwards
+    var booking: Booking = attempt book("2026-03-02T09:00:00Z", "2026-03-02T10:00:00Z")
+    assert booking.ends == "2026-03-02T10:00:00Z"
+}
+```
+
+```jadpo check project=entity-rules file=domains/stays/actions/extend.test.jadpo
+use stays/entities { Booking }
+use stays/failures { BookingBackwards }
+
+test "a booking moved to end before it starts is refused" {
+    var booking: Booking = make.Booking {
+        starts: "2026-03-02T09:00:00Z"
+        ends: "2026-03-02T10:00:00Z"
+    }
+    assert extend(booking.id, "2026-03-02T08:00:00Z") fails BookingBackwards
+    var later: Booking = attempt extend(booking.id, "2026-03-02T11:00:00Z")
+    assert later.ends == "2026-03-02T11:00:00Z"
+}
+```
+
+The first migration holds the rule in the database, and the update
+checks it in its statement, against the stored start:
+
+```sql
+ALTER TABLE "booking" ADD CONSTRAINT "booking_ends_after_start_rule" CHECK ("ends" > "starts");
+
+UPDATE "booking"
+SET "ends" = $1
+WHERE "id" = $2
+  AND $1 > "starts"
+  ...
 ```
 
 - **Written as an object's are.** `rule name: condition`, after the
   fields, names the entity's own stored fields bare and uses what an
   object's rule may use, and nothing else: no other record, not even
   through a reference, no caller and no clock. Its name is its own among
-  the entity's fields, rules and unique rules.
-- **Every write keeps it.** A create, an update, a patch, a transition, a
-  counter and a backfill each keep every rule over the fields they write.
-  Where what the write gives proves the rule, as a construction is proved
-  (the values given, their declared ranges and the conditions around the
-  write), there is nothing more to write. Otherwise the write maps the
-  rule in its `conflict:` block, keyed `Booking.ends_after_start`, to a
-  failure of kind `conflict`, with no catch-all, as it maps a unique rule
+  the entity's fields, rules and unique rules (`type.rule_name_taken`).
+- **Every write keeps it.** A create keeps every rule, and an update, a
+  patch, a counter and a transition every rule over the fields they
+  write. Where what the write gives proves the rule, as a
+  construction is proved (the values given, their declared ranges and
+  the conditions around the write), there is nothing more to write.
+  Otherwise the write maps the rule in its `conflict:` block, keyed
+  `Booking.ends_after_start`, to a failure of kind `conflict`, with no
+  catch-all, as it maps a unique rule
   ([When a write is refused](06-reads-and-writes.md#when-a-write-is-refused)).
+  A data builder makes its record through the entity's create, so it is
+  given every field a rule reads (`type.missing_field`), and a record it
+  makes that breaks a rule fails the test.
 - **Say it on the `Input` too.** `pick:` copies fields, never rules, so
   write the same rule on the `Input` a route takes, and a request that
   breaks it answers 422 before anything runs.
-- **Checked in the write.** A create, or a change to a record the action
-  loaded, is checked before it is sent. A change by `id` that leaves a
-  field the rule reads as it is checks the rule in its statement, against
-  the stored value, as [a one-step update that
-  refuses](06-reads-and-writes.md#a-one-step-update-that-refuses) does. A
-  rule with no SQL form can't be checked there, so that write is refused
-  while compiling, and its next step loads the record first.
-- **The database holds it.** A rule whose condition has an exact SQL form
-  is also a `CHECK` constraint, `<table>_<rule>_rule`, added, proved and
-  changed as a field's check is
+- **Checked in the write.** A create, a change to a record the action
+  loaded, and a change by `id` that gives every field the rule reads are
+  checked before anything is sent. A change by `id` that leaves a field
+  the rule reads as it is, or works one out from what is stored, and a
+  transition, check the rule in their statement, against the stored
+  value, as [a one-step update that
+  refuses](06-reads-and-writes.md#a-one-step-update-that-refuses) does:
+  writing no row asks which it was, a missing record or the rule. A rule
+  with no SQL form can't be checked there, so that write is refused while
+  compiling (`data.stored_value_unproven`), and its next step loads the
+  record first. An entity in Redis runs no statement, so every rule there
+  is checked before the write, from a loaded record or the values given.
+- **The database holds it.** A rule whose condition has an exact SQL
+  form is also a `CHECK` constraint, `<table>_<rule>_rule`, added, proved
+  and changed as a field's check is
   ([A field's rules in the database](#a-fields-rules-in-the-database)), so
   `jadpo migrate apply` won't add one while stored records break it, and
-  says how many do. Any other rule is the application's alone, as a
-  pattern is. A stored record that breaks a rule is a defect when it is
-  read, naming the rule and never a value.
+  says how many do. An exact SQL form reads only fields kept whole in one
+  column that can't be `none` (numbers, durations, instants, dates,
+  `Bool`, `Uuid`, text and enums without data), number and `Bool`
+  literals and variants, with `and`, `or`, `not`, `+` and `-` of numbers
+  and durations, `==` and `!=`, and the orderings of numbers, durations,
+  instants and dates, never of text, which PostgreSQL orders by its
+  collation. Any other rule is the application's alone, as a pattern is.
+- **Checked when it is read.** A read that holds every field a rule
+  reads holds each record to it, as it holds each field to its own
+  rules: a stored record that breaks one is a defect, naming the rule and
+  never a value: `` a stored `Booking` that breaks its rule
+  `ends_after_start` ``.
 - **Erasure never breaks one.** A rule may not read a field that erasure
-  or retention clears or rewrites, since erasing a person must always
-  succeed ([What erasure reaches](15-personal-data.md#what-erasure-reaches)).
+  or retention clears, since erasing a person must always succeed
+  (`data.rule_erased_field`;
+  [What erasure reaches](15-personal-data.md#what-erasure-reaches)).
 
 ### Totals the runtime keeps
 
@@ -613,10 +738,8 @@ entity Cheer {
 - **Not across stores or domains**, and not on an entity in Redis. Count
   those with an event and a subscriber's counter.
 
-Not built yet: rules across an entity's fields and totals the runtime
-keeps. Until they are, write the rule on the `Input` a write takes, and
-keep a count with a counter update in each action that changes what it
-counts.
+Not built yet: totals the runtime keeps. Until they are, keep a count
+with a counter update in each action that changes what it counts.
 
 ## Unique rules
 <!-- topic: unique-rules -->
@@ -3346,7 +3469,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |
 | `CHECK` constraints holding fields' rules in the database | Built: variants, bounds and lengths, widened at once and narrowed by the migration after a refit ([A field's rules in the database](#a-fields-rules-in-the-database)). |
-| Rules across an entity's fields | Not built yet: an entity's `rule`, kept by its writes, mapped in `conflict:` and held by a `CHECK` constraint ([Rules across an entity's fields](#rules-across-an-entitys-fields)). |
+| Rules across an entity's fields | Partly built: an entity's `rule`, kept by every create, update, patch and transition, checked before the write or in its statement, mapped in `conflict:`, held by a `CHECK` constraint where it has an exact SQL form, and checked on read ([Rules across an entity's fields](#rules-across-an-entitys-fields)). Not built yet: a backfill worked out in Jadpo held to a rule, which only a rule's `CHECK` holds now. |
 | Totals the runtime keeps (`total:`) | Not built yet: a `count` or `sum` of related records kept on a field in the same transaction as each write to them, a bound on it refusing the write ([Totals the runtime keeps](#totals-the-runtime-keeps)). |
 | Standard types stored in named columns, and the standard collections | Built: each is stored, read back, and compared and ordered in a query as code compares and orders it. |
 | Manifest nodes | Built: a node for each entity's placement, unique rule, index and reference, with `references` edges between entities, one for each system table and migration snapshot, and one for each lifecycle and transition (`lifecycle Todo`, `transition Todo.delete`, with its `when:`, whether it can refuse a record and the fields it sets). |

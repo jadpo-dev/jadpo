@@ -99,6 +99,10 @@ pub struct Returned {
     /// 5.9d), as a read's [`crate::read::Select::held`].
     pub held: Vec<Option<crate::read::FieldRules>>,
     pub record: Record,
+    /// The rules across the entity's fields the record is held to when
+    /// read back (chunk Q14), as a read's [`crate::read::Select::rules`].
+    #[serde(default)]
+    pub rules: Vec<crate::read::ReadCheck>,
 }
 
 /// One write: its statement, its parameters, what it returns and the
@@ -177,6 +181,49 @@ pub struct WritePlan {
     /// runs nothing.
     #[serde(default)]
     pub redis: Option<Box<crate::redis::RedisWrite>>,
+    /// The rules across the entity's fields it checks before anything is
+    /// sent (area 5, "Rules across an entity's fields"; chunk Q14): every
+    /// rule of a create, and each rule over the fields a change to a loaded
+    /// record writes, or an update by `id` gives every field of. A change
+    /// by `id` that leaves a field a rule reads as it is checks the rule in
+    /// its statement instead, as [`Guard::rules`] says.
+    #[serde(default)]
+    pub rules: Vec<RecordCheck>,
+}
+
+/// A rule across an entity's fields a write checks before its statement
+/// (area 5, "Rules across an entity's fields"; chunk Q14): the record as
+/// it would be once written, each field from where the write takes it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct RecordCheck {
+    /// `Booking.ends_after_start`, as a refusal and a defect name it.
+    pub name: String,
+    pub rule: crate::across::CrossRule,
+    /// Each of the entity's fields, in the order it declares them, as the
+    /// rule's locals number them.
+    pub fields: Vec<RuleValue>,
+    /// The position in `refusals` of the arm mapping it; `None` when the
+    /// values the write gives prove it, or for a data builder, so a record
+    /// that breaks it anyway is a defect.
+    pub refusal: Option<u32>,
+}
+
+/// Where a field's value comes from for a [`RecordCheck`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum RuleValue {
+    /// As a parameter's value is found: an input, a field of a loaded
+    /// record, the clock, a new identity.
+    Source(WriteSource),
+    /// A value fixed while compiling: a lifecycle's `initial:`.
+    Constant(crate::Constant),
+    /// A patch's field when the patch supplied it, else `otherwise`.
+    Patched {
+        supplied: WriteSource,
+        value: WriteSource,
+        otherwise: Box<RuleValue>,
+    },
+    /// No value: an optional field the create leaves out.
+    None,
 }
 
 /// A `File` field a write sets, and what the file it is given must be
