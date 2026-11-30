@@ -291,14 +291,7 @@ work below (Richard, 2026-11-08).
      when one company's users all get the flag set for it, in a route and a
      subscriber, on both executors, and a non-member's `GET /flags` leaves
      it out.
-   - [ ] **B18 Turning a rate limit off** `opus · high`: area 16, "Turning a
-     limit off: `rate_limit: none`"; area 7, "The public API record" and
-     "OpenAPI"; area 18, "Acceptances". `rate_limit: none` on a route or an
-     API, `PolicyChange.rate_limit_removed`, `rate_limit none` in the
-     record, `x-jadpo-rate-limit` and `jadpo routes`, a refused credential
-     still counted and generated routes kept. Done when a route with it
-     takes a thousand requests a minute natively and on workerd, and
-     `jadpo check` fails until its acceptance is there.
+   - [x] **B18 Turning a rate limit off**: area 16, "Turning a limit off: `rate_limit: none`", and its notes, "Turning a rate limit off, as built"; area 7, "The `x-jadpo` fields" and "Breaking changes"; area 18, "Acceptances" and "What a first record holds".
 3. Debugging and review (area 17): `why` for anything but a schedule,
    `jadpo trace` and the timelines (the trace `--keep-failed` keeps, each
    step's state, an email's link to its trace), `test new --from` and

@@ -1,6 +1,7 @@
 //! A route's and an API's own `rate_limit:` (area 16, "Rate limits"; chunk
 //! G4): what `requests:`, `within:` and `by:` may hold, and a window a
-//! store can't count refused where it is written.
+//! store can't count refused where it is written. `rate_limit: none` turns
+//! them off (chunk B18).
 
 use crate::support;
 
@@ -222,7 +223,8 @@ fn a_limit_is_in_the_routes_plan_with_what_counts_it() {
         .routes()
         .map(|(group, route)| {
             let limit = jadpo_check::routes::limit_of(apis, group, route).expect("a limit");
-            (route.label(), limit.limit, limit.by, limit.counted)
+            let own = limit.own().expect("a limit of its own").clone();
+            (route.label(), own.limit, own.by, own.counted)
         })
         .collect();
     assert_eq!(
@@ -266,4 +268,54 @@ fn a_limit_is_in_the_routes_plan_with_what_counts_it() {
             "{route:?}"
         );
     }
+}
+
+/// `rate_limit: none` turns a route's limits off, or an API's for its
+/// routes that write none (area 16, "Turning a limit off"); a route's own
+/// limit still stands in an API whose limits are off, and nothing is left
+/// for a store to count.
+#[test]
+fn rate_limit_none_turns_the_limits_off() {
+    use jadpo_db::Database;
+    use jadpo_std::http::RouteLimit;
+
+    assert_eq!(on_a_route("        rate_limit: none\n"), CLEAN);
+    assert_eq!(
+        problems(ON_THE_BINDING, "        rate_limit: none\n"),
+        CLEAN
+    );
+    assert_eq!(problems(&api("            rate_limit: none\n"), ""), CLEAN);
+    assert_eq!(
+        on_a_route("        rate_limit: off\n"),
+        ["domains/memos/routes/memos.jadpo route.rate_limit_invalid: `rate_limit:` holds no block"]
+    );
+
+    let routes = route("        rate_limit: none\n");
+    let application = api("            rate_limit: none\n");
+    let more = "use memos/types { MemoView }\nuse memos/actions { keep_memo }\n\nroutes Others {\n    prefix: /others\n\n    POST / {\n        authentication: RouteAuthentication.none\n        output: MemoView\n        run: keep_memo()\n    }\n\n    POST /counted {\n        authentication: RouteAuthentication.none\n        rate_limit: {\n            requests: 5\n            within: 1m\n        }\n        output: MemoView\n        run: keep_memo()\n    }\n}\n";
+    let mut files: Vec<(&str, &str)> = vec![
+        ("app.jadpo", application.as_str()),
+        ("domains/memos/routes/memos.jadpo", routes.as_str()),
+        ("domains/memos/routes/others.jadpo", more),
+    ];
+    files.extend_from_slice(MEMOS);
+    let db = Database::default();
+    let project = support::project(&db, Layout::Project, &files);
+    let apis = jadpo_check::routes::api_table(&db, project);
+    let groups = jadpo_check::routes::groups(&db, project);
+    let limits: Vec<(String, bool)> = groups
+        .routes()
+        .map(|(group, route)| {
+            let limit = jadpo_check::routes::limit_of(apis, group, route).expect("a limit");
+            (route.label(), limit == RouteLimit::Off)
+        })
+        .collect();
+    assert_eq!(
+        limits,
+        [
+            ("POST /memos".to_string(), true),
+            ("POST /others".to_string(), true),
+            ("POST /others/counted".to_string(), false),
+        ]
+    );
 }
