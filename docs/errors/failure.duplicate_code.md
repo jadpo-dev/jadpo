@@ -53,8 +53,9 @@ decides which failure each code your clients see stands for.
 The runtime answers some requests with codes of its own, such as
 `invalid_input` for request input that breaks a rule, so no failure may
 take them: `invalid_input`, `invalid_request`, `route_not_found`,
-`deadline_exceeded`, `transaction_unavailable`, `read_unavailable`,
-`outcome_unknown` and `internal_fault`. A failure whose name gives one of
+`deadline_exceeded`, `precondition_failed`, `transaction_unavailable`,
+`read_unavailable`, `outcome_unknown` and `internal_fault`. A failure whose
+name gives one of
 these codes is the same error:
 
 main.jadpo:

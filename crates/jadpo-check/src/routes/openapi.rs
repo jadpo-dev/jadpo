@@ -49,7 +49,7 @@ use crate::lookups::Lookup;
 
 /// The responses every route shares, by status, with the code and message
 /// each sends (area 7, "How failures reach the client").
-const SHARED: [(&str, &str, &str, &str); 9] = [
+const SHARED: [(&str, &str, &str, &str); 10] = [
     (
         "400",
         "InvalidRequest",
@@ -61,6 +61,12 @@ const SHARED: [(&str, &str, &str, &str); 9] = [
         "IdempotencyKeyInFlight",
         "conflict",
         "A request with this `Idempotency-Key` is still running; retry once it has finished.",
+    ),
+    (
+        "412",
+        "PreconditionFailed",
+        "precondition_failed",
+        "The request sent `If-Match` or `If-Unmodified-Since`; Jadpo sends no entity tags or dates, so the condition can't hold and nothing ran. A change made from an old copy sends the record's version in the body instead.",
     ),
     (
         "413",
@@ -948,6 +954,7 @@ fn generated_get(
         out.set("security", Vec::<Value>::new());
     }
     responses.set("400", shared_response("InvalidRequest"));
+    responses.set("412", shared_response("PreconditionFailed"));
     responses.set("413", shared_response("RequestTooLarge"));
     responses.set("422", shared_response("InvalidInput"));
     responses.set("429", shared_response("RateLimited"));
@@ -1123,6 +1130,7 @@ fn exchange_operation(
         );
     }
     responses.set("400", shared_response("InvalidRequest"));
+    responses.set("412", shared_response("PreconditionFailed"));
     responses.set("413", shared_response("RequestTooLarge"));
     responses.set("422", shared_response("InvalidInput"));
     responses.set("429", shared_response("RateLimited"));
@@ -1365,6 +1373,7 @@ fn passkey_operation(
         );
     }
     responses.set("400", shared_response("InvalidRequest"));
+    responses.set("412", shared_response("PreconditionFailed"));
     responses.set("413", shared_response("RequestTooLarge"));
     responses.set("422", shared_response("InvalidInput"));
     responses.set("429", shared_response("RateLimited"));
@@ -1651,6 +1660,7 @@ fn privacy_operation(
         );
     }
     responses.set("400", shared_response("InvalidRequest"));
+    responses.set("412", shared_response("PreconditionFailed"));
     responses.set("413", shared_response("RequestTooLarge"));
     responses.set("422", shared_response("InvalidInput"));
     if step == S::Request {
@@ -1860,6 +1870,7 @@ fn magic_link_operation(
         );
     }
     responses.set("400", shared_response("InvalidRequest"));
+    responses.set("412", shared_response("PreconditionFailed"));
     responses.set("413", shared_response("RequestTooLarge"));
     responses.set("422", shared_response("InvalidInput"));
     if step == S::Request {
@@ -2372,6 +2383,7 @@ fn confirmation_operation(
         );
     }
     responses.set("400", shared_response("InvalidRequest"));
+    responses.set("412", shared_response("PreconditionFailed"));
     responses.set("413", shared_response("RequestTooLarge"));
     responses.set("422", shared_response("InvalidInput"));
     responses.set("429", shared_response("RateLimited"));
@@ -2672,6 +2684,7 @@ fn operation(
     // Any request can be unreadable or too large, and a query string or
     // body a route doesn't read is unknown input.
     responses.set("400", shared_response("InvalidRequest"));
+    responses.set("412", shared_response("PreconditionFailed"));
     responses.set("413", shared_response("RequestTooLarge"));
     if responses.get("422").is_none() {
         responses.set("422", shared_response("InvalidInput"));

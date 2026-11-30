@@ -440,6 +440,12 @@ pub fn equal(column: &str, value: &str) -> String {
     format!("{} = {value}", ident(column))
 }
 
+/// `column <> value`: a record's version other than the one a change was
+/// made from (area 6, "A change made from an old copy"; chunk Q16).
+pub fn not_equal(column: &str, value: &str) -> String {
+    format!("{} <> {value}", ident(column))
+}
+
 /// `column < value`.
 pub fn less_than(column: &str, value: &str) -> String {
     format!("{} < {value}", ident(column))

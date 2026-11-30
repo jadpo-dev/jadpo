@@ -2208,6 +2208,7 @@ impl Lower<'_> {
         let mut patch_input: Option<String> = None;
         let mut when_supplied = Vec::new();
         let mut conflicts = Vec::new();
+        let mut expected_version = None;
         // The arms of each construction over stored fields `set:` gives,
         // after the `conflict:` arms (area 6, "A one-step update that
         // refuses"; chunk Q2b).
@@ -2237,6 +2238,12 @@ impl Lower<'_> {
                     }
                     self.stored_arms = outer;
                 }
+                Some("expected_version") => match member.value() {
+                    Some(value) if fact.expected_version => {
+                        expected_version = Some(self.expr(&value));
+                    }
+                    _ => self.scan(member.syntax()),
+                },
                 Some("patch") => {
                     if let Some(value) = member.value() {
                         if let Some(Ty::Named(input)) =
@@ -2322,6 +2329,10 @@ impl Lower<'_> {
                                 entity: holder,
                                 name,
                             } => transition_key(self.names.registry(), holder, name),
+                            Breach::Version {
+                                entity: holder,
+                                field,
+                            } => field_key(self.names, holder, std::slice::from_ref(field)),
                             // A rule across the entity's fields (chunk Q14).
                             Breach::Rule {
                                 entity: holder,
@@ -2394,6 +2405,7 @@ impl Lower<'_> {
             set,
             patch,
             when_supplied,
+            expected_version,
             conflicts,
             missing,
             not_found: fact
@@ -2526,6 +2538,7 @@ impl Lower<'_> {
             set,
             patch: None,
             when_supplied: Vec::new(),
+            expected_version: None,
             conflicts: Vec::new(),
             missing,
             not_found: None,

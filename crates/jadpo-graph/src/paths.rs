@@ -412,11 +412,13 @@ pub fn children_of(expr: &Expr) -> Vec<SiteId> {
             set,
             patch,
             when_supplied,
+            expected_version,
             ..
         } => {
             out.extend(*target);
             out.extend(set.iter().map(|(_, site)| *site));
             out.extend(*patch);
+            out.extend(*expected_version);
             for (_, fields) in when_supplied {
                 out.extend(fields.iter().map(|(_, site)| *site));
             }

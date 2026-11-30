@@ -394,6 +394,8 @@ rules! {
         "An action erases a person, and the application doesn't say where the erasure log is kept, so restoring a backup would bring them back";
     DATA_ERASURE_LOG_STORE: "data.erasure_log_store", area 15, Error, Human,
         "The erasure log is kept somewhere restoring a person's database would take it back with them, or somewhere it can't be kept";
+    DATA_EXPECTED_VERSION_UNVERSIONED: "data.expected_version_unversioned", area 6, Error, Agent,
+        "A write says `expected_version:` of an entity that keeps no `RecordVersion`";
     DATA_EXPIRY_REQUIRED: "data.expiry_required", area 5, Error, Agent,
         "An entity kept in Redis doesn't say with `expires_after:` how long its records live";
     DATA_EXPIRY_UNEXPECTED: "data.expiry_unexpected", area 5, Error, Agent,
@@ -466,6 +468,8 @@ rules! {
         "A setting under `privacy:` isn't one of its settings, or isn't valid";
     DATA_READ_IN_LOOP: "data.read_in_loop", area 6, Error, Agent,
         "A query or another database read, such as a `get`, is inside a `for` loop";
+    DATA_RECORD_VERSION_INVALID: "data.record_version_invalid", area 5, Error, Agent,
+        "An entity keeps more than one `RecordVersion`, or one that can be `none`";
     DATA_REDIS_UNSUPPORTED: "data.redis_unsupported", area 5, Error, Human,
         "An entity kept in Redis, or a write of one, uses what only a database keeps, such as a lifecycle, a reference or an index over several fields";
     DATA_REFERENCE_ACROSS_STORES: "data.reference_across_stores", area 5, Error, Human,

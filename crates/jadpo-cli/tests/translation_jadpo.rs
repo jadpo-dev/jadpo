@@ -34,13 +34,14 @@ const FILES: &[(&str, &str)] = &[
     ),
 ];
 
-const REQUESTS: [&str; 10] = [
+const REQUESTS: [&str; 11] = [
     "deadline_exceeded",
     "idempotency_key_reused",
     "internal_fault",
     "invalid_input",
     "invalid_request",
     "method_not_allowed",
+    "precondition_failed",
     "rate_limited",
     "request_too_large",
     "route_not_found",
@@ -98,7 +99,7 @@ fn builtin_lists_the_messages_of_the_features_the_app_has_on() {
     assert!(!out.contains("authentication_required"), "{out}");
     assert!(!out.contains("magic_link_email"), "{out}");
     // Both locales are shipped, so nothing is left to word.
-    assert!(out.contains("11 messages"), "{out}");
+    assert!(out.contains("12 messages"), "{out}");
     assert!(!out.contains("needs"), "{out}");
 }
 
@@ -112,7 +113,7 @@ fn builtin_says_which_locales_the_app_still_has_to_word() {
         .find(|line| line.starts_with("  invalid_input "))
         .unwrap_or_default();
     assert!(line.ends_with("  needs fr_fr"), "{out}");
-    assert!(out.contains("11 messages: 10 need wording"), "{out}");
+    assert!(out.contains("12 messages: 11 need wording"), "{out}");
     // The shipped wording is replaced by the app's.
     write(&root, "translations/fr_fr.jadpo", &words(&REQUESTS));
     let (_, now) = plain(&root, &["translations", "builtin"]);
@@ -126,7 +127,7 @@ fn builtin_as_data() {
     assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
     let document: serde_json::Value = serde_json::from_str(&done.stdout).expect("json");
     let messages = document["data"]["messages"].as_array().expect("messages");
-    assert_eq!(messages.len(), 11);
+    assert_eq!(messages.len(), 12);
     let invalid_input = messages
         .iter()
         .find(|message| message["key"] == "invalid_input")
@@ -247,7 +248,7 @@ fn a_locale_in_progress_is_listed_and_falls_back_to_what_jadpo_ships() {
         "{listed}"
     );
     assert!(
-        listed.contains("10 outstanding: 10 missing, 1 locale"),
+        listed.contains("11 outstanding: 11 missing, 1 locale"),
         "{listed}"
     );
     // The export has text for it all the same.

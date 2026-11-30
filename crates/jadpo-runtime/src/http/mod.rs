@@ -306,6 +306,13 @@ pub(crate) const METHOD_NOT_ALLOWED: (u16, &str, &str) = (
     "This path doesn't answer this method.",
 );
 const RATE_LIMITED: (u16, &str, &str) = (429, "rate_limited", "Too many requests.");
+/// A request made conditional on an entity tag or a date, neither of which
+/// Jadpo sends (area 7, "Conditional headers"; chunk Q16).
+const PRECONDITION_FAILED: (u16, &str, &str) = (
+    412,
+    "precondition_failed",
+    "This server sends no entity tags or dates, so the request's condition can't hold.",
+);
 pub(crate) const REQUEST_TOO_LARGE: (u16, &str, &str) =
     (413, "request_too_large", "The request body is over 1 MB.");
 const DEADLINE_EXCEEDED: (u16, &str, &str) = (
@@ -829,12 +836,25 @@ async fn route_request(
         response.headers.push(("allow".to_string(), allow.allow()));
         return response;
     };
+    // A condition on an entity tag or a date can't hold, since Jadpo sends
+    // neither, so the request is refused before anything runs, whatever
+    // its method: a client that believes its write is guarded never has
+    // it go ahead unguarded (area 7, "Conditional headers"; chunk Q16).
+    if request.header("if-match").is_some() || request.header("if-unmodified-since").is_some() {
+        let mut response = runtime_failure(PRECONDITION_FAILED, request_id, None);
+        response.route = app.routes.label(number);
+        return response;
+    }
     // The path it takes is recorded from here (area 16, "Path IDs";
     // chunk E1).
     record_route_path(ctx, app, number, route);
     // Work that never waits checks the deadline as it runs.
     ctx.set_deadline(Some(u64::from(route.deadline_ms)));
+    // A `HEAD` serves nothing, so it keeps none of the events what it runs
+    // emits (area 7, "A `GET` that runs an action"; chunk Q16).
+    ctx.set_serves_nothing(request.method == "HEAD");
     let mut response = run_route(app, executor, ctx, request, request_id, (number, route)).await;
+    ctx.set_serves_nothing(false);
     ctx.set_deadline(None);
     response.route = app.routes.label(number);
     response

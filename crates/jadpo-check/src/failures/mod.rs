@@ -26,12 +26,13 @@ pub const DECLARABLE_KINDS: [&str; 7] = [
 
 /// Codes the runtime answers with itself (area 4, "Faults" and "What the
 /// client sees"), so no declared failure may take them.
-pub const RUNTIME_CODES: [&str; 8] = [
+pub const RUNTIME_CODES: [&str; 9] = [
     "deadline_exceeded",
     "internal_fault",
     "invalid_input",
     "invalid_request",
     "outcome_unknown",
+    "precondition_failed",
     "read_unavailable",
     "route_not_found",
     "transaction_unavailable",
