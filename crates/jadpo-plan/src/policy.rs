@@ -842,6 +842,7 @@ pub(crate) fn uploads(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        apart: Default::default(),
     };
     wanted
         .iter()
@@ -904,6 +905,7 @@ pub(crate) fn lookup_gate(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        apart: Default::default(),
     };
     let mut statement = Statement::default();
     let mut whos = Vec::new();
@@ -970,6 +972,7 @@ pub(crate) fn gates(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        apart: Default::default(),
     };
     access
         .root

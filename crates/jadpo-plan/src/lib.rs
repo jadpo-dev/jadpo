@@ -62,6 +62,7 @@ use jadpo_graph::{Key, Kind, TypeRef};
 pub use jadpo_std::http::RouteTable;
 pub use jadpo_std::{Isolation, RuntimePlan};
 
+pub use caches::query_caches;
 pub use constant::Constant;
 pub use deployable::{Keep, Unkept};
 pub use jadpo_std::read::{MissingPlan, MissingValue};
@@ -1870,7 +1871,7 @@ impl Plan {
             cached
                 .iter()
                 .filter_map(|query| caches::route_cache(db, project, &tables, query))
-                .chain(caches::record_caches(db, project)),
+                .chain(caches::record_caches(db, project, &tables, &queries)),
         );
         routes.revisions = caching.longest_keep();
         for write in &mut writes {

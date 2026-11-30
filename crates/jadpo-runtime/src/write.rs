@@ -244,6 +244,9 @@ pub(crate) async fn write(
             // A delete taking someone's sign-in state gives a row for each
             // record it deleted (chunk 10.13b).
             None if plan.signs_out => transaction.query(sql, &params).await,
+            // A delete giving back what it removed of the fields a cache
+            // keeps entries apart by (chunk Q15).
+            None if !plan.apart.is_empty() => transaction.query(sql, &params).await,
             None => transaction
                 .execute(sql, &params)
                 .await
@@ -426,6 +429,14 @@ pub(crate) async fn write(
     };
     if let Some((row, id)) = versioned {
         ctx.checked_row(row, id);
+    }
+    // What it may have changed in a cache, cleared once the action commits
+    // (area 5, "Caches"; chunk Q9): by the values its row gives back of
+    // the fields entries are kept apart by (chunk Q15).
+    if !plan.clears.is_empty()
+        && let Some(boundary) = ctx.boundary_mut()
+    {
+        boundary.clearing(&crate::caches::resolved(plan, row));
     }
     let Some(returns) = &plan.returns else {
         crate::erasure::emit(ctx, &plan.erased, &rows, now)

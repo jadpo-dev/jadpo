@@ -431,17 +431,7 @@ work below (Richard, 2026-11-08).
       events. Done when two renames from one copy end in one
       `TodoChanged` on both executors, a counter beside them still
       commits, and a `HEAD` of area 7's dish route emits nothing.
-    - [ ] **Q15 Clearing only the cache entries a change affects** `opus ·
-      xhigh`: area 5, "What a change clears" and its notes; area 16, "How a
-      cache is kept"; area 14, "The `build/` folder" (the query report);
-      compiler-runtime, "Caches" and "Record caches". Entries kept apart by
-      each `==` against an argument and by tenant, with a generation per
-      value; a write's statement giving the old values of the fields that
-      decide them; a record cache cleared by `id`; everything else by
-      entity, as now. Done when, on both executors, a change to a product
-      leaves another category's cached page served from the cache, moving
-      it clears both categories, one tenant's change clears nothing of
-      another's, and a cascade still clears the entity.
+    - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
     - [ ] **Q17 Totals the runtime keeps** `opus · xhigh` after Q14 and Q15:
       area 5, "Totals the runtime keeps"; area 6, "Counters and other
       one-step updates" and "A one-step update that refuses"; area 9,

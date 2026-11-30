@@ -41,7 +41,14 @@ fn shared_cache(url: &str) {
         let product = tags(&["Product"]);
         let category = tags(&["Category"]);
         let kept = first
-            .keep("jadpo:cache:entry:shelf", b"{\"v\":1}", 60_000, &product, 0)
+            .keep(
+                "jadpo:cache:entry:shelf",
+                b"{\"v\":1}",
+                60_000,
+                &product,
+                &product,
+                0,
+            )
             .await;
         assert_eq!(kept, Ok(vec![0]));
         first
@@ -49,6 +56,7 @@ fn shared_cache(url: &str) {
                 "jadpo:cache:entry:aisle",
                 b"{\"v\":2}",
                 60_000,
+                &category,
                 &category,
                 0,
             )
@@ -108,6 +116,7 @@ fn jadpo_devs_host_keeps_every_cache_in_memory() {
                 "jadpo:cache:entry:dev",
                 b"{}",
                 60_000,
+                &tags(&["Product"]),
                 &tags(&["Product"]),
                 0,
             )

@@ -171,11 +171,23 @@ pub struct WritePlan {
     #[serde(default)]
     pub signs_out: bool,
     /// The cached entries it may change, cleared once it commits (area 5,
-    /// "Caches"; chunk Q9): by cache, every entity it writes and, for a
-    /// delete, every entity referring to one; for an erasure, everything
-    /// every cache holds.
+    /// "Caches" and "What a change clears"; chunks Q9 and Q15): by cache,
+    /// the entity it writes, by the values its entries are kept apart by
+    /// where they are, and for a delete every entity its cascade may
+    /// reach, whole; for an erasure, everything every cache holds.
     #[serde(default)]
     pub clears: Vec<crate::caches::Clear>,
+    /// The entity it writes, by name.
+    #[serde(default)]
+    pub entity: String,
+    /// Where the row its statement gives back holds the value of each
+    /// field a cache keeps its entity's entries apart by, before the write
+    /// and after it (area 5, "What a change clears"; chunk Q15), by the
+    /// name its column was born with: a create gives each after, a delete
+    /// each before, and an update both, the one before read and locked in
+    /// its own statement.
+    #[serde(default)]
+    pub apart: Vec<HeldApart>,
     /// For an entity in Redis (area 6, "Reading and writing entities in
     /// Redis"; chunk Q10): what it keeps, in place of `sql`, which then
     /// runs nothing.
@@ -189,6 +201,16 @@ pub struct WritePlan {
     /// its statement instead, as [`Guard::rules`] says.
     #[serde(default)]
     pub rules: Vec<KeptRule>,
+}
+
+/// Where a write's row holds one field's value before and after it
+/// (chunk Q15): each a column of the row, by its place.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct HeldApart {
+    /// The name its column was born with.
+    pub field: String,
+    pub before: Option<u32>,
+    pub after: Option<u32>,
 }
 
 /// A rule across an entity's fields a write checks before its statement

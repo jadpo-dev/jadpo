@@ -1,8 +1,8 @@
-//! Caches (area 5, "Caches"; area 6, "Where a read comes from"; area 7,
-//! "Write revisions"; chunks Q9 and Q9b): a route's display read of a
-//! query with `cache:` is served from its cache, one of a record by `id`
-//! from its entity's record cache, and every committed change clears what
-//! it could have made stale.
+//! Caches (area 5, "Caches" and "What a change clears"; area 6, "Where a
+//! read comes from"; area 7, "Write revisions"; chunks Q9, Q9b and Q15): a
+//! route's display read of a query with `cache:` is served from its cache,
+//! one of a record by `id` from its entity's record cache, and every
+//! committed change clears what it could have made stale.
 //!
 //! - **What an entry is kept under.** The query's key and its read plan's
 //!   digest ([`RouteCache::key`]), every argument the route passes it and
@@ -21,9 +21,19 @@
 //!   a change committed meanwhile, and the entry is deleted. A clear adds
 //!   one to each generation and deletes every entry each list names, so a
 //!   change leaves no copy behind (area 15, "What erasure reaches").
+//! - **Entries kept apart by values** (chunk Q15, [`Tagged`]): an entry of
+//!   a query whose own entity's entries are kept apart is listed under a
+//!   tag for each value it is kept apart by and under its entity's whole,
+//!   and holds the difference between its entity's own generation and the
+//!   entity's covered tag, which a change to one record moves together,
+//!   beside each value's generation. A read kept apart by tenant asks
+//!   which tenants the caller belongs to, and their generations, before it
+//!   reads the store, and keeps them in its entry, whose next read asks
+//!   their generations again. A write works out the values each change
+//!   held and holds from its own statement's row ([`resolved`]).
 //! - **A record cache** ([`records`]): each record is kept whole, but for
 //!   the fields it leaves out, under a key worked out from its entity and
-//!   its `id`, one copy for every caller, listed under its entity alone.
+//!   its `id`, one copy for every caller, kept apart by its `id`.
 //!   Each time a copy is read it is held to the entity's `read:` grants in
 //!   Jadpo's own code ([`crate::policy::permits`]), as a record in Redis
 //!   is, so a caller policy doesn't let in finds nothing, then becomes what
@@ -47,10 +57,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use jadpo_std::caches::{Clear, RecordRead, RouteCache};
+use jadpo_std::caches::{By, Clear, RecordRead, RouteCache, covered_tag, value_tag, whole_tag};
 use jadpo_std::http::RoutePlan;
-use jadpo_std::read::{Cardinality, ReadPlan};
+use jadpo_std::read::{Cardinality, ReadPlan, SqlType, SqlValue};
 use jadpo_std::types::FailurePlan;
+use jadpo_std::write::{WriteOp, WritePlan};
 use jadpo_value::Value;
 
 use crate::http::{App, Request};
@@ -82,21 +93,30 @@ pub trait Cache {
         now: i64,
     ) -> LocalFuture<'a, Result<Looked, Unasked>>;
 
+    /// The generations of `tags` alone, at `now`.
+    fn generations<'a>(
+        &'a self,
+        tags: &'a [String],
+        now: i64,
+    ) -> LocalFuture<'a, Result<Vec<u64>, Unasked>>;
+
     /// Keeps `entry` under `key` for `keep_ms`, listed under each of
-    /// `tags`, then gives the generations of `tags` again.
+    /// `listed`, then gives the generations of `checked` again, in the
+    /// same write.
     fn keep<'a>(
         &'a self,
         key: &'a str,
         entry: &'a [u8],
         keep_ms: u64,
-        tags: &'a [String],
+        listed: &'a [String],
+        checked: &'a [String],
         now: i64,
     ) -> LocalFuture<'a, Result<Vec<u64>, Unasked>>;
 
     /// Deletes the entry under `key`.
     fn forget<'a>(&'a self, key: &'a str) -> LocalFuture<'a, Result<(), Unasked>>;
 
-    /// Clears every entry that reads any of `tags`: one more on each
+    /// Clears every entry listed under any of `tags`: one more on each
     /// one's generation, and each entry its list names deleted.
     fn clear<'a>(&'a self, tags: &'a [String], now: i64) -> LocalFuture<'a, Result<(), Unasked>>;
 }
@@ -197,12 +217,22 @@ impl Cache for MemoryCache {
         Box::pin(async move { Ok(looked) })
     }
 
+    fn generations<'a>(
+        &'a self,
+        tags: &'a [String],
+        _now: i64,
+    ) -> LocalFuture<'a, Result<Vec<u64>, Unasked>> {
+        let generations = self.memory().generations(tags);
+        Box::pin(async move { Ok(generations) })
+    }
+
     fn keep<'a>(
         &'a self,
         key: &'a str,
         entry: &'a [u8],
         keep_ms: u64,
-        tags: &'a [String],
+        listed: &'a [String],
+        checked: &'a [String],
         now: i64,
     ) -> LocalFuture<'a, Result<Vec<u64>, Unasked>> {
         let mut memory = self.memory();
@@ -215,14 +245,14 @@ impl Cache for MemoryCache {
                 expires,
             },
         );
-        let listed = now
+        let until = now
             .saturating_add(i64::try_from(jadpo_std::caches::LISTING_KEEP_MS).unwrap_or(i64::MAX));
-        for tag in tags {
+        for tag in listed {
             let (keys, expires) = memory.listings.entry(tag.clone()).or_default();
             keys.insert(key.to_string());
-            *expires = listed;
+            *expires = until;
         }
-        let generations = memory.generations(tags);
+        let generations = memory.generations(checked);
         Box::pin(async move { Ok(generations) })
     }
 
@@ -459,9 +489,16 @@ fn hashed(hasher: &mut blake3::Hasher, value: &Value) -> Option<()> {
     Some(())
 }
 
-/// One entry as it is kept: the generations its read began under, when it
-/// began, and the answer as the API sends it, written by `write`.
-fn entry(generations: &[u64], filled: i64, write: impl FnOnce(&mut String)) -> Vec<u8> {
+/// One entry as it is kept: what it holds of the generations its read
+/// began under ([`Tagged::signature`]), the tenants it was kept for when
+/// kept apart by tenant, when its read began, and the answer as the API
+/// sends it, written by `write`.
+fn entry(
+    generations: &[u64],
+    tenants: &[String],
+    filled: i64,
+    write: impl FnOnce(&mut String),
+) -> Vec<u8> {
     let mut out = String::from("{\"generations\":[");
     for (at, generation) in generations.iter().enumerate() {
         if at > 0 {
@@ -469,7 +506,20 @@ fn entry(generations: &[u64], filled: i64, write: impl FnOnce(&mut String)) -> V
         }
         out.push_str(&generation.to_string());
     }
-    out.push_str("],\"filled\":");
+    out.push(']');
+    if !tenants.is_empty() {
+        out.push_str(",\"tenants\":[");
+        for (at, tenant) in tenants.iter().enumerate() {
+            if at > 0 {
+                out.push(',');
+            }
+            out.push('"');
+            out.push_str(tenant);
+            out.push('"');
+        }
+        out.push(']');
+    }
+    out.push_str(",\"filled\":");
     out.push_str(&filled.to_string());
     out.push_str(",\"value\":");
     write(&mut out);
@@ -477,12 +527,22 @@ fn entry(generations: &[u64], filled: i64, write: impl FnOnce(&mut String)) -> V
     out.into_bytes()
 }
 
-/// An entry read back: its generations, when its read began, and its
-/// answer, read by `read`; `None` when it doesn't read.
+/// An entry read back.
+struct Found {
+    generations: Vec<u64>,
+    /// The digests of the tenants it was kept for, when kept apart by
+    /// tenant.
+    tenants: Vec<String>,
+    filled: i64,
+    value: Value,
+}
+
+/// An entry read back, its answer read by `read`; `None` when it doesn't
+/// read.
 fn read_entry(
     bytes: &[u8],
     read: impl FnOnce(&serde_json::Value, &jadpo_value::json::Numbers) -> Option<Value>,
-) -> Option<(Vec<u64>, i64, Value)> {
+) -> Option<Found> {
     let (json, numbers) = jadpo_value::json::parse(bytes)?;
     let generations = json
         .get("generations")?
@@ -490,15 +550,204 @@ fn read_entry(
         .iter()
         .map(serde_json::Value::as_u64)
         .collect::<Option<Vec<u64>>>()?;
+    let tenants = match json.get("tenants") {
+        Some(tenants) => tenants
+            .as_array()?
+            .iter()
+            .map(|tenant| tenant.as_str().map(str::to_string))
+            .collect::<Option<Vec<String>>>()?,
+        None => Vec::new(),
+    };
     let filled = json.get("filled")?.as_i64()?;
     let value = read(json.get("value")?, &numbers.within(&["value".to_string()]))?;
-    Some((generations, filled, value))
+    Some(Found {
+        generations,
+        tenants,
+        filled,
+        value,
+    })
 }
 
 /// The milliseconds a cache's entries count their age and expiry by: the
 /// host's wall clock, or a test's.
 fn now(ctx: &Ctx<'_>) -> i64 {
     crate::steps::wall(ctx)
+}
+
+/// What an entry is asked for, listed under and compared by (area 5,
+/// "What a change clears"; chunk Q15).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Tagged {
+    /// The tags whose generations a read asks for, in order: the entities
+    /// it reads whole; when kept apart, its entity's own and the covered
+    /// tag of the fields it is kept apart by; then each value's.
+    checked: Vec<String>,
+    /// The tags it is listed under: the entities it reads whole; when
+    /// kept apart, its entity's whole and each value's.
+    listed: Vec<String>,
+    /// How many of `checked` lead, held as they are.
+    plain: usize,
+    /// Whether `checked[plain]` and `checked[plain + 1]` are an entity's
+    /// own and its covered tag, held as their difference.
+    paired: bool,
+}
+
+impl Tagged {
+    /// An entry every change to each of `tags` clears.
+    fn whole(tags: Vec<String>) -> Tagged {
+        Tagged {
+            plain: tags.len(),
+            listed: tags.clone(),
+            checked: tags,
+            paired: false,
+        }
+    }
+
+    /// An entry reading `tags` whole and `entity`'s records kept apart by
+    /// `fields`, by the value tags `values`.
+    fn apart(tags: &[String], entity: &str, fields: &[String], values: Vec<String>) -> Tagged {
+        let mut checked = tags.to_vec();
+        checked.push(entity.to_string());
+        checked.push(covered_tag(entity, fields));
+        checked.extend(values.iter().cloned());
+        let mut listed = tags.to_vec();
+        listed.push(whole_tag(entity));
+        listed.extend(values);
+        Tagged {
+            checked,
+            listed,
+            plain: tags.len(),
+            paired: true,
+        }
+    }
+
+    /// The same, kept apart by `values` too: the tenants a read kept apart
+    /// by tenant found.
+    fn with(&self, values: &[String]) -> Tagged {
+        let mut tagged = self.clone();
+        tagged.checked.extend(values.iter().cloned());
+        tagged.listed.extend(values.iter().cloned());
+        tagged
+    }
+
+    /// What an entry holds of `generations`, those of [`Tagged::checked`]
+    /// in order: each as it is, but an entity's own and its covered tag,
+    /// held as the first less the second, which a change to one record
+    /// moves together and anything else that changes the entity doesn't.
+    fn signature(&self, generations: &[u64]) -> Vec<u64> {
+        let pair = self.plain + 1;
+        match (
+            self.paired,
+            generations.get(..self.plain),
+            generations.get(self.plain),
+            generations.get(pair),
+            generations.get(pair + 1..),
+        ) {
+            (true, Some(lead), Some(own), Some(covered), Some(rest)) => {
+                let mut held = lead.to_vec();
+                held.push(own.wrapping_sub(*covered));
+                held.extend_from_slice(rest);
+                held
+            }
+            _ => generations.to_vec(),
+        }
+    }
+
+    /// Every tag it is asked for or listed under, which a clear owed
+    /// keeps it from being served.
+    fn every(&self) -> Vec<String> {
+        let mut every = self.checked.clone();
+        every.extend(self.listed.iter().cloned());
+        every
+    }
+}
+
+/// How `cache`'s entry for `args`, or for the record `id`, is tagged, and,
+/// for one kept apart by tenant, the read that finds the caller's
+/// tenants; `None` when a value it is kept apart by can't be worked out,
+/// so the read goes to the store.
+fn tagging<'c>(
+    ctx: &Ctx<'_>,
+    cache: &'c RouteCache,
+    args: &[Value],
+    id: Option<&str>,
+) -> Option<(Tagged, Option<&'c ReadPlan>)> {
+    let Some(apart) = cache.apart.as_deref() else {
+        return Some((Tagged::whole(cache.tags.clone()), None));
+    };
+    let values = match &apart.by {
+        By::Arguments(params) => {
+            let mut values = Vec::with_capacity(params.len());
+            for param in params {
+                let value = crate::read::value_at(&param.source, args)?;
+                values.push(crate::read::to_sql(&value, param.ty).ok()?);
+            }
+            values
+        }
+        By::Record => vec![crate::read::to_sql(&Value::uuid(id?), SqlType::Uuid).ok()?],
+        // A read without policy reads every tenant: any change to the
+        // entity clears it.
+        By::Tenants(_) if ctx.unpoliced() => {
+            let mut tags = cache.tags.clone();
+            tags.push(apart.entity.clone());
+            return Some((Tagged::whole(tags), None));
+        }
+        By::Tenants(read) => {
+            let tagged = Tagged::apart(&cache.tags, &apart.entity, &apart.fields, Vec::new());
+            return Some((tagged, Some(read)));
+        }
+    };
+    let tag = value_tag(&apart.entity, &apart.fields, &values)?;
+    Some((
+        Tagged::apart(&cache.tags, &apart.entity, &apart.fields, vec![tag]),
+        None,
+    ))
+}
+
+/// The value tags of the tenants `digests` names, for an entry of
+/// `cache`'s kept apart by tenant.
+fn tenant_tags(cache: &RouteCache, digests: &[String]) -> Vec<String> {
+    let Some(apart) = cache.apart.as_deref() else {
+        return Vec::new();
+    };
+    let covered = covered_tag(&apart.entity, &apart.fields);
+    digests
+        .iter()
+        .map(|digest| format!("{covered}={digest}"))
+        .collect()
+}
+
+/// The tenants the caller belongs to, as `read` finds them, each as the
+/// digest its value tag ends in, in order; `None` when it can't say.
+async fn tenants_of(
+    ctx: &mut Ctx<'_>,
+    app: &App<'_>,
+    cache: &RouteCache,
+    read: &ReadPlan,
+) -> Option<Vec<String>> {
+    let apart = cache.apart.as_deref()?;
+    let found = crate::store(
+        ctx,
+        StoreOp::Read(read),
+        app.failures,
+        app.json,
+        &[],
+        Frame::ENTRY,
+    )
+    .await;
+    let Stored::Value(Value::List(records)) = found else {
+        return None;
+    };
+    let mut digests = BTreeSet::new();
+    for record in records.iter() {
+        let Value::Record(record) = record else {
+            return None;
+        };
+        let id = crate::read::to_sql(record.get("id")?, SqlType::Uuid).ok()?;
+        let tag = value_tag(&apart.entity, &apart.fields, &[id])?;
+        digests.insert(tag.rsplit_once('=')?.1.to_string());
+    }
+    Some(digests.into_iter().collect())
 }
 
 /// What a route's display read of `plan` gives, served from `cache` when
@@ -517,7 +766,10 @@ pub(crate) async fn read(
     let health = ctx.host().cache_health();
     let key = entry_key(ctx, cache, args);
     let secret = key.is_none();
-    let (Some(store), Some(codec), Some(key)) = (store, route.output, key) else {
+    let tagged = tagging(ctx, cache, args, None);
+    let (Some(store), Some(codec), Some(key), Some((tagged, tenants))) =
+        (store, route.output, key, tagged)
+    else {
         let how = if secret {
             CacheHow::Secret
         } else {
@@ -528,13 +780,13 @@ pub(crate) async fn read(
     };
     let monotonic = ctx.host().monotonic_ms();
     if !owed_cleared(ctx, &cache.store, store.as_ref(), health).await
-        || health.owes_any(&cache.store, &cache.tags)
+        || health.owes_any(&cache.store, &tagged.every())
     {
         ctx.cache_seen(cache, revision, CacheHow::Unanswered);
         return queried(ctx, app, plan, args).await;
     }
     let began = now(ctx);
-    let looked = match store.look(&key, &cache.tags, began).await {
+    let looked = match store.look(&key, &tagged.checked, began).await {
         Ok(looked) => looked,
         Err(why) => {
             fell_back(ctx, &cache.store, why, health, monotonic, &[]);
@@ -549,38 +801,85 @@ pub(crate) async fn read(
             let path = jadpo_value::json::Path::default().numbered(numbers);
             app.codecs.read(codec, json, &path, &mut problems)
         });
-        if let Some((generations, filled, value)) = found {
-            let age_ms = began.saturating_sub(filled);
-            if generations != looked.generations {
+        if let Some(found) = found {
+            let age_ms = began.saturating_sub(found.filled);
+            // The tenants it was kept for, asked again.
+            let mut asked = (tagged.clone(), looked.generations.clone());
+            if tenants.is_some() && !found.tenants.is_empty() {
+                let more = tenant_tags(cache, &found.tenants);
+                match store.generations(&more, began).await {
+                    Ok(generations) => {
+                        asked.0 = tagged.with(&more);
+                        asked.1.extend(generations);
+                    }
+                    Err(why) => {
+                        fell_back(ctx, &cache.store, why, health, monotonic, &[]);
+                        ctx.cache_seen(cache, revision, CacheHow::Unanswered);
+                        return queried(ctx, app, plan, args).await;
+                    }
+                }
+            }
+            if found.generations != asked.0.signature(&asked.1) {
                 how = CacheHow::Cleared;
-            } else if revision.is_none_or(|revision| filled > revision) {
+            } else if revision.is_none_or(|revision| found.filled > revision) {
                 health.answered(&cache.store, &[]);
                 ctx.cache_seen(cache, revision, CacheHow::Served { age_ms });
-                return Outcome::Value(value);
+                return Outcome::Value(found.value);
             } else {
                 how = CacheHow::Newer { age_ms };
             }
         }
     }
     ctx.cache_seen(cache, revision, how);
+    // Kept apart by tenant: which tenants the caller belongs to, and their
+    // generations, asked before the store is read, so a change in one of
+    // them meanwhile is seen.
+    let (tagged, looked, kept_for) = match tenants {
+        None => (tagged, looked.generations, Vec::new()),
+        Some(read) => {
+            let Some(digests) = tenants_of(ctx, app, cache, read).await else {
+                return queried(ctx, app, plan, args).await;
+            };
+            let more = tenant_tags(cache, &digests);
+            match store.generations(&more, began).await {
+                Ok(generations) => {
+                    let mut asked = looked.generations;
+                    asked.extend(generations);
+                    (tagged.with(&more), asked, digests)
+                }
+                Err(why) => {
+                    fell_back(ctx, &cache.store, why, health, monotonic, &[]);
+                    return queried(ctx, app, plan, args).await;
+                }
+            }
+        }
+    };
     let outcome = queried(ctx, app, plan, args).await;
     if let Outcome::Value(value) = &outcome {
-        let kept = entry(&looked.generations, began, |out| {
+        let held = tagged.signature(&looked);
+        let kept = entry(&held, &kept_for, began, |out| {
             app.codecs.write(codec, value, out);
         });
         match store
-            .keep(&key, &kept, cache.keep_ms, &cache.tags, began)
+            .keep(
+                &key,
+                &kept,
+                cache.keep_ms,
+                &tagged.listed,
+                &tagged.checked,
+                began,
+            )
             .await
         {
             // A change committed while it read: what it kept may be
             // older than that change, so it isn't kept.
-            Ok(after) if after != looked.generations => {
+            Ok(after) if tagged.signature(&after) != held => {
                 if let Err(why) = store.forget(&key).await {
-                    fell_back(ctx, &cache.store, why, health, monotonic, &cache.tags);
+                    fell_back(ctx, &cache.store, why, health, monotonic, &tagged.listed);
                 }
             }
             Ok(_) => health.answered(&cache.store, &[]),
-            Err(why) => fell_back(ctx, &cache.store, why, health, monotonic, &cache.tags),
+            Err(why) => fell_back(ctx, &cache.store, why, health, monotonic, &tagged.listed),
         }
     }
     outcome
@@ -698,21 +997,24 @@ async fn kept_record(
     id: &str,
     revision: Option<i64>,
 ) -> Result<Option<Value>, Outcome> {
-    let Some(store) = ctx.host().cache(&cache.store) else {
+    let (Some(store), Some((tagged, None))) = (
+        ctx.host().cache(&cache.store),
+        tagging(ctx, cache, &[], Some(id)),
+    ) else {
         ctx.cache_seen(cache, revision, CacheHow::Unanswered);
         return filled(ctx, (failures, json), records, id).await;
     };
     let health = ctx.host().cache_health();
     let monotonic = ctx.host().monotonic_ms();
     if !owed_cleared(ctx, &cache.store, store.as_ref(), health).await
-        || health.owes_any(&cache.store, &cache.tags)
+        || health.owes_any(&cache.store, &tagged.every())
     {
         ctx.cache_seen(cache, revision, CacheHow::Unanswered);
         return filled(ctx, (failures, json), records, id).await;
     }
     let key = record_key(&cache.key, id);
     let began = now(ctx);
-    let looked = match store.look(&key, &cache.tags, began).await {
+    let looked = match store.look(&key, &tagged.checked, began).await {
         Ok(looked) => looked,
         Err(why) => {
             fell_back(ctx, &cache.store, why, health, monotonic, &[]);
@@ -720,19 +1022,20 @@ async fn kept_record(
             return filled(ctx, (failures, json), records, id).await;
         }
     };
+    let held = tagged.signature(&looked.generations);
     let mut how = CacheHow::NoCopy;
     if let Some(bytes) = &looked.entry
-        && let Some((generations, filled_at, record)) = read_entry(bytes, |value, numbers| {
+        && let Some(found) = read_entry(bytes, |value, numbers| {
             read_record(&json, records, value, numbers)
         })
     {
-        let age_ms = began.saturating_sub(filled_at);
-        if generations != looked.generations {
+        let age_ms = began.saturating_sub(found.filled);
+        if found.generations != held {
             how = CacheHow::Cleared;
-        } else if revision.is_none_or(|revision| filled_at > revision) {
+        } else if revision.is_none_or(|revision| found.filled > revision) {
             health.answered(&cache.store, &[]);
             ctx.cache_seen(cache, revision, CacheHow::Served { age_ms });
-            return Ok(Some(record));
+            return Ok(Some(found.value));
         } else {
             how = CacheHow::Newer { age_ms };
         }
@@ -743,20 +1046,27 @@ async fn kept_record(
         .as_ref()
         .and_then(|record| written_record(&json, records, record))
     {
-        let kept = entry(&looked.generations, began, |out| out.push_str(&text));
+        let kept = entry(&held, &[], began, |out| out.push_str(&text));
         match store
-            .keep(&key, &kept, cache.keep_ms, &cache.tags, began)
+            .keep(
+                &key,
+                &kept,
+                cache.keep_ms,
+                &tagged.listed,
+                &tagged.checked,
+                began,
+            )
             .await
         {
             // A change committed while it read: what it kept may be older
             // than that change, so it isn't kept.
-            Ok(after) if after != looked.generations => {
+            Ok(after) if tagged.signature(&after) != held => {
                 if let Err(why) = store.forget(&key).await {
-                    fell_back(ctx, &cache.store, why, health, monotonic, &cache.tags);
+                    fell_back(ctx, &cache.store, why, health, monotonic, &tagged.listed);
                 }
             }
             Ok(_) => health.answered(&cache.store, &[]),
-            Err(why) => fell_back(ctx, &cache.store, why, health, monotonic, &cache.tags),
+            Err(why) => fell_back(ctx, &cache.store, why, health, monotonic, &tagged.listed),
         }
     }
     Ok(found)
@@ -882,6 +1192,71 @@ fn fell_back(
     }
 }
 
+/// What `plan`'s clears are once its statement gave back `row` (area 5,
+/// "What a change clears"; chunk Q15): for each set of fields its
+/// entity's entries are kept apart by, the tag of the values it held and
+/// of those it holds, beside the set's covered tag, which moves with the
+/// entity's own; a set whose values the row doesn't hold clears the
+/// entity's whole instead, so nothing is left stale.
+pub(crate) fn resolved(plan: &WritePlan, row: &[SqlValue]) -> Vec<Clear> {
+    plan.clears
+        .iter()
+        .map(|clear| {
+            let mut tags = clear.tags.clone();
+            for apart in &clear.apart {
+                match values_of(plan, row, &apart.entity, &apart.fields) {
+                    Some(values) => {
+                        tags.push(covered_tag(&apart.entity, &apart.fields));
+                        tags.extend(values);
+                    }
+                    None => tags.push(whole_tag(&apart.entity)),
+                }
+            }
+            tags.sort();
+            tags.dedup();
+            Clear {
+                store: clear.store.clone(),
+                tags,
+                apart: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// The value tags of `fields` of `entity` before `plan`'s write and after
+/// it, from `row`: a create's after, a delete's before, an update's both;
+/// `None` when the row doesn't hold one it needs.
+fn values_of(
+    plan: &WritePlan,
+    row: &[SqlValue],
+    entity: &str,
+    fields: &[String],
+) -> Option<Vec<String>> {
+    // One side's tag: `Some(None)` when the row gives no value of it.
+    let side = |before: bool| -> Option<Option<String>> {
+        let mut values = Vec::with_capacity(fields.len());
+        for field in fields {
+            let held = plan.apart.iter().find(|held| held.field == *field)?;
+            let at = if before { held.before } else { held.after };
+            if let Some(at) = at {
+                values.push(row.get(at as usize)?.clone());
+            }
+        }
+        match values.len() {
+            0 => Some(None),
+            n if n == fields.len() => Some(Some(value_tag(entity, fields, &values)?)),
+            _ => None,
+        }
+    };
+    let (before, after) = (side(true)?, side(false)?);
+    let given = match plan.op {
+        WriteOp::Create => after.is_some(),
+        WriteOp::Delete => before.is_some(),
+        WriteOp::Update => before.is_some() && after.is_some(),
+    };
+    given.then(|| before.into_iter().chain(after).collect())
+}
+
 /// The clears `clears` asks for, merged by store, each store's entities
 /// once and in name order.
 pub(crate) fn merged<'c>(
@@ -988,7 +1363,7 @@ mod tests {
                 entry: None
             }
         );
-        let after = run(cache.keep("k", b"{}", 60_000, &product, 0)).expect("kept");
+        let after = run(cache.keep("k", b"{}", 60_000, &product, &product, 0)).expect("kept");
         assert_eq!(after, vec![0]);
         let looked = run(cache.look("k", &product, 1)).expect("looked");
         assert_eq!(looked.entry.as_deref(), Some(&b"{}"[..]));
@@ -997,9 +1372,13 @@ mod tests {
     #[test]
     fn a_clear_moves_the_generation_and_deletes_each_entry_listed() {
         let cache = MemoryCache::new();
-        run(cache.keep("one", b"1", 60_000, &tags(&["Product"]), 0)).expect("kept");
-        run(cache.keep("two", b"2", 60_000, &tags(&["Category", "Product"]), 0)).expect("kept");
-        run(cache.keep("three", b"3", 60_000, &tags(&["Category"]), 0)).expect("kept");
+        let kept = |key: &str, bytes: &[u8], names: &[&str]| {
+            let names = tags(names);
+            run(cache.keep(key, bytes, 60_000, &names, &names, 0)).expect("kept")
+        };
+        kept("one", b"1", &["Product"]);
+        kept("two", b"2", &["Category", "Product"]);
+        kept("three", b"3", &["Category"]);
         run(cache.clear(&tags(&["Product"]), 1)).expect("cleared");
         assert_eq!(cache.entries(1), 1, "only what reads no product is left");
         let looked = run(cache.look("three", &tags(&["Category", "Product"]), 1)).expect("looked");
@@ -1009,24 +1388,35 @@ mod tests {
     #[test]
     fn an_entry_expires_after_its_keep() {
         let cache = MemoryCache::new();
-        run(cache.keep("k", b"1", 1_000, &tags(&["Product"]), 0)).expect("kept");
+        let product = tags(&["Product"]);
+        run(cache.keep("k", b"1", 1_000, &product, &product, 0)).expect("kept");
         assert_eq!(cache.entries(999), 1);
         assert_eq!(cache.entries(1_000), 0);
     }
 
     #[test]
     fn an_entry_holds_its_generations_its_time_and_its_answer() {
-        let bytes = entry(&[3, 0], 42, |out| out.push_str("{\"name\":\"tea\"}"));
+        let bytes = entry(&[3, 0], &[], 42, |out| out.push_str("{\"name\":\"tea\"}"));
         assert_eq!(
             String::from_utf8_lossy(&bytes),
             "{\"generations\":[3,0],\"filled\":42,\"value\":{\"name\":\"tea\"}}"
         );
-        let (generations, filled, value) =
-            read_entry(&bytes, |json, _| Some(Value::text(json["name"].as_str()?)))
-                .expect("read back");
-        assert_eq!(generations, vec![3, 0]);
-        assert_eq!(filled, 42);
-        assert_eq!(value, Value::text("tea"));
+        let found = read_entry(&bytes, |json, _| Some(Value::text(json["name"].as_str()?)))
+            .expect("read back");
+        assert_eq!(found.generations, vec![3, 0]);
+        assert!(found.tenants.is_empty());
+        assert_eq!(found.filled, 42);
+        assert_eq!(found.value, Value::text("tea"));
+        // An entry kept apart by tenant holds the tenants it was kept for.
+        let bytes = entry(&[1, 2], &["ab".into(), "cd".into()], 7, |out| {
+            out.push_str("[]")
+        });
+        assert_eq!(
+            String::from_utf8_lossy(&bytes),
+            "{\"generations\":[1,2],\"tenants\":[\"ab\",\"cd\"],\"filled\":7,\"value\":[]}"
+        );
+        let found = read_entry(&bytes, |_, _| Some(Value::Unit)).expect("read back");
+        assert_eq!(found.tenants, ["ab", "cd"]);
     }
 
     #[test]
@@ -1112,11 +1502,20 @@ mod tests {
             Box::pin(async { Err(Unasked::Unreachable) })
         }
 
+        fn generations<'a>(
+            &'a self,
+            _: &'a [String],
+            _: i64,
+        ) -> LocalFuture<'a, Result<Vec<u64>, Unasked>> {
+            Box::pin(async { Err(Unasked::Unreachable) })
+        }
+
         fn keep<'a>(
             &'a self,
             _: &'a str,
             _: &'a [u8],
             _: u64,
+            _: &'a [String],
             _: &'a [String],
             _: i64,
         ) -> LocalFuture<'a, Result<Vec<u64>, Unasked>> {
@@ -1177,10 +1576,12 @@ mod tests {
             Clear {
                 store: "cache".into(),
                 tags: tags(&["Product"]),
+                apart: Vec::new(),
             },
             Clear {
                 store: "cache".into(),
                 tags: tags(&["Category", "Product"]),
+                apart: Vec::new(),
             },
         ]);
         assert_eq!(clears["cache"], tags(&["Category", "Product"]));
@@ -1402,9 +1803,14 @@ mod tests {
         let cache = RouteCache {
             store: "cache".into(),
             keep_ms: 60_000,
-            tags: tags(&["Note"]),
+            tags: Vec::new(),
             key: "Note records test".into(),
             records: None,
+            apart: Some(Box::new(jadpo_std::caches::Apart {
+                entity: "Note".into(),
+                fields: tags(&["id"]),
+                by: By::Record,
+            })),
         };
         (cache, records, read(Cardinality::Optional))
     }
@@ -1419,12 +1825,18 @@ mod tests {
         )
     }
 
+    /// The tag of record `id` of `entity`'s, as a write of it clears it.
+    fn record_tag(entity: &str, id: &str) -> String {
+        value_tag(entity, &tags(&["id"]), &[SqlValue::Uuid(bytes(id))]).expect("a tag")
+    }
+
     /// One copy of a record serves every caller, held to policy each time
     /// it is read: its owner reads it from the cache, a change behind the
     /// app's back unseen, someone else finds nothing, from the same copy
-    /// and without asking the store, and once its entity is cleared the
-    /// next read keeps the record as the store holds it now (area 5, "A
-    /// record cache"; chunk Q9b).
+    /// and without asking the store; a change to another record leaves it,
+    /// and once its own record is cleared, or its entity whole, the next
+    /// read keeps the record as the store holds it now (area 5, "A record
+    /// cache" and "What a change clears"; chunks Q9b and Q15).
     #[test]
     fn one_copy_serves_every_caller_held_to_policy_as_it_is_read() {
         use jadpo_std::http::{Codec, CodecId};
@@ -1497,7 +1909,7 @@ mod tests {
         assert_eq!(
             kept,
             [format!(
-                "{{\"generations\":[0],\"filled\":{now},\"value\":{{\"id\":\"{NOTE}\",\"owner_id\":\"{ADA}\",\"title\":\"Buy tea\"}}}}"
+                "{{\"generations\":[0,0],\"filled\":{now},\"value\":{{\"id\":\"{NOTE}\",\"owner_id\":\"{ADA}\",\"title\":\"Buy tea\"}}}}"
             )]
         );
         assert!(!record_key(&cache.key, NOTE).contains(NOTE));
@@ -1510,16 +1922,294 @@ mod tests {
         // A request carrying a later revision reads the store.
         assert_eq!(read_as(ADA, Some(now)), view("Buy green tea"));
         assert_eq!(notes.reads.get(), 2);
-        // A change to the entity clears every copy.
+        // A change to another note leaves the copy, still served.
+        let written = |id: &str| {
+            let mut written = tags(&["Note", "Note:id"]);
+            written.push(record_tag("Note", id));
+            BTreeMap::from([("cache".to_string(), written)])
+        };
         *notes.title.borrow_mut() = "Buy oolong".into();
+        run(clear(&host, &written(BOB), now));
+        assert_eq!(host.cache.entries(now), 1);
+        assert_eq!(read_as(ADA, None), view("Buy green tea"));
+        assert_eq!(notes.reads.get(), 2);
+        // A change to the note clears its copy.
+        run(clear(&host, &written(NOTE), now));
+        assert_eq!(host.cache.entries(now), 0);
+        assert_eq!(read_as(ADA, None), view("Buy oolong"));
+        assert_eq!(read_as(BOB, None), Value::None);
+        assert_eq!(notes.reads.get(), 3);
+        // A change the runtime can't see record by record, a cascade,
+        // clears every copy.
+        *notes.title.borrow_mut() = "Buy mint".into();
+        run(clear(
+            &host,
+            &BTreeMap::from([("cache".to_string(), tags(&["Note", "Note:*"]))]),
+            now,
+        ));
+        assert_eq!(host.cache.entries(now), 0);
+        assert_eq!(read_as(ADA, None), view("Buy mint"));
+        assert_eq!(notes.reads.get(), 4);
+        // So does a change by a build that doesn't keep notes apart by `id`,
+        // which moves the entity's own generation alone: the copy is still
+        // there, and reads as cleared.
+        *notes.title.borrow_mut() = "Buy sage".into();
         run(clear(
             &host,
             &BTreeMap::from([("cache".to_string(), tags(&["Note"]))]),
             now,
         ));
-        assert_eq!(host.cache.entries(now), 0);
-        assert_eq!(read_as(ADA, None), view("Buy oolong"));
-        assert_eq!(read_as(BOB, None), Value::None);
-        assert_eq!(notes.reads.get(), 3);
+        assert_eq!(host.cache.entries(now), 1);
+        assert_eq!(read_as(ADA, None), view("Buy sage"));
+        assert_eq!(notes.reads.get(), 5);
+    }
+
+    // --- entries kept apart (chunk Q15) -------------------------------------------------
+
+    fn category(id: u8) -> SqlValue {
+        SqlValue::Uuid([id; 16])
+    }
+
+    /// The tags of an entry of products in category `id`.
+    fn in_category(id: u8) -> Tagged {
+        let fields = tags(&["category_id"]);
+        let value = value_tag("Product", &fields, &[category(id)]).expect("a tag");
+        Tagged::apart(&tags(&["Brand"]), "Product", &fields, vec![value])
+    }
+
+    /// What a write of a product clears, moving it from category `from` to
+    /// `to`.
+    fn moved(from: u8, to: u8) -> Vec<String> {
+        let fields = tags(&["category_id"]);
+        let mut written = tags(&["Product", "Product:category_id"]);
+        for id in [from, to] {
+            written.push(value_tag("Product", &fields, &[category(id)]).expect("a tag"));
+        }
+        written
+    }
+
+    /// Keeps entry `key` as a read tagged `tagged` does, its generations
+    /// looked at `looked`: whether the cache's generations after it are the
+    /// ones it read under, so it stays.
+    fn kept(cache: &MemoryCache, key: &str, tagged: &Tagged, looked: &[u64]) -> bool {
+        let held = tagged.signature(looked);
+        let bytes = entry(&held, &[], 0, |out| out.push_str("[]"));
+        let after =
+            run(cache.keep(key, &bytes, 60_000, &tagged.listed, &tagged.checked, 0)).expect("kept");
+        tagged.signature(&after) == held
+    }
+
+    /// Whether entry `key` is there and holds the generations a read
+    /// tagged `tagged` asks for now: served.
+    fn served(cache: &MemoryCache, key: &str, tagged: &Tagged) -> bool {
+        let looked = run(cache.look(key, &tagged.checked, 0)).expect("looked");
+        looked.entry.is_some_and(|bytes| {
+            read_entry(&bytes, |_, _| Some(Value::Unit))
+                .is_some_and(|found| found.generations == tagged.signature(&looked.generations))
+        })
+    }
+
+    /// An entry is listed under its value's tag and its entity's whole,
+    /// never its entity's own; it asks its entity's own generation and the
+    /// covered tag's and holds their difference.
+    #[test]
+    fn an_entry_kept_apart_is_listed_by_its_value() {
+        let tagged = in_category(1);
+        let value = tagged.checked[3].clone();
+        assert_eq!(
+            tagged.checked,
+            [
+                "Brand".to_string(),
+                "Product".into(),
+                "Product:category_id".into(),
+                value.clone()
+            ]
+        );
+        assert_eq!(
+            tagged.listed,
+            ["Brand".to_string(), "Product:*".into(), value]
+        );
+        assert_eq!(tagged.signature(&[4, 9, 7, 2]), vec![4, 2, 2]);
+        assert_eq!(
+            Tagged::whole(tags(&["Product"])).signature(&[5]),
+            vec![5],
+            "an entry read whole holds its generations as they are"
+        );
+    }
+
+    /// A change to a product in another category leaves an entry, served
+    /// still; moving a product out of its category, or into it, clears it;
+    /// an entity it reads whole clears it too.
+    #[test]
+    fn a_change_clears_only_the_entries_of_the_values_it_held_and_holds() {
+        let cache = MemoryCache::new();
+        let (drinks, snacks) = (in_category(1), in_category(2));
+        let looked = run(cache.look("drinks", &drinks.checked, 0)).expect("looked");
+        assert!(kept(&cache, "drinks", &drinks, &looked.generations));
+        let looked = run(cache.look("snacks", &snacks.checked, 0)).expect("looked");
+        assert!(kept(&cache, "snacks", &snacks, &looked.generations));
+        // A product renamed in snacks.
+        run(cache.clear(&moved(2, 2), 0)).expect("cleared");
+        assert!(
+            served(&cache, "drinks", &drinks),
+            "another category's page stays"
+        );
+        assert!(!served(&cache, "snacks", &snacks));
+        assert_eq!(cache.entries(0), 1);
+        // Moved from drinks to a third category: drinks is cleared.
+        run(cache.clear(&moved(1, 3), 0)).expect("cleared");
+        assert!(!served(&cache, "drinks", &drinks));
+        assert_eq!(cache.entries(0), 0);
+        // Moved into a category: its entry is cleared.
+        let looked = run(cache.look("snacks", &snacks.checked, 0)).expect("looked");
+        assert!(kept(&cache, "snacks", &snacks, &looked.generations));
+        run(cache.clear(&moved(3, 2), 0)).expect("cleared");
+        assert!(!served(&cache, "snacks", &snacks));
+        // A change to a brand, which the read reads whole.
+        let looked = run(cache.look("snacks", &snacks.checked, 0)).expect("looked");
+        assert!(kept(&cache, "snacks", &snacks, &looked.generations));
+        run(cache.clear(&tags(&["Brand"]), 0)).expect("cleared");
+        assert!(!served(&cache, "snacks", &snacks));
+    }
+
+    /// A change the runtime can't see record by record, a cascade, clears
+    /// its entity's whole: every entry kept apart is deleted. A build that
+    /// doesn't keep these fields apart moves its entity's own generation
+    /// alone, and every entry reads as cleared though it is still there.
+    #[test]
+    fn a_change_without_its_values_clears_every_entry_kept_apart() {
+        let cache = MemoryCache::new();
+        let (drinks, snacks) = (in_category(1), in_category(2));
+        for (key, tagged) in [("drinks", &drinks), ("snacks", &snacks)] {
+            let looked = run(cache.look(key, &tagged.checked, 0)).expect("looked");
+            assert!(kept(&cache, key, tagged, &looked.generations));
+        }
+        run(cache.clear(&tags(&["Product", "Product:*"]), 0)).expect("cleared");
+        assert_eq!(cache.entries(0), 0, "a cascade leaves no copy");
+        for (key, tagged) in [("drinks", &drinks), ("snacks", &snacks)] {
+            let looked = run(cache.look(key, &tagged.checked, 0)).expect("looked");
+            assert!(kept(&cache, key, tagged, &looked.generations));
+        }
+        run(cache.clear(&tags(&["Product"]), 0)).expect("cleared");
+        assert_eq!(cache.entries(0), 2);
+        assert!(!served(&cache, "drinks", &drinks));
+        assert!(!served(&cache, "snacks", &snacks));
+    }
+
+    /// A read and a write interleaving: a read that looked before a change
+    /// to its value and keeps what it read after the change's clear finds
+    /// the generations moved and keeps nothing; one that keeps before the
+    /// clear is listed in time to be deleted by it. A change to another
+    /// value meanwhile moves the entity's own and the covered tag together,
+    /// so what it read stays.
+    #[test]
+    fn a_read_racing_a_write_keeps_nothing_stale() {
+        let cache = MemoryCache::new();
+        let drinks = in_category(1);
+        // Cleared between its look and its keep.
+        let looked = run(cache.look("drinks", &drinks.checked, 0)).expect("looked");
+        run(cache.clear(&moved(1, 2), 0)).expect("cleared");
+        assert!(
+            !kept(&cache, "drinks", &drinks, &looked.generations),
+            "it read before the change committed: the caller forgets it"
+        );
+        run(cache.forget("drinks")).expect("forgot");
+        // Kept, then cleared.
+        let looked = run(cache.look("drinks", &drinks.checked, 0)).expect("looked");
+        assert!(kept(&cache, "drinks", &drinks, &looked.generations));
+        run(cache.clear(&moved(2, 1), 0)).expect("cleared");
+        assert_eq!(cache.entries(0), 0);
+        // Another category changed between its look and its keep.
+        let looked = run(cache.look("drinks", &drinks.checked, 0)).expect("looked");
+        run(cache.clear(&moved(2, 3), 0)).expect("cleared");
+        assert!(kept(&cache, "drinks", &drinks, &looked.generations));
+        assert!(served(&cache, "drinks", &drinks));
+        // A cascade between its look and its keep.
+        let looked = run(cache.look("drinks", &drinks.checked, 0)).expect("looked");
+        run(cache.clear(&tags(&["Product", "Product:*"]), 0)).expect("cleared");
+        assert!(!kept(&cache, "drinks", &drinks, &looked.generations));
+    }
+
+    /// A write's clears name the tags of the values its row holds before
+    /// it and after it, beside the covered tag; a create's after alone, a
+    /// delete's before alone; a value its row doesn't hold clears the
+    /// entity's whole, so nothing is left stale.
+    #[test]
+    fn a_write_clears_the_values_its_row_gives_back() {
+        use jadpo_std::caches::ClearApart;
+        use jadpo_std::write::HeldApart;
+        let fields = tags(&["category_id"]);
+        let plan = |op: WriteOp, before: Option<u32>, after: Option<u32>| WritePlan {
+            entity: "Product".into(),
+            apart: vec![HeldApart {
+                field: "category_id".into(),
+                before,
+                after,
+            }],
+            clears: vec![Clear {
+                store: "cache".into(),
+                tags: tags(&["Product"]),
+                apart: vec![ClearApart {
+                    entity: "Product".into(),
+                    fields: fields.clone(),
+                }],
+            }],
+            store: "main".into(),
+            op,
+            sql: String::new(),
+            unpoliced: None,
+            policy: None,
+            params: Vec::new(),
+            returns: None,
+            by_id: true,
+            refusals: Vec::new(),
+            guard: None,
+            missing: None,
+            kept_in_tenant: false,
+            row: None,
+            files: Vec::new(),
+            audit: None,
+            cascades: None,
+            erased: Vec::new(),
+            signs_out: false,
+            rules: Vec::new(),
+            redis: None,
+        };
+        let row = [category(9), category(1), category(2)];
+        let tag = |id: u8| value_tag("Product", &fields, &[category(id)]).expect("a tag");
+        let mut moved = vec![
+            "Product".to_string(),
+            "Product:category_id".into(),
+            tag(1),
+            tag(2),
+        ];
+        moved.sort();
+        let cleared = resolved(&plan(WriteOp::Update, Some(1), Some(2)), &row);
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(cleared[0].tags, moved);
+        assert!(cleared[0].apart.is_empty());
+        let mut created = vec!["Product".to_string(), "Product:category_id".into(), tag(2)];
+        created.sort();
+        assert_eq!(
+            resolved(&plan(WriteOp::Create, None, Some(2)), &row)[0].tags,
+            created
+        );
+        let mut deleted = vec!["Product".to_string(), "Product:category_id".into(), tag(1)];
+        deleted.sort();
+        assert_eq!(
+            resolved(&plan(WriteOp::Delete, Some(1), None), &row)[0].tags,
+            deleted
+        );
+        // An update whose row holds no value before it, or a column past
+        // its end, clears the whole.
+        let whole = tags(&["Product", "Product:*"]);
+        assert_eq!(
+            resolved(&plan(WriteOp::Update, None, Some(2)), &row)[0].tags,
+            whole
+        );
+        assert_eq!(
+            resolved(&plan(WriteOp::Update, Some(7), Some(2)), &row)[0].tags,
+            whole
+        );
     }
 }

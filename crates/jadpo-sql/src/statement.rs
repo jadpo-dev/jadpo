@@ -630,6 +630,73 @@ pub fn returning<S: AsRef<str>>(sql: &mut String, columns: &[S]) {
     sql.push_str(&format!("\nRETURNING {}", idents(columns)));
 }
 
+/// The tenants a caller belongs to, `$1` their user's `id` (chunk Q15):
+/// each membership's table, the column naming its tenant and the one
+/// naming its member, every tenant any of them names the caller in, each
+/// once.
+pub fn tenants_of(memberships: &[(&str, &str, &str)]) -> String {
+    memberships
+        .iter()
+        .map(|(table, scope, member)| {
+            format!(
+                "SELECT {} FROM {} WHERE {} = $1",
+                ident(scope),
+                ident(table),
+                ident(member)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\nUNION\n")
+}
+
+/// What an update calls the row as it was before it, in its own statement
+/// (area 5, "What a change clears"; chunk Q15): a name no field can take.
+pub const BEFORE: &str = "jadpo before";
+
+/// Adds to `sql`, an `UPDATE` of `table` before its `WHERE`, a `FROM` of
+/// the row whose `id` is `id` holding `columns` as they are before the
+/// update, locked as the update locks it (chunk Q15). The lock is taken
+/// as the row is read, so at read committed a row another transaction
+/// changed meanwhile is read as that one left it, and the values the
+/// update gives back as before ([`before`]) are those it replaced. Each
+/// column is renamed, so a column the statement names bare is still the
+/// updated row's.
+pub fn from_before(sql: &mut String, table: &str, columns: &[String], id: &str) {
+    let held: Vec<String> = columns
+        .iter()
+        .map(|column| format!("{} AS {}", ident(column), ident(&before_name(column))))
+        .collect();
+    sql.push_str(&format!(
+        "\nFROM (SELECT {} FROM {} WHERE {} = {id} FOR NO KEY UPDATE) AS {}",
+        held.join(", "),
+        ident(table),
+        ident("id"),
+        ident(BEFORE)
+    ));
+}
+
+/// The name [`from_before`] gives `column`.
+fn before_name(column: &str) -> String {
+    format!("{BEFORE} {column}")
+}
+
+/// `column`'s value before the update [`from_before`] reads it for, as
+/// its `RETURNING` names it.
+pub fn before(column: &str) -> String {
+    format!("{}.{}", ident(BEFORE), ident(&before_name(column)))
+}
+
+/// Adds `RETURNING` of `columns`, then of `also`, each already SQL, to
+/// `sql`.
+pub fn returning_also<S: AsRef<str>>(sql: &mut String, columns: &[S], also: &[String]) {
+    let mut listed: Vec<String> = columns
+        .iter()
+        .map(|column| ident(column.as_ref()))
+        .collect();
+    listed.extend(also.iter().cloned());
+    sql.push_str(&format!("\nRETURNING {}", listed.join(", ")));
+}
+
 /// `column = CASE WHEN when THEN value ELSE column END`: `column` set to
 /// `value` only when `when` holds, as a patch sets a field it supplied.
 pub fn set_when(column: &str, when: &str, value: &str) -> String {
@@ -752,6 +819,18 @@ pub fn with_removed(
     cascades: &[Cascade<'_>],
     removed: &[(usize, &str, &str)],
 ) -> String {
+    with_removed_giving(delete, cascades, removed, &[])
+}
+
+/// [`with_removed`] of a `delete` that also returns `giving` after `id`,
+/// which the statement gives back after each `id` too: the values a
+/// cache's entries are kept apart by (chunk Q15).
+pub fn with_removed_giving(
+    delete: &str,
+    cascades: &[Cascade<'_>],
+    removed: &[(usize, &str, &str)],
+    giving: &[String],
+) -> String {
     let mut parts = vec![format!(
         "{} AS (\n{}\n)",
         ident("expired"),
@@ -802,11 +881,13 @@ pub fn with_removed(
             ident(column),
         ));
     }
+    let mut given = vec![ident("id")];
+    given.extend(giving.iter().map(|column| ident(column)));
     format!(
         "WITH{} {}\nSELECT {} FROM {}",
         if reaching { " RECURSIVE" } else { "" },
         parts.join(", "),
-        ident("id"),
+        given.join(", "),
         ident("expired")
     )
 }
@@ -1927,6 +2008,59 @@ pub fn joined(parts: &[String], and: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An update reads, in its own statement and locked, the values it
+    /// replaces under names no field takes, and gives them back after
+    /// what it gives of the row (area 5, "What a change clears"; chunk
+    /// Q15).
+    #[test]
+    fn an_update_reads_the_values_it_replaces_in_its_own_statement() {
+        let mut sql = update("product", &[equal("category_id", "$2")]);
+        from_before(
+            &mut sql,
+            "product",
+            &["category_id".to_string(), "id".to_string()],
+            "$1",
+        );
+        where_clause(&mut sql, &[equal("id", "$1")], "");
+        returning_also(
+            &mut sql,
+            &["id", "category_id"],
+            &[before("category_id"), before("id")],
+        );
+        assert_eq!(
+            sql,
+            "UPDATE \"product\"\nSET \"category_id\" = $2\nFROM (SELECT \"category_id\" AS \"jadpo before category_id\", \"id\" AS \"jadpo before id\" FROM \"product\" WHERE \"id\" = $1 FOR NO KEY UPDATE) AS \"jadpo before\"\nWHERE \"id\" = $1\nRETURNING \"id\", \"category_id\", \"jadpo before\".\"jadpo before category_id\", \"jadpo before\".\"jadpo before id\""
+        );
+    }
+
+    /// The tenants a caller belongs to, through each membership.
+    #[test]
+    fn the_tenants_a_caller_belongs_to_are_each_memberships() {
+        assert_eq!(
+            tenants_of(&[
+                ("seat", "company_id", "user_id"),
+                ("guest", "company_id", "member_id")
+            ]),
+            "SELECT \"company_id\" FROM \"seat\" WHERE \"user_id\" = $1\nUNION\nSELECT \"company_id\" FROM \"guest\" WHERE \"member_id\" = $1"
+        );
+    }
+
+    /// A delete taking someone's sign-in state gives back what else its
+    /// delete returns after each `id`.
+    #[test]
+    fn a_delete_with_its_sign_in_state_gives_back_what_it_removed() {
+        let sql = with_removed_giving(
+            "DELETE FROM \"member\" WHERE \"id\" = $1 RETURNING \"id\", \"team_id\"",
+            &[],
+            &[(0, "session", "member_id")],
+            &["team_id".to_string()],
+        );
+        assert!(
+            sql.ends_with("\nSELECT \"id\", \"team_id\" FROM \"expired\""),
+            "{sql}"
+        );
+    }
 
     /// What a delete's cascade reads of an audited entity (chunk B16): the
     /// records the walk from `$1` reaches, locked as the delete changes

@@ -1673,28 +1673,609 @@ rest. Most entries are kept apart by a value their query tests, so a
 change reaches few of them:
 
 - **By a field tested against an argument.** A query with a `where:` line
-  `Product.category_id == category`, a field of its own entity compared
+  `Product.category_id == category_id`, a field of its own entity compared
   with `==` to an argument, keeps each category's entries apart. A change
   to a product clears the entries for the category it was in and the one
   it is in now, and no other category's. An update that moves a product
-  finds out which category it was in within its own statement. A line
-  with `in`, `or` or any other test keeps nothing apart.
+  finds out which category it was in within its own statement. Several
+  such lines, or parts of one joined with `and`, keep entries apart by
+  all their values together. The field is an id or a reference, text, an
+  enum without data, a whole number, a duration or a `Bool`. A line with
+  `in`, `or` or any other test, and a `where_present:` line, keep nothing
+  apart.
 - **By tenant.** On a tenant's records a query's entries are kept apart by
   tenant, since policy lets each caller read only their own company's
   records: a change in one company clears nothing of another's
-  ([Tenancy](09-policy.md#tenancy)).
+  ([Tenancy](09-policy.md#tenancy)). A query that names its company by an
+  argument is kept apart as above; one that reads every company its
+  caller belongs to finds which those are as it keeps an entry.
 - **By record.** A record cache clears only the copy of each record a
   change wrote ([A record cache](#a-record-cache)).
 - **Everything else clears as before.** A query with no such line, the
-  entities a query reads through an include or its policy, a change the
-  database makes itself, such as a cascade or `OnDelete.set_none`, and
-  anything an erasure clears, which is every cache.
+  entities a query reads through an include or its policy, a query that
+  reads its own entity again through an include, a change the database
+  makes itself, such as a cascade or `OnDelete.cleared`, and anything an
+  erasure clears, which is every cache.
+
+Here each category's page of products is cached for ten minutes:
+
+```jadpo check project=change-clears file=app.jadpo hidden
+application {
+    connections: {
+        cache: {
+            driver: Driver.redis
+            url: config.redis_url
+        }
+    }
+}
+```
+
+```jadpo check project=change-clears file=config.jadpo hidden
+config {
+    redis_url: RedisUrl
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/types/label.jadpo hidden
+type Label = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/entities/category.jadpo hidden
+use shop/types { Label }
+
+/// A shelf of the shop.
+entity Category {
+    id: Uuid
+    name: Label
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        delete: [Access.public]
+    }
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/entities/product.jadpo hidden
+use shop/entities { Category }
+use shop/types { Label }
+
+/// Something the shop sells, on one category's shelf.
+entity Product {
+    id: Uuid
+    category_id: Category.id {
+        on_delete: OnDelete.cascade
+    }
+    name: Label
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/types/product_card.jadpo hidden
+use shop/entities { Product }
+
+/// A product as a category's page shows it.
+type ProductCard = Output {
+    pick: [Product.id, Product.name]
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/queries/products_in.jadpo migrate=initial
+use shop/entities { Category, Product }
+use shop/types { ProductCard }
+
+/// A category's products, by name.
+query products_in(category_id: Category.id) -> List<ProductCard> {
+    from: Product
+    where: Product.category_id == category_id
+    order: [Product.name asc]
+    limit: 50
+    cache: {
+        store: cache
+        keep: 10m
+    }
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/actions/rename_product.jadpo hidden
+use shop/entities { Product, ProductNotFound }
+use shop/types { Label }
+
+/// Gives a product a new name.
+action rename_product(product_id: Product.id, name: Label) fails ProductNotFound -> Product {
+    return attempt Product.update(product_id) {
+        set: {
+            name: name
+        }
+    }
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/actions/move_product.jadpo hidden
+use shop/entities { Category, CategoryNotFound, Product, ProductNotFound }
+
+/// Puts a product on another category's shelf.
+action move_product(
+    product_id: Product.id,
+    category_id: Category.id
+) fails CategoryNotFound, ProductNotFound -> Product {
+    return attempt Product.update(product_id) {
+        set: {
+            category_id: category_id
+        }
+    }
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/actions/close_category.jadpo hidden
+use shop/entities { Category, CategoryNotFound }
+
+/// Closes a category, and with it every product on its shelf.
+action close_category(category_id: Category.id) fails CategoryNotFound -> Unit {
+    attempt Category.delete(category_id)
+}
+```
+
+```jadpo check project=change-clears file=domains/shop/routes/categories.jadpo hidden
+use shop/entities { Category }
+use shop/types { ProductCard }
+use shop/queries { products_in }
+
+routes Categories {
+    prefix: /categories
+
+    GET /{category_id: Category.id}/products {
+        authentication: RouteAuthentication.none
+        output: List<ProductCard>
+        run: products_in(category_id)
+    }
+}
+```
+
+Renaming tea clears the Drinks page alone, so the Snacks page is still
+served from the cache; moving tea to Snacks clears both, and closing a
+category clears its page through the cascade:
+
+```jadpo check project=change-clears file=domains/shop/routes/categories.test.jadpo
+use shop/entities { Category, Product }
+use shop/types { ProductCard }
+use shop/actions { close_category, move_product, rename_product }
+
+test "a change clears its own category's page, and a move both" {
+    var drinks: Category = make.Category {
+        name: "Drinks"
+    }
+    var snacks: Category = make.Category {
+        name: "Snacks"
+    }
+    var tea: Product = make.Product {
+        category_id: drinks.id
+        name: "Tea"
+    }
+    var crisps: Product = make.Product {
+        category_id: snacks.id
+        name: "Crisps"
+    }
+    var shelf: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: snacks.id
+        }
+    }
+    assert shelf.output == [
+        ProductCard {
+            id: crisps.id
+            name: "Crisps"
+        }
+    ]
+    var green_tea: Product = attempt rename_product(tea.id, "Green tea")
+    assert green_tea.name == "Green tea"
+    var kept: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: snacks.id
+        }
+    }
+    assert kept.output == shelf.output
+    var tea_moved: Product = attempt move_product(tea.id, snacks.id)
+    assert tea_moved.category_id == snacks.id
+    var emptied: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: drinks.id
+        }
+    }
+    assert emptied.output == []
+    var snacks_after: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: snacks.id
+        }
+    }
+    assert snacks_after.output == [
+        ProductCard {
+            id: crisps.id
+            name: "Crisps"
+        },
+        ProductCard {
+            id: tea.id
+            name: "Green tea"
+        }
+    ]
+}
+
+test "closing a category clears its page through the cascade" {
+    var drinks: Category = make.Category {
+        name: "Drinks"
+    }
+    var tea: Product = make.Product {
+        category_id: drinks.id
+        name: "Tea"
+    }
+    var open: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: drinks.id
+        }
+    }
+    assert open.output == [
+        ProductCard {
+            id: tea.id
+            name: "Tea"
+        }
+    ]
+    attempt close_category(drinks.id)
+    var closed: Response = request {
+        method: HttpMethod.get
+        path: "/categories/{category_id}/products"
+        params: {
+            category_id: drinks.id
+        }
+    }
+    assert closed.output == []
+}
+```
+
+Here each member's chores, across every company they belong to, are
+cached. A chore added at Contoso clears nothing Ada, who belongs to
+Northwind alone, has kept, and Bob joining Northwind clears his own:
+
+```jadpo check project=change-clears-tenants file=app.jadpo hidden
+use work/entities { Member }
+
+application {
+    connections: {
+        cache: {
+            driver: Driver.redis
+            url: config.redis_url
+        }
+    }
+}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "work_session"
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=config.jadpo hidden
+config {
+    redis_url: RedisUrl
+}
+```
+
+```jadpo check project=change-clears-tenants file=policy.jadpo hidden
+use work/entities { Company }
+use work
+
+policy {
+    tenant: Company
+    actions: {
+        work.found_company: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/types/handle.jadpo hidden
+type Handle = Text {
+    min_length: 3
+    max_length: 40
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/types/label.jadpo hidden
+type Label = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/types/company_role.jadpo hidden
+/// What a member may do in a company.
+type CompanyRole = Enum {
+    owner
+    viewer
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/failures/handle_taken.jadpo hidden
+type HandleTaken = Failure {
+    kind: FailureKind.conflict
+    message: "That handle is taken."
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/entities/member.jadpo hidden
+use work/types { Handle }
+
+/// Someone who signs in.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+        tenant: Tenancy.shared
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/entities/company.jadpo hidden
+use work/types { CompanyRole, Label }
+
+/// A customer: the tenant every other record belongs to.
+entity Company {
+    id: Uuid
+    name: Label
+
+    policy: {
+        read: [CompanyRole.owner, CompanyRole.viewer]
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/entities/company_membership.jadpo hidden
+use work/entities { Company, Member }
+use work/types { CompanyRole }
+
+/// A member's role in a company.
+entity CompanyMembership {
+    id: Uuid
+    company_id: Company.id {
+        on_delete: OnDelete.cascade
+    }
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    role: CompanyRole
+
+    membership: {
+        scope: company_id
+        member: member_id
+        role: role
+    }
+
+    policy: {
+        create: [CompanyRole.owner]
+        read: [CompanyRole.owner, member_id]
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/entities/chore.jadpo hidden
+use work/entities { Company }
+use work/types { CompanyRole, Label }
+
+/// Something a company has to do.
+entity Chore {
+    id: Uuid
+    company_id: Company.id {
+        on_delete: OnDelete.cascade
+    }
+    title: Label
+
+    policy: {
+        create: [CompanyRole.owner]
+        read: [CompanyRole.owner, CompanyRole.viewer]
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/types/chore_card.jadpo hidden
+use work/entities { Chore }
+
+/// A chore as a list shows it.
+type ChoreCard = Output {
+    pick: [Chore.id, Chore.title]
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/actions/register.jadpo hidden
+use work/entities { Member }
+use work/types { Handle }
+use work/failures { HandleTaken }
+
+/// Signs a new member up; anyone may.
+action register(handle: Handle) fails HandleTaken -> Member {
+    return attempt Member.create {
+        set: {
+            handle: handle
+        }
+        conflict: {
+            Member.handle: HandleTaken
+        }
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/actions/found_company.jadpo hidden
+use work/entities { Company, CompanyMembership }
+use work/types { CompanyRole, Label }
+
+/// Starts a company with its founder as its owner.
+action found_company(name: Label, founder: Principal.user) -> Company {
+    var company: Company = Company.create {
+        set: {
+            name: name
+        }
+    }
+    var owner: CompanyMembership = CompanyMembership.create {
+        set: {
+            company_id: company.id
+            member_id: founder.id
+            role: CompanyRole.owner
+        }
+    }
+    assert owner.role == CompanyRole.owner
+    return company
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/actions/add_member.jadpo hidden
+use work/entities { Company, CompanyMembership, CompanyNotFound, Member, MemberNotFound }
+use work/types { CompanyRole }
+
+/// Gives a member a role in a company; only its owners may.
+action add_member(
+    company_id: Company.id,
+    member_id: Member.id,
+    role: CompanyRole
+) fails CompanyNotFound, MemberNotFound -> CompanyMembership {
+    return attempt CompanyMembership.create {
+        set: {
+            company_id: company_id
+            member_id: member_id
+            role: role
+        }
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/actions/add_chore.jadpo hidden
+use work/entities { Chore, Company, CompanyNotFound }
+use work/types { ChoreCard, Label }
+
+/// Adds a chore to a company's list.
+action add_chore(company_id: Company.id, title: Label) fails CompanyNotFound -> ChoreCard {
+    var chore: Chore = attempt Chore.create {
+        set: {
+            company_id: company_id
+            title: title
+        }
+    }
+    return ChoreCard {
+        id: chore.id
+        title: chore.title
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/queries/my_chores.jadpo migrate=initial
+use work/entities { Chore }
+use work/types { ChoreCard }
+
+/// The chores of every company the caller belongs to, by title.
+query my_chores() -> List<ChoreCard> {
+    from: Chore
+    order: [Chore.title asc]
+    limit: 100
+    cache: {
+        store: cache
+        keep: 10m
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/routes/chores.jadpo hidden
+use work/types { ChoreCard }
+use work/queries { my_chores }
+
+/// The caller's chores.
+routes Chores {
+    prefix: /chores
+
+    /// The chores of every company the caller belongs to.
+    GET / {
+        output: List<ChoreCard>
+        run: my_chores()
+    }
+}
+```
+
+```jadpo check project=change-clears-tenants file=domains/work/routes/chores.test.jadpo hidden
+use work/entities { Company, CompanyMembership, Member }
+use work/types { ChoreCard, CompanyRole }
+use work/actions { add_chore, add_member, found_company, register }
+
+test "a chore added in one company clears nothing of another's" {
+    var ada: Member = attempt register("ada")
+    var bob: Member = attempt register("bob")
+    var northwind: Company = found_company("Northwind", Principal.user(ada))
+    var contoso: Company = found_company("Contoso", Principal.user(bob))
+    var kickoff: ChoreCard = attempt add_chore(northwind.id, "Kickoff")
+    var adas: Response = request {
+        method: HttpMethod.get
+        path: "/chores"
+        as: Principal.user(ada)
+    }
+    assert adas.output == [kickoff]
+    var bobs: Response = request {
+        method: HttpMethod.get
+        path: "/chores"
+        as: Principal.user(bob)
+    }
+    assert bobs.output == []
+    var hire: ChoreCard = attempt add_chore(contoso.id, "Hire")
+    var kept: Response = request {
+        method: HttpMethod.get
+        path: "/chores"
+        as: Principal.user(ada)
+    }
+    assert kept.output == [kickoff]
+    var bobs_after: Response = request {
+        method: HttpMethod.get
+        path: "/chores"
+        as: Principal.user(bob)
+    }
+    assert bobs_after.output == [hire]
+    var seat: CompanyMembership = attempt add_member(northwind.id, bob.id, CompanyRole.viewer)
+    assert seat.role == CompanyRole.viewer
+    var bobs_joined: Response = request {
+        method: HttpMethod.get
+        path: "/chores"
+        as: Principal.user(bob)
+    }
+    assert bobs_joined.output == [hire, kickoff]
+}
+```
 
 The query report lists, for each cached query, what its entries are kept
 apart by ([The `build/` folder](14-tooling.md#the-build-folder)).
-
-Not built yet: keeping entries apart. Today a change clears every entry of
-every query that reads its entity, and every copy in its record cache.
 
 ### A record cache
 
@@ -1917,9 +2498,9 @@ test "a cached note is shown only to its owner, and a new title at once" {
   is checked, so an entity with a role in its `read:` grants, or a tenant,
   is `data.cache_invalid`; a query's `cache:`, kept per caller, serves it
   instead.
-- **What clears it.** A change to any of the entity's records clears every
-  record it keeps, as it clears every cached query result reading the
-  entity.
+- **What clears it.** A change to a record clears its own copy and no
+  other, and a change the database makes itself, such as a cascade,
+  clears every copy ([What a change clears](#what-a-change-clears)).
 
 ## Entities in Redis
 <!-- topic: entities-in-redis -->
@@ -3480,10 +4061,10 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Other schema changes in `jadpo migrate new` | Built: a new `pattern:` on a stored field, refitted in Jadpo, and a column type changed other than by widening, by the rename pattern ([Changing a column's type](#changing-a-columns-type)). Turning `encrypted:` on or off is refused for good: it needs a data migration ([Encrypted fields](15-personal-data.md#encrypted-fields)). |
 | A worked-out backfill for a field that allows less | Built: by `UPDATE` in batches, or in Jadpo. |
 | A backfill in Jadpo that fills a value held in several columns, or reads a field held so or as JSON | Built. |
-| A query's `cache:` | Built: a route's display read served from the query's cache in Redis or `Driver.memory`, per caller and arguments, and every cached result reading an entity a committed change wrote cleared, an erasure's and a purge's included ([Caches](#caches)). |
+| A query's `cache:` | Built: a route's display read served from the query's cache in Redis or `Driver.memory`, per caller and arguments, and every cached result a committed change could have changed cleared, an erasure's and a purge's included ([Caches](#caches)). |
 | Entities in Redis | Built: `expires_after:`, get, create, update and delete by `id`, counters, lookup by a unique field, a page or a count by equality on an indexed field, revisions and grants checked after reading, natively and on Workers ([Entities in Redis](#entities-in-redis)). |
-| Record caches (`caches:`) | Built: each record kept whole by `id` but for a sensitive, encrypted or `File` field, a route's read of one by `id` served from it and held to the entity's `read:` grants as it is read, and every copy cleared by a change to the entity ([A record cache](#a-record-cache)). Clearing only the copies a change affects isn't designed yet. |
-| Clearing only the cache entries a change affects | Not built yet: entries kept apart by a field a query tests against an argument and by tenant, and a record cache's copy by record ([What a change clears](#what-a-change-clears)); a change clears every entry reading its entity. |
+| Record caches (`caches:`) | Built: each record kept whole by `id` but for a sensitive, encrypted or `File` field, a route's read of one by `id` served from it and held to the entity's `read:` grants as it is read, and the copy of each record a change wrote cleared ([A record cache](#a-record-cache)). |
+| Clearing only the cache entries a change affects | Built: entries kept apart by the fields a query compares with `==` to an argument and by tenant, the values a write held read in its own statement, and a record cache's copy by record, natively and on Workers, everything else cleared by entity ([What a change clears](#what-a-change-clears)). |
 | Index kinds: geographic, HNSW and JSON | Built. |
 | A database implied only when something needs one | Not built yet: it comes with the first feature that can run without one. |
 | Seeds and `jadpo seed` | Built. |
