@@ -278,16 +278,7 @@ work below (Richard, 2026-11-08).
    step's state, an email's link to its trace), `test new --from` and
    `--from-event`, `call`, mapped `.jadpo` stacks and `jadpo incident`.
    - [x] **E0 The request timeline and `jadpo trace`**: area 17, "The request timeline in `jadpo dev`" and its "What is built", and its notes, "How the request timeline is kept and read"; area 13, "Keeping a failed test's database: `--keep-failed`"; area 16, "The inbox page".
-   - [ ] **E0b The other forms of `jadpo why`** `opus · high`: area 17,
-     "`jadpo why`: why the language decided something". `jadpo why <request
-     id>`, `<event id>` and `<delivery id>`, and `jadpo why <Entity> <id>
-     --as <user>`: policy (which grant lists were checked against which
-     facts), lifecycle, concealment, cache use (`--query`) and subscriber
-     runs, each ending at the `.jadpo` place that decided it, read from what
-     E0's timeline and `jadpo dev` keep and the local database, saying so
-     when it doesn't know. Done when each of the page's four examples
-     answers as shown on both executors' records, and an id nothing kept
-     is `cli.why_arguments` with the nearest.
+   - [x] **E0b The other forms of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` reads its answers"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
    - [ ] **E0c `test new --from` and `--from-event`** `opus · high` after
      E0b: area 17, "Capturing a failing request as a test", "What the
      captured test holds" and "From a production event"; area 13, "Shared
@@ -422,9 +413,7 @@ work below (Richard, 2026-11-08).
     - [x] **W1 Data builders and `assert emitted`**: area 13, "Data builders", "Events and query cost" and its notes; compiler-runtime §2.5, "Data builders and `assert emitted`".
     - [x] **W2 Generated tests**: area 13, "Tests generated for each route" and its notes; compiler-runtime §2.5, "Generated tests".
     - [x] **W2b The generated erasure test**: area 13, "Tests generated for each route" and its notes; area 15, "Export"; compiler-runtime §2.5, "The generated erasure test", and §2.6, "Route tests on workerd".
-    - [ ] **W3 What a failed test reports** `opus · high` after item 3's trace:
-      area 13, "What a failed test reports". The trace, fakes, kept database and
-      clock in the report.
+    - [x] **W3 What a failed test reports**: area 13, "What a failed test reports" and its notes; compiler-runtime §2.5, "What a failed test reports".
 12. Sign-in and scopes (areas 8, 9 and 19), added by the audit of
     2026-11-08.
     - [x] **N1 GitHub sign-in**: area 8, "GitHub" and its notes; compiler-runtime, "Sign-in providers".
@@ -444,18 +433,9 @@ work below (Richard, 2026-11-08).
     - [x] **O1 The `telemetry:` section**: area 16, "Telemetry", "Custom metrics" and its notes; area 17, "Traces, metrics and logs in development"; area 14, "`jadpo traces`, `jadpo metrics` and `jadpo logs`"; compiler-runtime §2.6, "Telemetry".
     - [x] **O2 Trace context and outside request IDs**: area 16, "Trace context and request IDs from outside" and its notes; area 11, "How the API is reached: `provider.jadpo`" and "How webhooks are received"; area 7, "How failures reach the client"; compiler-runtime §2.6, "Trace context from outside".
     - [x] **O3 The build manifest as an open protocol**: area 16, "The manifest protocol" and its notes; area 14, "`jadpo manifest`"; area 18, "Production builds"; compiler-runtime §2.6, "The manifest protocol".
-    - [ ] **O4 Who may read an app's telemetry** **needs a maintainer**:
-      area 9; area 18, "The manifest". A service showing telemetry to
-      readers with different permissions needs the app's roles and what
-      each may see. Recommended: the manifest carries them, read from the
-      app's own policy, so there is no second permission system.
+    - [x] **O4 Who may read an app's telemetry**: area 16, "Who may read the telemetry" and its notes, "Roles in the manifest protocol"; area 9, "The permissions report", and its notes, "What a role sees, as built"; area 18, "Production builds", and its notes; compiler-runtime §2.6, "The manifest protocol".
     - [x] **O5 What a backup service reads**: area 15, "What a backup service reads" and "What a restore needs", and its notes; area 19, "Encrypted fields"; area 14, "Starting".
-    - [ ] **O6 When the collector can't be reached** **needs a
-      maintainer**: area 16, "Telemetry". The pages don't say what an app
-      does when its endpoint is down, which an installation running
-      without the internet depends on. Recommended: a bounded buffer on
-      disk natively and in memory on Workers, oldest dropped first, and
-      what was dropped counted in a metric.
+    - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
     - [ ] **L1 Lists that need a licence** **needs a maintainer**: area 19,

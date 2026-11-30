@@ -340,6 +340,9 @@ fn start(deployable: &Deployable, host: &WorkersHost) -> Option<Rc<Isolate>> {
                 &variable,
                 &deployable.stamp,
                 Rc::new(crate::fetch::WorkersFetch::default()),
+                // What the collector can't be sent waits in the isolate's
+                // memory (chunk O6).
+                None,
             )
             .map(Rc::new);
             let program = Rc::new(program);

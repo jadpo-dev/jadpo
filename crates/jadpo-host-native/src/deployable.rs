@@ -66,6 +66,7 @@ use jadpo_runtime::http::address::Target;
 use jadpo_runtime::http::{Request, Response};
 use jadpo_runtime::schedules::Ticked;
 use jadpo_runtime::serve::Serving;
+use jadpo_runtime::telemetry::unsent::{InMemory, Unsent};
 use jadpo_runtime::{Database, Executor, Host, LocalFuture};
 use jadpo_std::{ScheduleTrigger, Unreadable};
 use serde_json::{Value, json};
@@ -192,6 +193,7 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
         )]
     })?;
     let workers = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let unsent = telemetry_unsent(deployable, &program, &values, log);
     let server = serve(
         listener,
         workers,
@@ -200,6 +202,7 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
             Arc::new(values),
             *log,
             trigger == ScheduleTrigger::Native,
+            unsent,
         ),
     )
     .map_err(|error| {
@@ -344,15 +347,49 @@ fn tick_code(ticked: Option<&Ticked>) -> u8 {
     }
 }
 
+/// What the program keeps while its collector can't be reached, shared by
+/// every worker (area 16, "When the collector can't be reached"; chunk
+/// O6): its folder on disk, or memory when the folder can't be used,
+/// which is logged as `telemetry.unsent_in_memory`. `None` when it sends
+/// no telemetry.
+fn telemetry_unsent(
+    deployable: &Deployable,
+    program: &Program,
+    values: &ConfigValues,
+    log: &Log,
+) -> Option<Arc<dyn Unsent + Send + Sync>> {
+    let environment = |name: &str| std::env::var(name).ok();
+    let (endpoint, headers) =
+        jadpo_runtime::deployable::telemetry_destination(program, values, &environment)?;
+    let base = environment(crate::unsent::FOLDER_VARIABLE);
+    let folder = crate::unsent::folder(
+        base.as_deref(),
+        deployable.stamp.deployable,
+        &endpoint,
+        &headers,
+    );
+    match crate::unsent::OnDisk::at(&folder, crate::unsent::DISK_BOUND) {
+        Ok(disk) => Some(Arc::new(disk)),
+        Err(why) => {
+            log.event(
+                "telemetry.unsent_in_memory",
+                [("message", Value::from(why))],
+            );
+            Some(Arc::new(InMemory::default()))
+        }
+    }
+}
+
 /// Each worker's handler: the program on the worker's thread with the
 /// settings the start read, its drivers built there by the factory, served
 /// through `Serving` on its `NativeHost`, and ticked by the server's own
-/// timer when `timed`.
+/// timer when `timed`; what its telemetry can't send kept in `unsent`.
 fn handlers(
     program: fn() -> Result<Program, Unreadable>,
     values: Arc<ConfigValues>,
     log: Log,
     timed: bool,
+    unsent: Option<Arc<dyn Unsent + Send + Sync>>,
 ) -> MakeHandler {
     Arc::new(move |worker: &WorkerThread| -> Box<dyn Handler> {
         // The plan decoded once for the process, which `start` has
@@ -385,6 +422,9 @@ fn handlers(
             &environment,
             &log.stamp(),
             Rc::new(crate::fetch::NativeFetch::new()),
+            unsent
+                .clone()
+                .map(|unsent| Rc::new(unsent) as Rc<dyn Unsent>),
         );
         let program: Rc<dyn Executor> = Rc::new(program);
         let mut host = worker

@@ -1715,9 +1715,18 @@ async fn run_with_caller(
                             ))
                             .await
                         }
+                        // Boxed too: what a cache keeps for `jadpo why`
+                        // (chunk E0b) stays off this frame.
                         None => {
-                            crate::caches::read(ctx, app, route, (cache, plan), &args, revision)
-                                .await
+                            Box::pin(crate::caches::read(
+                                ctx,
+                                app,
+                                route,
+                                (cache, plan),
+                                &args,
+                                revision,
+                            ))
+                            .await
                         }
                     },
                     _ => match crate::store(

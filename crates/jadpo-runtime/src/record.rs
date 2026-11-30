@@ -98,12 +98,27 @@ pub enum Entry {
         rows: Option<u64>,
         ended: String,
     },
+    /// What a cache did for a route's display read (chunk E0b): its key
+    /// and whether it served it, or why not. Never the copy's age, which
+    /// no seed decides.
+    Cache(String),
     /// The paths one body's region took ([`paths`]): where it is, and
     /// each path number with how many times it was taken.
     Paths {
         place: String,
         taken: Vec<(u64, u64)>,
     },
+    /// An attempt at a delivery between a test's steps (chunk W3): its
+    /// event and subscriber as written, how it ended, and for one to be
+    /// tried again, its attempt and when.
+    Delivery {
+        event: String,
+        subscriber: String,
+        state: String,
+        retry: Option<String>,
+    },
+    /// A test's clock when it ended (chunk W3).
+    Clock(String),
 }
 
 /// How a statement or a transaction's end went.
@@ -329,6 +344,7 @@ impl Entry {
                 one_line(answer)
             ),
             Entry::Outcome(outcome) => format!("outcome {outcome}"),
+            Entry::Cache(cache) => format!("cache {cache}"),
             Entry::Span {
                 kind,
                 place,
@@ -345,6 +361,16 @@ impl Entry {
                     .collect();
                 format!("path {place} | {}", taken.join(", "))
             }
+            Entry::Delivery {
+                event,
+                subscriber,
+                state,
+                retry,
+            } => match retry {
+                Some(retry) => format!("delivery {event} -> {subscriber} | {state} | {retry}"),
+                None => format!("delivery {event} -> {subscriber} | {state}"),
+            },
+            Entry::Clock(at) => format!("clock {at}"),
         }
     }
 }
