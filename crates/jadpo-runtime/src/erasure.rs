@@ -640,6 +640,83 @@ pub async fn replay(
     }
 }
 
+/// One entry of the log as a backup service reads it (area 15, "What a
+/// backup service reads"; chunk O5): the person entity's born name, their
+/// `id` and when they were erased.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Logged {
+    pub entity: String,
+    pub id: [u8; 16],
+    pub erased_at: i64,
+}
+
+/// A page of the log a backup service reads: at most `page` entries after
+/// `after`, in the log's order, by entity and then `id`, and whether there
+/// are more. A store of files reads each entry's own file for its time.
+pub async fn log_page(
+    host: &dyn Host,
+    log: &ErasureLog,
+    after: Option<(&str, [u8; 16])>,
+    page: u32,
+) -> Result<(Vec<Logged>, bool), ReplayStopped> {
+    let wanted = page as usize;
+    let mut entries = match log {
+        ErasureLog::Database { store } => {
+            let database = host.database(store).ok_or_else(|| ReplayStopped {
+                store: store.clone(),
+                waiting: false,
+                why: "it has no driver".to_string(),
+            })?;
+            let (born, id) = after.unwrap_or(("", [0u8; 16]));
+            // With no `after`, the first entry too: no born name is empty.
+            let rows = database
+                .query_once(
+                    LOG_PAGE,
+                    &[
+                        SqlValue::Text(born.to_string()),
+                        SqlValue::Uuid(id),
+                        SqlValue::Int4(i32::try_from(wanted + 1).unwrap_or(i32::MAX)),
+                    ],
+                )
+                .await
+                .map_err(|error| stopped(store, &error))?;
+            rows.iter().filter_map(database_entry).collect::<Vec<_>>()
+        }
+        ErasureLog::Files { connection } => {
+            let mut found: Vec<Entry> = listed(host, connection)
+                .await?
+                .iter()
+                .filter_map(|key| {
+                    let (born, id) = log_key_parts(key)?;
+                    Some(Entry {
+                        born: born.to_string(),
+                        id: crate::http::magic_links::parse_uuid(id)?,
+                        at: None,
+                    })
+                })
+                .filter(|entry| {
+                    after.is_none_or(|(born, id)| (entry.born.as_str(), entry.id) > (born, id))
+                })
+                .collect();
+            found.sort_by(|a, b| (&a.born, a.id).cmp(&(&b.born, b.id)));
+            found.truncate(wanted + 1);
+            found
+        }
+    };
+    let more = entries.len() > wanted;
+    entries.truncate(wanted);
+    let mut out = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        let erased_at = time_of(host, log, entry).await?;
+        out.push(Logged {
+            entity: entry.born.clone(),
+            id: entry.id,
+            erased_at,
+        });
+    }
+    Ok((out, more))
+}
+
 fn database_entry(row: &Row) -> Option<Entry> {
     match (row.first(), row.get(1), row.get(2)) {
         (

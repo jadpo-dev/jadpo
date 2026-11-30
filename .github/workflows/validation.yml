@@ -60,7 +60,7 @@ jobs:
       # chain"), at the versions tools/verify.py names, from their
       # releases, checked against install-action's own digests.
       - name: Install cargo-audit and cargo-deny
-        uses: taiki-e/install-action@86f7a0ffb25f40114606501a311ebcfaf882ea32 # v2.88.0
+        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
           tool: cargo-audit@0.22.2,cargo-deny@0.20.2
       - name: Install Node for the pinned benchmark baseline type check
