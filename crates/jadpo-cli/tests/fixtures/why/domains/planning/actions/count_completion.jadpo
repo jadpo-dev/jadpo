@@ -1,0 +1,6 @@
+use planning/entities { Todo }
+
+/// Counts a todo done.
+action count_completion(todo_id: Todo.id) -> Todo.id {
+    return todo_id
+}

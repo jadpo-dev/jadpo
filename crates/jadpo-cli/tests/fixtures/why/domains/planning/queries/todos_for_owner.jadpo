@@ -1,0 +1,14 @@
+use planning/entities { Todo }
+use planning/types { TodoView }
+
+/// The caller's todos, by title.
+query todos_for_owner(user: Principal.user) -> List<TodoView> {
+    from: Todo
+    where: Todo.owner_id == user.id
+    order: [Todo.title asc]
+    limit: 50
+    cache: {
+        store: cache
+        keep: 60s
+    }
+}

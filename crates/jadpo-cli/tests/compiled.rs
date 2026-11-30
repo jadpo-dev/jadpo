@@ -821,6 +821,10 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             .expect("it checks"),
         ),
         (
+            "what jadpo why reads: a record concealed, one hidden, a cache and a subscriber".into(),
+            corpus_project(&crate::why::files(), "compiled-why").expect("it checks"),
+        ),
+        (
             "a kept record".into(),
             corpus_project(&crate::erasure::kept_files(), "compiled-kept-record")
                 .expect("it checks"),
