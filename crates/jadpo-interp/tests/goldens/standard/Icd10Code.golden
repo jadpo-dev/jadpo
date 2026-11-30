@@ -16,3 +16,13 @@ example S52.521A
 text S52.521A
 json "S52.521A"
 stored 'S52.521A'
+
+example C4A.0
+text C4A.0
+json "C4A.0"
+stored 'C4A.0'
+
+example Z3A.20
+text Z3A.20
+json "Z3A.20"
+stored 'Z3A.20'

@@ -3850,14 +3850,18 @@ no shape, as no choice has one, so your app's own
 
 ### UK account numbers and the modulus check
 
-A UK account number also has to fit its sort code, by the modulus check
-Vocalink publishes for Pay.UK's payment schemes. Jadpo can't ship the
-tables that check needs, so a `BankAccount` takes any sort code and
-account number that are each well formed. That follows the
-specification, which says to presume valid a sort code its tables don't
-cover. Neither construction nor `json.read` runs the check. The
-[design notes](notes/19-standard-library.md#uk-modulus-checking) say why,
-and what is ready for when the tables may ship.
+A `BankAccount.uk` checks each part's form: a sort code is six digits and
+an account number eight. It doesn't check that the account number fits
+its sort code, by the modulus check Vocalink publishes for Pay.UK's
+payment schemes, because that check needs Vocalink's tables and Jadpo
+ships no list its owner licenses. So a `BankAccount` takes any sort code
+and account number that are each well formed, as Vocalink's
+specification itself presumes valid a sort code its tables don't cover.
+An app that needs the check gets it from a package that ships the
+tables, as
+[Checking a code against its list](#checking-a-code-against-its-list)
+shows for an airport's code. The
+[design notes](notes/19-standard-library.md#uk-modulus-checking) say why.
 
 A business pays its suppliers by the account on each invoice, reads a
 payee's account from a payments form, and shows each account only by its
@@ -3955,7 +3959,7 @@ error: `"08-99-99"` isn't a valid `BankAccount.uk.sort_code`
   |
 4 |         sort_code: "08-99-99"
   |                    ^^^^^^^^^^ not a valid `UkSortCode`
-  reason: The value isn't a valid `UkSortCode`: its pattern and check digits accept only `UkSortCode`'s canonical text, and a literal is checked while compiling.
+  reason: The value isn't a valid `UkSortCode`: its pattern accepts only `UkSortCode`'s canonical text, and a literal is checked while compiling.
   next: Write a valid `UkSortCode` in its canonical text (agent)
   rule: type.invalid_literal
   help: https://jadpo.dev/docs/errors/type.invalid_literal
@@ -6861,7 +6865,10 @@ Each value is sealed under a key derived from the setting for this one use,
 and bound to its column and its record's `id`. There is one key for the
 application, never one per person
 ([Encrypted fields](15-personal-data.md#encrypted-fields), which also says
-how it rotates, and what losing it costs).
+how it rotates, and what losing it costs). A restore is given the key its
+backup was sealed with from your secret store, never from beside the
+backups, and doesn't serve without it
+([What a restore needs](15-personal-data.md#what-a-restore-needs)).
 
 > `encrypt`, `decrypt`, `hash_password`, `verify_password`, `hmac`,
 > `verify_hmac`, `sign`, `verify_signature`, `public_key` and `new_key` are
@@ -10812,12 +10819,12 @@ can say, such as a check digit, the type names one validator:
 | Group | Validators beyond a pattern |
 |---|---|
 | People and contact | `PhoneNumber` (E.164 per country), `PostalCode` (per country), `PostalAddress` and `PersonName` (CLDR order for `text.format`) |
-| Places | `CountrySubdivision` against ISO 3166-2, `UnLocode` by its pattern and its country, its list not shipped |
-| Payment and identity numbers | `Iban` (mod-97), `PaymentCardNumber` (Luhn), `UkSortCode` with `UkAccountNumber` (modulus check), `AbaRoutingNumber`, `Lei`, `Isin`, `NhsNumber` (mod-11), `UkNationalInsuranceNumber` (prefix rules) |
+| Places | `CountrySubdivision` against ISO 3166-2, `UnLocode` by its pattern and its country, not against its list |
+| Payment and identity numbers | `Iban` (mod-97), `PaymentCardNumber` (Luhn), `UkSortCode` and `UkAccountNumber` (patterns, not Vocalink's modulus check), `AbaRoutingNumber`, `Lei`, `Isin`, `NhsNumber` (mod-11), `UkNationalInsuranceNumber` (prefix rules) |
 | Tax and identity documents | `VatNumber`, `TaxId`, `PassportNumber`, `DrivingLicenceNumber` and `IdentityDocument`, each number by its country's published form and check digit (VIES, the OECD's and the EU's TIN pages, each issuer's own), by length where a country publishes none |
 | Commerce and logistics | `Ean13`, `UpcA`, `Isbn`, `Sscc` (GS1 check digits), `Vin` (check digit, for North American manufacturers), `ContainerNumber` (ISO 6346) |
-| Health | `SnomedConcept` (Verhoeff); `Icd10Code` by pattern, its release not shipped |
-| Travel | `IataAirport`, `IcaoAirport`, `IataAirline` by pattern, their lists not shipped |
+| Health | `SnomedConcept` (Verhoeff); `Icd10Code` by pattern, not against the classification |
+| Travel | `IataAirport`, `IcaoAirport`, `IataAirline` by pattern, not against their lists |
 | Other | `Orcid` (ISO 7064 MOD 11-2), `Mpan` (Elexon's check digit) |
 
 ### Payment and identity numbers
@@ -11407,9 +11414,11 @@ Each list is shipped with the release, generated once into
 
 A standard type is a built-in enum when its list is closed, published by
 an authority and rarely changes, as `Locale`, `Zone` and `Weekday` are. A
-huge or fast-changing list stays text with a `pattern:`, and is checked
-against its list where this page says so: `IataAirport`, `PostalCode`,
-`HsCode`, `UnLocode`, `Icd10Code`, `SpdxLicence`, `Emoji`.
+huge or fast-changing list stays text with a `pattern:`: `IataAirport`,
+`PostalCode`, `HsCode`, `UnLocode`, `Icd10Code`, `SpdxLicence`, `Emoji`.
+Where this page says so it is also checked against its list. A list its
+owner licenses never is
+([Checking a code against its list](#checking-a-code-against-its-list)).
 
 - `HttpStatus` stays a number, because its registry is open by design: an
   unknown code is still a status.
@@ -11945,14 +11954,15 @@ now, and some could be read two ways, which it refuses.
 ### UN/LOCODEs
 
 A **`UnLocode`** is a UN code for a trade or transport location: five
-characters with no space, `GBLON`, its first two a current ISO 3166-1
-country code. It is printed with a space, `GB LON`.
+characters with no space, `GBLON`. Its first two are a current ISO 3166-1
+country code and its last three are letters or the digits 2 to 9, as
+UNECE's Recommendation 16 writes them. It is printed with a space,
+`GB LON`.
 
-The UN/LOCODE list isn't shipped, so a code isn't checked against it.
-UNECE's site terms allow only personal, non-commercial use without
-redistribution, while its footer says UN/CEFACT standards are under
-CC BY 4.0, and it doesn't say which covers the code list. The
-`datasets/un-locode` package records this.
+It isn't checked against the UN/LOCODE list, which Jadpo doesn't ship, so
+a well-formed code such as `GBZZZ` is a `UnLocode` whether or not the
+list holds it. A package that ships the list checks it
+([Checking a code against its list](#checking-a-code-against-its-list)).
 
 **No shapes:** `type.standard_exists` matches none of these four types,
 because each is a single value.
@@ -12075,20 +12085,160 @@ Where each check comes from:
 - an `HsCode`, a customs tariff code, is six to ten digits from chapter
   01, as a tariff writes it without dots;
 - a `Carrier` is its Standard Carrier Alpha Code, two to four capitals;
-- an `Icd10Code` is its letter, two digits and, after the dot, up to four
-  more, which covers ICD-10-CM;
+- an `Icd10Code` is a letter, a digit, then a digit or a letter, and
+  after a dot up to four more letters or digits: WHO's `I21.9`, and
+  ICD-10-CM's `C4A.0` and `S52.521A`;
 - an `IataAirline` is two letters, or a letter and a digit;
 - a `BookingReference` is six capitals and digits;
 - a `UnNumber`, which names a dangerous good, is `UN` and four digits;
 - an `Mprn`, a UK gas supply's number, is 6 to 10 digits.
 
-### Lists that aren't shipped
+### Checking a code against its list
 
-IATA's airport and airline codes and ICAO's location indicators are sold
-under licence. WHO's ICD-10 may be used, but not redistributed in
-software without its permission. So `IataAirport`, `IcaoAirport`,
-`IataAirline` and `Icd10Code` are checked by pattern only, as `UnLocode`
-is. An application that holds a licence checks against its own copy.
+Some codes come from a list its owner licenses, and Jadpo ships none of
+them. Each of these types checks only the code's published form, so a
+well-formed code is a value of the type whether or not its list holds
+it:
+
+| Type | What is checked | Not checked |
+|---|---|---|
+| `IataAirport` | Three capital letters, `LHR` | Whether IATA lists the airport |
+| `IcaoAirport` | Four capital letters, `EGLL` | Whether ICAO lists the location |
+| `IataAirline` | Two capital letters, or a capital and a digit either way round: `BA`, `U2`, `6E` | Whether IATA has assigned the designator |
+| `Icd10Code` | A letter, a digit, a digit or a letter, and after a dot up to four letters or digits: `I21.9`, `C4A.0`, `S52.521A` | Whether the classification holds the code, or needs a seventh character for it |
+| `UnLocode` | A current country's ISO 3166-1 code and three letters or digits 2 to 9: `GBLON` | Whether the UN/LOCODE list holds the place |
+| `BankAccount.uk` | A six-digit sort code and an eight-digit account number | Whether the number fits its sort code, by Vocalink's modulus check |
+
+A clinic's system sends each diagnosis by its code, which is read by its
+form alone:
+
+```jadpo check project=form-only-codes
+type SentCode = Text {}
+
+type NotADiagnosisCode = Failure {
+    kind: FailureKind.invalid_value
+}
+
+/// A diagnosis's code as the clinic's system sends it.
+function sent_diagnosis(sent: SentCode) fails NotADiagnosisCode -> Icd10Code {
+    return attempt text.parse(sent, as: Icd10Code) {
+        malformed: NotADiagnosisCode
+    }
+}
+
+test "a code is taken by its form, whether or not its list holds it" {
+    var merkel_cell: Icd10Code = attempt sent_diagnosis("C4A.0")
+    assert merkel_cell == "C4A.0"
+    assert sent_diagnosis("IA1.9") fails NotADiagnosisCode
+    assert sent_diagnosis("i21.9") fails NotADiagnosisCode
+    var unlisted_place: UnLocode = "GBZZZ"
+    assert text.format(unlisted_place, locale: Locale.en_gb) == "GB ZZZ"
+}
+```
+
+An app that needs to know a code is on its list gets the check from a
+package that ships the list, whose author holds its licence. It is a
+[library package](11-integrations.md#kinds-of-package): its function takes
+the standard type and gives it back, or fails, so the app's fields, routes
+and stored data keep the standard type. Changing which package checks
+the list changes one call.
+
+Here a travel app takes a departure airport only when IATA lists it. Its
+package is in `shared/providers/`, as an app's own is, and its list is
+cut to three codes:
+
+```jadpo check project=checked-against-a-list file=app.jadpo hidden
+application {}
+```
+
+`shared/providers/airport_list/v1/package.jadpo`:
+
+```jadpo check project=checked-against-a-list file=shared/providers/airport_list/v1/package.jadpo
+/// IATA's airport codes, under the licence this package's author holds.
+package AirportList.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+`shared/providers/airport_list/v1/types/listed_airports.jadpo`:
+
+```jadpo check project=checked-against-a-list file=shared/providers/airport_list/v1/types/listed_airports.jadpo
+/// The airports IATA lists.
+type ListedAirports = Set<IataAirport> {}
+```
+
+`shared/providers/airport_list/v1/failures/airport_not_listed.jadpo`:
+
+```jadpo check project=checked-against-a-list file=shared/providers/airport_list/v1/failures/airport_not_listed.jadpo
+/// IATA doesn't list an airport with the code.
+public type AirportNotListed = Failure {
+    kind: FailureKind.invalid_value
+}
+```
+
+`shared/providers/airport_list/v1/libraries/iata_list.jadpo`:
+
+```jadpo check project=checked-against-a-list file=shared/providers/airport_list/v1/libraries/iata_list.jadpo
+/// Checking airport codes against IATA's list.
+public library iata_list {
+    /// The code, when IATA lists its airport.
+    function known_airport(code: IataAirport) fails AirportNotListed -> IataAirport {
+        var on_list: ListedAirports = ["CDG", "JFK", "LHR"]
+        if (not set.contains(on_list, code)) {
+            reject AirportNotListed
+        }
+        return code
+    }
+}
+```
+
+`domains/travel/actions/departure_from.jadpo`:
+
+```jadpo check project=checked-against-a-list file=domains/travel/actions/departure_from.jadpo
+use shared/providers/airport_list
+
+/// The airport a traveller flies from, when IATA lists it.
+action departure_from(code: IataAirport) fails AirportList.AirportNotListed -> IataAirport {
+    return attempt AirportList.iata_list.known_airport(code)
+}
+```
+
+`domains/travel/actions/departure_from.test.jadpo`:
+
+```jadpo check project=checked-against-a-list file=domains/travel/actions/departure_from.test.jadpo
+use shared/providers/airport_list
+
+test "an airport is taken only when its list holds it" {
+    var departing: IataAirport = attempt departure_from("LHR")
+    assert departing == "LHR"
+    assert departure_from("ZZZ") fails AirportList.AirportNotListed
+}
+```
+
+A code written out is checked for its form while compiling, and the
+error says the list isn't:
+
+```jadpo check project=iata-airport-literal expect=type.invalid_literal
+/// The airport the airline's flights leave from.
+function home_airport() -> IataAirport {
+    return "lhr"
+}
+```
+
+```text output
+error: `"lhr"` isn't a valid `IataAirport`
+ --> main.jadpo:3:12
+  |
+3 |     return "lhr"
+  |            ^^^^^ not a valid `IataAirport`
+  reason: The value isn't a valid `IataAirport`: its pattern accepts only `IataAirport`'s canonical text, and a literal is checked while compiling. Only its form is checked, not whether it is in IATA's list of airports.
+  next: Write a valid `IataAirport` in its canonical text (agent)
+  rule: type.invalid_literal
+  help: https://jadpo.dev/docs/errors/type.invalid_literal
+
+check failed: 1 error, 1 file
+```
 
 A SNOMED CT concept's term belongs to its release, under SNOMED
 International's licence, so `SnomedConcept` is its identifier alone,
@@ -12992,8 +13142,6 @@ what Jadpo took from each, is in the
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Not built yet: the migration checks those values and refuses while one is stored |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Not built yet: its migration asks for the `backfill:` any column changing type takes |
 | A backfill of a new required amount of money | Not built yet: `toolchain.not_built_yet` names it |
-| The UK modulus check in `BankAccount` | Not built yet: waits on Vocalink's permission to ship its tables |
-| Checking `UnLocode`, `IataAirport`, `IcaoAirport`, `IataAirline` and `Icd10Code` against their lists | Not built yet: waits on licences that allow shipping the lists |
 | Legacy encodings in the file readers | Not built yet: waits on an application that needs one |
 | `jadpo replay`, and a calendar file's writer | Not built yet: `jadpo replay` waits on [Debugging](17-debugging-and-review.md), a calendar file's writer on an application that needs one |
 | What [Personal data](15-personal-data.md) does with each standard type's personal data category | Partly built: a field of such a type is hashed in logs and histories, and its reads are recorded when its category is sensitive ([What is built: Personal data](15-personal-data.md#what-is-built)). Not built yet: keeping it out of caches, which wait on the Redis driver |

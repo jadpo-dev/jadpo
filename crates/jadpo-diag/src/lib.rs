@@ -380,6 +380,8 @@ rules! {
         "Erasing a person keeps records with `Erasure.retained`, their own or others', but their entity has no `retention:` saying when they go";
     DATA_ERASE_UNREACHED: "data.erase_unreached", area 15, Error, Agent,
         "A field's `erase:` is on a field erasing a person never reaches: one that isn't a reference, or a reference to records erasure never deletes";
+    DATA_ERASURE_LOG_READER_INVALID: "data.erasure_log_reader_invalid", area 15, Error, Agent,
+        "The erasure log's `reader:` reads something other than a `SigningKey` setting of its own";
     DATA_ERASURE_LOG_REQUIRED: "data.erasure_log_required", area 15, Error, Human,
         "An action erases a person, and the application doesn't say where the erasure log is kept, so restoring a backup would bring them back";
     DATA_ERASURE_LOG_STORE: "data.erasure_log_store", area 15, Error, Human,

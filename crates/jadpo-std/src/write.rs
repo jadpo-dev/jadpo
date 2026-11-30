@@ -380,7 +380,19 @@ pub struct ResealPlan {
     /// previous key's or `NULL`, giving how many rows hold a value, and how
     /// many of them each key sealed.
     pub count: String,
+    /// Whether a value sealed with neither key is among the first and last
+    /// [`KEY_PROBE`] values by `id`, `$1` and `$2` as for `count`: a row if
+    /// so, which a start that wasn't given that key refuses (area 15, "What
+    /// a restore needs"; chunk O5).
+    #[serde(default)]
+    pub probe: String,
 }
+
+/// How many values from each end of a sealed field, by `id`, a start looks
+/// at for one sealed with a key it wasn't given: a sample, so a start
+/// against a large table stays quick, among which are a restored backup's
+/// own rows (chunk O5).
+pub const KEY_PROBE: u32 = 1_000;
 
 /// The permanent deletion of an entity's hidden records once they have
 /// been hidden for its lifecycle's `after:` (area 5, "Lifecycle"), or of

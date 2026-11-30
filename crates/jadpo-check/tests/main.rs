@@ -44,6 +44,7 @@ mod domain_names;
 mod email_partials;
 mod encrypted_fields;
 mod erasure;
+mod erasure_reader;
 mod erasure_stores;
 mod events;
 mod examples;

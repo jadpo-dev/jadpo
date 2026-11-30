@@ -152,7 +152,31 @@ pub struct ErasurePlan {
     /// erasure commits (area 15, "What erasure reaches"; chunk Q9).
     #[serde(default)]
     pub clears: Vec<crate::caches::Clear>,
+    /// `erasure_log: { reader: }`: where the runtime serves the log to a
+    /// backup service, and the setting its key is (area 15, "What a backup
+    /// service reads"; chunk O5).
+    #[serde(default)]
+    pub reader: Option<LogReader>,
 }
+
+/// The log served to a backup service's own key (area 15, "What a backup
+/// service reads"; chunk O5): `GET <path>`, `Authorization: Bearer` the
+/// value of the `SigningKey` setting numbered `key`, or its `_PREVIOUS`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct LogReader {
+    /// `["privacy", "erasure-log"]`, under `privacy: { path: }`.
+    pub path: Vec<String>,
+    /// The setting's number.
+    pub key: u32,
+}
+
+/// The last segment of the log's path, after the privacy routes' own.
+pub const READER_SEGMENT: &str = "erasure-log";
+
+/// The most entries a page of the log a backup service reads holds: a store
+/// of files reads each entry's own file for its time, and this many fit a
+/// request's deadline.
+pub const READER_PAGE: u32 = 100;
 
 impl ErasurePlan {
     /// The plan of the person entity called `entity`.
