@@ -608,12 +608,12 @@ fn an_unknown_command_with_nothing_near_points_at_help() {
 
 #[test]
 fn commands_that_are_not_built_yet_are_unknown() {
-    let output = jadpo(&["replay"]);
+    let output = jadpo(&["mcp"]);
     assert_eq!(output.code, 2);
     assert!(
         output
             .stderr
-            .starts_with("error: `replay` isn't a jadpo command"),
+            .starts_with("error: `mcp` isn't a jadpo command"),
         "{}",
         output.stderr
     );
