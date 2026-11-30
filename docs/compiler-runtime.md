@@ -4977,7 +4977,10 @@ beside a test Worker's crate, `jadpo-test-worker`, a `cdylib` whose
 runtime's on; only `jadpo-test` turns it on, and no deployable), builds
 it for `wasm32-unknown-unknown` in the dev profile without debug
 information (`jadpo_codegen::cargo::build_module`), offline, in a
-workspace kept under `target/jadpo-compiled/workerd/`, binds it with
+workspace kept under `target/jadpo-compiled/workerd/`, linked with a
+deployable's stack by the same build script
+(`jadpo_codegen::deployable::stack_script`, writing
+`jadpo_std::compiled::WASM_STACK_BYTES`), binds it with
 `jadpo_codegen::workers::bind`, and serves it under the pinned workerd
 with a shim of its own, its outbound network `local` alone. Every test
 that runs a Worker finds workerd through one installer,
@@ -5003,8 +5006,11 @@ timer or clock, as a test's host has none.
 It answers `Answered`: the record's lines, the rows its stores held when
 it used one (`test_run::rows`, over the same connections), how the run
 ended, whether a delivery between its steps failed for good, the fakes'
-use, the steps it reached, what its keyed calls did and a generated
-route test's answers. The runner judges that as it judges a run of its
+use, the steps it reached, what its keyed calls did, a generated
+route test's answers, and the most of the module's stack in use as a
+callable was entered (`jadpo_runtime::deepest_stack`, the low-water mark
+of the address `Ctx::enter` already reads to refuse a callable with under
+`WASM_STACK_RESERVE` left, reset as each run starts). The runner judges that as it judges a run of its
 own (`outcome::Ending`, `fake_rule`, and `generated::judge` for a route's
 generated test), crashes a test the project writes again at each step it
 reached (`run::crash_runs`), each run on a fresh copy, and builds the record
@@ -5020,11 +5026,36 @@ step of the `wasm32` group, whose job builds for wasm32 already): area 7's
 delivered before the next line, and its fixtures, and 4 generated), a
 write after an outside call (1 and 3 generated), teaching example 27's
 guest house (5, a passkey registered and signed in with, lost, and
-replaced after a magic link, and 7 generated) and a person no test erases
+replaced after a magic link, and 7 generated), the golden todo (a route
+test of the harness's own, a todo added, edited, read and listed by its
+owner, and 18 generated) and a person no test erases
 (the test generated for them), every test passing with the interpreter's
 records, statements, events and rows among them. Nearly
 all of the step's time is building and binding the module, which is kept
-warm between runs. *Rejected:* the release profile,
+warm between runs.
+
+*The test Worker's stack* (decided by Richard, who accepted Claude's
+recommendation, 2026-11-28). The test Worker runs on the stack a
+deployable is linked with, from the one constant, so a test runs what
+production runs: on WebAssembly's default megabyte, less the reserve, a
+route had 768 KiB, the guest house's first sign-in reached it, and chunk
+after chunk boxed its own futures to fit. Growth is caught instead by a
+headroom check in the same step: each project's deepest use across its
+runs (`Compared::stack`) must stay within half of `WASM_STACK_BYTES`,
+4 MiB. Measured on 2026-11-28 in the dev profile, whose frames are larger
+than a release build's: the guest house's first sign-in 767 KiB, the
+golden todo's adding and editing 715 KiB, every other project between
+524 and 712 KiB. Half leaves today's heaviest route five times its use
+before the check fails, and when it does, the other half is still there
+for what a route test doesn't reach: a recursion to `MAX_DEPTH` through
+the route's functions, which takes a few megabytes of large frames, and
+the reserve. The boxed futures stay, since each keeps a request's frame
+small in production too. *Rejected:* keeping the default stack as the
+check, which tested a limit no deployable has and made every frame that
+grew a test failure in a chunk that didn't cause it; a second literal
+for the test Worker's stack, which could drift from the deployable's.
+
+*Rejected:* the release profile,
 which would build every runtime crate optimised for tests that run in
 seconds unoptimised; one target folder with
 the native harness, whose builds would then wait on each other's lock;

@@ -243,6 +243,9 @@ pub struct Answered {
     /// What each of a generated route test's requests was answered with,
     /// in order; empty for any other test.
     pub answers: Vec<Answer>,
+    /// The most of the module's own stack, in bytes, in use as a callable
+    /// was entered during the run ([`jadpo_runtime::deepest_stack`]).
+    pub stack: usize,
 }
 
 impl Answered {
@@ -269,6 +272,7 @@ impl Answered {
                 "headers": answer.headers.iter().map(|(name, value)| json!([name, value])).collect::<Vec<_>>(),
                 "body": answer.body,
             })).collect::<Vec<_>>(),
+            "stack": self.stack,
         })
         .to_string()
     }
@@ -338,6 +342,10 @@ impl Answered {
                         })
                     })
                     .collect::<Result<_, String>>()?,
+            },
+            stack: match at(&value, "stack") {
+                Value::Null => 0,
+                stack => number(stack, "stack")?,
             },
         })
     }
@@ -468,6 +476,8 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
         erasing: asked.erasing.as_deref(),
         sandbox: None,
     };
+    // The stack the run itself takes, measured from here.
+    jadpo_runtime::reset_deepest_stack();
     // A test without a database runs on a host with no store, as natively.
     let (ran, rows) = if asked.order.is_some() {
         let host = TestHost::new(&asked.stores, record.as_ref(), executor);
@@ -502,6 +512,7 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
         crashed: ran.crashed,
         effects: ran.effects,
         answers: ran.answers,
+        stack: jadpo_runtime::deepest_stack(),
     })
 }
 
@@ -753,6 +764,7 @@ mod tests {
                 headers: vec![("x-request-id".into(), "req_1".into())],
                 body: "{\"error\":{}}".into(),
             }],
+            stack: 1_310_720,
         };
         assert_eq!(Answered::read(&answered.to_json()), Ok(answered));
         assert!(Asked::read("{\"program\": \"one\"}").is_err());
