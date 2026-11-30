@@ -268,16 +268,7 @@ work below (Richard, 2026-11-08).
    step's state, an email's link to its trace), `test new --from` and
    `--from-event`, `call`, mapped `.jadpo` stacks and `jadpo incident`.
    - [x] **E0 The request timeline and `jadpo trace`**: area 17, "The request timeline in `jadpo dev`" and its "What is built", and its notes, "How the request timeline is kept and read"; area 13, "Keeping a failed test's database: `--keep-failed`"; area 16, "The inbox page".
-   - [ ] **E0b The other forms of `jadpo why`** `opus · high`: area 17,
-     "`jadpo why`: why the language decided something". `jadpo why <request
-     id>`, `<event id>` and `<delivery id>`, and `jadpo why <Entity> <id>
-     --as <user>`: policy (which grant lists were checked against which
-     facts), lifecycle, concealment, cache use (`--query`) and subscriber
-     runs, each ending at the `.jadpo` place that decided it, read from what
-     E0's timeline and `jadpo dev` keep and the local database, saying so
-     when it doesn't know. Done when each of the page's four examples
-     answers as shown on both executors' records, and an id nothing kept
-     is `cli.why_arguments` with the nearest.
+   - [x] **E0b The other forms of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` reads its answers"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
    - [ ] **E0c `test new --from` and `--from-event`** `opus · high` after
      E0b: area 17, "Capturing a failing request as a test", "What the
      captured test holds" and "From a production event"; area 13, "Shared
