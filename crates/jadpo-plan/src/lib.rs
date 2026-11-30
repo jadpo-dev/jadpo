@@ -1667,6 +1667,7 @@ impl Plan {
                         columns: row_columns(db, project, ty),
                         items_at: site.items_at.clone(),
                         max_unpacked: site.max_unpacked,
+                        encoding: site.encoding,
                     }),
                     run_stores.get(&site.starter).cloned().flatten()?,
                 ),

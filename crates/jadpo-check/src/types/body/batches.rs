@@ -18,8 +18,8 @@ use std::collections::BTreeSet;
 use jadpo_db::ItemKind;
 use jadpo_diag::{Diagnostic, Span, rule};
 use jadpo_std::batch::{
-    BATCH_PROGRESS, BATCH_RUN, BatchOp, EACH_PARAMS, IMPORT_SUMMARY, ITEMS_AT, MAX_UNPACKED_SIZE,
-    READ_PARAMS, RowFormat,
+    BATCH_PROGRESS, BATCH_RUN, BatchOp, EACH_PARAMS, ENCODING, IMPORT_SUMMARY, ITEMS_AT,
+    MAX_UNPACKED_SIZE, READ_PARAMS, RowFormat,
 };
 use jadpo_syntax::ast::{self, AstNode, Expr};
 
@@ -260,7 +260,8 @@ impl Body<'_> {
         })
     }
 
-    /// `csv.read(file, as:, each:, finished:, key:, max_unpacked_size:)`,
+    /// `csv.read(file, as:, each:, finished:, key:, max_unpacked_size:,
+    /// encoding:)`,
     /// and `tsv`'s, `json_lines`'s (chunk 6.4b) and `json`'s file form,
     /// which also takes `items_at:` (chunk 6.4b3): the stored file is saved
     /// with the run,
@@ -279,7 +280,7 @@ impl Body<'_> {
             .collect();
         let args = Self::arguments(call);
         let mut slots: Vec<Option<usize>> = Vec::new();
-        let mut given: [Option<Expr>; 7] = Default::default();
+        let mut given: [Option<Expr>; 8] = Default::default();
         for (index, arg) in args.iter().enumerate() {
             let slot = match Self::arg_name(arg) {
                 Some(name) => {
@@ -325,9 +326,9 @@ impl Body<'_> {
                 .reason(format!(
                     "`{written}` reads the rows of a stored `File`, each as the `Input` `as:` names, and runs `each:`, an action called per row; {} may follow.",
                     if format == RowFormat::Json {
-                        "`items_at:`, `finished:`, `key:` and `max_unpacked_size:`"
+                        "`items_at:`, `finished:`, `key:`, `max_unpacked_size:` and `encoding:`"
                     } else {
-                        "`finished:`, `key:` and `max_unpacked_size:`"
+                        "`finished:`, `key:`, `max_unpacked_size:` and `encoding:`"
                     }
                 ))
                 .next(format!(
@@ -340,6 +341,14 @@ impl Body<'_> {
         }
         if let Some(size) = &given[MAX_UNPACKED_SIZE] {
             self.unpacked_size(size, written);
+        }
+        // The legacy encoding a file with no byte-order mark is in, saved
+        // with the run as a writer's `format:` is (chunk L2b).
+        if let Some(encoding) = &given[ENCODING] {
+            self.check(
+                encoding,
+                &Ty::Named(jadpo_std::TextEncoding::NAME.to_string()),
+            );
         }
         if let Some(file) = &given[0] {
             let ty = self.infer(file);

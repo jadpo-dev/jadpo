@@ -68,8 +68,10 @@ If you only have product codes, `Ean13` or `UpcA` alone is simpler.
 Barcode.qr_code { data: "https://example.com/tickets/42" }
 ```
 
-- The others are `Barcode.ean13`, `Barcode.upc_a` and `Barcode.code128`, each with
-  `data`. An `ean13` checks its digits. `code128` takes printable ASCII only.
+- The others are `Barcode.ean13`, `Barcode.upc_a`, `Barcode.code128`,
+  `Barcode.code39`, `Barcode.data_matrix`, `Barcode.pdf417` and `Barcode.aztec`, each
+  with `data`. An `ean13` checks its digits. `code128` and `pdf417` take printable
+  ASCII only, and `code39` only digits, capital letters, spaces and `-.$/+%`.
 - It holds the data, not an image of the barcode.
 
 # UnitQuantity
@@ -115,7 +117,7 @@ ClothingSize { system: ClothingSizeSystem.uk size: "10" }
 
 # ClothingSizeSystem
 
-Which system a clothing size is in: `UK`, `EU` or `US`.
+Which system a clothing size is in: `UK`, `EU`, `US`, `FR`, `IT`, `JP` or `AU`.
 
 Use it as part of a `ClothingSize`, or to remember which sizes a shopper prefers.
 
@@ -137,13 +139,15 @@ ShoeSize { system: ShoeSizeSystem.uk size: "7.5" }
 
 # ShoeSizeSystem
 
-Which system a shoe size is in: `UK`, `EU` or `US`.
+Which system a shoe size is in: `UK`, `EU`, `US` or `JP`.
 
 Use it as part of a `ShoeSize`, or to remember which sizes a shopper prefers.
 
 ```jadpo
 ShoeSizeSystem.uk
 ```
+
+- A `JP` size is the foot's length in centimetres: `JP 26.5`.
 
 # Dimensions
 

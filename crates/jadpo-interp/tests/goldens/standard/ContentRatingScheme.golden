@@ -16,3 +16,18 @@ example ESRB
 text ESRB
 json "ESRB"
 stored 'ESRB'
+
+example USK
+text USK
+json "USK"
+stored 'USK'
+
+example ACB
+text ACB
+json "ACB"
+stored 'ACB'
+
+example US-TV
+text US-TV
+json "US-TV"
+stored 'US-TV'

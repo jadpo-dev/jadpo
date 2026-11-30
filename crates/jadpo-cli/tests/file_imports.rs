@@ -341,6 +341,68 @@ action read_packed_list(sheet: File) -> BatchRun {
 "#,
     ),
     (
+        "domains/pantry/actions/read_kanji_sheet.jadpo",
+        r#"use pantry/actions { save_item }
+use pantry/types { ItemRow }
+
+action read_kanji_sheet(sheet: File) -> BatchRun {
+    return csv.read(sheet, as: ItemRow, each: row -> save_item(row), encoding: TextEncoding.shift_jis)
+}
+"#,
+    ),
+    (
+        "domains/pantry/actions/read_big5_tab_sheet.jadpo",
+        r#"use pantry/actions { save_item }
+use pantry/types { ItemRow }
+
+action read_big5_tab_sheet(sheet: File) -> BatchRun {
+    return tsv.read(sheet, as: ItemRow, each: row -> save_item(row), encoding: TextEncoding.big5)
+}
+"#,
+    ),
+    (
+        "domains/pantry/actions/read_western_lines.jadpo",
+        r#"use pantry/actions { save_item }
+use pantry/types { ItemRow }
+
+action read_western_lines(sheet: File, exported_in: TextEncoding) -> BatchRun {
+    return json_lines.read(sheet, as: ItemRow, each: row -> save_item(row), encoding: exported_in)
+}
+"#,
+    ),
+    (
+        "domains/pantry/actions/read_chinese_list.jadpo",
+        r#"use pantry/actions { save_item }
+use pantry/types { ItemRow }
+
+action read_chinese_list(sheet: File) -> BatchRun {
+    return json.read(
+        sheet,
+        items_at: "items",
+        as: ItemRow,
+        each: row -> save_item(row),
+        encoding: TextEncoding.gb18030
+    )
+}
+"#,
+    ),
+    (
+        "domains/pantry/actions/read_packed_greek_sheet.jadpo",
+        r#"use pantry/actions { save_item }
+use pantry/types { ItemRow }
+
+action read_packed_greek_sheet(sheet: File) -> BatchRun {
+    return csv.read(
+        sheet,
+        as: ItemRow,
+        each: row -> save_item(row),
+        max_unpacked_size: 1kb,
+        encoding: TextEncoding.windows_1253
+    )
+}
+"#,
+    ),
+    (
         "domains/pantry/actions/sheet_progress.jadpo",
         r#"action sheet_progress(run: BatchRun) -> BatchProgress {
     return batches.status(run)
@@ -884,6 +946,107 @@ fn file_level_faults_stop_the_run_and_a_marked_encoding_is_read() {
             .map(|(_, name, _)| name)
             .collect();
         assert_eq!(names, ["Éclairs", "Figs", "Fennel ☕", "Feijoa"]);
+    });
+}
+
+/// The names of the items whose codes start with `prefix`, by code.
+async fn names(stand: &Stand, prefix: &str) -> Vec<String> {
+    items(stand)
+        .await
+        .into_iter()
+        .filter(|(code, _, _)| code.starts_with(prefix))
+        .map(|(_, name, _)| name)
+        .collect()
+}
+
+/// A reader's `encoding:` (area 19, "A file in a legacy encoding"; chunk
+/// L2b) reads a file with no byte-order mark in the legacy encoding it
+/// declares, by the WHATWG Encoding Standard's index for it, the store
+/// read three bytes at a time so its windows cut a character's bytes:
+/// Shift_JIS's kanji and half-width katakana in CSV, Big5's letter with
+/// its combining mark in TSV, windows-1252 in JSON Lines given as a
+/// value the run saved, and gb18030's four-byte form in a JSON list. A
+/// mark wins over it. A byte the encoding doesn't have, or a lead byte
+/// with no trail, stops the run, named by its line and the standard's
+/// name for the encoding, the rows before done, a gzip file's too.
+#[test]
+fn a_declared_legacy_encoding_is_read_by_every_reader() {
+    let Some(loaded) = load("legacy") else {
+        return;
+    };
+    let program = &loaded.program;
+    let stand = Stand::new(&loaded.url, 3, 2);
+    Runtime::new().expect("runtime").block_on(async {
+        let failed = |why: &str| ("failed".to_string(), Some(why.to_string()));
+
+        read_through(
+            &stand,
+            program,
+            "read_kanji_sheet",
+            b"code,Item name\r\nS1,\x93\xfa\x96{\x92\x83\r\nS2,\xb1\xb2\xbd\r\nS3,\x83\x4c\x83\x81\x83\x8b\r\n",
+        )
+        .await;
+        assert_eq!(run_row(&stand).await, ("finished".into(), None, 3, 0));
+        assert_eq!(names(&stand, "S").await, ["日本茶", "ｱｲｽ", "キメル"]);
+
+        read_through(
+            &stand,
+            program,
+            "read_big5_tab_sheet",
+            b"code\tItem name\nB1\t\x88\x62\xa5\x78\xc6\x57\nB2\t\"\x88\x62\"\n",
+        )
+        .await;
+        assert_eq!(run_row(&stand).await, ("finished".into(), None, 2, 0));
+        assert_eq!(names(&stand, "B").await, ["Ê\u{304}台灣", "Ê\u{304}"]);
+
+        // The encoding a value the run saved, and a mark that wins over it.
+        let western = Value::variant("TextEncoding", 0, "windows_1252", Vec::new());
+        for bytes in [
+            &b"{\"code\": \"W1\", \"name\": \"Cr\xe8me \x80\"}\n"[..],
+            &b"\xef\xbb\xbf{\"code\": \"W2\", \"name\": \"\xc3\x89clair\"}\n"[..],
+        ] {
+            stand.rows("DELETE FROM \"jadpo_batch_runs\"").await;
+            let file = stand.keep(bytes);
+            let (started, work) = stand
+                .call(program, "read_western_lines", vec![file, western.clone()])
+                .await;
+            value(started);
+            run_deferred(program, &stand.host(), work).await;
+            assert_eq!(run_row(&stand).await.0, "finished");
+        }
+        assert_eq!(names(&stand, "W").await, ["Crème €", "Éclair"]);
+
+        read_through(
+            &stand,
+            program,
+            "read_chinese_list",
+            b"{\"items\": [{\"code\": \"G1\", \"name\": \"\xc2\xcc\xb2\xe8\"}, {\"code\": \"G2\", \"name\": \"\x81\x30\x84\x36 \xb2\xe8\"}]}",
+        )
+        .await;
+        assert_eq!(run_row(&stand).await, ("finished".into(), None, 2, 0));
+        assert_eq!(names(&stand, "G").await, ["绿茶", "¥ 茶"]);
+
+        // What the encoding doesn't map stops the run where it is.
+        read_through(
+            &stand,
+            program,
+            "read_kanji_sheet",
+            b"code,Item name\nS4,\x93\xfa\nS5,\x82,\nS6,x\n",
+        )
+        .await;
+        let (state, why, _, _) = run_row(&stand).await;
+        assert_eq!((state, why), failed("line 3 of its file isn't Shift_JIS text"));
+        assert_eq!(codes(&stand, "S").await, ["S1", "S2", "S3", "S4"]);
+        read_through(
+            &stand,
+            program,
+            "read_packed_greek_sheet",
+            &gzip(b"code,Item name\r\nM1,\xcc\xf0\xe1\xea\xeb\xe1\xe2\xdc\xf2\r\nM2,\xaa\r\n"),
+        )
+        .await;
+        let (state, why, _, _) = run_row(&stand).await;
+        assert_eq!((state, why), failed("line 3 of its file isn't windows-1253 text"));
+        assert_eq!(names(&stand, "M").await, ["Μπακλαβάς"]);
     });
 }
 

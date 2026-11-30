@@ -905,8 +905,8 @@ and logs.
 
 Only a problem with the whole file stops a run, at the place it occurs
 or before: a missing required column, a quote that never closes (named
-by the line where it opened), an encoding the format doesn't declare, or
-bytes that aren't text.
+by the line where it opened), or bytes that aren't text in the file's
+encoding.
 
 "All rows or none" isn't a setting. To get it, run the batch twice: once
 to check the rows without writing, then again to write.
@@ -929,8 +929,8 @@ looks like a formula. `CsvFormat.standard` writes CRLF line endings only.
 A write without `format:` is a compile error.
 
 Reading takes UTF-8 (a byte-order mark is removed), UTF-16 with a mark,
-and older encodings the format declares. It never guesses. Writing is
-UTF-8. A gzip file is read only when you give `max_unpacked_size:`, and
+and the older encoding a reader's `encoding:` declares. It never
+guesses. Writing is UTF-8. A gzip file is read only when you give `max_unpacked_size:`, and
 no archives are opened. The format helpers themselves are described in
 [Data formats](19-standard-library.md#data-formats-json-csv-tsv-and-json-lines).
 
@@ -1478,8 +1478,12 @@ saves, so a deploy may change it under a running run.
 ### Encodings
 
 A file is read as UTF-8, with any byte-order mark removed, or as UTF-16
-with its mark, little- or big-endian. The encoding is never guessed:
-anything else isn't text.
+with its mark, little- or big-endian. A file with no mark is read in the
+legacy encoding its reader's `encoding:` declares, when it declares one
+([A file in a legacy encoding](19-standard-library.md#a-file-in-a-legacy-encoding)),
+and a mark wins over what it declares. The encoding is never guessed:
+anything else isn't text. `encoding:` is saved with the run, so a run
+reads its whole file in one encoding.
 
 ## How an export's run is kept
 <!-- topic: export-batch-runs (was how-an-export-s-run-is-kept) -->

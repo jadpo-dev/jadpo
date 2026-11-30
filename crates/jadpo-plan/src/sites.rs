@@ -215,6 +215,9 @@ pub(crate) struct BatchSite {
     /// any read, `max_unpacked_size:`'s bytes (chunk 6.4b3).
     pub items_at: Vec<String>,
     pub max_unpacked: Option<u64>,
+    /// For a read, the place in `captured` of `encoding:`'s value (chunk
+    /// L2b).
+    pub encoding: Option<u32>,
     /// For a file helper's write (chunk 6.4b2): what it writes, and where.
     pub write: Option<WriteSite>,
     /// The action or fixture starting it, by name.
@@ -538,6 +541,21 @@ impl Decoder<'_> {
             }
         }
         let from_args = captured.len();
+        // A reader's `encoding:`, saved next, as a writer's `format:` is
+        // (chunk L2b).
+        let mut encoding = None;
+        if read.is_some()
+            && let Some((site, held)) =
+                node(args.get(jadpo_std::batch::ENCODING).copied().flatten())
+        {
+            shape.push_str(&format!(" encoding {}", held.ty.canonical()));
+            if let Decoded::Json(number) = self.json_type(held.ty.clone()) {
+                encoding = Some(captured.len() as u32);
+                captured.push(number);
+                saved_types.push(held.ty.clone());
+                sites.push(site.0);
+            }
+        }
         // A writer's store, and its `name:` and `format:`, saved next.
         let mut written_to: Option<(String, u32, Option<u32>)> = None;
         if let Some(format) = write {
@@ -832,6 +850,7 @@ impl Decoder<'_> {
             listed,
             items_at,
             max_unpacked,
+            encoding,
             write,
             starter: self.starter.name().to_string(),
         });
