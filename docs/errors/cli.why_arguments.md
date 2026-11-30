@@ -1,10 +1,10 @@
 # `cli.why_arguments`
 
-A `jadpo why` command names no schedule, one the project doesn't declare, or more than one.
+A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, or more than one thing.
 
 ## Why Jadpo refuses it
 
-`jadpo why` says why one schedule didn't run, or how its last run went. It explains one, by its name, and a name it doesn't know could be a typo for another.
+`jadpo why` explains one decision: for a request, an event or a delivery `jadpo dev` kept, by its id; for a record, by its entity and id; or for a schedule, by its name. An id or a name it doesn't know could be a typo for another, so it names the nearest it has rather than guessing.
 
 ## What it looks like
 
@@ -28,7 +28,30 @@ error: `nightly_digest` isn't a schedule
 
 `(agent)` at the end of the `next:` line means your coding agent can make the fix itself.
 
+A request's id that no timeline `jadpo dev` kept has:
+
+```sh run project=e-why-arguments expect=cli.why_arguments
+jadpo why req_0b1e
+```
+
+```text output
+error: No request `req_0b1e` is kept
+  reason: `jadpo dev` keeps the last 500 requests' timelines, and holds none yet.
+  next: Run `jadpo dev`, send it a request, and use the id its line shows (agent)
+  rule: cli.why_arguments
+  help: https://jadpo.dev/docs/errors/cli.why_arguments
+```
+
 ## How to fix it
+
+**If you meant a request, an event or a delivery**, use an id `jadpo dev` printed, or the nearest the error names. A timeline is kept for the last 500 requests:
+
+```sh
+jadpo traces
+jadpo why <request id>
+```
+
+`jadpo traces` lists the requests kept, each with its id.
 
 **If you meant a schedule the project declares**, name it as its declaration does:
 

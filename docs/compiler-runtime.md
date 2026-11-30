@@ -3117,6 +3117,18 @@ trace` reads. Every delivery attempt reaches the call log
 (`DeliveryAttempt`, with its event, trace and time), which `jadpo dev`
 keeps for the timeline of the request whose trace it carries.
 
+**`jadpo why`** (area 17; chunk E0b) reads those documents, the compiler's
+view of the project and the local database, in the CLI alone. The
+timeline keeps three more things for it: whether the failure that ended
+an invocation was concealed by policy (its `concealed_by` field), each
+event's outbox id from the outbox insert's parameters, and what a cache
+did for each display read (`Ctx::cache_seen`, out of line, called where
+`caches::read` and a record cache decide), which a test's record also
+keeps as a `cache` line, so the differential holds both executors to
+it. `Ctx::set_caller` keeps the caller as they sign in, since a request's
+caller is cleared before its timeline is handed on. A delivery attempt
+carries its outbox id and its failure's code.
+
 **Telemetry** (area 16, "Telemetry"; chunk O1). `jadpo_runtime::
 telemetry` sends what an invocation did over OTLP as JSON, built
 entirely from what the runtime already keeps: a span's parent is the
