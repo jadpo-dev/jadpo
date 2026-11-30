@@ -458,6 +458,9 @@ pub enum Bit {
     /// The line's last piece, muted or in the terminal's colour, cut with
     /// `…` to the screen's width.
     Fit(Option<Token>, String),
+    /// A code frame's muted gutter: `│`, or `|` in plain and ASCII output,
+    /// where diagnostics draw theirs.
+    Gutter,
 }
 
 /// One line of a [`Block::Reaches`]: its mark, `None` for an error's `✗`,
@@ -940,6 +943,14 @@ fn block_lines(block: &Block, grid: &Grid, style: &Style) -> Vec<Line> {
                             }
                             paint(*token, format!("{} ", symbol.text(style.symbols)))
                         }
+                        Bit::Gutter => paint(
+                            Token::Muted,
+                            if rich(style) {
+                                Symbol::Gutter.text(style.symbols)
+                            } else {
+                                "|"
+                            },
+                        ),
                         Bit::Fit(token, text) => {
                             let room = style.width.saturating_sub(used).max(8);
                             let text = cut(text, room, style);

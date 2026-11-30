@@ -420,6 +420,16 @@ pub fn full_commit(root: &Path, commit: &str) -> Option<String> {
     )
 }
 
+/// The project-relative file `path` as commit `commit` holds it, when it
+/// does (chunk E0e). `commit` is a full commit's name and `path` one the
+/// caller has checked is a plain path inside the project.
+pub fn file_at(root: &Path, commit: &str, path: &str) -> Option<String> {
+    let top = line(root, &["rev-parse", "--show-toplevel"])?;
+    let prefix = line(root, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+    let wanted = path.to_string();
+    contents(Path::new(&top), commit, &prefix, &[&wanted]).remove(&wanted)
+}
+
 /// Every file of the project at `root` as commit `commit` holds it, by
 /// project-relative path, as [`jadpo_db::read`] finds a project on disk:
 /// the files a project can hold, hidden ones and `build/` left out
