@@ -26,3 +26,27 @@ text none
 json {"tag":"qr_code","data":"https://example.com/a1"}
 stored kind 'qr_code'
 stored data 'https://example.com/a1'
+
+example {"tag":"code39","data":"CODE 39"}
+text none
+json {"tag":"code39","data":"CODE 39"}
+stored kind 'code39'
+stored data 'CODE 39'
+
+example {"tag":"data_matrix","data":"Crème brûlée"}
+text none
+json {"tag":"data_matrix","data":"Crème brûlée"}
+stored kind 'data_matrix'
+stored data 'Crème brûlée'
+
+example {"tag":"pdf417","data":"M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100"}
+text none
+json {"tag":"pdf417","data":"M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100"}
+stored kind 'pdf417'
+stored data 'M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100'
+
+example {"tag":"aztec","data":"Crème"}
+text none
+json {"tag":"aztec","data":"Crème"}
+stored kind 'aztec'
+stored data 'Crème'
