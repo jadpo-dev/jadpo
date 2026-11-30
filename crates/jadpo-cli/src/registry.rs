@@ -771,7 +771,7 @@ fn wanted_version(to: &str) -> Result<Version, Reply> {
     })
 }
 
-fn is_pre_release(version: &Version) -> bool {
+pub(crate) fn is_pre_release(version: &Version) -> bool {
     version.as_str().contains('-')
 }
 
@@ -1052,6 +1052,95 @@ pub(crate) fn for_update(
             to: target,
         },
     ))))
+}
+
+/// What `jadpo package outdated` says of one package from the registry,
+/// from its answer alone (area 18, "Which packages have a newer release").
+pub(crate) struct Outlook {
+    /// The name its releases are read under: a successor's, once handed on.
+    pub(crate) name: ScopedName,
+    /// The release `update` would take, and whether it is urgent.
+    pub(crate) update: Option<Version>,
+    pub(crate) urgent: bool,
+    /// The newest release of the same major still waiting its three days,
+    /// and the day `update` takes it from.
+    pub(crate) waiting: Option<(Version, String)>,
+    /// The newest release of a later major.
+    pub(crate) later_major: Option<Version>,
+}
+
+/// The release `update` would take for the package `name` at `installed`,
+/// and the newer ones it leaves, worked out as [`for_update`] does but with
+/// nothing fetched: one `GET packages/...`, two once handed on.
+pub(crate) fn outlook(
+    client: &Client,
+    name: &ScopedName,
+    installed: &Version,
+    now: i64,
+) -> Result<Outlook, Asked> {
+    let ask = |name: &ScopedName| -> Result<Package, Asked> {
+        client.ask(&Request::Package {
+            package: name.clone(),
+        })
+    };
+    let first = ask(name)?;
+    let (name, package, moved) = match first.successor.clone().filter(|next| next != name) {
+        Some(next) => {
+            let package = ask(&next)?;
+            (next, package, true)
+        }
+        None => {
+            let moved = first.publisher.handle != name.handle();
+            (name.clone(), first, moved)
+        }
+    };
+    let choice = choose(&package.releases, installed, now, !moved);
+    let waiting = choice
+        .waiting
+        .iter()
+        .filter(|entry| entry.same_major)
+        .max_by(|a, b| a.version.cmp(&b.version))
+        .and_then(|entry| {
+            let release = package
+                .releases
+                .iter()
+                .find(|release| release.version == entry.version)?;
+            let day = seconds_of(&release.released_at).and_then(|at| day_from(at + WAIT))?;
+            Some((entry.version.clone(), day))
+        });
+    let later_major = package
+        .releases
+        .iter()
+        .filter(|release| {
+            !release.yanked
+                && !is_pre_release(&release.version)
+                && later_major(&release.version, installed)
+        })
+        .map(|release| release.version.clone())
+        .max();
+    Ok(Outlook {
+        name,
+        update: choice.chosen,
+        urgent: choice.urgent,
+        waiting,
+        later_major,
+    })
+}
+
+/// Whether `version`'s major is past `installed`'s.
+pub(crate) fn later_major(version: &Version, installed: &Version) -> bool {
+    let number = |v: &Version| major(v).parse::<u64>().unwrap_or(0);
+    number(version) > number(installed)
+}
+
+/// The advisories against the installed `packages`, in one request.
+pub(crate) fn advisories(
+    client: &Client,
+    packages: Vec<Installed>,
+) -> Result<Vec<protocol::Advisory>, Asked> {
+    let answer: AdvisoryAnswer =
+        client.ask(&Request::QueryAdvisories(AdvisoryQuery { packages }))?;
+    Ok(answer.advisories)
 }
 
 /// Why a release was marked urgent, from the advisory against what is

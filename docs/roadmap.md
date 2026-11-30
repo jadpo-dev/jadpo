@@ -348,15 +348,7 @@ work below (Richard, 2026-11-08).
    - [x] **K4b The conformance run a release shows**: area 11, "Proving a package works", "What a release shows" and "The verifier"; area 14, "`jadpo package check`" and "`jadpo package verify`"; and the notes for area 11.
    - [x] **K5 Types from recordings and recipes' tests**: area 11, "Recordings" and "Package subscribers and recipes in `sample/`"; area 14, "`jadpo package record`"; and the notes for area 11.
    - [x] **K6 What's left of `ai`**: area 21, "Keeping prompts and answers" and "Streams, embeddings and the OpenAI and Anthropic packages"; and the notes for area 21.
-   - [ ] **K7 What a package reads, and `jadpo package outdated`** `opus ·
-     high`: area 11, "What package code may do"; area 18, "Which packages
-     have a newer release"; area 14, "Commands for packages", at its
-     3,000-word limit, so split it to list `outdated`. `package.reads_app`
-     for a `use` line leaving a package, the app's own integration
-     included; `outdated` over registry and git packages with `--json`;
-     `update --to <version> --plan`, a downgrade included. Done when a
-     package reading `shared/` is refused with its page, and `outdated`
-     lists the delivery desk's packages against the local registry the tests use.
+   - [x] **K7 What a package reads, and `jadpo package outdated`**: area 11, "What package code may do" and its notes, "What `package.reads_app` covers, as built" to "Planning a downgrade"; area 18, "Which packages have a newer release"; area 14, "Commands for packages" and "Commands for making and publishing packages".
    - [ ] **K8 Personal-data labels on what a package sends** `opus · high`
      after K7: area 15, "What a package sends" and "What the compiler
      checks"; area 11, "Shape and name detection", "How the surface and

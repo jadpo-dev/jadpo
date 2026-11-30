@@ -148,6 +148,10 @@ pub const ACTIONS: &[Value] = &[
         description: "List the advisories against the app's packages",
     },
     Value {
+        name: "outdated",
+        description: "List each installed package's newer releases and advisories",
+    },
+    Value {
         name: "publish",
         description: "Ask the registry to release the package from a tag",
     },
@@ -230,6 +234,7 @@ pub fn package(call: &Call) -> Reply {
         Some("recipe") => crate::package_recipe::recipe(call),
         Some("search") => crate::package_search::search(call),
         Some("audit") => crate::package_audit::audit(call),
+        Some("outdated") => crate::package_outdated::outdated(call),
         Some("publish") => crate::package_publish::publish(call),
         Some("preview") => crate::package_preview::preview(call),
         Some(other) => {
