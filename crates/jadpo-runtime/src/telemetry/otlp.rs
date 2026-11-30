@@ -299,7 +299,7 @@ pub fn traces(
 }
 
 /// The root span's attributes: the request's method, route and status,
-/// its request id and failure, and the app's notes.
+/// its request id, failure and path, and the app's notes.
 fn root_attributes(invocation: &Invocation<'_>) -> Vec<Json> {
     let mut out = Vec::new();
     match invocation.what {
@@ -324,6 +324,12 @@ fn root_attributes(invocation: &Invocation<'_>) -> Vec<Json> {
     }
     if let Some(code) = invocation.failure {
         out.push(text("jadpo.failure", code));
+    }
+    // The path it took (area 16, "Path IDs"; chunk E1), which the build's
+    // manifest decodes.
+    if let Some(id) = invocation.path {
+        out.push(text("jadpo.path", &id.path));
+        out.push(text("jadpo.path_key", &id.key));
     }
     if invocation.spans.dropped() > 0 {
         out.push(int(

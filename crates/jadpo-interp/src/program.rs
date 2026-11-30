@@ -670,6 +670,10 @@ impl Executor for Program {
         self.runtime_plan()
     }
 
+    fn path_shapes(&self) -> &[jadpo_std::path_ids::Shape] {
+        self.loaded.path_shapes()
+    }
+
     fn started(&self) -> Option<Rc<Started>> {
         Some(Rc::clone(&self.started))
     }
