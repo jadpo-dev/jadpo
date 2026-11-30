@@ -296,6 +296,9 @@ pub struct Ctx<'p> {
     /// identity key, in the order they committed: what `assert emitted`
     /// reads (area 13, "Events and query cost").
     emitted: Vec<(String, Value)>,
+    /// The span each of `emitted` was emitted in, the innermost open when
+    /// its step committed: what a failed test's report tells (chunk W3).
+    emitted_in: Vec<Option<u32>>,
     /// What background work carries while it runs.
     background: Background,
     /// What it reaches outside itself, through its host.
@@ -423,6 +426,7 @@ impl<'p> Ctx<'p> {
             signed_in: Vec::new(),
             erased: Vec::new(),
             emitted: Vec::new(),
+            emitted_in: Vec::new(),
             started: None,
             background: Background::default(),
             capabilities,
@@ -1722,7 +1726,16 @@ impl<'p> Ctx<'p> {
 
     /// Keeps, in a test, the events a step that committed kept.
     pub(crate) fn note_emitted(&mut self, emitted: Vec<(String, Value)>) {
+        let span = self.spans.innermost();
+        self.emitted_in
+            .extend(std::iter::repeat_n(span, emitted.len()));
         self.emitted.extend(emitted);
+    }
+
+    /// The span each event [`Ctx::emitted`] holds was emitted in, by its
+    /// place in [`Ctx::spans`], in the same order (chunk W3).
+    pub fn emitted_in(&self) -> &[Option<u32>] {
+        &self.emitted_in
     }
 
     /// In a test, every event its committed steps kept so far, by its
