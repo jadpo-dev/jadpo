@@ -171,16 +171,32 @@ pub struct WritePlan {
     #[serde(default)]
     pub signs_out: bool,
     /// The cached entries it may change, cleared once it commits (area 5,
-    /// "Caches"; chunk Q9): by cache, every entity it writes and, for a
-    /// delete, every entity referring to one; for an erasure, everything
-    /// every cache holds.
+    /// "Caches" and "What a change clears"; chunks Q9 and Q15): by cache,
+    /// the entity it writes, by the values its entries are kept apart by
+    /// where they are, and for a delete every entity its cascade may
+    /// reach, whole; for an erasure, everything every cache holds.
     #[serde(default)]
     pub clears: Vec<crate::caches::Clear>,
+    /// The entity it writes, by name.
+    #[serde(default)]
+    pub entity: String,
+    /// Where the row its statement gives back holds the value of each
+    /// field a cache keeps its entity's entries apart by, before the write
+    /// and after it (area 5, "What a change clears"; chunk Q15), by the
+    /// name its column was born with: a create gives each after, a delete
+    /// each before, and an update both, the one before read and locked in
+    /// its own statement.
+    #[serde(default)]
+    pub apart: Vec<HeldApart>,
     /// For an entity in Redis (area 6, "Reading and writing entities in
     /// Redis"; chunk Q10): what it keeps, in place of `sql`, which then
     /// runs nothing.
     #[serde(default)]
     pub redis: Option<Box<crate::redis::RedisWrite>>,
+    /// For a write with `expected_version:` (area 6, "A change made from
+    /// an old copy"; chunk Q16): what it asks when it changed no row.
+    #[serde(default)]
+    pub version: Option<VersionCheck>,
     /// The rules across the entity's fields it checks before anything is
     /// sent (area 5, "Rules across an entity's fields"; chunk Q14): every
     /// rule of a create, and each rule over the fields a change to a loaded
@@ -189,6 +205,16 @@ pub struct WritePlan {
     /// its statement instead, as [`Guard::rules`] says.
     #[serde(default)]
     pub rules: Vec<KeptRule>,
+}
+
+/// Where a write's row holds one field's value before and after it
+/// (chunk Q15): each a column of the row, by its place.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct HeldApart {
+    /// The name its column was born with.
+    pub field: String,
+    pub before: Option<u32>,
+    pub after: Option<u32>,
 }
 
 /// A rule across an entity's fields a write checks before its statement
@@ -224,6 +250,25 @@ pub enum RuleValue {
     },
     /// No value: an optional field the create leaves out.
     None,
+}
+
+/// What a write made from an old copy asks when it changed no row (area 6,
+/// "A change made from an old copy"; chunk Q16): whether the record is
+/// there, visible and the caller's to change, with a version other than
+/// the one the write expected. Found, the version is stale, the refusal at
+/// `refusal`; not found, the write is classified as one without it would
+/// be, so a missing record is still its not-found failure.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct VersionCheck {
+    /// `SELECT 1` of the record by `id` whose version isn't the expected
+    /// one, under its lifecycle and policy.
+    pub sql: String,
+    /// The same without policy.
+    pub unpoliced: Option<String>,
+    /// Its parameters, from the write's inputs.
+    pub params: Vec<WriteParam>,
+    /// The position in `refusals` of the arm mapping the entity's version.
+    pub refusal: u32,
 }
 
 /// A `File` field a write sets, and what the file it is given must be

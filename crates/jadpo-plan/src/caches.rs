@@ -1,27 +1,38 @@
-//! Caches in the plan (area 5, "Caches"; chunks Q9 and Q9b): each route's
-//! display read of a query with `cache:`, with the entities its statements
-//! read, or of one record by `id` through its entity's record cache, and
-//! what each committed change clears.
+//! Caches in the plan (area 5, "Caches" and "What a change clears";
+//! chunks Q9, Q9b and Q15): each route's display read of a query with
+//! `cache:`, with the entities its statements read and how its own
+//! entity's entries are kept apart, or of one record by `id` through its
+//! entity's record cache, and what each committed change clears.
 //!
 //! An entity's statements name its table as an identifier
 //! (`jadpo_sql::ident`), so the entities a read depends on are those whose
 //! table any of its statements names: its own, an include's, and each one
-//! its policy reads. A write changes the entities its statement names, a
-//! delete every entity referring to one of them too, which its references'
-//! `on_delete:` may change in turn, and an erasure everything every cache
-//! holds.
+//! its policy reads. A query's own entity's entries are kept apart by the
+//! fields its `where:` compares with `==` to an argument, else by the
+//! tenants its caller belongs to, unless its statements read the entity's
+//! table again ([`kept_apart`]); a record cache's copies by `id`. A write
+//! changes its own entity, by the values it held and holds where entries
+//! are kept apart; a delete every entity referring to one of its records
+//! too, which its references' `on_delete:` may change in turn, whole; and
+//! an erasure everything every cache holds.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jadpo_check::data::EntityModel;
 use jadpo_check::data::queries::{QueryModel, Source as QuerySource};
-use jadpo_check::policy::Effect;
+use jadpo_check::data::{DataModel, EntityModel, FieldModel};
+use jadpo_check::policy::{Access, Effect};
 use jadpo_db::{Db, Project};
+use jadpo_sql::condition::{Compare, Condition, Value as ConditionValue};
 use jadpo_sql::statement as text;
-use jadpo_std::caches::{Clear, KeptField, RecordRead, RouteCache};
-use jadpo_std::read::{Cardinality, Field, ReadPlan, Record, Select, Source, SqlType};
+use jadpo_std::caches::{
+    Apart, By, Clear, ClearApart, KeptField, RecordRead, RouteCache, whole_tag,
+};
+use jadpo_std::policy::CallerPart;
+use jadpo_std::read::{
+    Cardinality, Column, Field, Param, ReadPlan, Record, Select, Source, SqlType,
+};
 use jadpo_std::redis::Element;
-use jadpo_std::write::{PurgePlan, WritePlan};
+use jadpo_std::write::{PurgePlan, WriteOp, WritePlan};
 
 use crate::queries::{Columns, Planner, QueryPlan, Reach, Statement, borns};
 
@@ -85,6 +96,254 @@ impl Tables {
     pub(crate) fn read_by(&self, read: &ReadPlan) -> Vec<String> {
         self.named_in(read.statements()).into_iter().collect()
     }
+
+    /// Whether `read` reads `entity`'s table anywhere but the one `FROM`
+    /// of its own statement, with policy and without: through an include,
+    /// a related record, a policy's subquery or a first read of its own
+    /// (chunk Q15). Then a change to any record of the entity may change
+    /// what it gives, and its entries aren't kept apart.
+    fn reads_again(&self, read: &ReadPlan, entity: &str) -> bool {
+        let Some((_, table)) = self.tables.iter().find(|(name, _)| name == entity) else {
+            return true;
+        };
+        let reads = |sql: &str| {
+            sql.matches(&format!("FROM {table}")).count()
+                + sql.matches(&format!("JOIN {table}")).count()
+        };
+        fn others<'s>(select: &'s Select, out: &mut Vec<&'s str>) {
+            for include in &select.includes {
+                out.push(&include.select.sql);
+                out.extend(include.select.unpoliced.as_deref());
+                others(&include.select, out);
+            }
+        }
+        let mut elsewhere: Vec<&str> = Vec::new();
+        others(&read.select, &mut elsewhere);
+        if let Some(decided) = &read.decided {
+            elsewhere.push(&decided.select.sql);
+            elsewhere.extend(decided.select.unpoliced.as_deref());
+            others(&decided.select, &mut elsewhere);
+        }
+        reads(&read.select.sql) != 1
+            || read
+                .select
+                .unpoliced
+                .as_deref()
+                .is_some_and(|sql| reads(sql) != 1)
+            || elsewhere.iter().any(|sql| reads(sql) > 0)
+    }
+}
+
+/// How a cached query's entries of its own entity are kept apart, as its
+/// model and its entity's policy say (area 5, "What a change clears";
+/// chunk Q15).
+pub(crate) struct KeptApart {
+    /// The fields, by the names their columns were born with, in name
+    /// order.
+    pub(crate) fields: Vec<String>,
+    pub(crate) by: KeptBy,
+}
+
+pub(crate) enum KeptBy {
+    /// Each field's value from an argument, as the statement binds it.
+    Arguments(Vec<Param>),
+    /// The tenants the caller belongs to, its one field the tenancy
+    /// reference.
+    Tenants,
+}
+
+/// The type a value compared with `field` is sent as, when an entry can
+/// be kept apart by it (chunk Q15): a field held whole in one column of
+/// its own type, an id or a reference, text, an enum stored by its own
+/// names, a whole number or a duration, or `Bool`, whose values the
+/// database holds equal exactly when their bytes are, so a write's value
+/// and a read's argument make one tag. Anything else, a decimal, a time,
+/// a value held as JSON or in several columns, sealed or renamed, keeps
+/// nothing apart.
+fn keeps_apart(field: &FieldModel) -> Option<SqlType> {
+    if field.sealed.is_some()
+        || field.json.is_some()
+        || field.compound.is_some()
+        || field.born_variants.is_some()
+        || field.file.is_some()
+        || field.geometry.is_some()
+    {
+        return None;
+    }
+    let column = field.column();
+    if column.kept != jadpo_sql::Kept::One || column.variants.is_some() {
+        return None;
+    }
+    let ty = column.ty?.param();
+    matches!(
+        ty,
+        SqlType::Uuid | SqlType::Text | SqlType::Int8 | SqlType::Bool
+    )
+    .then_some(ty)
+}
+
+/// How `query`'s entries are kept apart, by its model alone: by each
+/// field of its own entity a `where:` line, or a part of one joined with
+/// `and`, compares with `==` to an argument; with none, on a tenant's
+/// records, by the tenants its caller belongs to. `None` when nothing
+/// keeps them apart: a line with `in`, `or`, `not` or any other test, a
+/// `where_present:` line, a field nothing can be kept apart by
+/// ([`keeps_apart`]), or an entity every tenant shares.
+pub(crate) fn kept_apart(
+    model: &DataModel,
+    access: &Access,
+    query: &QueryModel,
+) -> Option<KeptApart> {
+    let entity = model.entity(&query.entity)?;
+    if entity.redis {
+        return None;
+    }
+    fn equal(condition: &Condition, out: &mut Vec<(String, u32, Vec<String>)>) {
+        match condition {
+            Condition::Compare {
+                field,
+                op: Compare::Equal,
+                value: ConditionValue::Param { index, path },
+            } => out.push((field.clone(), *index, path.clone())),
+            Condition::And(all) => all.iter().for_each(|part| equal(part, out)),
+            _ => {}
+        }
+    }
+    let mut lines = Vec::new();
+    for line in &query.filter {
+        equal(line, &mut lines);
+    }
+    // By column, the first line on a field: two lines on one field with
+    // different values find nothing whatever is written.
+    let mut by: BTreeMap<String, Param> = BTreeMap::new();
+    for (name, index, path) in lines {
+        let Some(field) = entity.fields.iter().find(|field| field.name == name) else {
+            continue;
+        };
+        let Some(ty) = keeps_apart(field) else {
+            continue;
+        };
+        by.entry(field.column.clone()).or_insert(Param {
+            source: Source::Arg { index, path },
+            ty,
+        });
+    }
+    if !by.is_empty() {
+        return Some(KeptApart {
+            fields: by.keys().cloned().collect(),
+            by: KeptBy::Arguments(by.into_values().collect()),
+        });
+    }
+    let tenancy = access.entity(&entity.name)?.tenancy.as_ref()?;
+    let field = entity
+        .fields
+        .iter()
+        .find(|field| field.name == tenancy.via)?;
+    (keeps_apart(field)? == SqlType::Uuid).then(|| KeptApart {
+        fields: vec![field.column.clone()],
+        by: KeptBy::Tenants,
+    })
+}
+
+/// The read that finds the tenants the caller belongs to, for `entity`'s
+/// entries kept apart by tenant (chunk Q15): each tenant any of the
+/// application's tenant memberships names the caller's user in, hidden or
+/// not, whatever its role, as `id`s of the tenant entity. Policy lets a
+/// caller read a tenant's records only where they hold one, so a record
+/// of any other tenant is never in their entry. `None` when a membership
+/// is kept in another store.
+fn tenants_read(model: &DataModel, access: &Access, entity: &EntityModel) -> Option<ReadPlan> {
+    let tenancy = access.entity(&entity.name)?.tenancy.as_ref()?;
+    let store = entity.store.clone()?;
+    let mut parts = Vec::new();
+    for name in &access.root.tenant_memberships {
+        let held = access.membership(name)?;
+        let membership = model.entity(&held.entity)?;
+        if membership.store.as_deref() != Some(store.as_str()) {
+            return None;
+        }
+        let column = |name: &str| {
+            membership
+                .fields
+                .iter()
+                .find(|field| field.name == name)
+                .map(|field| field.column.clone())
+        };
+        let scope = column(held.scope.as_deref()?)?;
+        let member = column(&held.member)?;
+        parts.push((membership.table.clone(), scope, member));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let parts: Vec<(&str, &str, &str)> = parts
+        .iter()
+        .map(|(table, scope, member)| (table.as_str(), scope.as_str(), member.as_str()))
+        .collect();
+    Some(ReadPlan {
+        store,
+        settings: Vec::new(),
+        cardinality: Cardinality::List,
+        select: Select {
+            sql: text::tenants_of(&parts),
+            unpoliced: None,
+            permitted: None,
+            params: vec![Param {
+                source: Source::Caller(CallerPart::User),
+                ty: SqlType::Uuid,
+            }],
+            columns: vec![Column::Uuid],
+            held: vec![None],
+            record: Record {
+                ty: tenancy.entity.clone(),
+                fields: vec![("id".to_string(), Field::Column(0))],
+            },
+            includes: Vec::new(),
+            versions: None,
+            sensitive: None,
+            rules: Vec::new(),
+        },
+        page: None,
+        missing: None,
+        recheck: None,
+        layer: false,
+        decided: None,
+        gate: None,
+        redis: None,
+        every: None,
+    })
+}
+
+/// Each entity's fields a cache keeps its entries apart by, by the names
+/// their columns were born with, in name order: those of every query with
+/// `cache:` and `id` for a record cache, whose values each write of the
+/// entity gives back (chunk Q15). As the queries' models say, before their
+/// statements are looked at, so a write gives back every value a read may
+/// keep its entries apart by.
+pub(crate) fn apart_columns(db: &dyn Db, project: Project) -> BTreeMap<String, Vec<String>> {
+    let model = jadpo_check::data::data_model(db, project);
+    let access = jadpo_check::policy::access(db, project);
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for query in &jadpo_check::data::queries::query_models(db, project).queries {
+        if jadpo_check::caches::query_cache(db, project, &query.name).is_none() {
+            continue;
+        }
+        if let Some(kept) = kept_apart(model, access, query) {
+            out.entry(query.entity.clone())
+                .or_default()
+                .extend(kept.fields);
+        }
+    }
+    for entity in jadpo_check::data::entity_names(db, project) {
+        if jadpo_check::caches::record_cache(db, project, entity).is_some() {
+            out.entry(entity.clone())
+                .or_default()
+                .insert("id".to_string());
+        }
+    }
+    out.into_iter()
+        .map(|(entity, fields)| (entity, fields.into_iter().collect()))
+        .collect()
 }
 
 /// The cache a route's display read of `query` keeps: the query's own,
@@ -112,7 +371,7 @@ pub(crate) fn route_cache(
                 digest.get(..32).unwrap_or(digest.as_str())
             ),
             records: Some(Box::new(records.clone())),
-            ..entity_cache(&records.entity, &cache)
+            ..record_cache(tables, &records.entity, &records.fill, &cache)
         });
     };
     if query.read.reads_sensitive() {
@@ -121,39 +380,137 @@ pub(crate) fn route_cache(
     // The read plan's every part, statements and codecs alike: a build that
     // reads differently keeps its entries apart.
     let digest = blake3::hash(format!("{:?}", query.read).as_bytes()).to_hex();
+    let mut tags = tables.read_by(&query.read);
+    let apart = query_apart(db, project, tables, query);
+    if let Some(apart) = &apart {
+        tags.retain(|tag| *tag != apart.entity);
+    }
     Some(RouteCache {
         store: cache.store,
         keep_ms: cache.keep_ms,
-        tags: tables.read_by(&query.read),
+        tags,
         key: format!(
             "{} {}",
             query.key.as_str(),
             digest.get(..32).unwrap_or(digest.as_str())
         ),
         records: None,
+        apart: apart.map(Box::new),
     })
 }
 
-/// What entity `entity`'s record cache `cache` reads, as what a change to
-/// the entity clears: its records, in its store.
-fn entity_cache(entity: &str, cache: &jadpo_check::caches::RecordCache) -> RouteCache {
+/// How `query`'s cached entries of its own entity are kept apart (chunk
+/// Q15): as [`kept_apart`] says, when its statements read the entity's
+/// table only in their own `FROM`, and, kept apart by tenant, when its
+/// statement holds the tenancy policy compiles into it.
+fn query_apart(db: &dyn Db, project: Project, tables: &Tables, query: &QueryPlan) -> Option<Apart> {
+    let model = jadpo_check::data::data_model(db, project);
+    let access = jadpo_check::policy::access(db, project);
+    let name = jadpo_check::lookups::Name::new(db, query.name.clone());
+    let queried = jadpo_check::data::queries::query_model(db, project, name).clone()?;
+    let kept = kept_apart(model, access, &queried)?;
+    if tables.reads_again(&query.read, &queried.entity) {
+        return None;
+    }
+    let by = match kept.by {
+        KeptBy::Arguments(params) => By::Arguments(params),
+        KeptBy::Tenants => {
+            query.read.select.unpoliced.as_ref()?;
+            let entity = model.entity(&queried.entity)?;
+            By::Tenants(Box::new(tenants_read(model, access, entity)?))
+        }
+    };
+    Some(Apart {
+        entity: queried.entity.clone(),
+        fields: kept.fields,
+        by,
+    })
+}
+
+/// Entity `entity`'s record cache `cache`, whose copies `fill` reads:
+/// kept apart by `id`, and cleared whole by a change to anything else
+/// `fill` reads, or by any change to the entity when it reads the
+/// entity's table again.
+fn record_cache(
+    tables: &Tables,
+    entity: &str,
+    fill: &ReadPlan,
+    cache: &jadpo_check::caches::RecordCache,
+) -> RouteCache {
+    let mut tags = tables.read_by(fill);
+    let apart = (!tables.reads_again(fill, entity)).then(|| Apart {
+        entity: entity.to_string(),
+        fields: vec!["id".to_string()],
+        by: By::Record,
+    });
+    if apart.is_some() {
+        tags.retain(|tag| tag != entity);
+    } else if !tags.iter().any(|tag| tag == entity) {
+        tags.push(entity.to_string());
+        tags.sort();
+    }
     RouteCache {
         store: cache.store.clone(),
         keep_ms: cache.keep_ms,
-        tags: vec![entity.to_string()],
+        tags,
         key: String::new(),
         records: None,
+        apart: apart.map(Box::new),
     }
 }
 
 /// Every entity's record cache, whether or not a route reads it, since
 /// each write of the entity clears it.
-pub(crate) fn record_caches(db: &dyn Db, project: Project) -> Vec<RouteCache> {
+pub(crate) fn record_caches(
+    db: &dyn Db,
+    project: Project,
+    tables: &Tables,
+    queries: &[QueryPlan],
+) -> Vec<RouteCache> {
     jadpo_check::data::entity_names(db, project)
         .iter()
         .filter_map(|entity| {
             let cache = jadpo_check::caches::record_cache(db, project, entity)?;
-            Some(entity_cache(entity, &cache))
+            // Its copies are filled by any query's read of one record, all
+            // alike; an entity no route reads one record of is kept apart
+            // by `id` as every other.
+            let fill = queries
+                .iter()
+                .filter_map(|query| query.records.as_deref())
+                .find(|records| records.entity == *entity)
+                .map(|records| &records.fill);
+            Some(match fill {
+                Some(fill) => record_cache(tables, entity, fill, &cache),
+                None => RouteCache {
+                    store: cache.store.clone(),
+                    keep_ms: cache.keep_ms,
+                    tags: Vec::new(),
+                    key: String::new(),
+                    records: None,
+                    apart: Some(Box::new(Apart {
+                        entity: entity.clone(),
+                        fields: vec!["id".to_string()],
+                        by: By::Record,
+                    })),
+                },
+            })
+        })
+        .collect()
+}
+
+/// Each query's cache a route's display read of it keeps, by the query's
+/// name, in the plan's order: what the query report says each is kept
+/// apart by (area 14, "The `build/` folder"; chunk Q15).
+pub fn query_caches(
+    db: &dyn Db,
+    project: Project,
+    plan: &crate::Plan,
+) -> Vec<(String, RouteCache)> {
+    let tables = Tables::of(db, project);
+    plan.queries()
+        .iter()
+        .filter_map(|query| {
+            route_cache(db, project, &tables, query).map(|cache| (query.name.clone(), cache))
         })
         .collect()
 }
@@ -265,10 +622,39 @@ impl Planner<'_> {
     }
 }
 
+/// What one cache store's caches read.
+#[derive(Default)]
+struct Read {
+    /// The entities whose every change clears an entry: its own when its
+    /// entries aren't kept apart, its includes', its policy's.
+    whole: BTreeSet<String>,
+    /// For each entity whose entries are kept apart, each set of fields
+    /// they are kept apart by.
+    apart: BTreeMap<String, BTreeSet<Vec<String>>>,
+}
+
+impl Read {
+    fn reads(&self, entity: &str) -> bool {
+        self.whole.contains(entity) || self.apart.contains_key(entity)
+    }
+
+    /// The tags a change to `entity` the runtime can't see record by
+    /// record clears: its own, and its whole when its entries are kept
+    /// apart, moving its own without its covered tags.
+    fn whole_of(&self, entity: &str, tags: &mut Vec<String>) {
+        if self.reads(entity) {
+            tags.push(entity.to_string());
+        }
+        if self.apart.contains_key(entity) {
+            tags.push(whole_tag(entity));
+        }
+    }
+}
+
 /// What the application's caches read: each cache's entities, by store.
 pub(crate) struct Caching<'t> {
     tables: &'t Tables,
-    by_store: BTreeMap<String, BTreeSet<String>>,
+    by_store: BTreeMap<String, Read>,
     longest: Option<u64>,
 }
 
@@ -278,13 +664,17 @@ impl<'t> Caching<'t> {
         tables: &'t Tables,
         caches: impl IntoIterator<Item = RouteCache>,
     ) -> Caching<'t> {
-        let mut by_store: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut by_store: BTreeMap<String, Read> = BTreeMap::new();
         let mut longest = None;
         for cache in caches {
-            by_store
-                .entry(cache.store.clone())
-                .or_default()
-                .extend(cache.tags.iter().cloned());
+            let read = by_store.entry(cache.store.clone()).or_default();
+            read.whole.extend(cache.tags.iter().cloned());
+            if let Some(apart) = &cache.apart {
+                read.apart
+                    .entry(apart.entity.clone())
+                    .or_default()
+                    .insert(apart.fields.clone());
+            }
             longest = longest.max(Some(cache.keep_ms));
         }
         Caching {
@@ -300,32 +690,37 @@ impl<'t> Caching<'t> {
         self.longest
     }
 
-    /// What a change to `changed` clears, by store.
-    fn clears(&self, changed: &BTreeSet<String>) -> Vec<Clear> {
-        self.by_store
-            .iter()
-            .filter_map(|(store, read)| {
-                let tags: Vec<String> = read.intersection(changed).cloned().collect();
-                (!tags.is_empty()).then(|| Clear {
-                    store: store.clone(),
-                    tags,
-                })
-            })
-            .collect()
-    }
-
     /// Everything every cache holds: what an erasure clears.
     pub(crate) fn everything(&self) -> Vec<Clear> {
         self.by_store
             .iter()
-            .map(|(store, read)| Clear {
-                store: store.clone(),
-                tags: read.iter().cloned().collect(),
+            .map(|(store, read)| {
+                let mut tags: Vec<String> = read.whole.iter().cloned().collect();
+                for entity in read.apart.keys() {
+                    read.whole_of(entity, &mut tags);
+                }
+                tags.sort();
+                tags.dedup();
+                Clear {
+                    store: store.clone(),
+                    tags,
+                    apart: Vec::new(),
+                }
             })
             .collect()
     }
 
-    /// What `write` clears once it commits.
+    /// What `write` clears once it commits (area 5, "What a change
+    /// clears"; chunk Q15): its own entity's entries read whole, and,
+    /// where they are kept apart, those of the values it held and holds,
+    /// which its statement gives back, moving the fields' covered tags
+    /// with the entity's own, or its entity's whole when the statement
+    /// doesn't give one back; and for a delete, each entity its cascade
+    /// may reach, whole, since the database changes those itself. The
+    /// other tables a statement names it only reads, in its policy or to
+    /// keep a reference inside its tenant, and changes none of: clearing
+    /// them would clear every tenant's entries at each tenant's change,
+    /// since every statement on a tenant's records reads memberships.
     pub(crate) fn of_write(&self, write: &WritePlan) -> Vec<Clear> {
         if self.by_store.is_empty() {
             return Vec::new();
@@ -333,22 +728,90 @@ impl<'t> Caching<'t> {
         if !write.erased.is_empty() {
             return self.everything();
         }
-        let statements = std::iter::once(write.sql.as_str()).chain(write.unpoliced.as_deref());
-        let changed = self.tables.named_in(statements);
-        let changed = if write.op == jadpo_std::write::WriteOp::Delete {
-            self.tables.with_referrers(changed)
+        let own = write.entity.as_str();
+        let reached: BTreeSet<String> = if write.op == WriteOp::Delete {
+            let mut reached = self
+                .tables
+                .with_referrers(BTreeSet::from([own.to_string()]));
+            reached.remove(own);
+            reached
         } else {
-            changed
+            BTreeSet::new()
         };
-        self.clears(&changed)
+        self.by_store
+            .iter()
+            .filter_map(|(store, read)| {
+                let mut tags: Vec<String> = Vec::new();
+                let mut apart: Vec<ClearApart> = Vec::new();
+                if read.reads(own) {
+                    tags.push(own.to_string());
+                    if let Some(sets) = read.apart.get(own) {
+                        if sets.iter().all(|fields| gives_back(write, fields)) {
+                            apart.extend(sets.iter().map(|fields| ClearApart {
+                                entity: own.to_string(),
+                                fields: fields.clone(),
+                            }));
+                        } else {
+                            tags.push(whole_tag(own));
+                        }
+                    }
+                }
+                for entity in &reached {
+                    read.whole_of(entity, &mut tags);
+                }
+                tags.sort();
+                tags.dedup();
+                (!tags.is_empty() || !apart.is_empty()).then(|| Clear {
+                    store: store.clone(),
+                    tags,
+                    apart,
+                })
+            })
+            .collect()
     }
 
-    /// What a batch of `purge` clears once it commits.
+    /// What a batch of `purge` clears once it commits: its entity and
+    /// every entity referring to it, whole, since a batch changes records
+    /// it doesn't give back.
     pub(crate) fn of_purge(&self, purge: &PurgePlan) -> Vec<Clear> {
         if self.by_store.is_empty() {
             return Vec::new();
         }
-        let changed = BTreeSet::from([purge.entity.clone()]);
-        self.clears(&self.tables.with_referrers(changed))
+        let changed = self
+            .tables
+            .with_referrers(BTreeSet::from([purge.entity.clone()]));
+        self.by_store
+            .iter()
+            .filter_map(|(store, read)| {
+                let mut tags = Vec::new();
+                for entity in &changed {
+                    read.whole_of(entity, &mut tags);
+                }
+                tags.sort();
+                tags.dedup();
+                (!tags.is_empty()).then(|| Clear {
+                    store: store.clone(),
+                    tags,
+                    apart: Vec::new(),
+                })
+            })
+            .collect()
     }
+}
+
+/// Whether `write`'s statement gives back the values of `fields` it needs
+/// to clear the entries kept apart by them: a create's after it, a
+/// delete's before it, an update's both.
+fn gives_back(write: &WritePlan, fields: &[String]) -> bool {
+    fields.iter().all(|field| {
+        write
+            .apart
+            .iter()
+            .find(|held| held.field == *field)
+            .is_some_and(|held| match write.op {
+                WriteOp::Create => held.after.is_some(),
+                WriteOp::Delete => held.before.is_some(),
+                WriteOp::Update => held.before.is_some() && held.after.is_some(),
+            })
+    })
 }

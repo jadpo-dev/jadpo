@@ -59,7 +59,7 @@ MagicLinkCode MagicLinkConfirmed MagicLinkToken TestAccount
 BatchRun BatchProgress RowProblem ImportSummary ExportSummary
 Driver Engine ProviderEnvironment CredentialScheme PackageSource Protocol
 FieldAccess OnDelete Generated FieldChange EntityChange
-ApiChange PersonalData Erasure SearchLanguage RateLimitKey
+ApiChange PersonalData Erasure SearchLanguage RateLimitKey FlagKey
 AuditEntry AuditFieldChange AuditEntryRecorded AuditChange AuditBy
 PersonErased PersonalDataExport AnyObject
 

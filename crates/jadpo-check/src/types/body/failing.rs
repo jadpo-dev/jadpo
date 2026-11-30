@@ -208,7 +208,8 @@ impl Body<'_> {
                 | Reach::Telemetry(_)
                 | Reach::FixtureFile { .. }
                 | Reach::Translation { .. }
-                | Reach::Prompt(_),
+                | Reach::Prompt(_)
+                | Reach::Flag(_),
             ) => Fallible::Never,
             // How a model answers is a condition of the call, recorded
             // where it is checked (area 21; chunk 5.5v3).

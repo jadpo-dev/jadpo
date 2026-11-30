@@ -204,6 +204,10 @@ rules! {
         "A `jadpo help` command names more than one command or rule, or a topic the docs don't have";
     CLI_IMPACT_ARGUMENTS: "cli.impact_arguments", area 14, Error, Agent,
         "A `jadpo impact` command names no declaration, one the project doesn't have, or a name two domains share";
+    CLI_INCIDENT_ARGUMENTS: "cli.incident_arguments", area 14, Error, Agent,
+        "A `jadpo incident` command is given more than one file, one it can't read, or nothing where there is no terminal to give text at";
+    CLI_INCIDENT_INVALID: "cli.incident_invalid", area 14, Error, Agent,
+        "The log text `jadpo incident` was given holds no deployable's `operation.failed` or `failure.rejected` event";
     CLI_INSPECT_ARGUMENTS: "cli.inspect_arguments", area 14, Error, Agent,
         "A `jadpo inspect` command names a declaration the project doesn't have, or a name two domains share";
     CLI_LOGS_ARGUMENTS: "cli.logs_arguments", area 14, Error, Agent,
@@ -394,6 +398,8 @@ rules! {
         "An action erases a person, and the application doesn't say where the erasure log is kept, so restoring a backup would bring them back";
     DATA_ERASURE_LOG_STORE: "data.erasure_log_store", area 15, Error, Human,
         "The erasure log is kept somewhere restoring a person's database would take it back with them, or somewhere it can't be kept";
+    DATA_EXPECTED_VERSION_UNVERSIONED: "data.expected_version_unversioned", area 6, Error, Agent,
+        "A write says `expected_version:` of an entity that keeps no `RecordVersion`";
     DATA_EXPIRY_REQUIRED: "data.expiry_required", area 5, Error, Agent,
         "An entity kept in Redis doesn't say with `expires_after:` how long its records live";
     DATA_EXPIRY_UNEXPECTED: "data.expiry_unexpected", area 5, Error, Agent,
@@ -468,6 +474,8 @@ rules! {
         "A setting under `privacy:` isn't one of its settings, or isn't valid";
     DATA_READ_IN_LOOP: "data.read_in_loop", area 6, Error, Agent,
         "A query or another database read, such as a `get`, is inside a `for` loop";
+    DATA_RECORD_VERSION_INVALID: "data.record_version_invalid", area 5, Error, Agent,
+        "An entity keeps more than one `RecordVersion`, or one that can be `none`";
     DATA_REDIS_UNSUPPORTED: "data.redis_unsupported", area 5, Error, Human,
         "An entity kept in Redis, or a write of one, uses what only a database keeps, such as a lifecycle, a reference or an index over several fields";
     DATA_REFERENCE_ACROSS_STORES: "data.reference_across_stores", area 5, Error, Human,
@@ -664,6 +672,8 @@ rules! {
         "Flags' settings in `app.jadpo` hold something other than a database's `store:`";
     FLAG_STORE_REQUIRED: "flag.store_required", area 16, Error, Human,
         "An app declares flags but no database named to keep their state in, because it has several databases or none";
+    FLAG_TENANT_READ: "flag.tenant_read", area 16, Error, Agent,
+        "A read of a flag decided by tenant names no tenant, or a read of a flag decided by user names one";
     FLAG_UNKNOWN: "flag.unknown", area 16, Error, Agent,
         "Code or a test's `flags:` names a flag that `flags { }` doesn't declare";
     FLAG_VALUE_UNTESTED: "flag.value_untested", area 16, Error, Agent,

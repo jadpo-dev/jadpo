@@ -620,9 +620,14 @@ impl TypeTable {
         let derived = deriver.done;
         let cyclic = deriver.cyclic;
         let placeholder = |raw: &RawField| FieldDef {
+            // A record's version is kept by Jadpo as a generated field is
+            // (area 6, "A change made from an old copy"; chunk Q16).
             generated: matches!(
                 &raw.source,
-                Source::Written { settings, .. } if settings.iter().any(|(key, _)| key == "generated")
+                Source::Written { settings, ty } if settings.iter().any(|(key, _)| key == "generated")
+                    || matches!(ty, TypeRef::Path(names, args)
+                        if args.is_empty() && names.len() == 1
+                            && names[0] == jadpo_std::Builtin::RecordVersion.name())
             ),
             name: raw.name.clone(),
             declared: Ty::Error,

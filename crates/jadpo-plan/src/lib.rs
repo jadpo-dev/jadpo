@@ -62,6 +62,7 @@ use jadpo_graph::{Key, Kind, TypeRef};
 pub use jadpo_std::http::RouteTable;
 pub use jadpo_std::{Isolation, RuntimePlan};
 
+pub use caches::query_caches;
 pub use constant::Constant;
 pub use deployable::{Keep, Unkept};
 pub use jadpo_std::read::{MissingPlan, MissingValue};
@@ -1862,6 +1863,22 @@ impl Plan {
         json.events = events;
         let mut routes =
             routes::table(db, project, &mut types, &callable_number, &queries, pruning);
+        // `GET <prefix>/flags` answers a tenant's flags only to its
+        // members (chunk B17).
+        if jadpo_check::flags::flags(db, project)
+            .flags
+            .iter()
+            .any(|flag| flag.client && flag.by_tenant)
+        {
+            // Its statement reads no JSON, so it numbers no JSON type.
+            let no_json = std::cell::RefCell::new(Vec::new());
+            let member = policy::tenant_member(db, project, &mut types, &no_json);
+            for route in &mut routes.routes {
+                if let jadpo_std::http::Run::Flags { member: held, .. } = &mut route.run {
+                    held.clone_from(&member);
+                }
+            }
+        }
         // What each committed change clears, from every cache the
         // application keeps (area 5, "Caches"; chunk Q9).
         let tables = caches::Tables::of(db, project);
@@ -1870,7 +1887,7 @@ impl Plan {
             cached
                 .iter()
                 .filter_map(|query| caches::route_cache(db, project, &tables, query))
-                .chain(caches::record_caches(db, project)),
+                .chain(caches::record_caches(db, project, &tables, &queries)),
         );
         routes.revisions = caching.longest_keep();
         for write in &mut writes {

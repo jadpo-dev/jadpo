@@ -261,9 +261,12 @@ async fn run(
             },
         } {
             Ok(Written::Value(value)) => {
-                // What it may have changed in a cache, cleared once the
-                // action commits (area 5, "Caches"; chunk Q9).
-                if !plan.clears.is_empty()
+                // What a write to Redis may have changed in a cache, cleared
+                // once the action commits (area 5, "Caches"; chunk Q9); a
+                // statement's write works its clears out from its row
+                // (`crate::write`).
+                if plan.redis.is_some()
+                    && !plan.clears.is_empty()
                     && let Some(boundary) = ctx.boundary_mut()
                 {
                     boundary.clearing(&plan.clears);

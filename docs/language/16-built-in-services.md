@@ -278,9 +278,13 @@ In an app shared by customer companies, a change is often turned on for a
 company rather than for a person, so that everyone in it sees the same
 thing. A request carries no company of its own
 ([Tenancy](09-policy.md#tenancy)), so such a flag says it is decided by
-tenant, and each read names the company it is for:
+tenant, and each read names the company it is for.
 
-```jadpo fragment
+Here invoices belong to a `Company`, the app's tenant; the rest of the
+app, its members, memberships and routes, is as
+[Tenancy](09-policy.md#tenancy) builds one. `flags.jadpo`:
+
+```jadpo check project=feature-flags-tenant file=flags.jadpo
 flags {
     /// Invoices laid out by the new template.
     new_invoices: Bool {
@@ -288,29 +292,448 @@ flags {
         owner: "billing"
         expires: "2099-01-31"
         by: FlagKey.tenant
+        client: true
     }
 }
 ```
 
-```jadpo fragment
-action invoice_layout(invoice: Invoice) -> InvoiceLayout {
+```jadpo check project=feature-flags-tenant file=app.jadpo hidden
+use billing/entities { Member }
+
+application {}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=authentication.jadpo hidden
+authentication {
+    api_token: {}
+}
+```
+
+```jadpo check project=feature-flags-tenant file=policy.jadpo hidden
+use billing/entities { Company }
+use billing
+
+policy {
+    tenant: Company
+    actions: {
+        billing.found_company: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/types/handle.jadpo hidden
+type Handle = Text {
+    min_length: 3
+    max_length: 40
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/types/label.jadpo hidden
+type Label = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/types/company_role.jadpo hidden
+/// What a member may do in a company.
+type CompanyRole = Enum {
+    owner
+    viewer
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/types/invoice_layout.jadpo hidden
+/// How an invoice is laid out.
+type InvoiceLayout = Enum {
+    classic
+    banded
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/types/invoice_view.jadpo hidden
+use billing/entities { Invoice }
+use billing/types { InvoiceLayout }
+
+/// An invoice as its company's members see it.
+type InvoiceView = Output {
+    pick: [Invoice.id, Invoice.title]
+    printed_as: InvoiceLayout?
+    appears_in: InvoiceLayout
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/failures/handle_taken.jadpo hidden
+type HandleTaken = Failure {
+    kind: FailureKind.conflict
+    message: "That handle is taken."
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/entities/member.jadpo hidden
+use billing/types { Handle }
+
+/// Someone who signs in.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+        tenant: Tenancy.shared
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/entities/company.jadpo hidden
+use billing/types { CompanyRole, Label }
+
+/// A customer: the tenant every other record belongs to.
+entity Company {
+    id: Uuid
+    name: Label
+
+    policy: {
+        read: [CompanyRole.owner, CompanyRole.viewer]
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/entities/company_membership.jadpo hidden
+use billing/entities { Company, Member }
+use billing/types { CompanyRole }
+
+/// A member's role in a company.
+entity CompanyMembership {
+    id: Uuid
+    company_id: Company.id {
+        on_delete: OnDelete.cascade
+    }
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    role: CompanyRole
+
+    membership: {
+        scope: company_id
+        member: member_id
+        role: role
+    }
+
+    policy: {
+        create: [CompanyRole.owner]
+        read: [CompanyRole.owner, member_id]
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/entities/invoice.jadpo hidden
+use billing/entities { Company }
+use billing/types { CompanyRole, InvoiceLayout, Label }
+
+/// A bill sent to a customer of a company.
+entity Invoice {
+    id: Uuid
+    company_id: Company.id {
+        on_delete: OnDelete.cascade
+    }
+    title: Label
+    printed_as: InvoiceLayout?
+
+    policy: {
+        create: [CompanyRole.owner]
+        read: [CompanyRole.owner, CompanyRole.viewer, Access.system]
+        update: [Access.system]
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/events/invoice_raised.jadpo hidden
+use billing/entities { Company, Invoice }
+
+/// An invoice was raised.
+type InvoiceRaised = Event {
+    invoice_id: Invoice.id
+    company_id: Company.id
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/actions/register.jadpo hidden
+use billing/entities { Member }
+use billing/types { Handle }
+use billing/failures { HandleTaken }
+
+/// Signs a new member up; anyone may.
+action register(handle: Handle) fails HandleTaken -> Member {
+    return attempt Member.create {
+        set: {
+            handle: handle
+        }
+        conflict: {
+            Member.handle: HandleTaken
+        }
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/actions/found_company.jadpo hidden
+use billing/entities { Company, CompanyMembership }
+use billing/types { CompanyRole, Label }
+
+/// Starts a company with its founder as its owner.
+action found_company(name: Label, founder: Principal.user) -> Company {
+    var company: Company = Company.create {
+        set: {
+            name: name
+        }
+    }
+    var owner: CompanyMembership = CompanyMembership.create {
+        set: {
+            company_id: company.id
+            member_id: founder.id
+            role: CompanyRole.owner
+        }
+    }
+    assert owner.role == CompanyRole.owner
+    return company
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/actions/add_member.jadpo hidden
+use billing/entities { Company, CompanyMembership, CompanyNotFound, Member, MemberNotFound }
+use billing/types { CompanyRole }
+
+/// Gives a member a role in a company; only its owners may.
+action add_member(
+    company_id: Company.id,
+    member_id: Member.id,
+    role: CompanyRole
+) fails CompanyNotFound, MemberNotFound -> CompanyMembership {
+    return attempt CompanyMembership.create {
+        set: {
+            company_id: company_id
+            member_id: member_id
+            role: role
+        }
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/actions/raise_invoice.jadpo hidden
+use billing/entities { Company, CompanyNotFound, Invoice }
+use billing/types { InvoiceView, Label }
+use billing/actions { choose_layout }
+use billing/events { InvoiceRaised }
+
+/// What raising an invoice takes.
+type RaiseInvoice = Input {
+    company_id: Company.id
+    title: Label
+}
+
+/// Raises an invoice; it is printed in a subscriber.
+action raise_invoice(input: RaiseInvoice) fails CompanyNotFound -> InvoiceView {
+    var invoice: Invoice = attempt Invoice.create {
+        set: {
+            company_id: input.company_id
+            title: input.title
+            printed_as: none
+        }
+    }
+    emit InvoiceRaised {
+        invoice_id: invoice.id
+        company_id: invoice.company_id
+    }
+    return InvoiceView {
+        id: invoice.id
+        title: invoice.title
+        printed_as: invoice.printed_as
+        appears_in: choose_layout(invoice)
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/actions/print_invoice.jadpo hidden
+use billing/entities { Invoice, InvoiceNotFound }
+use billing/types { InvoiceLayout }
+use billing/actions { choose_layout }
+
+/// Prints an invoice in its company's layout.
+action print_invoice(invoice_id: Invoice.id) fails InvoiceNotFound -> Unit {
+    var invoice: Invoice = attempt Invoice.get(invoice_id)
+    var print_as: InvoiceLayout = choose_layout(invoice)
+    Invoice.update(invoice) {
+        set: {
+            printed_as: print_as
+        }
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/actions/show_invoice.jadpo hidden
+use billing/entities { Invoice, InvoiceNotFound }
+use billing/types { InvoiceView }
+use billing/actions { choose_layout }
+
+/// An invoice, with the layout it is shown in now.
+action show_invoice(invoice_id: Invoice.id) fails InvoiceNotFound -> InvoiceView {
+    var invoice: Invoice = attempt Invoice.get(invoice_id)
+    return InvoiceView {
+        id: invoice.id
+        title: invoice.title
+        printed_as: invoice.printed_as
+        appears_in: choose_layout(invoice)
+    }
+}
+```
+
+```jadpo check project=feature-flags-tenant file=domains/billing/routes/invoices.jadpo hidden
+use billing/entities { Invoice }
+use billing/types { InvoiceView }
+use billing/actions { RaiseInvoice, raise_invoice, show_invoice }
+
+/// A company's invoices.
+routes Invoices {
+    prefix: /invoices
+
+    /// Raises an invoice.
+    POST / {
+        input: RaiseInvoice
+        output: InvoiceView
+        status: SuccessStatus.created
+        run: raise_invoice(input)
+    }
+
+    /// An invoice, with the layout it is shown in.
+    GET /{invoice_id: Invoice.id} {
+        output: InvoiceView
+        run: show_invoice(invoice_id)
+    }
+}
+```
+
+`domains/billing/actions/choose_layout.jadpo` reads it for the invoice's
+company:
+
+```jadpo check project=feature-flags-tenant file=domains/billing/actions/choose_layout.jadpo
+use billing/entities { Invoice }
+use billing/types { InvoiceLayout }
+
+/// The layout an invoice is printed with, chosen for its company.
+action choose_layout(invoice: Invoice) -> InvoiceLayout {
     if (flags.new_invoices(invoice.company_id)) {
-        return InvoiceLayout.modern
+        return InvoiceLayout.banded
     }
     return InvoiceLayout.classic
+}
+```
+
+A subscriber prints each invoice as it is raised, with no caller, and
+the read names the company just the same, so the background work gets
+that company's value. `domains/billing/subscribers/print_raised.jadpo`
+runs `print_invoice`, which loads the invoice and stores the layout
+`choose_layout` gives:
+
+```jadpo check project=feature-flags-tenant file=domains/billing/subscribers/print_raised.jadpo
+use billing/actions { print_invoice }
+use billing/events { InvoiceRaised }
+
+/// Prints each invoice raised.
+subscriber print_raised {
+    on: InvoiceRaised
+    run: print_invoice(event.invoice_id)
+}
+```
+
+A test's `flags:` gives one value for every company, as it does for
+every caller. `domains/billing/actions/choose_layout.test.jadpo`:
+
+```jadpo check project=feature-flags-tenant file=domains/billing/actions/choose_layout.test.jadpo migrate=initial
+use billing/entities { Company, CompanyMembership, Member }
+use billing/types { CompanyRole, InvoiceLayout, InvoiceView }
+use billing/actions { RaiseInvoice, add_member, found_company, raise_invoice, register }
+
+test "an invoice is printed_as and shown in the classic appears_in by default" {
+    var ann: Member = attempt register("ann")
+    var bob: Member = attempt register("bob")
+    var northwind: Company = found_company("Northwind", Principal.user(ann))
+    var viewer: CompanyMembership = attempt add_member(northwind.id, bob.id, CompanyRole.viewer)
+    assert viewer.role == CompanyRole.viewer
+    var first_bill: InvoiceView = attempt raise_invoice(
+        RaiseInvoice {
+            company_id: northwind.id
+            title: "March"
+        }
+    )
+    var seen: Response = request {
+        method: HttpMethod.get
+        path: "/invoices/{invoice_id}"
+        params: {
+            invoice_id: first_bill.id
+        }
+        as: Principal.user(bob)
+    }
+    assert seen.status == 200
+    assert seen.output == InvoiceView {
+        id: first_bill.id
+        title: "March"
+        printed_as: InvoiceLayout.classic
+        appears_in: InvoiceLayout.classic
+    }
+}
+
+test "a company given the new invoices has them printed_as and shown in it" {
+    flags: {
+        new_invoices: true
+    }
+    var ann: Member = attempt register("ann")
+    var northwind: Company = found_company("Northwind", Principal.user(ann))
+    var first_bill: InvoiceView = attempt raise_invoice(
+        RaiseInvoice {
+            company_id: northwind.id
+            title: "March"
+        }
+    )
+    assert first_bill.appears_in == InvoiceLayout.banded
+    var seen: Response = request {
+        method: HttpMethod.get
+        path: "/invoices/{invoice_id}"
+        params: {
+            invoice_id: first_bill.id
+        }
+        as: Principal.user(ann)
+    }
+    assert seen.status == 200
+    assert seen.output == InvoiceView {
+        id: first_bill.id
+        title: "March"
+        printed_as: InvoiceLayout.banded
+        appears_in: InvoiceLayout.banded
+    }
 }
 ```
 
 - **The read names the tenant.** `flags.new_invoices(<tenant id>)` takes a
   value of the tenancy reference's type, `Company.id`. Reading a flag
   decided by tenant without one, or naming a tenant on a flag decided by
-  user, is an error, `flag.tenant_read`, naming the flag's `by:`.
-  `by: FlagKey.user` is the default, and `FlagKey.tenant` needs a
-  `tenant:` in root policy.
+  user, is an error, [`flag.tenant_read`](../errors/flag.tenant_read.md),
+  naming the flag's `by:`. `by: FlagKey.user` is the default, and
+  `FlagKey.tenant` needs a `tenant:` in root policy. A route's `run:`
+  can't pass one, since a `run:` argument names no company: the action
+  it runs reads it.
 - **Who gets which value.** Named tenants first, then a percentage of
   tenants, by a stable hash of the flag's name and the tenant's `id`, then
   everyone. There are no named users, so everyone in a company always
-  gets the same value.
+  gets the same value, whoever is signed in.
 - **Background work gets it too.** A subscriber or a schedule names the
   tenant it works for as any read does, so it gets that company's value
   rather than everyone's.
@@ -320,11 +743,11 @@ action invoice_layout(invoice: Invoice) -> InvoiceLayout {
   by tenant, since nothing would read it.
 - **In browsers and apps.** With `client: true`, `GET /flags?tenant=<id>`
   answers a tenant's flags for a caller who belongs to that company, and
-  leaves them out otherwise.
+  leaves them out otherwise: without `?tenant=`, for a company the caller
+  has no membership in, and for one that doesn't exist alike, so a caller
+  learns nothing of a company that isn't theirs.
 - **Tests.** A test's `flags:` gives one value for every tenant, as it does
   for every caller.
-
-Not built yet: flags decided by tenant.
 
 ### What the compiler checks
 
@@ -5750,15 +6173,22 @@ own ([A Redis store on Workers](#a-redis-store-on-workers)).
 Each entry is one key, `jadpo:cache:entry:` and 32 hex digits of a hash of
 the query, the caller and the arguments, expiring with its `keep:`. A
 record cache's copy is one too, hashed from its entity and the record's
-`id` alone, since one copy serves every caller, and listed under its
-entity only. Each
-entity has a generation, `jadpo:cache:generation:<Entity>`, and a set of
-the entries that read it, `jadpo:cache:entries:<Entity>`, kept a day and a
-minute after its latest entry. A read is one `MGET` of the generations and
-the entry. Keeping an entry is one transaction (`SET` with `PX`, and
-`SADD` and `PEXPIRE` for each entity), with the generations read again in
-the same write. A clear is one transaction of `INCR`, `SMEMBERS` and `DEL`
-for each entity, then a `DEL` of the entries the sets named. A cache that
+`id` alone, since one copy serves every caller. Each tag has a
+generation, `jadpo:cache:generation:<tag>`, and a set of the entries
+listed under it, `jadpo:cache:entries:<tag>`, kept a day and a minute
+after its latest entry. A tag is an entity, `Product`, for the entries
+that read it whole; and, for the entries kept apart by values
+([What a change clears](05-data.md#what-a-change-clears)), a value's,
+`Product:category_id=` and 32 hex digits of a hash of the value, the
+entity's whole, `Product:*`, and the fields', `Product:category_id`,
+which moves with the entity's own on each change that knows its values.
+
+A read is one `MGET` of the generations and the entry, and one more of
+the tenants' generations for an entry kept apart by tenant. Keeping an
+entry is one transaction (`SET` with `PX`, and `SADD` and `PEXPIRE` for
+each tag it is listed under), with the generations read again in the
+same write. A clear is one transaction of `INCR`, `SMEMBERS` and `DEL`
+for each tag, then a `DEL` of the entries the sets named. A cache that
 doesn't answer within a second, refuses or breaks is left alone for 10
 seconds, its reads going to the database, and logged once as
 `caches.fallback`, never with a key. Two apps sharing a database share
@@ -6820,7 +7250,10 @@ data, with a `default:` written as a test's `flags:` writes a value, an
 flag missing one of the three, giving one that isn't valid, of another
 type, or declared twice is `flag.declaration_invalid`. `client: true`
 or `false` says whether `GET /flags` answers it
-([`GET /flags`](#get-flags)).
+([`GET /flags`](#get-flags)). `by: FlagKey.user`, the default, or
+`by: FlagKey.tenant` says what its rules are decided by; any other `by:`,
+and `FlagKey.tenant` in an app whose root policy names no `tenant:`, is
+`flag.declaration_invalid`.
 
 ### Where it is read
 
@@ -6830,21 +7263,31 @@ or a template reading one is `flag.read_context`, and a name no flag has
 is `flag.unknown`, in code and in a test's `flags:`, with the nearest
 flag's name offered.
 
+A flag decided by tenant is read as `flags.<name>(<id>)`, one argument,
+given in order, of the type of the tenant's `id`, `Company.id`; an
+argument of another type, or more than one, is refused as any call's is.
+Reading it as `flags.<name>`, or with no argument, and giving an
+argument to a flag decided by user, are `flag.tenant_read`, as is a
+route's `run:` passing one, since a `run:` argument names no tenant.
+
 ### The state each server holds
 
 `jadpo_flags` holds a row for each flag that has been changed: everyone's
 value, `NULL` for the `default:`; the named users' values, an object of
-each user's `id` to a value; and the shares of users, an array of
-`[value, percent]` pairs in order, each a whole percentage. A value is
-`true` or `false`, or a variant's name. A flag with no row, and a value
-no variant has any more, give the `default:`.
+each user's `id` to a value; the named tenants' values, `tenants`, an
+object of each tenant's `id` to a value, on a flag decided by tenant;
+and the shares, of users or on a flag decided by tenant of tenants, an
+array of `[value, percent]` pairs in order, each a whole percentage. A
+value is `true` or `false`, or a variant's name. A flag with no row, and
+a value no variant has any more, give the `default:`.
 
 Each server reads the table at most every five seconds, as a request or
 a tick begins, so a change applies within ten seconds. A read that
 fails keeps what the server had, or nothing, which gives every flag its
 `default:`, and the next is tried five seconds later. The first flag an
 operation reads fixes the state for the rest of it, and each flag's
-value is worked out once per operation.
+value is worked out once per operation, and a flag decided by tenant
+once for each tenant read.
 
 ### Who is in a share
 
@@ -6856,6 +7299,10 @@ second's, and so on; anyone else gets everyone's value. A named user's
 value comes before any share. A service, a schedule's run, a
 subscriber's delivery and a request no one signed in to have no user, so
 they get everyone's value.
+
+A flag decided by tenant places the tenant the read names the same way,
+by the tenant's `id`, after its named tenants; whoever is calling, the
+caller or none, makes no difference.
 
 ### Judging a flag's date
 
@@ -6882,24 +7329,29 @@ and leaves the rest:
 
 - With no option, `<value>` becomes everyone's value.
 - `--users <id>,<id>` gives those users `<value>`, each `id` a `Uuid`.
+- `--tenants <id>,<id>` gives those tenants `<value>`, on a flag decided
+  by tenant. `--tenants` on a flag decided by user, and `--users` on one
+  decided by tenant, are `cli.flags_arguments`.
 - `--percent <n>` replaces the shares with one, `<value>` for `n`% of
-  users; `--percent 0` removes them.
+  users, or of tenants on a flag decided by tenant; `--percent 0`
+  removes them.
 - `--split <value>=<n>,…` replaces the shares with one for each value,
   in the order written, the percentages adding up to 100 or less. It
   takes no `<value>`, and not with `--percent`.
 
-`--users` and `--percent` go together. A `Bool` flag's `<value>` is
+`--users`, or `--tenants`, and `--percent` go together. A `Bool` flag's `<value>` is
 `true` when an option is given without one. A value is written as a
 test's `flags:` writes it, `true` or a variant's name.
 
 `jadpo flags reset <flag>` gives everyone the `default:` again, its row
-deleted; with `--users`, only those users stop being named.
+deleted; with `--users` or `--tenants`, only those users or tenants stop
+being named.
 
 ### The log
 
 Each change writes a row of `jadpo_flag_changes` in the same statement
 as the change: when, the flag, `set` or `reset`, its state before and
-after, the name the operator's machine gives (`USER`, else `LOGNAME` or
+after (`value`, `users`, `shares`, and `tenants` when it names any), the name the operator's machine gives (`USER`, else `LOGNAME` or
 `USERNAME`), and the database role PostgreSQL authenticated
 (`session_user`), which the statement reads itself so it can't be
 faked. The screen shows both, as `jadpo deliveries` does. A row is kept
@@ -6925,8 +7377,8 @@ every server within ten seconds.
 ### Ready to remove
 
 A flag is ready to remove when every caller gets one value (each named
-user's, each share's with a percentage above 0 and everyone's are the
-same) and its row last changed seven days ago or more. A flag never
+user's or tenant's, each share's with a percentage above 0 and everyone's
+are the same) and its row last changed seven days ago or more. A flag never
 changed has no row, so it is never marked: it hasn't been released.
 
 ### Both values tested
@@ -6978,6 +7430,17 @@ answers with a JSON object of each `client: true` flag by name, a
 out for the caller as an action's read is, with `cache-control:
 no-store`. The OpenAPI document gives its schema, the enum's values
 listed. A route the app writes at that path is `route.path_overlap`.
+
+A flag decided by tenant is answered only for `?tenant=<id>`, the one
+query `GET /flags` takes while it answers such a flag, worked out for
+that tenant, and only to a signed-in user holding a membership in it,
+in any role that counts for how they signed in. For anyone else it is
+left out of an answer that is otherwise the same, with the same status,
+whether the tenant exists or not, and a store that can't be read leaves
+it out too. A `tenant` that isn't a `Uuid` is `invalid_input`, as for
+any route. The OpenAPI document lists `tenant` as an optional query
+parameter, and such a flag as an optional property; the API's record
+lists `query tenant: Uuid` and the flag `by tenant`.
 
 ## What Jadpo generates from thresholds
 <!-- topic: monitoring-thresholds-generated -->
@@ -7063,7 +7526,7 @@ The errors this page describes are built with the feature they belong to.
 | Caches | Built: a query's `cache:` and an entity's record cache in a Redis connection, natively and on Workers, or in `Driver.memory` natively, with `connection.memory_cache` ([Cache drivers and what a cache may hold](#cache-drivers-and-what-a-cache-may-hold), [How a cache is kept](#how-a-cache-is-kept)). |
 | Outside calls | Built: the one place in the runtime every capability's calls go through, with a delivery that hands its event to a capability, parked as `outcome_unknown` when a send without a key may have acted ([How every outside call is made safe](#how-every-outside-call-is-made-safe)). |
 | Files | Partly built. Built: the `files` capability's first part, its calls made the same way: `Driver.disk` and [`Driver.s3`](#the-s3-driver) connections, `File` fields, `store.put`, `store.read` with its whole-read cap and its two errors, the disk driver `jadpo dev` keeps files with and the in-memory store a test's are in, which the file helpers' reads walk ([Data formats](19-standard-library.md#data-formats-json-csv-tsv-and-json-lines); [File fields, `put`, `read` and the disk driver](#file-fields-put-read-and-the-disk-driver)); every write of a `File` field holding the file to the field's `store:`, `types:` and `max_size:` ([What a write checks](#what-a-write-checks)); the pieces the file helpers' writes put, joined into one file or dropped by the store ([How an export writes its file](#how-an-export-writes-its-file)); and a gzip file unpacked as the file helpers read it, up to `max_unpacked_size:` ([Reading gzip](#reading-gzip)). A native deployable's disk driver keeps each store at its `path:`, made the app's user's alone as it starts, a root other users can write to not built, and a write below `free_space_floor:` answering `storage_full`, in `jadpo dev` too; `jadpo check` refuses a `path:` that is relative or inside the project ([`connection.disk_path_invalid`](../errors/connection.disk_path_invalid.md)); and the manifest lists the disk stores that keep a deployable on one server ([The disk driver](#the-disk-driver)). A file's bytes are deleted once no record holds it, after the change commits, through the generated subscriber `files <store>`, and a day after a `put` when no record ever held them, a person's erasure and retention included, a `File` inside a structured field held as a `File` field's is ([Deleting and erasing](#deleting-and-erasing)). The floor is a monitoring threshold ([Monitoring](#monitoring)). A `File` an `Output` or a person's export reaches goes out as a signed link valid for five minutes, served from the disk with single ranges, `If-Range` and an ETag from the file's hash ([Downloading](#downloading)). A client's file reaches a store through a [slot](#uploading), single or [in parts](#large-uploads-go-in-parts): `Entity.field_upload()`, the disk driver's upload address, and a `FileUpload` attached by an ordinary create or update. A test keeps a fixture file in its in-memory store with `fixture_file`, and tells the store to fail every call or every write ([Files](13-testing.md#files)). `jadpo files` lists a store's files on either driver, or `jadpo dev`'s copy, shows, gets and puts one, and copies every file and the erasure log from one store into another, a disk store's folder among them ([`jadpo files`](14-tooling.md#jadpo-files)). A `File` an operation's `input:` or a webhook's `reply:` holds is sent as its bytes ([What a `File` holds](#what-a-file-holds)), and fields in entities of two databases may name one store of files, each counting its own records' holders ([Deleting and erasing](#deleting-and-erasing)). Not built yet: image variants and scanning when an app needs them, the application's `scanning:` being `toolchain.not_built_yet` where it is written. |
-| Flags | Partly built: `flags { }` of `Bool` and enum flags with their `default:`, `owner:` and `expires:`; `flags.<name>` in actions, tests and a route's `run:` arguments, worked out for the caller from `jadpo_flags` in `flags: { store: }`, held in each server's memory and fixed for the operation; a test's `flags:`; `flag.unknown`, `flag.read_context` and `flag.expired` ([Flag rules: declaring, reading, testing](#flag-rules-declaring-reading-testing)). `jadpo flags list`, `set`, `reset` and `remove`, each change logged in `jadpo_flag_changes`; `flag.value_untested`; and `client: true` with each API's `GET /flags` ([Flag rules: changing, listing, removing](#flag-rules-changing-listing-removing)). A person's erasure takes their `id` out of `jadpo_flags` and `jadpo_flag_changes`, and `jadpo migrate new --drop jadpo_flags` drops both once the last flag has gone ([The log](#the-log), [Removing](#removing)). Not built yet: flags decided by tenant, `by: FlagKey.tenant` ([A flag for each tenant](#a-flag-for-each-tenant)). |
+| Flags | Built: `flags { }` of `Bool` and enum flags with their `default:`, `owner:` and `expires:`; `flags.<name>` in actions, tests and a route's `run:` arguments, worked out for the caller from `jadpo_flags` in `flags: { store: }`, held in each server's memory and fixed for the operation; a test's `flags:`; `flag.unknown`, `flag.read_context` and `flag.expired` ([Flag rules: declaring, reading, testing](#flag-rules-declaring-reading-testing)). `jadpo flags list`, `set`, `reset` and `remove`, each change logged in `jadpo_flag_changes`; `flag.value_untested`; and `client: true` with each API's `GET /flags` ([Flag rules: changing, listing, removing](#flag-rules-changing-listing-removing)). A person's erasure takes their `id` out of `jadpo_flags` and `jadpo_flag_changes`, and `jadpo migrate new --drop jadpo_flags` drops both once the last flag has gone ([The log](#the-log), [Removing](#removing)). Flags decided by tenant, `by: FlagKey.tenant`: each read naming the tenant (`flag.tenant_read`), named tenants and a share of tenants, `jadpo flags set --tenants`, and `GET /flags?tenant=` for a member ([A flag for each tenant](#a-flag-for-each-tenant)). |
 | Audit | Built, interpreted and compiled: an entity's `audit:`, an entry in the same transaction as each change, a change a delete's cascade makes included, linked to the delete by `cause_entity` and `cause_id` ([Changes a delete's cascade makes](#changes-a-deletes-cascade-makes)); `history` with the record's `read` grant and the fields the caller can read; retention by the purge schedule, and a field's own retention blanking the history's copies of it ([A field with its own retention](#a-field-with-its-own-retention)); a `File` kept as its id, name, size and digest ([Files in a history](#files-in-a-history)); a marked field as a keyed hash, and a sealed field and a `PasswordHash` as changed with no value ([Personal data in a history](#personal-data-in-a-history)); a person's records deleted in code ([Deleting a person's records](#deleting-a-persons-records)); entries deleted with their record by erasure, and `<erased>` in place of the person's values in the history of each record it keeps ([Erasure and the records it keeps](#erasure-and-the-records-it-keeps)); `AuditEntryRecorded` to subscribers and through `publishing` ([Sending audit entries elsewhere](#sending-audit-entries-elsewhere)); and the permissions report's line ([Audit trail](#audit-trail)). |
 | Search | Partly built: on PostgreSQL, `search: { fields: language: }` with its generated column, GIN index and migrations, `matches` with a `SearchText`, the best matches first in keyset pages, and policy over every search ([Search](#search)). Not built yet: an engine's `store:`, `toolchain.not_built_yet` where it is written, and `jadpo search reindex`, which come with the `search` capability's packages. |
 | Documents | Not built yet: the application's `documents:` is `toolchain.not_built_yet` where it is written. |

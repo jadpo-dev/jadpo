@@ -547,6 +547,19 @@ std_enum! {
     }
 }
 
+std_enum! {
+    /// What a feature flag's rules are decided by (area 16, "A flag for
+    /// each tenant"; chunk B17).
+    FlagKey: "FlagKey" {
+        /// The signed-in user, the default: named users and a share of
+        /// users.
+        User: "user",
+        /// The tenant each read names: named tenants and a share of
+        /// tenants, so everyone in a company gets one value.
+        Tenant: "tenant",
+    }
+}
+
 impl SuccessStatus {
     /// The HTTP status it answers with.
     pub fn code(self) -> u16 {
@@ -1013,6 +1026,7 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
         (VectorDistance::NAME, VectorDistance::NAMES.to_vec()),
         (SearchLanguage::NAME, SearchLanguage::NAMES.to_vec()),
         (RateLimitKey::NAME, RateLimitKey::NAMES.to_vec()),
+        (FlagKey::NAME, FlagKey::NAMES.to_vec()),
     ];
     // The standard enums, and the choices, whose variants carry data
     // (chunk 5.5i3).
@@ -1095,6 +1109,7 @@ pub fn variant_ordinal(name: &str, variant: &str) -> Option<u32> {
         VectorDistance::NAME => position(VectorDistance::NAMES),
         SearchLanguage::NAME => position(SearchLanguage::NAMES),
         RateLimitKey::NAME => position(RateLimitKey::NAMES),
+        FlagKey::NAME => position(FlagKey::NAMES),
         other => crate::QuantityKind::of_unit_enum(other)
             .and_then(|kind| kind.units().iter().position(|unit| unit.name == variant))
             .or_else(|| {

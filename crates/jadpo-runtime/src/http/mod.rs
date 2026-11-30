@@ -306,6 +306,13 @@ pub(crate) const METHOD_NOT_ALLOWED: (u16, &str, &str) = (
     "This path doesn't answer this method.",
 );
 const RATE_LIMITED: (u16, &str, &str) = (429, "rate_limited", "Too many requests.");
+/// A request made conditional on an entity tag or a date, neither of which
+/// Jadpo sends (area 7, "Conditional headers"; chunk Q16).
+const PRECONDITION_FAILED: (u16, &str, &str) = (
+    412,
+    "precondition_failed",
+    "This server sends no entity tags or dates, so the request's condition can't hold.",
+);
 pub(crate) const REQUEST_TOO_LARGE: (u16, &str, &str) =
     (413, "request_too_large", "The request body is over 1 MB.");
 const DEADLINE_EXCEEDED: (u16, &str, &str) = (
@@ -829,12 +836,25 @@ async fn route_request(
         response.headers.push(("allow".to_string(), allow.allow()));
         return response;
     };
+    // A condition on an entity tag or a date can't hold, since Jadpo sends
+    // neither, so the request is refused before anything runs, whatever
+    // its method: a client that believes its write is guarded never has
+    // it go ahead unguarded (area 7, "Conditional headers"; chunk Q16).
+    if request.header("if-match").is_some() || request.header("if-unmodified-since").is_some() {
+        let mut response = runtime_failure(PRECONDITION_FAILED, request_id, None);
+        response.route = app.routes.label(number);
+        return response;
+    }
     // The path it takes is recorded from here (area 16, "Path IDs";
     // chunk E1).
     record_route_path(ctx, app, number, route);
     // Work that never waits checks the deadline as it runs.
     ctx.set_deadline(Some(u64::from(route.deadline_ms)));
+    // A `HEAD` serves nothing, so it keeps none of the events what it runs
+    // emits (area 7, "A `GET` that runs an action"; chunk Q16).
+    ctx.set_serves_nothing(request.method == "HEAD");
     let mut response = run_route(app, executor, ctx, request, request_id, (number, route)).await;
+    ctx.set_serves_nothing(false);
     ctx.set_deadline(None);
     response.route = app.routes.label(number);
     response
@@ -1374,9 +1394,9 @@ async fn run_route(
         }
         // Each `client: true` flag, worked out for the caller (area 16,
         // "Flags in browsers and apps"; chunk B10).
-        (None, Run::Flags(numbers)) => {
+        (None, Run::Flags { numbers, member }) => {
             ctx.set_caller(caller.clone());
-            client_flags(ctx, request, request_id, numbers)
+            client_flags(ctx, request, request_id, numbers, member.as_ref()).await
         }
         (None, _) => {
             run_with_caller(
@@ -1442,34 +1462,84 @@ fn exchange(request: &Request, request_id: &str, (token, expires): (String, i64)
 /// `GET <prefix>/flags`'s answer (area 16, "Flags in browsers and apps";
 /// chunk B10): a JSON object of each flag numbered in `numbers` by name,
 /// a `Bool` as `true` or `false` and an enum as its variant's name, worked
-/// out for the caller as an action's read is. Like any route that takes no
-/// input, it refuses a query string or a body.
-fn client_flags(
+/// out for the caller as an action's read is. It takes no body, and no
+/// query but `tenant=<id>` (chunk B17): a flag decided by tenant is
+/// answered, for that tenant, only to a caller `member` finds holding a
+/// membership in it, and is left out otherwise, so a caller who isn't a
+/// member is answered exactly what asking for no tenant answers, and
+/// learns neither the tenant's values nor whether it exists.
+async fn client_flags(
     ctx: &mut Ctx<'_>,
     request: &Request,
     request_id: &str,
     numbers: &[u32],
+    member: Option<&jadpo_std::flags::TenantMember>,
 ) -> Response {
-    if request
-        .query
-        .as_deref()
-        .is_some_and(|query| !query.is_empty())
-        || !request.body.iter().all(u8::is_ascii_whitespace)
-    {
-        return invalid_input(
+    let unknown = || {
+        invalid_input(
             request_id,
             &[Problem {
                 field: String::new(),
                 rule: "unknown_field".to_string(),
             }],
-        );
+        )
+    };
+    if !request.body.iter().all(u8::is_ascii_whitespace) {
+        return unknown();
     }
+    let Some(mut query) = query_values(request.query.as_deref().unwrap_or("")) else {
+        return unknown();
+    };
+    let asked = query.remove("tenant");
+    if !query.is_empty() || (asked.is_some() && member.is_none()) {
+        return unknown();
+    }
+    let tenant = match asked.as_deref() {
+        None => None,
+        Some([one]) => match magic_links::parse_uuid(one) {
+            Some(id) => Some((id, one.as_str())),
+            None => {
+                return invalid_input(
+                    request_id,
+                    &[Problem {
+                        field: "tenant".to_string(),
+                        rule: "type".to_string(),
+                    }],
+                );
+            }
+        },
+        Some(_) => {
+            return invalid_input(
+                request_id,
+                &[Problem {
+                    field: "tenant".to_string(),
+                    rule: "type".to_string(),
+                }],
+            );
+        }
+    };
+    let tenant = match (tenant, member) {
+        (Some((id, written)), Some(member)) if tenant_member(ctx, member, id).await => {
+            Some(jadpo_value::Value::uuid(written))
+        }
+        _ => None,
+    };
     let mut body = String::from("{");
     for &at in numbers {
-        let Some(name) = ctx.started().flags().flag(at).map(|flag| flag.name.clone()) else {
+        let Some((name, by_tenant)) = ctx
+            .started()
+            .flags()
+            .flag(at)
+            .map(|flag| (flag.name.clone(), flag.by_tenant))
+        else {
             continue;
         };
-        let Some(value) = ctx.flag(at) else {
+        let value = match (by_tenant, &tenant) {
+            (false, _) => ctx.flag(at),
+            (true, Some(tenant)) => ctx.flag_for(at, Some(tenant)),
+            (true, None) => continue,
+        };
+        let Some(value) = value else {
             continue;
         };
         if body.len() > 1 {
@@ -1493,6 +1563,36 @@ fn client_flags(
         body: body.into_bytes(),
         ..Response::default()
     }
+}
+
+/// Whether the signed-in user calling holds a membership in the tenant
+/// whose `id` is `tenant`, as `member` asks it. A service, no one, and a
+/// store that can't be read are no member: the tenant's flags are left
+/// out, never an error that would tell a caller more.
+async fn tenant_member(
+    ctx: &mut Ctx<'_>,
+    member: &jadpo_std::flags::TenantMember,
+    tenant: [u8; 16],
+) -> bool {
+    if crate::flags::user_of(ctx.caller()).is_none() {
+        return false;
+    }
+    let values: Vec<crate::SqlValue> = member
+        .params
+        .iter()
+        .map(|param| match &param.source {
+            jadpo_std::read::Source::Caller(part) => ctx.caller_param(*part),
+            jadpo_std::read::Source::Stored(value) => value.clone(),
+            jadpo_std::read::Source::Arg { .. } => crate::SqlValue::Uuid(tenant),
+            _ => crate::SqlValue::Timestamp(ctx.now().saturating_mul(1000)),
+        })
+        .collect();
+    // No action runs, so the statement is asked of the store alone.
+    let Some(database) = ctx.host().database(&member.store) else {
+        return false;
+    };
+    let found = database.query_once(&member.sql, &values).await;
+    matches!(found, Ok(rows) if !rows.is_empty())
 }
 
 /// `GET <prefix>/openapi.json`'s answer (area 7, "OpenAPI"): the API's
@@ -1752,7 +1852,7 @@ async fn run_with_caller(
                 | Run::Provider(..)
                 | Run::OpenApi(_)
                 | Run::Confirmation(_)
-                | Run::Flags(_) => Outcome::Fault(ctx.fault(
+                | Run::Flags { .. } => Outcome::Fault(ctx.fault(
                     crate::FaultKind::Defect("an exchange with no key to trade".into()),
                     Frame::ENTRY,
                 )),

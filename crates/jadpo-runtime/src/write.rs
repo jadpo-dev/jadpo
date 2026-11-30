@@ -244,6 +244,9 @@ pub(crate) async fn write(
             // A delete taking someone's sign-in state gives a row for each
             // record it deleted (chunk 10.13b).
             None if plan.signs_out => transaction.query(sql, &params).await,
+            // A delete giving back what it removed of the fields a cache
+            // keeps entries apart by (chunk Q15).
+            None if !plan.apart.is_empty() => transaction.query(sql, &params).await,
             None => transaction
                 .execute(sql, &params)
                 .await
@@ -286,6 +289,39 @@ pub(crate) async fn write(
             && let Err(error) = ctx.check_row(&plan.store, row, id.clone()).await
         {
             return Err(refused(ctx, error, site));
+        }
+        // A change made from an old copy asks whether the record is there,
+        // the caller's to change, with another version: then the copy was
+        // stale (area 6, "A change made from an old copy"; chunk Q16).
+        // Otherwise the write is classified as one without it would be.
+        if let Some(version) = &plan.version {
+            let params = params_of(ctx, &version.params, json, inputs, site, now)?;
+            let probe = match (&version.unpoliced, unpoliced) {
+                (Some(sql), true) => sql,
+                _ => &version.sql,
+            };
+            let found = match ctx.transaction(&plan.store).await {
+                Ok(transaction) => transaction.query(probe, &params).await,
+                Err(error) => Err(error),
+            };
+            match found {
+                Ok(rows) if !rows.is_empty() => {
+                    let mut cause =
+                        Failure::new("runtime refused", "VersionRefused", "version_refused");
+                    cause.kind = Some("conflict".to_string());
+                    cause.status = Some(409);
+                    let at = version.refusal;
+                    if let Some(refusal) = plan.refusals.get(at as usize) {
+                        cause
+                            .internal
+                            .push(("rule".to_string(), Value::text(&refusal.constraint)));
+                    }
+                    let cause = ctx.fail(cause, site);
+                    return Ok(Written::Refused { at, cause });
+                }
+                Ok(_) => {}
+                Err(error) => return Err(refused(ctx, error, site)),
+            }
         }
         // A transition whose `when:` can refuse a visible record asks
         // whether the record is there: then the condition refused it.
@@ -426,6 +462,14 @@ pub(crate) async fn write(
     };
     if let Some((row, id)) = versioned {
         ctx.checked_row(row, id);
+    }
+    // What it may have changed in a cache, cleared once the action commits
+    // (area 5, "Caches"; chunk Q9): by the values its row gives back of
+    // the fields entries are kept apart by (chunk Q15).
+    if !plan.clears.is_empty()
+        && let Some(boundary) = ctx.boundary_mut()
+    {
+        boundary.clearing(&crate::caches::resolved(plan, row));
     }
     let Some(returns) = &plan.returns else {
         crate::erasure::emit(ctx, &plan.erased, &rows, now)

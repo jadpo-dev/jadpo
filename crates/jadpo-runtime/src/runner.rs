@@ -2349,7 +2349,7 @@ fn written(
             let place = fault
                 .stack(places)
                 .into_iter()
-                .next()
+                .find(|place| !place.starts_with(crate::RUNTIME_FRAME))
                 .map(|place| format!(" at {place}"))
                 .unwrap_or_default();
             let what = match &fault.kind {

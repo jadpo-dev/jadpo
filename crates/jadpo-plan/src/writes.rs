@@ -33,8 +33,8 @@ use jadpo_graph::{Key, Kind, TypeRef};
 use jadpo_std::read::MissingValue;
 use jadpo_std::read::{Field, Record, SqlType};
 use jadpo_std::write::{
-    FileCheck, Guard, Raises, Refusal, Returned, RowCheck, RuleValue, WriteOp, WriteParam,
-    WritePlan, WriteSource,
+    FileCheck, Guard, HeldApart, Raises, Refusal, Returned, RowCheck, RuleValue, VersionCheck,
+    WriteOp, WriteParam, WritePlan, WriteSource,
 };
 
 use jadpo_sql::Bind;
@@ -174,6 +174,10 @@ fn erase_parts<'m>(
                 let now = writing.param(WriteSource::Now, column_type(changed)?.param());
                 set.push((changed.column.clone(), now));
             }
+            // And its version moves on (chunk Q16).
+            if changed.version() {
+                set.push((changed.column.clone(), version_bumped(changed)));
+            }
         }
         // Where the record may belong to another person too, its own
         // references to one, each asked whether it holds one the erasure
@@ -256,6 +260,9 @@ fn erase_parts<'m>(
         for changed in &entity.fields {
             if changed.generated == Some(jadpo_std::Generated::OnChange) {
                 set.push((changed.column.clone(), now.clone()));
+            }
+            if changed.version() {
+                set.push((changed.column.clone(), version_bumped(changed)));
             }
         }
         // What it refers to may go, and it stays.
@@ -508,6 +515,7 @@ struct RedisSite<'b> {
     set: &'b [(Key, SiteId)],
     patch: Option<SiteId>,
     when_supplied: &'b [(Key, Vec<(Key, SiteId)>)],
+    expected_version: Option<SiteId>,
     conflicts: &'b [ConflictArm],
     not_found: bool,
 }
@@ -611,6 +619,7 @@ impl Planner<'_> {
             set,
             patch,
             when_supplied,
+            expected_version,
             conflicts,
             missing,
             not_found,
@@ -637,6 +646,7 @@ impl Planner<'_> {
                     set,
                     patch: *patch,
                     when_supplied,
+                    expected_version: *expected_version,
                     conflicts,
                     not_found: not_found.is_some(),
                 },
@@ -645,6 +655,15 @@ impl Planner<'_> {
         let store = entity_model.store.clone()?;
         let table = entity_model.table.as_str();
         let lifecycle = entity_model.lifecycle.as_ref();
+        // The fields a cache keeps this entity's entries apart by, whose
+        // values the statement gives back, before and after (area 5, "What
+        // a change clears"; chunk Q15).
+        let apart: Vec<String> = self
+            .apart
+            .get(&entity_model.name)
+            .cloned()
+            .unwrap_or_default();
+        let record_columns = returning(entity_model);
         // The lifecycle transition it runs, as the lifecycle declares it.
         let transition = match transition {
             Some(key) => {
@@ -667,6 +686,9 @@ impl Planner<'_> {
         // stored fields, and what it asks when it writes no row (chunk Q2b).
         let mut checked: Vec<RuleCheck> = Vec::new();
         let mut stored_guard: Option<(String, Option<String>, Vec<WriteParam>)> = None;
+        // What a change from an old copy asks when it writes no row (chunk
+        // Q16).
+        let mut version_probe: Option<(String, Option<String>, Vec<WriteParam>)> = None;
         let unpoliced: Option<String>;
         let policy: Option<PolicyRefusal>;
         // What keeps the references it sets inside the tenant (area 9).
@@ -719,6 +741,14 @@ impl Planner<'_> {
                         names.push(field.column.clone());
                         new.push((field.name.clone(), value.clone()));
                         values.push(value);
+                        continue;
+                    }
+                    // A record's version starts at 1 (area 6, "A change
+                    // made from an old copy"; chunk Q16).
+                    if field.version() {
+                        names.push(field.column.clone());
+                        new.push((field.name.clone(), "1".to_string()));
+                        values.push("1".to_string());
                         continue;
                     }
                     let source = if field.name == "id" {
@@ -887,6 +917,11 @@ impl Planner<'_> {
                             let now = writing.param(WriteSource::Now, ty);
                             assignments.push(text::equal(&field.column, &now));
                         }
+                    }
+                    // A record's version moves on with every change (chunk
+                    // Q16).
+                    if let Some(version) = entity_model.version() {
+                        assignments.push(text::equal(&version.column, &version_bumped(version)));
                     }
                 } else if *op == WriteOp::Update {
                     // `set:`, in the order written.
@@ -1135,6 +1170,23 @@ impl Planner<'_> {
                             assignments.push(text::set_when(&field.column, &any, &now));
                         } else {
                             assignments.push(text::equal(&field.column, &now));
+                        }
+                    }
+                    // And the record's version, when the update changes
+                    // anything (chunk Q16).
+                    if let Some(version) = entity_model.version() {
+                        let bumped = version_bumped(version);
+                        if let Some(input) = patch_input {
+                            let any = writing.param(
+                                WriteSource::AnySupplied {
+                                    input,
+                                    fields: supplied_fields.clone(),
+                                },
+                                SqlType::Bool,
+                            );
+                            assignments.push(text::set_when(&version.column, &any, &bumped));
+                        } else {
+                            assignments.push(text::equal(&version.column, &bumped));
                         }
                     }
                     if assignments.is_empty() {
@@ -1453,6 +1505,66 @@ impl Planner<'_> {
                         stored_guard = Some((probe, Some(bare), asking.params));
                     }
                 }
+                // `expected_version:` joins the `WHERE`, so two changes made
+                // from one copy can't both win; writing no row then asks
+                // whether the record is there with another version (area 6,
+                // "A change made from an old copy"; chunk Q16).
+                if let (Some(expected), Some(version)) = (expected_version, entity_model.version())
+                {
+                    let input = writing.input(*expected, None);
+                    let given = writing.param(WriteSource::Input(input), SqlType::Int8);
+                    conditions.push(text::equal(&version.column, &given));
+                    let mut asking = writing.probing();
+                    let id = asking.param(id_source.clone(), SqlType::Uuid);
+                    let given = asking.param(WriteSource::Input(input), SqlType::Int8);
+                    let mut asked = vec![text::equal("id", &id)];
+                    asked.extend(self.access(&mut asking, entity_model, reach)?);
+                    asked.push(text::not_equal(&version.column, &given));
+                    let mut bare = text::select_one(table);
+                    text::where_clause(&mut bare, &asked, "");
+                    let asked_policy =
+                        self.policy_all(&mut asking, entity_model, effects, &Row::Table)?;
+                    // A field the caller may not change refuses the write
+                    // before a stale version can, as a transition's guard
+                    // asks.
+                    let mut fields = Vec::new();
+                    let changed_fields: Vec<String> = match transition {
+                        Some(transition) => transition
+                            .set
+                            .iter()
+                            .map(|(name, _)| name.clone())
+                            .collect(),
+                        None => set
+                            .iter()
+                            .map(|(key, _)| self.types.field_name(key).to_string())
+                            .collect(),
+                    };
+                    if *op == WriteOp::Update {
+                        for name in &changed_fields {
+                            if let Some(who) = self.field_policy(
+                                &mut asking,
+                                entity_model,
+                                name,
+                                Effect::Update,
+                                &Row::Table,
+                            )? {
+                                fields.push(who);
+                            }
+                        }
+                    }
+                    version_probe =
+                        if asked_policy == jadpo_sql::policy::ANYONE && fields.is_empty() {
+                            Some((bare, None, asking.params))
+                        } else {
+                            if asked_policy != jadpo_sql::policy::ANYONE {
+                                asked.push(asked_policy);
+                            }
+                            asked.extend(fields);
+                            let mut probe = text::select_one(table);
+                            text::where_clause(&mut probe, &asked, "");
+                            Some((probe, Some(bare), asking.params))
+                        };
+                }
                 // A version is runtime state, not an application input. Reserve
                 // its own slot (never deduplicate it with a literal NULL).
                 let version = writing.params.len() as u32;
@@ -1468,15 +1580,30 @@ impl Planner<'_> {
                     version,
                     sql: text::row_version(table),
                 });
+                // An update reads the values it replaces in its own
+                // statement, locking the row as it reads it, and gives them
+                // back after the record (chunk Q15); a delete gives back
+                // what it removed below.
+                let updates = transition.is_some() || *op == WriteOp::Update;
+                let befores: Vec<String> = if updates {
+                    apart.iter().map(|column| text::before(column)).collect()
+                } else {
+                    Vec::new()
+                };
                 let write = |conditions: &[String]| {
-                    let mut sql = match op {
-                        _ if transition.is_some() => text::update(table, &assignments),
-                        WriteOp::Update => text::update(table, &assignments),
-                        _ => text::delete(table),
+                    let mut sql = if updates {
+                        text::update(table, &assignments)
+                    } else {
+                        text::delete(table)
                     };
+                    if !befores.is_empty() {
+                        text::from_before(&mut sql, table, &apart, &id);
+                    }
                     text::where_clause(&mut sql, conditions, "");
                     if *op == WriteOp::Update {
-                        text::returning(&mut sql, &returning(entity_model));
+                        text::returning_also(&mut sql, &record_columns, &befores);
+                    } else if !befores.is_empty() {
+                        text::returning_also(&mut sql, &apart, &befores);
                     }
                     sql
                 };
@@ -1503,10 +1630,20 @@ impl Planner<'_> {
         // record, and with it whatever its `active:` still decides.
         let mut signs_out = false;
         let (sql, unpoliced) = if *op == WriteOp::Delete && transition.is_none() {
+            // What it removed of the fields a cache keeps entries apart by,
+            // after each `id` it gives back (chunk Q15).
             let wrap = |sql: &str| {
                 let mut returning_ids = sql.to_string();
-                text::returning(&mut returning_ids, &["id"]);
-                crate::purge::signing_out(model, entity_model, &returning_ids, &self.sign_in)
+                let mut given = vec!["id".to_string()];
+                given.extend(apart.iter().cloned());
+                text::returning(&mut returning_ids, &given);
+                crate::purge::signing_out(
+                    model,
+                    entity_model,
+                    &returning_ids,
+                    &self.sign_in,
+                    &apart,
+                )
             };
             match wrap(&sql) {
                 Some(wrapped) => {
@@ -1517,18 +1654,62 @@ impl Planner<'_> {
                     };
                     (wrapped, plain)
                 }
-                None => (sql, unpoliced),
+                None if apart.is_empty() => (sql, unpoliced),
+                None => {
+                    let gave = |mut sql: String| {
+                        text::returning(&mut sql, &apart);
+                        sql
+                    };
+                    (gave(sql), unpoliced.map(gave))
+                }
             }
         } else {
             (sql, unpoliced)
         };
+        // Where its row holds each value a cache keeps entries apart by.
+        let held_apart: Vec<HeldApart> = apart
+            .iter()
+            .enumerate()
+            .map(|(i, column)| {
+                let (i, k) = (i as u32, apart.len() as u32);
+                let after = record_columns
+                    .iter()
+                    .position(|held| held == column)
+                    .map(|at| at as u32);
+                let (before, after) = match op {
+                    WriteOp::Create => (None, after),
+                    WriteOp::Update => (Some(record_columns.len() as u32 + i), after),
+                    WriteOp::Delete if transition.is_some() => (Some(k + i), Some(i)),
+                    WriteOp::Delete if signs_out => (Some(1 + i), None),
+                    WriteOp::Delete => (Some(i), None),
+                };
+                HeldApart {
+                    field: column.clone(),
+                    before,
+                    after,
+                }
+            })
+            .collect();
         // What each refusal raises: an arm's failure, a missing record's
         // not-found failure, or a record deleted since it was loaded.
         let mut refusals: Vec<Refusal> = Vec::new();
         let mut guarded_at = None;
+        let mut version_at = None;
         for (at, arm) in conflicts.iter().enumerate() {
             // A rule of a value worked out from stored fields: below.
             if arm.stored.is_some() {
+                continue;
+            }
+            // A stale version (chunk Q16).
+            if let Some(version) = entity_model.version()
+                && arm.rule.kind() == Some(Kind::Field)
+                && self.types.name(&arm.rule) == format!("{}.{}", entity_model.name, version.name)
+            {
+                version_at = Some(refusals.len() as u32);
+                refusals.push(Refusal {
+                    constraint: format!("version: {}.{}", entity_model.name, version.name),
+                    raises: Raises::Arm(at as u32),
+                });
                 continue;
             }
             if arm.rule.kind() == Some(Kind::Transition) {
@@ -1657,6 +1838,8 @@ impl Planner<'_> {
         Some(WriteSitePlan {
             plan: WritePlan {
                 clears: Vec::new(),
+                entity: entity_model.name.clone(),
+                apart: held_apart,
                 store,
                 op: *op,
                 sql,
@@ -1692,6 +1875,15 @@ impl Planner<'_> {
                 erased: Vec::new(),
                 signs_out,
                 redis: None,
+                version: match (version_probe, version_at) {
+                    (Some((sql, unpoliced, params)), Some(refusal)) => Some(VersionCheck {
+                        sql,
+                        unpoliced,
+                        params,
+                        refusal,
+                    }),
+                    _ => None,
+                },
                 rules: record_rules,
             },
             inputs: writing.inputs,
@@ -1732,6 +1924,10 @@ impl Planner<'_> {
                         Kept::NewId
                     } else if field.generated.is_some() {
                         Kept::Now
+                    } else if field.version() {
+                        // The record's revision, which the runtime sets
+                        // (chunk Q16).
+                        Kept::Version
                     } else {
                         let (_, input) = given.iter().find(|(name, _)| *name == field.name)?;
                         Kept::Input(*input)
@@ -1796,8 +1992,20 @@ impl Planner<'_> {
         // What each `conflict:` arm's unique field raises.
         let mut refusals: Vec<Refusal> = Vec::new();
         let mut conflicts: Vec<(u32, u32)> = Vec::new();
+        let mut expected = None;
         for (at, arm) in site.conflicts.iter().enumerate() {
             if arm.stored.is_some() || arm.rule.kind() != Some(Kind::Field) {
+                continue;
+            }
+            // A stale version (chunk Q16).
+            if let (Some(version), Some(given)) = (entity.version(), site.expected_version)
+                && self.types.name(&arm.rule) == format!("{}.{}", entity.name, version.name)
+            {
+                expected = Some((writing.input(given, None), refusals.len() as u32));
+                refusals.push(Refusal {
+                    constraint: format!("version: {}.{}", entity.name, version.name),
+                    raises: Raises::Arm(at as u32),
+                });
                 continue;
             }
             let Some(constraint) = self.constraint(&arm.rule) else {
@@ -1850,7 +2058,9 @@ impl Planner<'_> {
                 Some(match set.iter().rev().find(|(n, _)| n == name) {
                     None => kept(name),
                     Some((_, Kept::Input(input))) => RuleValue::Source(WriteSource::Input(*input)),
-                    Some((_, Kept::NewId)) => RuleValue::None,
+                    // A new record's `id` and version, which no rule reads
+                    // (chunk Q16).
+                    Some((_, Kept::NewId | Kept::Version)) => RuleValue::None,
                     Some((_, Kept::Now)) => RuleValue::Source(WriteSource::Now),
                     Some((_, Kept::Patched { input, field })) => RuleValue::Patched {
                         supplied: WriteSource::Supplied {
@@ -1925,6 +2135,8 @@ impl Planner<'_> {
         Some(WriteSitePlan {
             plan: WritePlan {
                 rules,
+                entity: entity.name.clone(),
+                apart: Vec::new(),
                 store: redis_entity.store.clone(),
                 op: site.op,
                 sql: String::new(),
@@ -1949,7 +2161,9 @@ impl Planner<'_> {
                     target,
                     set,
                     conflicts,
+                    expected,
                 })),
+                version: None,
             },
             inputs: writing.inputs,
         })
@@ -2067,6 +2281,8 @@ impl Planner<'_> {
         Some(WriteSitePlan {
             plan: WritePlan {
                 clears: Vec::new(),
+                entity: person.name.clone(),
+                apart: Vec::new(),
                 store,
                 op: WriteOp::Delete,
                 sql,
@@ -2086,6 +2302,7 @@ impl Planner<'_> {
                 erased,
                 signs_out: false,
                 redis: None,
+                version: None,
                 rules: Vec::new(),
             },
             inputs: writing.inputs,
@@ -2582,6 +2799,12 @@ impl Planner<'_> {
 
 /// A patched field's value once written, as the `WHERE` of its update
 /// reads it: the value when the request supplies it, the column otherwise.
+/// A record's version one more than it was, as a change's statement sets
+/// it (area 6, "A change made from an old copy"; chunk Q16).
+pub(crate) fn version_bumped(version: &jadpo_check::data::FieldModel) -> String {
+    format!("{} + 1", text::column(&version.column))
+}
+
 fn supplied_value(table: &str, column: &str, supplied: &str, value: &str) -> String {
     jadpo_sql::policy::supplied_value(table, column, supplied, value)
 }
@@ -2792,6 +3015,7 @@ pub(crate) fn plans(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
+        apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
     };
     let mut out = Vec::new();
@@ -2841,6 +3065,7 @@ pub(crate) fn erasure_tests(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
+        apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
     };
     persons
@@ -2977,6 +3202,7 @@ impl Planner<'_> {
             set,
             patch: None,
             when_supplied: Vec::new(),
+            expected_version: None,
             conflicts: Vec::new(),
             missing: Vec::new(),
             not_found: None,

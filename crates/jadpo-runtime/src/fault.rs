@@ -105,6 +105,23 @@ impl FaultKind {
         }
     }
 
+    /// The part of the runtime it happened in, when it happened in the
+    /// runtime's own work rather than at an operator or a call in the
+    /// app's code (area 17, "Errors point at the `.jadpo` line"): its
+    /// frame reads `runtime: <component>`, innermost, above the app's line
+    /// that reached it. A store that refused is `store`, a provider's
+    /// answer the call couldn't read `provider calls`, a rerun that no
+    /// longer matches its record `steps`. Every other fault happened at
+    /// the app's line, which its frames name.
+    pub fn component(&self) -> Option<&'static str> {
+        match self {
+            FaultKind::Store(_) => Some("store"),
+            FaultKind::Provider(_) => Some("provider calls"),
+            FaultKind::Diverged(_) => Some("steps"),
+            _ => None,
+        }
+    }
+
     /// The classification its log event names (area 4, question 9; area
     /// 17): `int_overflow`, `recursion_limit`, and `internal_fault` for any
     /// other defect.
@@ -182,13 +199,136 @@ impl Fault {
         self.frames.first().copied()
     }
 
-    /// Its frames as area 17 prints them, innermost first:
-    /// `domains/ordering/actions/price_line.jadpo:4  action price_line`.
+    /// Its frames as area 17 logs them, innermost first:
+    /// `domains/ordering/actions/price_line.jadpo:4  action price_line`,
+    /// under `runtime: <component>` when it happened in the runtime's own
+    /// work ([`FaultKind::component`]). A run of frames naming one place,
+    /// as a recursion makes, is one frame with how many it stands for, and
+    /// past [`LOGGED_FRAMES`] frames the middle is counted rather than
+    /// listed, so an event stays one short line. Places and names only,
+    /// never a value.
     pub fn stack(&self, places: &Places) -> Vec<String> {
-        self.frames
-            .iter()
-            .filter_map(|frame| places.place(*frame))
-            .map(|place| place.to_string())
-            .collect()
+        cut_stack(self.frames_logged(places))
+    }
+
+    /// [`Fault::stack`], every frame listed.
+    pub fn frames_logged(&self, places: &Places) -> Vec<String> {
+        let mut stack: Vec<String> = self
+            .kind
+            .component()
+            .map(|component| format!("{RUNTIME_FRAME}{component}"))
+            .into_iter()
+            .collect();
+        stack.extend(
+            places
+                .collapse(&self.frames)
+                .into_iter()
+                .map(|run| match run.repeats {
+                    1 => run.place.to_string(),
+                    n => format!("{} ({n} times)", run.place),
+                }),
+        );
+        stack
+    }
+}
+
+/// How a frame inside the runtime's own code starts: `runtime: store`.
+pub const RUNTIME_FRAME: &str = "runtime: ";
+
+/// The most frames a logged stack lists: half from each end, the rest
+/// counted between them.
+pub const LOGGED_FRAMES: usize = 40;
+
+/// `stack`, past [`LOGGED_FRAMES`] its innermost and outermost halves with
+/// a count of the frames between them.
+pub fn cut_stack(mut stack: Vec<String>) -> Vec<String> {
+    if stack.len() <= LOGGED_FRAMES {
+        return stack;
+    }
+    let half = LOGGED_FRAMES / 2;
+    let outer = stack.split_off(stack.len() - half);
+    let left = stack.len() - half;
+    stack.truncate(half);
+    stack.push(format!("… {left} more frames"));
+    stack.extend(outer);
+    stack
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::places::{CallablePlace, SitePlace};
+    use crate::{Frame, Places};
+
+    fn places() -> Places {
+        let mut places = Places::new();
+        places.push(CallablePlace {
+            label: "action price_line".into(),
+            file: "domains/ordering/actions/price_line.jadpo".into(),
+            line: 3,
+            sites: vec![SitePlace::line(4)],
+        });
+        places.push(CallablePlace {
+            label: "function down".into(),
+            file: "main.jadpo".into(),
+            line: 1,
+            sites: vec![SitePlace::line(5)],
+        });
+        places
+    }
+
+    #[test]
+    fn a_store_that_refused_is_a_frame_of_the_runtime_above_the_apps_line() {
+        let fault = Fault {
+            kind: FaultKind::Store("PostgreSQL refused (26000)".into()),
+            frames: vec![Frame {
+                callable: 0,
+                site: 0,
+            }],
+        };
+        assert_eq!(
+            fault.stack(&places()),
+            [
+                "runtime: store",
+                "domains/ordering/actions/price_line.jadpo:4  action price_line"
+            ]
+        );
+        let overflow = Fault {
+            kind: FaultKind::IntOverflow,
+            frames: fault.frames.clone(),
+        };
+        assert_eq!(
+            overflow.stack(&places()),
+            ["domains/ordering/actions/price_line.jadpo:4  action price_line"]
+        );
+    }
+
+    #[test]
+    fn a_recursion_is_logged_once_with_its_count() {
+        let fault = Fault {
+            kind: FaultKind::RecursionLimit,
+            frames: vec![
+                Frame {
+                    callable: 1,
+                    site: 0
+                };
+                1000
+            ],
+        };
+        assert_eq!(
+            fault.stack(&places()),
+            ["main.jadpo:5  function down (1000 times)"]
+        );
+    }
+
+    #[test]
+    fn a_long_stack_keeps_both_ends_and_counts_the_middle() {
+        let stack: Vec<String> = (0..100).map(|n| n.to_string()).collect();
+        let cut = cut_stack(stack);
+        assert_eq!(cut.len(), LOGGED_FRAMES + 1);
+        assert_eq!(cut[0], "0");
+        assert_eq!(cut[20], "… 60 more frames");
+        assert_eq!(cut[21], "80");
+        assert_eq!(cut[40], "99");
     }
 }

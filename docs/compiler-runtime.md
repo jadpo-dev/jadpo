@@ -2147,7 +2147,11 @@ the context; each site maps to a `.jadpo` file and line through a table
 from the graph (a static array in compiled code). A fault renders its
 frames from that stack, with `runtime: <component>` for the runtime's own
 work, so nothing depends on unwinding or debug information, which Workers
-does not keep (area 18). Path numbers come from the same branch increments
+does not keep (area 18). A request's `operation.failed` adds its route's
+frame last (`deployable::request_stack`), names the component from the
+fault's kind (`FaultKind::component`), counts a recursion once and cuts
+past 40 frames; each host's panic hook logs `runtime.panicked` with the
+component its Rust file is, never the file or the message (chunk E0e). Path numbers come from the same branch increments
 in both. `jadpo-runtime`'s `Ctx` keeps the stack
 (`enter(callable, site)`, `leave`), `fault` and `fail` capture it, and
 `Places` turns a frame into `file:line  label`; past `MAX_DEPTH` (1,000)
@@ -3010,7 +3014,20 @@ with a `StoredRule` naming its construction and rule; its statement's
 now, a column each (`Guard::rules`, listed among the refusals as `min:
 Product.stock`): the first that doesn't is that arm's refusal, and a row
 whose every rule holds is a concurrent change. The probe asks afresh, so
-the update loads no record. A rule across an entity's fields (area 5,
+the update loads no record. An entity's `RecordVersion` field (area 6, "A
+change made from an old copy"; chunk Q16) is written `1` by a create and
+`"version" + 1` by every update, transition and erasure that changes the
+record (a patch only when it supplies a field), and by each backfill and
+refit's `UPDATE` (`table::with_bump`); a migration adds one to a table
+`NOT NULL DEFAULT 1` and drops the default. `expected_version:` adds
+`"version" = $n` to the `WHERE`, and its plan's `VersionCheck`, asked when
+the write changes no row and before any `Guard`, selects the record under
+its lifecycle and policy with another version: a row is the refusal mapped
+under the version (`version: Todo.version`), and none leaves the write to
+be classified as without it. In Redis the version is read from the
+record's revision (`redis::versioned`), and a write with `expected_version:`
+compares it where it is made and is held to that revision at the commit.
+A rule across an entity's fields (area 5,
 "Rules across an entity's fields"; chunk Q14) is a `Kind::Rule` node under
 its entity with a typed body, as an object's is, lowered to a
 `CrossRule`; an arm mapping it is keyed by that node and listed among the
@@ -3080,7 +3097,10 @@ and 600 a minute per signed-in caller, fixed windows in a bounded amount
 of memory, the oldest counters dropped first; the host counts them,
 `Host::rate_limit`), routes by the route table (a fixed segment beats
 a placeholder, found in the route trie, §2.5; 404 `route_not_found`, 405 `method_not_allowed` with
-`Allow`; `HEAD` as `GET` without the body, `OPTIONS` with `Allow`),
+`Allow`; `HEAD` as `GET` without the body, keeping none of the events its
+action emits (`Ctx::set_serves_nothing`, chunk Q16), `OPTIONS` with
+`Allow`; then 412 `precondition_failed` for `If-Match` or
+`If-Unmodified-Since`, before anything runs),
 decodes each placeholder and the input with the route's codecs
 (`jadpo_value::json`: each problem as `{ field, rule }` by its path in the
 input, 422 `invalid_input`; a body that isn't JSON, 400
@@ -4015,18 +4035,33 @@ time it checks a request's deadline (`Step::Yield`,
 doesn't hold the requests its worker serves until its deadline; an inline
 function inside a collection operation still only stops there.
 
-**Caches** (area 5, "Caches"; chunk Q9). A route whose `run:` is a
-query with `cache:` carries a `RouteCache` on its `RoutePlan`: the cache
-connection, `keep:` in milliseconds, the entities its statements name
+**Caches** (area 5, "Caches" and "What a change clears"; chunks Q9 and
+Q15). A route whose `run:` is a query with `cache:` carries a
+`RouteCache` on its `RoutePlan`: the cache connection, `keep:` in
+milliseconds, the entities its statements name
 (`jadpo_plan::caches::Tables::read_by` over `ReadPlan::statements`, each
 entity's table as `jadpo_sql::ident` writes it, so policy's subqueries
-count), and the query's key with a digest of its read plan. Every
-`WritePlan` and `PurgePlan` carries `clears`, by cache, the entities among
-those a cache reads that its statement names, a delete's referrers too,
-and the `ErasurePlan` and an erasure's write everything every cache
-holds; the plan works them out from every cached query, a deployable's
-pruned plan planning those it doesn't serve apart, since its writes still
-clear them. `RouteTable::revisions` is the longest `keep:`, `None` with no
+count), the query's key with a digest of its read plan, and `apart`, how
+its own entity's entries are kept apart (`jadpo_std::caches::Apart`):
+by the fields its `where:` compares with `==` to an argument, each with
+the `Param` its statement binds (`By::Arguments`), else by tenant, with
+the read of the caller's tenants (`By::Tenants`), as
+`jadpo_plan::caches::kept_apart` decides from the query's model and
+`Tables::reads_again` allows, its own entity then left out of the
+entities read whole. Every `WritePlan` carries its `entity` and `apart`,
+where its row holds each such field's value before and after
+(`HeldApart`), which `writes.rs` makes its statement give back (a
+create's `RETURNING`, a delete's, and an update's own `FROM (SELECT ...
+FOR NO KEY UPDATE) AS "jadpo before"`, `jadpo_sql::statement::from_before`),
+for every field `caches::apart_columns` finds; and `clears`, by cache,
+its entity's own tag and, for each set of fields its entries are kept
+apart by, a `ClearApart`, or its entity's whole (`whole_tag`) where the
+row can't give them, and for a delete each entity its cascade may reach,
+whole. A `PurgePlan`'s clears are its entity and its referrers, whole,
+and the `ErasurePlan` and an erasure's write clear everything every
+cache holds; the plan works them out from every cached query, a
+deployable's pruned plan planning those it doesn't serve apart, since
+its writes still clear them. `RouteTable::revisions` is the longest `keep:`, `None` with no
 cache. The runtime's `caches::read`, which both executors reach through
 the HTTP component, keys an entry by BLAKE3 of the route cache's key, the
 arguments (a secret among them reads the store) and every caller part
@@ -4035,9 +4070,15 @@ generations in one round trip, and on a miss, or an entry under other
 generations or read before the request's revision, reads the store and
 `keep`s the answer as `{"generations", "filled", "value"}`, the value in
 the route's output codec, deleting it when the generations moved while it
-read. The boundary gathers each write's `clears` and, once it commits,
-`caches::clear` adds one to each generation and deletes the entries each
-entity's list names; a cache that can't answer is owed the clear in
+read. An entry kept apart (`caches::Tagged`) asks its entity's own
+generation and its fields' covered tag beside each value's and holds
+their difference, and is listed under each value's tag and its entity's
+whole; one kept apart by tenant runs the tenants' read and asks their
+generations before it reads the store, keeping their digests in the
+entry. Each statement's write works its clears out from its row
+(`caches::resolved`), the boundary gathers them and, once it commits,
+`caches::clear` adds one to each tag's generation and deletes the
+entries each tag's list names; a cache that can't answer is owed the clear in
 `CacheHealth` (the process's, so a server's workers share it), left alone
 for `STORE_PAUSE_MS`, tried once more through `Host::defer` and before its
 next use, and no entry reading what it owes is served meanwhile. Hosts give
@@ -4054,7 +4095,12 @@ when the run has one, a real Redis (`jadpo-host-native`'s
 `redis_caches`), and end to end under `jadpo dev` against live
 PostgreSQL (`jadpo-cli`'s `caches`): a change behind the app's back unseen,
 a later revision skipping, a write clearing, and an erasure leaving no
-copy.
+copy; for entries kept apart, a change to a product leaving another
+category's page served, a move clearing both, a rolled-back action
+clearing nothing, a cascade clearing every page, and two moves racing
+each reading in its own statement the category the other left, at read
+committed and at repeatable read; area 5's projects show the same in
+each test's record, which the differential run holds compiled code to.
 
 **Record caches** (area 5, "A record cache"; chunk Q9b). The checker
 reads an entity's `caches: { records: }` with its store
@@ -4069,14 +4115,15 @@ by `Entity.id == <argument>` alone, giving only kept fields, with no
 `cache:` of its own; the plan, the query report and the deployables'
 reach all read it. The plan gives such a query a `RecordRead`
 (`jadpo_std::caches`) on its `QueryPlan`, which a route running it
-carries in its `RouteCache::records`, the cache's `tags` the entity alone
-and its key the entity's name with a digest of what a copy keeps: the
+carries in its `RouteCache::records`, its copies kept apart by `id`
+(`By::Record`, chunk Q15) and its key the entity's name with a digest
+of what a copy keeps: the
 `id`'s `redis::Given`, each kept field's born name and codec, the
 entity's `read:` grants as `RecordGrants`, the query's own type as a
 `redis::Element`, and `fill`, a read of the record by `id` with no
 policy, as `visible:` lets reads see it. Every entity's record cache joins
-`Caching`, so each write of the entity clears it whether or not this
-deployable serves a route reading it. The runtime's `caches::records`
+`Caching`, so each write of the entity clears the copy of the record it
+wrote whether or not this deployable serves a route reading it. The runtime's `caches::records`
 checks a listed query's line, keys the copy by BLAKE3 of the cache's key
 and the `id`, looks for it and the entity's generation in one ask, and on
 a miss runs `fill` and keeps the record by its born names, as `read`
@@ -4519,6 +4566,18 @@ so a person whose record is gone is still found). `jadpo_check::flags::store`
 is `None` with no flag declared, so the schema stops asking for the tables,
 which `next_snapshot` keeps as any system table; `migrate new --drop
 jadpo_flags` (`jadpo_graph::migration::without_flag_tables`) drops both.
+A flag decided by tenant (chunk B17) carries `by_tenant` from
+`by: FlagKey.tenant` to `FlagPlan`; `flags.<name>(<id>)` is typed in
+`dotted_call` (`Reach::Flag`, the argument checked against the tenant's
+`id` type, `flag.tenant_read` otherwise) and lowers to `Expr::Flag` with
+its `tenant` site, which each executor works out first and passes to
+`Ctx::flag_for` (`rt::flag_for` compiled), keyed per tenant for the
+operation; `State::choose` takes the tenant's `id` in place of the
+user's, against `jadpo_flags.tenants`. `Run::Flags` carries a
+`TenantMember` statement, planned by `policy::tenant_member` as an
+`EXISTS` of the caller's membership in each membership held in the
+tenant, its tenant argument 0, which `GET /flags?tenant=` runs before it
+answers a tenant's flags.
 
 **Monitoring thresholds** (area 16, "What Jadpo generates from
 thresholds"). `jadpo_check::thresholds` reads each domain's `thresholds {
@@ -6897,7 +6956,8 @@ release-please's and dist's workflows make releases
   an id. `jadpo check` writes each deployable's target and build id, with
   the commit and whether the tree was modified, in the manifest. `jadpo
   incident` therefore needs only `check` of the stamped commit with the
-  stamped compiler, not rustc.
+  stamped compiler, not rustc: it keeps each commit's build ids and
+  placed declarations in `build/incident/<commit>.json` (chunk E0e).
 - **Toolchain pinning.** Each Jadpo release pins one Rust toolchain and
   ships the runtime crates' `Cargo.lock`. `jadpo build` writes a
   `rust-toolchain.toml` into the generated crate, builds `--locked` and

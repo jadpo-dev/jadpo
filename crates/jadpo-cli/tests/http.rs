@@ -18,7 +18,9 @@
 //! stopped at its deadline, a credential on a route anyone may call
 //! counted before it runs, and a handled failure keeping the session. And
 //! work that never waits giving its worker thread to another request
-//! (chunk 4.10).
+//! (chunk 4.10). And area 7's dish route (chunk Q16): a `HEAD` keeping
+//! none of the events its action emits, and `If-Match` and
+//! `If-Unmodified-Since` answered 412 before anything runs.
 //!
 //! The server is the one `JADPO_TEST_DATABASE_URL` names or one started
 //! from the machine's PostgreSQL tools; `JADPO_SKIP_POSTGRES=1` skips the
@@ -3603,10 +3605,11 @@ fn openapi_lists_each_routes_responses_from_what_it_runs() {
             .unwrap_or_default()
             .to_string()
     };
-    // Every route can be unreadable, too large or given unknown input.
+    // Every route can be unreadable, conditional, too large or given
+    // unknown input.
     for (method, path) in [("get", "/items/{item_id}"), ("get", "/items")] {
         let statuses = responses(method, path);
-        for status in ["400", "413", "422", "429", "500", "503", "504"] {
+        for status in ["400", "412", "413", "422", "429", "500", "503", "504"] {
             assert!(
                 statuses.contains(&status.to_string()),
                 "{method} {path}: {statuses:?}"
@@ -3772,4 +3775,120 @@ fn a_member_lists_their_browsers_and_signs_out_of_every_one() {
         assert_eq!(after.status, 401, "{}", after.body);
         assert_eq!(after.json()["error"]["code"], "invalid_credentials");
     }
+}
+
+/// The files of `project`'s ```jadpo check blocks on a language page.
+fn page_project(page: &str, project: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut lines = page.lines();
+    while let Some(line) = lines.next() {
+        let Some(attrs) = line.strip_prefix("```jadpo check ") else {
+            continue;
+        };
+        if !attrs
+            .split_whitespace()
+            .any(|attr| attr == format!("project={project}"))
+        {
+            continue;
+        }
+        let file = attrs
+            .split_whitespace()
+            .find_map(|attr| attr.strip_prefix("file="))
+            .unwrap_or("main.jadpo")
+            .to_string();
+        let mut text = String::new();
+        for line in lines.by_ref() {
+            if line.starts_with("```") {
+                break;
+            }
+            text.push_str(line);
+            text.push('\n');
+        }
+        out.push((file, text));
+    }
+    out
+}
+
+/// How many events `dish` has had kept for it in the outbox.
+fn kept_showings(url: &str) -> usize {
+    query(url, "SELECT 1 FROM \"jadpo_outbox\"", Vec::new()).len()
+}
+
+/// Area 7's dish route (chunk Q16): a `HEAD` runs `show_dish` and sends
+/// the `GET`'s head with no body, and keeps none of the events it emits,
+/// so the subscriber counting showings counts only `GET`s ("A `GET` that
+/// runs an action"); `If-Match` and `If-Unmodified-Since` answer 412
+/// `precondition_failed` before anything runs, on a `GET` and on a write,
+/// and `If-None-Match` changes nothing ("Conditional headers").
+#[test]
+fn a_head_keeps_no_events_and_a_condition_answers_412() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let dir = tempdir::Dir::new("http-dishes");
+    let root = dir.path().to_path_buf();
+    let page = include_str!("../../../docs/language/07-http.md");
+    let files = page_project(page, "get-emits");
+    assert!(!files.is_empty());
+    for (path, text) in &files {
+        write(&root, path, text);
+    }
+    let migrated = jadpo(&root, &["migrate", "new", "initial"]);
+    assert_eq!(migrated.code, 0, "{}{}", migrated.stdout, migrated.stderr);
+    let checked = jadpo(&root, &["check"]);
+    assert_eq!(checked.code, 0, "{}{}", checked.stdout, checked.stderr);
+    let dev = Dev::start(&root);
+    let id = "0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e";
+    query(
+        dev.url(),
+        "INSERT INTO \"dish\" (\"id\", \"title\", \"last_shown_at\") VALUES ($1, 'Leek tart', NULL)",
+        vec![jadpo_runtime::SqlValue::Uuid(uuid(id))],
+    );
+    let path = format!("/dishes/{id}");
+
+    // A `HEAD` sends the `GET`'s head and keeps nothing.
+    let head = dev.send("HEAD", &path, &[], "");
+    assert_eq!(head.status, 200, "{head:?}");
+    assert_eq!(head.header("content-type"), Some("application/json"));
+    assert!(head.body().is_empty(), "{head:?}");
+    assert_eq!(kept_showings(dev.url()), 0, "a HEAD kept an event");
+    // A `GET` keeps its event, once.
+    let shown = dev.send("GET", &path, &[], "");
+    assert_eq!(shown.status, 200, "{shown:?}");
+    assert_eq!(shown.json()["title"], "Leek tart");
+    assert_eq!(kept_showings(dev.url()), 1);
+
+    // A condition on a tag or a date can't hold: 412 before anything
+    // runs, so nothing is kept.
+    for header in ["If-Match", "If-Unmodified-Since"] {
+        let value = if header == "If-Match" {
+            "\"abc\""
+        } else {
+            "Sun, 29 Nov 2026 12:00:00 GMT"
+        };
+        let refused = dev.send("GET", &path, &[(header, value)], "");
+        assert_eq!(refused.status, 412, "{header}: {refused:?}");
+        let error = &refused.json()["error"];
+        assert_eq!(error["code"], "precondition_failed");
+        assert_eq!(
+            error["message"],
+            "This server sends no entity tags or dates, so the request's condition can't hold."
+        );
+        assert!(refused.header("x-request-id").is_some());
+    }
+    // A method the path doesn't answer is still 405, and a path no route
+    // answers 404: the route is found first.
+    let refused = dev.send("POST", &path, &[("If-Match", "*")], "{}");
+    assert_eq!(refused.status, 405, "{refused:?}");
+    let unknown = dev.send("GET", "/menus", &[("If-Match", "*")], "");
+    assert_eq!(unknown.status, 404, "{unknown:?}");
+    assert_eq!(
+        kept_showings(dev.url()),
+        1,
+        "a refused request kept an event"
+    );
+    // `If-None-Match` changes nothing.
+    let again = dev.send("GET", &path, &[("If-None-Match", "\"abc\"")], "");
+    assert_eq!(again.status, 200, "{again:?}");
+    assert_eq!(kept_showings(dev.url()), 2);
 }

@@ -16,3 +16,8 @@ Uuid
 # The standard library stubs' word for a quantity of any kind (area 19),
 # which area 2's and area 4's examples declare as an `Int`
 Quantity
+
+# A marked field's category (area 15, "Marking personal fields"), the
+# column the personal-data report heads its kinds with, beside area 5's
+# shop, whose products each have a `Category` (chunk Q15)
+Category

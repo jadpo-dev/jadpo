@@ -846,7 +846,8 @@ impl Reader<'_> {
             | Prim::WebhookSecret
             | Prim::SignInCode
             | Prim::SignInToken
-            | Prim::PresentationText => {
+            | Prim::PresentationText
+            | Prim::RecordVersion => {
                 return Err(format!(
                     "`{}` is made by the runtime, not read from a deployment.",
                     base.name()

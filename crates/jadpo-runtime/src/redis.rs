@@ -451,7 +451,31 @@ fn read_kept(
         jadpo_value::json::Path::default().numbered(&numbers.within(&["record".to_string()]));
     let mut problems = Vec::new();
     let record = json.codecs.read(codec, record, &path, &mut problems)?;
+    let record = versioned(entity, record, revision);
     problems.is_empty().then_some(Stored { revision, record })
+}
+
+/// `record` with its `RecordVersion` field, when its entity keeps one, at
+/// `revision`: a record in Redis is at the revision Jadpo keeps on it,
+/// whatever its JSON says (area 6, "A change made from an old copy"; chunk
+/// Q16).
+fn versioned(entity: &RedisEntity, record: Value, revision: u64) -> Value {
+    let (Some(version), Value::Record(held)) = (&entity.version, &record) else {
+        return record;
+    };
+    let mut fields = held.fields.clone();
+    if let Some((_, slot)) = fields.iter_mut().find(|(name, _)| name.as_ref() == version) {
+        *slot = Value::Int(i64::try_from(revision).unwrap_or(i64::MAX));
+    }
+    Value::record(&held.ty, fields)
+}
+
+/// The version `record` holds, when its entity keeps one.
+fn version_of(entity: &RedisEntity, record: &Value) -> Option<i64> {
+    match field(record, entity.version.as_deref()?) {
+        Some(Value::Int(version)) => Some(*version),
+        _ => None,
+    }
 }
 
 /// `record` as its codec writes it.
@@ -1171,6 +1195,8 @@ fn kept_value_of(
             None => return Err("a new identity on a host with no randomness and no seed".into()),
         },
         Kept::Now => Value::Instant(ctx.now()),
+        // A new record's: an update's is set from what it was read at.
+        Kept::Version => Value::Int(1),
         Kept::Stored(from) => stored_field(from)?,
         Kept::Add(lhs, rhs) => {
             let lhs = whole(kept_value_of(ctx, lhs, inputs, stored, name)?)?;
@@ -1329,11 +1355,41 @@ pub(crate) async fn write(
                 ctx.concurrent_change();
                 return Err(defect(ctx, "a concurrent change", site));
             }
+            // A change made from an old copy: the version the action sees
+            // isn't the one it was made from (chunk Q16).
+            if let Some((given, refusal)) = redis.expected {
+                let expected = match inputs.get(given as usize) {
+                    Some(Value::Int(expected)) => *expected,
+                    _ => return Err(defect(ctx, "an expected version that isn't one", site)),
+                };
+                if version_of(entity, &current) != Some(expected) {
+                    let mut cause =
+                        Failure::new("runtime refused", "VersionRefused", "version_refused");
+                    cause.kind = Some("conflict".to_string());
+                    cause.status = Some(409);
+                    if let Some(refused) = plan.refusals.get(refusal as usize) {
+                        cause
+                            .internal
+                            .push(("rule".to_string(), Value::text(&refused.constraint)));
+                    }
+                    let cause = ctx.fail(cause, site);
+                    return Ok(Written::Refused { at: refusal, cause });
+                }
+            }
             let after = if plan.op == WriteOp::Delete {
                 None
             } else {
                 match changed(ctx, redis, &current, inputs) {
-                    Ok(record) => Some(record),
+                    // Its version is the revision its action's commit
+                    // gives it (chunk Q16).
+                    Ok(record) => Some(versioned(
+                        entity,
+                        record,
+                        before
+                            .as_ref()
+                            .map_or(0, |stored| stored.revision)
+                            .saturating_add(1),
+                    )),
                     Err(what) => return Err(defect(ctx, &what, site)),
                 }
             };
@@ -1353,9 +1409,10 @@ pub(crate) async fn write(
             {
                 return Ok(refused);
             }
-            // Held to what was read when the action read it, or wrote it
-            // without an `id`; worked out again at the commit otherwise.
-            let held = !plan.by_id || loaded.is_some();
+            // Held to what was read when the action read it, wrote it
+            // without an `id` or compared its version; worked out again at
+            // the commit otherwise.
+            let held = !plan.by_id || loaded.is_some() || redis.expected.is_some();
             if let Some(pending) = pending(ctx, &entity.store) {
                 match pending.touched_mut(&key) {
                     Some(touched) => {
@@ -1671,6 +1728,8 @@ pub(crate) async fn commit(
                 _ => None,
             };
         }
+        let record = record
+            .map(|record| versioned(&touched.entity, record, stored.revision.saturating_add(1)));
         if let Some((_, slot)) = pending.touched.get_mut(place) {
             slot.before = Some(stored);
             slot.now = record;
@@ -1821,12 +1880,15 @@ mod tests {
             unique: Vec::new(),
             indexed: Vec::new(),
             policy: jadpo_std::redis::RecordPolicy::default(),
+            version: None,
         }
     }
 
     /// `Counter.update(id) { set: { count: Counter.count + n } }`.
     fn counting() -> WritePlan {
         WritePlan {
+            entity: "Counter".into(),
+            apart: Vec::new(),
             store: "counts".into(),
             op: WriteOp::Update,
             sql: String::new(),
@@ -1858,7 +1920,9 @@ mod tests {
                     ),
                 )],
                 conflicts: Vec::new(),
+                expected: None,
             })),
+            version: None,
         }
     }
 

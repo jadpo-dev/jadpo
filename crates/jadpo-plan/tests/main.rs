@@ -7,6 +7,7 @@
 mod syntax_examples;
 
 mod call_sites;
+mod change_clears;
 mod deployable;
 mod keys;
 mod plan;
