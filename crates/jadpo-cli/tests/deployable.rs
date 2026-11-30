@@ -1536,6 +1536,102 @@ fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// Path IDs on a native deployable (area 16, "Path IDs"; chunk E1):
+/// compiled, the lobby of `path_ids.rs` sends each request's path and
+/// key on its root span, and `jadpo path` draws each against the
+/// deployable's build what it draws against `jadpo dev`'s, the same way
+/// with the same key.
+#[test]
+fn a_deployable_s_paths_draw_as_jadpo_dev_s_do() {
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/path-ids");
+    // Only this run's domains: a source kept from an earlier run would
+    // add its routes.
+    let _ = fs::remove_dir_all(root.join("domains"));
+    super::path_ids::project_at(&root, super::path_ids::SENDING);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let binary = root.join("build/target/app/app");
+    let collector = super::telemetry::Collector::start();
+    let (mut child, lines) = start(
+        &binary,
+        &[
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            ("COLLECTOR", collector.address.as_str()),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"]
+        .as_str()
+        .expect("its address")
+        .to_string();
+    let mut ids = Vec::new();
+    for (name, status, _) in super::path_ids::REQUESTS {
+        let (answered, head, _) = exchanged_with(
+            &address,
+            "POST",
+            "/lobby",
+            &[],
+            &format!("{{\"name\": \"{name}\"}}"),
+        );
+        assert_eq!(answered, status, "{name}");
+        let id = head
+            .lines()
+            .find_map(|line| {
+                let (header, value) = line.split_once(':')?;
+                header
+                    .eq_ignore_ascii_case("x-request-id")
+                    .then(|| value.trim().to_string())
+            })
+            .expect("a request id");
+        ids.push(id);
+    }
+    let received = collector.wait_for(|received| {
+        let payloads: Vec<Value> = received
+            .iter()
+            .filter(|one| one.path == "/v1/traces")
+            .filter_map(|one| serde_json::from_str(&one.body).ok())
+            .collect();
+        super::path_ids::roots(&payloads).len() >= 3
+    });
+    let payloads: Vec<Value> = received
+        .iter()
+        .filter(|one| one.path == "/v1/traces")
+        .filter_map(|one| serde_json::from_str(&one.body).ok())
+        .collect();
+    let build = payloads[0]["resourceSpans"][0]["resource"]["attributes"]
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|attribute| attribute["key"] == "jadpo.build")
+        })
+        .and_then(|attribute| attribute["value"]["stringValue"].as_str())
+        .expect("the build")
+        .to_string();
+    assert!(build.starts_with("b_"), "{build}");
+    let paths = super::path_ids::paths_of(&super::path_ids::roots(&payloads), &ids);
+    super::path_ids::each_draws_its_way(&root, &build, &paths);
+    // Read against `jadpo dev`'s build, whose route table is the same,
+    // each number is the way the interpreter records, with the same key.
+    for (path, key) in &paths {
+        let (code, out, err) = super::path_ids::jadpo(&root, &["path", "dev", path, "--json"]);
+        assert_eq!(code, 0, "{out}{err}");
+        let document: Value = serde_json::from_str(&out).expect("JSON");
+        assert_eq!(document["data"]["key"], key.as_str(), "{out}");
+    }
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// Two servers counting their rate limits in one Redis store (area 16,
 /// "Where the counts are kept"; chunk Q8): the requests of
 /// `route_limits.rs` sent to each in turn get the answers one server gives,

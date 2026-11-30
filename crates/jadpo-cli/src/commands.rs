@@ -31,6 +31,7 @@ pub use crate::manifest::manifest;
 pub use crate::migrate::migrate;
 pub use crate::new::new;
 pub use crate::package::package;
+pub use crate::path::path;
 pub use crate::privacy::privacy;
 pub use crate::records::records;
 pub use crate::rename::rename;

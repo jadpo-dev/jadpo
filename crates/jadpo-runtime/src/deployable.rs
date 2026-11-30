@@ -223,9 +223,28 @@ impl Logged {
                         .header("x-request-id")
                         .map_or(Value::Null, Value::from),
                 ),
+                ("path", path(answered)),
+                ("path_key", path_key(answered)),
             ],
         );
     }
+}
+
+/// The path the request took (area 16, "Path IDs"; chunk E1), which the
+/// build's manifest decodes.
+fn path(answered: &Answered<'_>) -> Value {
+    answered
+        .response
+        .path()
+        .map_or(Value::Null, |id| Value::from(id.path.as_str()))
+}
+
+/// The path's key, which compares it across builds.
+fn path_key(answered: &Answered<'_>) -> Value {
+    answered
+        .response
+        .path()
+        .map_or(Value::Null, |id| Value::from(id.key.as_str()))
 }
 
 impl Observer for Logged {
@@ -254,6 +273,8 @@ impl Observer for Logged {
                         .header("x-request-id")
                         .map_or(Value::Null, Value::from),
                 ),
+                ("path", path(answered)),
+                ("path_key", path_key(answered)),
                 // A defect is a bug in Jadpo, not in the app: the line says
                 // so and where to report it, with the build stamp's
                 // `compiler` as the version. Never a request value.
