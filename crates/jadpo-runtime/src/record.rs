@@ -115,6 +115,17 @@ pub enum Entry {
         path: String,
         key: String,
     },
+    /// An attempt at a delivery between a test's steps (chunk W3): its
+    /// event and subscriber as written, how it ended, and for one to be
+    /// tried again, its attempt and when.
+    Delivery {
+        event: String,
+        subscriber: String,
+        state: String,
+        retry: Option<String>,
+    },
+    /// A test's clock when it ended (chunk W3).
+    Clock(String),
 }
 
 /// How a statement or a transaction's end went.
@@ -360,6 +371,16 @@ impl Entry {
             Entry::RequestPath { route, path, key } => {
                 format!("request {route} | path {path} | {key}")
             }
+            Entry::Delivery {
+                event,
+                subscriber,
+                state,
+                retry,
+            } => match retry {
+                Some(retry) => format!("delivery {event} -> {subscriber} | {state} | {retry}"),
+                None => format!("delivery {event} -> {subscriber} | {state}"),
+            },
+            Entry::Clock(at) => format!("clock {at}"),
         }
     }
 }

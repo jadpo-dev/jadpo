@@ -6311,6 +6311,10 @@ FAIL  a longer sheet isn't kept
   stack: domains/bakery/actions/keep_prices.jadpo:11       action keep_prices
          domains/bakery/actions/keep_prices.test.jadpo:11  test "a longer sheet isn't kept"
 
+  what ran: action keep_prices         fault file_refused
+              call sheets.put          answered
+              write PriceSheet.create  fault file_refused
+  clock: 2000-01-01T00:00:00Z
   rule: test.fault
   rerun: jadpo test domains/bakery/actions/keep_prices.test.jadpo:11 --seed 1
 

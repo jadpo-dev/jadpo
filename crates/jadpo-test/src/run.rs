@@ -492,6 +492,7 @@ fn tested<E: Executor>(
         ))),
     };
     let failure = outcome::fakes_used(places, sources, test, &ran.usage, failure, rerun);
+    let failure = crate::what_ran::tell(failure, test, &ran, places, sources);
     crate::kept_trace::keep(rerun, test, failure, ran.timeline)
 }
 
@@ -631,6 +632,7 @@ impl<E: Executor> Stored<'_, E> {
             failure.kept = databases;
             failure
         });
+        let failure = crate::what_ran::tell(failure, test, &ran, places, self.sources);
         let failure = crate::kept_trace::keep(self.rerun, test, failure, ran.timeline);
         Ran {
             failure,
@@ -717,6 +719,7 @@ fn generated_test<E: Executor>(
                     places, sources, test, other, rerun, None,
                 ))),
             };
+            let failure = crate::what_ran::tell(failure, test, &ran, places, sources);
             let failure = crate::kept_trace::keep(rerun, test, failure, ran.timeline);
             (failure, ran.answers)
         };

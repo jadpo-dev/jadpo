@@ -14,6 +14,7 @@ use jadpo_term::{
 use jadpo_runtime::fields_text;
 
 use crate::outcome::{AssertionFailure, ChangeMark, Detail, FailureInfo, FaultInfo, Located};
+use crate::what_ran::{Step, WhatRan};
 use crate::{Run, Test, TestFailure, TestKind};
 
 /// Elapsed time joins the footer only when someone would notice it.
@@ -44,6 +45,7 @@ pub fn screen(run: &Run) -> Screen {
                 failure,
                 root,
                 repeat.is_some(),
+                run.full,
             )));
         }
     }
@@ -94,7 +96,7 @@ pub fn reports(run: &Run) -> Vec<(String, Block)> {
             let failure = result.failure.as_ref()?;
             Some((
                 result.test.key.clone(),
-                Block::report(report(&result.test, failure, root, false)),
+                Block::report(report(&result.test, failure, root, false, true)),
             ))
         })
         .collect()
@@ -161,7 +163,13 @@ pub fn footer(run: &Run) -> Block {
     }
 }
 
-fn report(test: &Test, failure: &TestFailure, root: Option<&str>, repeat: bool) -> Report {
+fn report(
+    test: &Test,
+    failure: &TestFailure,
+    root: Option<&str>,
+    repeat: bool,
+    full: bool,
+) -> Report {
     let mut groups = Vec::new();
     // The crash the run was made with, first, since everything after
     // happened because of it (chunk 7.5d).
@@ -272,7 +280,7 @@ fn report(test: &Test, failure: &TestFailure, root: Option<&str>, repeat: bool) 
         let rest = groups.remove(1);
         groups[0].extend(rest);
     }
-    let mut last = Vec::new();
+    let mut last = what_ran(&failure.what_ran, full);
     if !failure.kept.is_empty() {
         last.push(Item::Field(Field::new(
             "data",
@@ -304,6 +312,164 @@ fn report(test: &Test, failure: &TestFailure, root: Option<&str>, repeat: bool) 
             failure.location.line
         )),
         groups,
+    }
+}
+
+/// How many lines of what ran a report shows without `--full`: the last
+/// ones, nearest where the test failed.
+const RAN_SHOWN: usize = 20;
+
+/// The widest a line of what ran's left column is padded to.
+const RAN_COLUMN: usize = 36;
+
+/// What ran, the test's clock and how its fakes were used (area 13, "What
+/// a failed test reports"; chunk W3): the lines before its data, trace,
+/// rule and rerun.
+fn what_ran(what: &WhatRan, full: bool) -> Vec<Item> {
+    let mut items = Vec::new();
+    if !what.steps.is_empty() {
+        let skipped = if full {
+            0
+        } else {
+            what.steps.len().saturating_sub(RAN_SHOWN)
+        };
+        let shown = &what.steps[skipped..];
+        let left = |step: &Step| format!("{}{} {}", "  ".repeat(step.depth), step.kind, step.name);
+        let column = shown
+            .iter()
+            .map(|step| left(step).chars().count())
+            .max()
+            .unwrap_or(0)
+            .min(RAN_COLUMN);
+        let mut lines = Vec::new();
+        if skipped > 0 {
+            lines.push(Text::value_in(
+                Token::Muted,
+                format!(
+                    "… {} before; --full shows them",
+                    count(skipped, "line", "lines")
+                ),
+            ));
+        }
+        for step in shown {
+            let indent = "  ".repeat(step.depth);
+            let (said, tone) = outcome(step, what.clock.as_ref().map(|clock| clock.at.as_str()));
+            let mut runs = vec![
+                (format!("{indent}{} ", step.kind), Some(Token::Muted)),
+                (step.name.clone(), None),
+            ];
+            if !said.is_empty() {
+                let pad = column.saturating_sub(left(step).chars().count()) + 2;
+                runs.push((" ".repeat(pad), None));
+                runs.push((said, tone));
+            }
+            lines.push(Text::Value(runs));
+        }
+        items.push(Item::Field(Field::new("what ran", lines)));
+    }
+    if let Some(clock) = &what.clock {
+        let mut runs = vec![(clock.at.clone(), None)];
+        if let Some(from) = &clock.from {
+            runs.push((format!(", moved on from {from}"), Some(Token::Muted)));
+        }
+        items.push(Item::Field(Field::new("clock", vec![Text::Value(runs)])));
+    }
+    if !what.fakes.is_empty() {
+        let column = what
+            .fakes
+            .iter()
+            .map(|fake| fake.operation.chars().count())
+            .max()
+            .unwrap_or(0);
+        items.push(Item::Field(Field::new(
+            "fakes",
+            what.fakes
+                .iter()
+                .map(|fake| {
+                    Text::Value(vec![
+                        (format!("{:<column$}  ", fake.operation), None),
+                        (
+                            format!("{} scripted, {} used", fake.scripted, fake.called),
+                            Some(Token::Muted),
+                        ),
+                    ])
+                })
+                .collect(),
+        )));
+    }
+    items
+}
+
+/// What a line of what ran says of how it went, and in which colour: only
+/// failures and retries are coloured (CLI design language, "Traces"). A
+/// retry on the day the test's clock, `clock`, shows is at a time of day.
+fn outcome(step: &Step, clock: Option<&str>) -> (String, Option<Token>) {
+    let code = step.code.as_deref().unwrap_or_default();
+    let (said, tone) = match (step.kind.as_str(), step.ended.as_str()) {
+        ("then", state) => {
+            let event = step.event.as_deref().unwrap_or_default();
+            let (how, tone) = match state {
+                "succeeded" => ("succeeded".to_string(), Some(Token::Muted)),
+                "retrying" => (
+                    match step.retry_at.as_deref() {
+                        Some(at) => format!("retry at {}", time_of_day(at, clock)),
+                        None => "to be retried".to_string(),
+                    },
+                    Some(Token::Warning),
+                ),
+                "failed" => ("failed for good".to_string(), Some(Token::Failure)),
+                "diverged" => ("stopped as diverged".to_string(), Some(Token::Failure)),
+                "outcome_unknown" => (
+                    "outcome unknown, held for an operator".to_string(),
+                    Some(Token::Decision),
+                ),
+                "given_back" => ("given back after a crash".to_string(), Some(Token::Warning)),
+                other => (other.replace('_', " "), Some(Token::Muted)),
+            };
+            (format!("on {event}, {how}"), tone)
+        }
+        (_, "failed") => (format!("failed {code}"), Some(Token::Failure)),
+        (_, "fault") => (format!("fault {code}"), Some(Token::Failure)),
+        (_, "open") => ("didn't finish".to_string(), Some(Token::Muted)),
+        ("call", _) => ("answered".to_string(), Some(Token::Muted)),
+        ("query" | "write", _) => (
+            step.rows
+                .map(|rows| count(rows as usize, "row", "rows"))
+                .unwrap_or_default(),
+            Some(Token::Muted),
+        ),
+        _ if !step.emitted.is_empty() => {
+            let events: Vec<String> = step
+                .emitted
+                .iter()
+                .map(|(event, n)| format!("{n} {event}"))
+                .collect();
+            (
+                format!("{} emitted", either_and(&events)),
+                Some(Token::Muted),
+            )
+        }
+        _ => (String::new(), Some(Token::Muted)),
+    };
+    let said = match (step.times, said.is_empty()) {
+        (1, _) => said,
+        (n, true) => format!("{n} times"),
+        (n, false) => format!("{said} ({n} times)"),
+    };
+    (said, tone)
+}
+
+/// `at`, an instant, as its time of day when it is on the day `clock`
+/// shows: `18:00:30` for `2026-10-20T18:00:30Z` on 2026-10-20.
+fn time_of_day(at: &str, clock: Option<&str>) -> String {
+    match (
+        at.split_once('T'),
+        clock.and_then(|clock| clock.split_once('T')),
+    ) {
+        (Some((day, time)), Some((today, _))) if day == today => {
+            time.trim_end_matches('Z').to_string()
+        }
+        _ => at.to_string(),
     }
 }
 

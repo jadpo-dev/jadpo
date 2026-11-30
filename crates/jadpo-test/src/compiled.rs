@@ -170,12 +170,37 @@ pub fn compare<E: Executor + 'static>(
     let compiled = done(run_with(options(), make))?;
     let tests = crate::differential(&interpreted, &compiled)
         .map_err(|difference| Problem::Differs(difference.to_string()))?;
+    told_alike(&interpreted, &compiled).map_err(Problem::Differs)?;
     Ok(Compared {
         tests,
         passed: compiled.passed(),
         requests: 0,
         stack: 0,
     })
+}
+
+/// Whether each test that failed in both runs reports the same of what
+/// ran, its clock and its fakes (chunk W3): the first that doesn't, with
+/// both sides.
+fn told_alike(first: &Run, second: &Run) -> Result<(), String> {
+    for one in &first.results {
+        let Some(two) = second
+            .results
+            .iter()
+            .find(|two| two.test.key == one.test.key)
+        else {
+            continue;
+        };
+        if let (Some(a), Some(b)) = (&one.failure, &two.failure)
+            && a.what_ran != b.what_ran
+        {
+            return Err(format!(
+                "{} ({}:{}) reports what ran differently\n  first:  {:?}\n  second: {:?}",
+                one.test.key, one.test.file, one.test.line, a.what_ran, b.what_ran
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// What a generated crate gives: its compiled program on this thread.
