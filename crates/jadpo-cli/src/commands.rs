@@ -14,6 +14,7 @@ pub use crate::batches::batches;
 pub use crate::build::build;
 pub use crate::calls::calls;
 pub use crate::check::check;
+pub use crate::ci::ci;
 pub use crate::config::config;
 pub use crate::declines::declines;
 pub use crate::deliveries::deliveries;

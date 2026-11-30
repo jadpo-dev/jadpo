@@ -72,8 +72,9 @@ fn listing(root: &Path) -> Vec<String> {
     found
 }
 
-const WRITTEN: [&str; 16] = [
+const WRITTEN: [&str; 17] = [
     ".gitattributes",
+    ".github/workflows/jadpo.yml",
     ".gitignore",
     "AGENTS.md",
     "CODEOWNERS",
@@ -112,6 +113,52 @@ fn a_new_project_passes_check_fmt_and_test_as_written() {
         tested.stdout,
         "tested: 3 passed, 1 route test, 2 generated tests\n"
     );
+}
+
+#[test]
+fn github_s_workflow_is_the_one_hidden_folder_and_ci_chooses_another() {
+    let parent = folder("ci");
+    assert_eq!(jadpo(&parent, &["new", "github"]).code, 0);
+    let hidden: Vec<String> = fs::read_dir(parent.join("github"))
+        .expect("the project")
+        .map(|entry| entry.expect("an entry"))
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| name.starts_with('.'))
+        .collect();
+    assert_eq!(hidden, [".github"]);
+    let workflow = fs::read_to_string(parent.join("github/.github/workflows/jadpo.yml"))
+        .expect("the workflow");
+    assert!(workflow.contains("      - run: jadpo ci\n"), "{workflow}");
+
+    let made = jadpo(&parent, &["new", "gitlab", "--ci", "gitlab"]);
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    assert!(made.stdout.contains("files  15 written"), "{}", made.stdout);
+    let root = parent.join("gitlab");
+    assert!(!root.join(".github").exists());
+    let file = fs::read_to_string(root.join(".gitlab-ci.yml")).expect("GitLab's file");
+    assert!(file.contains("    - jadpo ci\n"), "{file}");
+    // A hidden file at the root doesn't stop the project checking.
+    assert_eq!(jadpo(&root, &["check"]).code, 0);
+
+    let made = jadpo(&parent, &["new", "neither", "--ci", "none"]);
+    assert_eq!(made.code, 0, "{}", made.stderr);
+    assert!(made.stdout.contains("files  14 written"), "{}", made.stdout);
+    let root = parent.join("neither");
+    assert!(!root.join(".github").exists());
+    assert!(!root.join(".gitlab-ci.yml").exists());
+
+    let refused = jadpo(&parent, &["new", "elsewhere", "--ci", "bitbucket"]);
+    assert_eq!(refused.code, 2, "{}", refused.stderr);
+    assert!(
+        refused
+            .stderr
+            .contains("error: `--ci` takes `github`, `gitlab` or `none`, not `bitbucket`"),
+        "{}",
+        refused.stderr
+    );
+    assert!(refused.stderr.contains("rule: cli.new_arguments"));
+    assert!(!parent.join("elsewhere").exists());
 }
 
 #[test]
@@ -235,7 +282,7 @@ fn the_screen_says_what_was_made_and_the_one_command_to_run_next() {
             "Created todo-app
     jadpo  {}
     route  POST /hello
-    files  14 written
+    files  15 written
 
 next: cd todo-app && jadpo dev  serves it on http://localhost:3000
 ",

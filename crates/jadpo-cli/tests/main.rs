@@ -44,6 +44,7 @@ mod call_snapshots;
 mod capability_deliveries;
 mod captured_tests;
 mod check;
+mod ci;
 mod circuit_breaker;
 mod cli;
 mod client_address;

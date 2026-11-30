@@ -156,6 +156,8 @@ rules! {
         "A `jadpo calls` command names an action it doesn't have, a call the log doesn't hold, or an answer without its operation";
     CLI_CHECK_ARGUMENTS: "cli.check_arguments", area 14, Error, Agent,
         "A `jadpo check` command names a path that isn't there or isn't a `.jadpo` file, or a `--before` git doesn't know";
+    CLI_CI_ARGUMENTS: "cli.ci_arguments", area 14, Error, Agent,
+        "A `jadpo ci` command names an action other than `init`, or `init` names no host or one it doesn't write for";
     CLI_COMPLETIONS_ARGUMENTS: "cli.completions_arguments", area 14, Error, Agent,
         "A `jadpo completions` command names no shell, or one Jadpo writes no completions for";
     CLI_CONFIG_ARGUMENTS: "cli.config_arguments", area 14, Error, Agent,
@@ -209,7 +211,7 @@ rules! {
     CLI_MIGRATE_ARGUMENTS: "cli.migrate_arguments", area 14, Error, Agent,
         "A `jadpo migrate` command names no action, one it doesn't have, a purpose for an action that takes none, or a `--drop` of what isn't retired";
     CLI_NEW_ARGUMENTS: "cli.new_arguments", area 14, Error, Agent,
-        "A `jadpo new` command names no project, or more than one";
+        "A `jadpo new` command names no project, more than one, or a `--ci` host it doesn't write for";
     CLI_PACKAGE_ARGUMENTS: "cli.package_arguments", area 14, Error, Agent,
         "A `jadpo package` command names no action, one it doesn't have, or a package the project doesn't hold";
     CLI_PACKAGE_NOT_OPENAPI: "cli.package_not_openapi", area 14, Error, Agent,
@@ -1366,6 +1368,8 @@ rules! {
         "A file Jadpo writes for you, such as a record, couldn't be written, usually because it or its folder is read-only";
     TOOLCHAIN_BUILD_FAILED: "toolchain.build_failed", area 14, Error, Human,
         "The Rust `jadpo build` wrote for a deployable didn't compile, because the machine lacks something the build runs, such as a C compiler, or because of a mistake in Jadpo";
+    TOOLCHAIN_CI_FILE_EXISTS: "toolchain.ci_file_exists", area 14, Error, Human,
+        "You ran `jadpo ci init` in a project that already has the CI file it writes";
     TOOLCHAIN_EMPTY_PROJECT: "toolchain.empty_project", area 1, Error, Agent,
         "The project declares nothing";
     TOOLCHAIN_FETCH_FAILED: "toolchain.fetch_failed", area 14, Error, Human,
