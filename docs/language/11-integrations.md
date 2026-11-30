@@ -6066,6 +6066,10 @@ Some things are not capabilities:
   protocol, OpenTelemetry ([Telemetry](16-built-in-services.md#telemetry)).
 - **Feature flags, rate limits, sessions and idempotency keys** each name
   a store.
+- **Checking a code against a licensed list**, such as IATA's airports or
+  Vocalink's sort codes, which Jadpo doesn't ship: a library package that
+  ships the list does it, with a function taking the standard type
+  ([Checking a code against its list](19-standard-library.md#checking-a-code-against-its-list)).
 - **SMS**, because nothing in the language sends SMS. Twilio is a
   package, and its text is still typed against translations. `sms` comes
   back as a capability if SMS sign-in codes are built.

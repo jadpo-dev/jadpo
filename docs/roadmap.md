@@ -462,11 +462,7 @@ work below (Richard, 2026-11-08).
       what was dropped counted in a metric.
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
-    - [ ] **L1 Lists that need a licence** **needs a maintainer**: area 19,
-      "What is built". The UK modulus check in `BankAccount`, on Vocalink's
-      permission to ship its tables; checking `UnLocode`, `IataAirport`,
-      `IcaoAirport`, `IataAirline` and `Icd10Code` against their lists, on
-      licences that allow shipping them.
+    - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".
     - [ ] **L2 When an application needs it** `opus · high`: area 19, "`json_lines`",
       "Storing an event", "Age ratings", "Sizes" and "Barcodes, amounts and
       ratings"; area 11, "Webhooks that need a reply", "How a package provides a
