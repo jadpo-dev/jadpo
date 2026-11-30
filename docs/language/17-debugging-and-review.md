@@ -985,9 +985,10 @@ coverage says a branch ran once; path coverage says which combinations of
 branches ran.
 
 Each request a test sends through a route takes a path, and the footer
-counts the different ones the run's tests took. Here area 16's lobby has
-route tests welcoming Ada Lovelace twice, Grace Hopper once and refusing
-nobody, three ways through its code:
+counts the different ones the run's tests took. Here the lobby of
+[Path IDs](16-built-in-services.md#path-ids) has route tests welcoming
+Ada Lovelace twice, Grace Hopper once and refusing nobody, three ways
+through its code:
 
 ```text
 $ jadpo test

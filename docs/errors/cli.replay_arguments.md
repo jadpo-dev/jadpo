@@ -49,15 +49,23 @@ The command reads the log as text, one JSON event a line, and finds the
 recording in it.
 
 **If the log holds no recording**, the deployment doesn't record its
-failing requests: set `JADPO_RECORD_FAILING_REQUESTS=true` in its
-environment, and the next failing request is logged as
-`request.recorded`.
+failing requests. Set the variable in its environment, as here for a
+native deployable:
+
+```sh
+JADPO_RECORD_FAILING_REQUESTS=true build/target/app/app
+```
+
+From then on each failing request it answers is logged as
+`request.recorded`, beside its `failure.rejected` or `operation.failed`.
 
 **If it holds several**, name one by any start of its request id:
 
 ```sh
 jadpo replay production.log --request req_0b1e
 ```
+
+That request alone is replayed.
 
 ## Related
 

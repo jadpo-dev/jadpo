@@ -64,6 +64,9 @@ git checkout 8d113e6
 jadpo replay production.log
 ```
 
+There the code is the code that answered it, so the replay gets the same
+results and shows the failure as production saw it.
+
 ## Related
 
 - [Replaying a production request](../language/17-debugging-and-review.md#replaying-a-production-request)
