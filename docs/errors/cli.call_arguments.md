@@ -74,7 +74,15 @@ error: `add_notes` isn't a query or action
 jadpo call add_note --input '{"body":"Buy milk"}'
 ```
 
-**If `--input` was refused**, give it one JSON object, quoted for the shell, its members the parameters by name. **If `--as` was refused**, give it the `id` of a user in the database the call runs against.
+The call runs `add_note` and prints the note it wrote, as JSON.
+
+**If `--input` was refused**, give it one JSON object, quoted for the shell, its members the parameters by name:
+
+```sh
+jadpo call add_note --input '{"body":"Book the dentist"}'
+```
+
+Each member is read as a request's body is, so a value of the wrong type answers `invalid_input`, naming the field.
 
 ## Related
 

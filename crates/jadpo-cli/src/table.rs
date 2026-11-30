@@ -871,12 +871,12 @@ pub static COMMANDS: &[Command] = &[
         ],
         examples: &[
             Example {
-                description: "Read a user's todos as them",
-                command: "jadpo call todos_for_owner --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7 --input '{\"owner_id\":\"0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7\"}'",
+                description: "Run a query as a user",
+                command: "jadpo call list_entries --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7",
             },
             Example {
                 description: "Try an action and roll it back",
-                command: "jadpo call complete_todo --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7 --input '{\"todo_id\":\"0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8df1\"}' --rollback",
+                command: "jadpo call close_entry --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7 --input '{\"entry_id\":\"0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8df1\"}' --rollback",
             },
         ],
         arguments_rule: &rule::CLI_CALL_ARGUMENTS,

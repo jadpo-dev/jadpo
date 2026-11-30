@@ -859,7 +859,6 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "migrate\tWrite and apply migrations",
             "seed\tFill the development database from a seed",
             "call\tRun one query or action on your machine",
-            "call\tRun one query or action on your machine",
             "sql\tShow the SQL a query or action sends",
             "routes\tList every route",
             "explain\tPrint a digest of the app",

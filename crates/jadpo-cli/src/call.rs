@@ -107,14 +107,14 @@ fn asked(call: &Call) -> Result<Asked, Reply> {
             Ok(_) => {
                 return Err(Reply::failed(arguments(
                     "`--input` isn't a JSON object".to_string(),
-                    "It holds one member for each parameter, by name: `{\"todo_id\":\"…\"}`.",
+                    "It holds one member for each parameter, by name: `{\"entry_id\":\"…\"}`.",
                     "Give `--input` an object of the parameters",
                 )));
             }
             Err(_) => {
                 return Err(Reply::failed(arguments(
                     "`--input` isn't JSON".to_string(),
-                    "It holds one JSON object, each member a parameter by name. Quote it for the shell: `--input '{\"todo_id\":\"…\"}'`.",
+                    "It holds one JSON object, each member a parameter by name. Quote it for the shell: `--input '{\"entry_id\":\"…\"}'`.",
                     "Give `--input` one JSON object",
                 )));
             }
@@ -362,12 +362,8 @@ fn run(
                     ))));
                 };
                 let mut look = Ctx::of(&program, &host, env());
-                let found = runtime.block_on(jadpo_runtime::call::signed_in(
-                    &program,
-                    &mut look,
-                    get,
-                    Value::uuid(id),
-                ))?;
+                let found = runtime
+                    .block_on(jadpo_runtime::call::signed_in(&program, &mut look, get, id))?;
                 let Some(found) = found else {
                     return Ok(Err(Reply::failed(arguments(
                         format!("No user has the id `{id}`"),

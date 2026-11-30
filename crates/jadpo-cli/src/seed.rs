@@ -632,7 +632,7 @@ pub(crate) fn dev_host(
     )
     .map_err(|problem| problem.message.clone())?;
     let fakes: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
-        crate::dev_calls::DevProviders::new(&root, Arc::new(Mutex::new(setup))),
+        crate::dev_calls::DevProviders::new(root, Arc::new(Mutex::new(setup))),
     );
     let catcher: Rc<dyn jadpo_runtime::capability::Capability> =
         Rc::new(crate::dev_inbox::Catcher {

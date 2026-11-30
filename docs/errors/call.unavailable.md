@@ -64,6 +64,8 @@ error: The database `main` can't be reached
   help: https://jadpo.dev/docs/errors/call.unavailable
 ```
 
+`(human)` at the end of the `next:` line tells your coding agent to stop and ask you which fix you want, because the choice is yours to make: it decides which database the call reaches, and whether its migrations are applied.
+
 ## How to fix it
 
 **If the server isn't running**, start it, or run the call while `jadpo dev` is running and leave out `--url`:
@@ -72,11 +74,15 @@ error: The database `main` can't be reached
 jadpo call add_note --input '{"body":"Buy milk"}'
 ```
 
+The call finds the database `jadpo dev` started, which has every migration applied, and writes the note there.
+
 **If migrations are waiting**, apply them, then call again:
 
 ```sh
 jadpo migrate apply --url postgresql://localhost/notes_dev
 ```
+
+The database then holds every migration, and the same call runs against it.
 
 ## Related
 

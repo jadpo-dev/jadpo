@@ -40,14 +40,14 @@ pub enum Target<'a> {
 /// The caller `--as <user id>` names: the user whose record `get`, the
 /// user entity's `Entity.get(id)`, finds by `id`, read in `ctx` as Jadpo
 /// reads a caller's record, without policy, and made a caller as a route
-/// makes one from a session. `Ok(None)` when no record the lifecycle
+/// makes one from a session; `id` is the user's id as text. `Ok(None)` when no record the lifecycle
 /// shows has that id, or the program signs no user in; `Err` with the
 /// reason the record couldn't be read.
 pub async fn signed_in(
     executor: &dyn Executor,
     ctx: &mut Ctx<'_>,
     get: &ReadPlan,
-    id: Value,
+    id: &str,
 ) -> Result<Option<Caller>, String> {
     use jadpo_std::http::PrincipalKind;
     let plan = executor.plan();
@@ -65,7 +65,7 @@ pub async fn signed_in(
         StoreOp::Read(get),
         app.failures,
         app.json,
-        &[id.clone()],
+        &[Value::uuid(id)],
         Frame::ENTRY,
     )
     .await;
@@ -82,13 +82,9 @@ pub async fn signed_in(
     else {
         return Ok(None);
     };
-    let id = match id {
-        Value::Uuid(id) => id.to_string(),
-        _ => String::new(),
-    };
     Ok(Some(Caller {
         value,
-        key: format!("{} {id}", PrincipalKind::User.name()),
+        key: format!("{} {}", PrincipalKind::User.name(), id.to_ascii_lowercase()),
         session: None,
         sign_in: Some(jadpo_std::SignInMethod::MagicLink.name().to_string()),
         multi_factor: false,

@@ -78,11 +78,15 @@ The address is shown by its host, never with a password, and an address the conn
 jadpo call add_note --input '{"body":"Buy milk"}'
 ```
 
+The call finds the database `jadpo dev` started and writes the note there.
+
 **If you keep a development database of your own**, name it:
 
 ```sh
 jadpo call add_note --input '{"body":"Buy milk"}' --url postgresql://localhost/notes_dev
 ```
+
+The call runs against that database, which is on this machine, and writes the note there.
 
 ## Related
 
