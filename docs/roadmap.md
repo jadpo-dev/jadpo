@@ -337,13 +337,16 @@ work below (Richard, 2026-11-08).
      the line then and now by stable identity, or saying it changed, was
      removed or split. Done when the page's fault event and incident
      screen come out of a compiled deployable on both targets.
-   - [ ] **E1 Path IDs, coverage and replay** `opus · xhigh` after item 3's
-     trace: area 16, "`path`" and "Setting and changing them"; area 17,
-     "Replaying a production request". `path` and `path_key` on requests,
-     `jadpo path`, path coverage in `jadpo test`, production counts and
-     query cost in review, metrics for each flag value's path, and
-     `jadpo replay`. Done when a request's number draws its route on both
-     executors and a replay gives the same results.
+   - [x] **E1 Path IDs on requests and `jadpo path`**: area 16, "Path IDs" and "The manifest protocol", and its notes, "How a request's path is written" to "`jadpo path`"; area 14, "`jadpo path`"; compiler-runtime §2.6, "Request paths".
+   - [ ] **E1b Path coverage, production evidence and replay**
+     `opus · xhigh` after E1, split from it (2026-11-29) once requests
+     carried path IDs: area 16, "Setting and changing them"; area 17,
+     "Coverage by path", "Production in review", "Replaying a production
+     request" and "Query cost of a change". Path coverage in `jadpo
+     test`, production path counts and query cost in review, metrics for
+     each flag value's path, a webhook's request's path, and `jadpo
+     replay`. Done when `jadpo test` reports which paths its tests ran
+     and a replayed production request gives the same results.
 4. Tooling completeness (area 14): interactive tests, full completion.
    - [ ] **T5 Generated CI** `opus · high`: area 14, "Generated CI" in
      "Tools for agents", and "`jadpo new`"; its notes, "What generates a

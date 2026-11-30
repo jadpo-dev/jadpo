@@ -355,6 +355,10 @@ impl Executor for Program {
         self.loaded.plan()
     }
 
+    fn path_shapes(&self) -> &[jadpo_std::path_ids::Shape] {
+        self.loaded.path_shapes()
+    }
+
     /// Each route read and written by its typed entry (chunk 8.1p), in a
     /// deployable as in a route test (chunk 8.4c).
     fn app(&self) -> crate::http::App<'_> {
@@ -545,7 +549,13 @@ pub fn left(cx: &mut Ctx<'_>, ran: Ran) -> Ran {
         Err(Stop::Returned(value)) => Ok(value),
         other => other,
     };
-    cx.leave();
+    // A frame that stopped is left where it stopped (area 16, "Path
+    // IDs"; chunk E1).
+    if ran.is_ok() {
+        cx.leave();
+    } else {
+        cx.leave_stopped();
+    }
     ran
 }
 

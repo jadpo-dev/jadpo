@@ -2394,8 +2394,8 @@ threshold's per-request limit, or its path is new to this process.
 within `every:`, so there is always a normal request to compare a bad
 one with. Every other request sends its metrics alone. The values in the
 example are what you get by default, as [Monitoring](#monitoring)
-describes. Until requests carry path IDs ([Path IDs](#path-ids)), a
-request's path is its route.
+describes. A request's path is its `path_key` ([Path IDs](#path-ids)),
+and one no route took is counted by its method.
 
 ### The standard variables
 
@@ -2590,7 +2590,73 @@ Jadpo's own calls don't send a `traceparent` yet, so a trace continues
 from a caller that sends one, not yet from one Jadpo app's call to
 another.
 
-### The manifest protocol
+### Custom metrics
+
+You declare your own metrics in a domain's `monitoring.jadpo`
+([Project layout](01-project-layout-and-modules.md#project-layout)) and
+record them in that domain's actions:
+
+```jadpo check project=telemetry file=domains/billing/monitoring.jadpo
+/// Checkouts that completed, by subscription level.
+metric checkouts_completed = Counter {
+    by: [subscription_level]
+}
+```
+
+```jadpo check project=telemetry file=domains/billing/types/subscription_level.jadpo hidden
+/// What an account pays for.
+type SubscriptionLevel = Enum {
+    free
+    paid
+}
+```
+
+```jadpo check project=telemetry file=domains/billing/actions/complete_checkout.jadpo
+use billing/types { SubscriptionLevel }
+
+/// Completes a checkout at `subscription_level`.
+action complete_checkout(subscription_level: SubscriptionLevel) {
+    telemetry.checkouts_completed.add(1, subscription_level: subscription_level)
+    telemetry.note(subscription_level: subscription_level)
+}
+```
+
+A metric is one of three kinds:
+
+- a `Counter`, a count that only rises, recorded with `add` and an `Int`;
+- a `Measure`, a distribution such as a duration or an amount, recorded
+  with `record` and an `Int`, a `Decimal` or a `Duration`, in
+  milliseconds;
+- a `Gauge`, a value at a moment, recorded with `set` and an `Int` or a
+  `Decimal`.
+
+A metric's labels, its `by:`, may only be enums and `Bool`, so the
+number of series stays bounded, and each is given at every record. A
+metric is sent under its domain's name and its own,
+`billing.checkouts_completed`, with its `///` line as its description.
+
+`telemetry.note(name: value)` adds an attribute to the current trace,
+for a fact no span carries. It takes text, numbers, `Bool` and enums. A
+personal field given as a label or an attribute, or a value of a type
+that is personal data whatever holds it, such as an `Email`, is a
+compile error
+([`telemetry.personal_data`](../errors/telemetry.personal_data.md)).
+There are no custom spans, because every action and query is already
+one. A declaration that doesn't read is
+[`telemetry.metric_invalid`](../errors/telemetry.metric_invalid.md), and
+a call that doesn't match it
+[`telemetry.record_invalid`](../errors/telemetry.record_invalid.md).
+
+### In development
+
+`jadpo dev` exports nothing unless you give it `--export-telemetry`. It
+keeps every trace, metric and log on your machine, whatever `detail:`
+sends, and you read them with `jadpo traces`, `jadpo metrics` and `jadpo
+logs`
+([Traces, metrics and logs in development](17-debugging-and-review.md#traces-metrics-and-logs-in-development)).
+
+## The manifest protocol
+<!-- topic: manifest-protocol -->
 
 A monitoring product shows a request's spans by the names in your source
 when it holds the manifest of the build that sent them. The manifest
@@ -2671,9 +2737,67 @@ The attributes decode like this:
 - **`jadpo.source`** is `file:line`, a line of `file` in that build. The
   node it falls in is the node of that `file` whose `lines` hold it, the
   narrowest when several do.
-- **`jadpo.path`**, once requests carry it ([Path IDs](#path-ids)), will
-  decode against the control flow the manifest gains then. That is an
-  addition, so `protocol` stays 1.
+- **`jadpo.path`**, on a request's root span, is a path through the
+  build ([Path IDs](#path-ids)), read against the manifest's `routes`
+  and its callables' `flow`, below. `jadpo.path_key` needs no decoding:
+  requests that went the same way through the same code share it, in
+  any build.
+
+A manifest also holds the control flow `jadpo.path` is read against, an
+addition, so `protocol` stays 1: `routes`, the build's route table in
+order, each with its `id`, `file`, `line` and the action it `runs`, and
+on each callable's node its `flow`. Here is `welcome_guest`'s, from the
+lobby above ([Path IDs](#path-ids)):
+
+```json
+{
+  "blocks": [
+    [
+      {
+        "arms": [{ "add": 1, "block": 2, "branch": 0, "condition": 1, "line": 14 }],
+        "else": { "block": 3, "branch": 1, "line": 14 },
+        "if": 14
+      },
+      { "kind": "function", "line": 18, "names": "function lobby.salutation_for", "site": 9 },
+      { "line": 17, "return": 7 }
+    ],
+    [],
+    [{ "kind": "reject", "line": 15, "names": "type lobby.NoGuest", "site": 6 }],
+    []
+  ],
+  "calls": [[9, "function lobby.salutation_for"]],
+  "identity": "41b3b106ac39f9cd",
+  "sites": 12,
+  "ways": 2
+}
+```
+
+A path is a number in mixed radix: its first digit is its remainder by
+the first radix, and the quotient holds the rest, read the same way. In
+order, the digits are the route's place in `routes` (its radix is how
+many routes there are), whether its action ran (2), then its action's
+frame. A frame's digits are how it ended (`sites` + 2: 0 ran to its end
+or returned, 1 plus the site it stopped at, `sites` + 1 its entry); the
+way through its body (`ways`, unless that is 0), then, for each of its
+`cuts`, whether that segment was reached (2) and its way (the cut's
+ways); for each of its `turns`, the set of ways its turns took as bits
+(2 to the region's ways) when it has at most 63 ways, or else its first
+turn's way plus one, or 0 (its ways plus one); for each of its `calls`,
+whether it ran (2); and then each call that ran, in that order, as a
+frame of its callee, but for a call to a callable already above it,
+which has none. `blocks` holds the body's steps in the order they run,
+block 0 the body's, each step naming the blocks it holds by number, to
+draw the way. A step is a `site` (its `line`, its `kind` and what it
+`names`), an `if` (each arm's `condition` block and way, and its
+`else`), a `match` (its `subject` block and a way for each arm), a
+`right` (an `and` or `or` whose right side holds a choice: its `left`
+block, then the `add` working out its right side's `block` adds), a
+`loop` (a `for`'s body, or an `inline` function's, with its `region`,
+its `block` and what a `return` inside it adds as it `leave`s through
+it), a `return` or a `cut`; a way has its `branch`, `line`, `add` and
+`block`. At each choice, the way taken is the one whose `add` is the
+largest at most what is left of the body's way, and its `add` is taken
+off. Counts past 2^53 are written as decimal text.
 
 `jadpo manifest protocol <endpoint>` is the protocol's conformance test.
 A monitoring product runs it in its own CI against its own endpoint,
@@ -2867,115 +2991,187 @@ carries no record or tenant, so it would see every company's requests.
 How a reader signs in to the product, and which role they hold there,
 is the product's: the manifest carries no one's membership.
 
-### Custom metrics
-
-You declare your own metrics in a domain's `monitoring.jadpo`
-([Project layout](01-project-layout-and-modules.md#project-layout)) and
-record them in that domain's actions:
-
-```jadpo check project=telemetry file=domains/billing/monitoring.jadpo
-/// Checkouts that completed, by subscription level.
-metric checkouts_completed = Counter {
-    by: [subscription_level]
-}
-```
-
-```jadpo check project=telemetry file=domains/billing/types/subscription_level.jadpo hidden
-/// What an account pays for.
-type SubscriptionLevel = Enum {
-    free
-    paid
-}
-```
-
-```jadpo check project=telemetry file=domains/billing/actions/complete_checkout.jadpo
-use billing/types { SubscriptionLevel }
-
-/// Completes a checkout at `subscription_level`.
-action complete_checkout(subscription_level: SubscriptionLevel) {
-    telemetry.checkouts_completed.add(1, subscription_level: subscription_level)
-    telemetry.note(subscription_level: subscription_level)
-}
-```
-
-A metric is one of three kinds:
-
-- a `Counter`, a count that only rises, recorded with `add` and an `Int`;
-- a `Measure`, a distribution such as a duration or an amount, recorded
-  with `record` and an `Int`, a `Decimal` or a `Duration`, in
-  milliseconds;
-- a `Gauge`, a value at a moment, recorded with `set` and an `Int` or a
-  `Decimal`.
-
-A metric's labels, its `by:`, may only be enums and `Bool`, so the
-number of series stays bounded, and each is given at every record. A
-metric is sent under its domain's name and its own,
-`billing.checkouts_completed`, with its `///` line as its description.
-
-`telemetry.note(name: value)` adds an attribute to the current trace,
-for a fact no span carries. It takes text, numbers, `Bool` and enums. A
-personal field given as a label or an attribute, or a value of a type
-that is personal data whatever holds it, such as an `Email`, is a
-compile error
-([`telemetry.personal_data`](../errors/telemetry.personal_data.md)).
-There are no custom spans, because every action and query is already
-one. A declaration that doesn't read is
-[`telemetry.metric_invalid`](../errors/telemetry.metric_invalid.md), and
-a call that doesn't match it
-[`telemetry.record_invalid`](../errors/telemetry.record_invalid.md).
-
-### In development
-
-`jadpo dev` exports nothing unless you give it `--export-telemetry`. It
-keeps every trace, metric and log on your machine, whatever `detail:`
-sends, and you read them with `jadpo traces`, `jadpo metrics` and `jadpo
-logs`
-([Traces, metrics and logs in development](17-debugging-and-review.md#traces-metrics-and-logs-in-development)).
-
 ## Path IDs
 <!-- topic: path-ids -->
 
 Every request records the path it took through your app: the route,
-each action and query, and each branch taken inside them. The compiler
-knows every possible path, so a path can be named by a number rather
-than described. You write nothing for this.
+each action and function it entered, and each branch taken inside them.
+The compiler knows every possible path, so a path can be named by a
+number rather than described. You write nothing for this.
 
 ### `path`
 
 `path` is a number that decodes against that build's graph. It uses
 Ball–Larus path numbering, which gives each path without loops through a
-callable its own small integer, at little cost to record.
-`jadpo path <build> <path>`, not built yet, will draw the route from the
-number alone, with no recorded data.
+callable its own small integer, at little cost to record: taking a
+branch adds a number the compiler worked out. A request's `path` joins
+these up: its route, then, for its action and each action or function it
+called, how that frame ended, the way through its body, the ways its
+loops' turns took and which of its calls ran, and each call that ran in
+turn. It is written in decimal, as text, since it can pass 64 bits.
+
+`jadpo path <build> <path>` draws the route from the number alone, with
+no recorded data ([`jadpo path`](14-tooling.md#jadpo-path)). Here a
+lobby refuses to welcome nobody, and asks a function for its salutation:
+
+```jadpo check project=path-ids file=domains/lobby/actions/welcome_guest.jadpo
+use lobby/types { Doorbell, GuestName, Reception }
+use lobby/failures { NoGuest }
+
+/// The salutation a guest called `name` gets.
+function salutation_for(name: GuestName) -> GuestName {
+    if (name == "Ada Lovelace") {
+        return "Welcome back"
+    }
+    return name
+}
+
+/// Welcomes whoever rings.
+action welcome_guest(guest: Doorbell) fails NoGuest -> Reception {
+    if (guest.name == "Nemo") {
+        reject NoGuest
+    }
+    return Reception {
+        salutation: salutation_for(guest.name)
+    }
+}
+```
+
+```jadpo check project=path-ids file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=path-ids file=policy.jadpo hidden
+use lobby
+
+policy {
+    actions: {
+        lobby.welcome_guest: [Access.public]
+    }
+}
+```
+
+```jadpo check project=path-ids file=domains/lobby/types/guest_name.jadpo hidden
+/// What a guest is called.
+type GuestName = Text {}
+```
+
+```jadpo check project=path-ids file=domains/lobby/types/reception.jadpo hidden
+use lobby/types { GuestName }
+
+/// What a guest is told.
+type Reception = Output {
+    salutation: GuestName
+}
+```
+
+```jadpo check project=path-ids file=domains/lobby/types/doorbell.jadpo hidden
+use lobby/types { GuestName }
+
+/// Who rang.
+type Doorbell = Input {
+    name: GuestName
+}
+```
+
+```jadpo check project=path-ids file=domains/lobby/failures/no_guest.jadpo hidden
+/// No one rang.
+type NoGuest = Failure {
+    kind: FailureKind.invalid_value
+    message: "No one rang."
+}
+```
+
+```jadpo check project=path-ids file=domains/lobby/routes/lobby.jadpo hidden
+use lobby/types { Doorbell, Reception }
+use lobby/actions { welcome_guest }
+
+/// The lobby.
+routes Lobby {
+    prefix: /lobby
+
+    /// Welcomes a guest.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: Doorbell
+        output: Reception
+        run: welcome_guest(input)
+    }
+}
+```
+
+In `jadpo dev`, welcoming Ada Lovelace took path `2354`, which `jadpo
+trace` shows with the request, and `jadpo path` draws:
+
+```text
+$ jadpo path dev 2354
+POST /lobby  path 2354 · pk_bf714e0857520468 · build dev
+  route     domains/lobby/routes/lobby.jadpo:9
+  action    welcome_guest           domains/lobby/actions/welcome_guest.jadpo:13
+    if        :14  if (guest.name == "Nemo") {  no condition held
+    function  salutation_for          domains/lobby/actions/welcome_guest.jadpo:5
+      if        :6  if (name == "Ada Lovelace") {
+      return    :7  return "Welcome back"
+    return    :17  return Reception {
+```
+
+Each line under a frame is a choice, a call or where the frame ended,
+with the line of source it took: an `if` gives the arm taken, or says no
+condition held; a `match` gives its arm; a loop the ways its turns took;
+a query or a write its name. A frame that stopped says where, and
+nothing after it is drawn, as for the request from `Nemo`:
+
+```text
+$ jadpo path dev 86
+POST /lobby  path 86 · pk_3df0b27971c13a61 · build dev
+  route     domains/lobby/routes/lobby.jadpo:9
+  action    welcome_guest           domains/lobby/actions/welcome_guest.jadpo:13
+    if        :14  if (guest.name == "Nemo") {
+    stopped   :15  reject NoGuest
+```
+
+`dev` is the build `jadpo dev` runs, its project as it is now; any other
+build is a deployable's build id, which this source must make. A
+deployable's request is drawn the same way against its build, and the
+same way through the same code is drawn alike from either executor.
 
 ### `path_key`
 
 `path_key` is a hash of the stable identities on the path
 ([Stable identity](18-records-and-manifest.md#stable-identity)), so the
 same path can be compared across builds: "p95 of this path since
-Tuesday's deploy". An edit inside a declaration changes its key, which
-is right, because the path changed.
+Tuesday's deploy". It is `pk_` and sixteen hex digits, made from the
+route's key and each frame's declaration, its content and the way it
+went. An edit inside a declaration changes its key, which is right,
+because the path changed. A route added elsewhere changes `path`, which
+counts the routes, but not `path_key`.
 
 ### Loops and recursion
 
-A `for` body records which inner paths ran, not how many times. A
-recursive call records the path of its first entry.
+A `for` body records which inner paths ran, not how many times: the set
+of ways its turns took, for a body with up to 63 ways, or its first
+turn's way for one with more. A call made again from the same place, in
+a later turn, isn't recorded again. A recursive call records the path of
+its first entry.
 
 ### Where path IDs go
 
-Both go on the root span and on every failure and fault event. A path ID
+Both go on the root span, as `jadpo.path` and `jadpo.path_key`, and on
+every failure and fault event, as `path` and `path_key`
+([Logging](04-failures.md#logging)); `jadpo trace` shows them. A path ID
 says which way a request went, not how long it took or what it carried.
 Timings, the request and the response come from the trace
 ([The request timeline in `jadpo dev`](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)).
 
 Two failures at the same line reached from different routes keep
 different paths. A path also shows the branches that ran and finished
-before the failure, which a stack no longer holds.
+before the failure, which a stack no longer holds. `detail:`'s
+`Trace.new_paths` and `samples:` count paths by `path_key`
+([Telemetry](#telemetry)).
 
-Path IDs need the compiler's graph to hold the control flow inside each
-callable. Each body's ways are numbered today, and the gate compares the
-paths each test's bodies took, run interpreted and compiled, but no request
-carries a `path` or a `path_key` yet ([What is built](#what-is-built)).
+A request a route answers carries both. A request no route takes, a
+`404` or a health check, carries neither, and nor yet does a webhook's
+([What is built](#what-is-built)).
 
 ## Monitoring
 <!-- topic: monitoring-thresholds -->
@@ -6866,8 +7062,8 @@ The errors this page describes are built with the feature they belong to.
 | Documents | Not built yet: the application's `documents:` is `toolchain.not_built_yet` where it is written. |
 | Bot protection | Not built yet: the application's `bot_check:` and a route's are `toolchain.not_built_yet` where they are written. |
 | Outgoing webhooks | Partly built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on the entity whose `webhooks:` lists them, each with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). Not built yet: the records of a second entity registering addresses. |
-| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, which no test has yet run under workerd; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: spans of schedule runs and deliveries of their own, `jadpo.path` and `jadpo.path_key`, which come with path IDs on requests, the queue's size and its oldest delivery's age, which come with a tick's metrics, a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
-| Path IDs | Not built yet for requests. Each body's ways are numbered, and the gate compares the paths each test's bodies took when it runs them interpreted and compiled, but no request carries a `path` or a `path_key`, and `jadpo path` isn't built. |
+| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, which no test has yet run under workerd; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: spans of schedule runs and deliveries of their own, the queue's size and its oldest delivery's age, which come with a tick's metrics, a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
+| Path IDs | Partly built: each request a route answers carries its `path` and `path_key`, on its root span, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)). Not built yet: a webhook's request's path, path coverage in `jadpo test`, production path counts and query cost in review, and metrics for each flag value's path. |
 | Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through MCP. |
 
 ## Errors
