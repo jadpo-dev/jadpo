@@ -387,6 +387,10 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         Step('benchmark load formatting', 'lint', ['rustfmt', '--edition', '2024', '--check', 'benchmarks/load/src/bin/load.rs', 'benchmarks/load/tests/protocol.rs'], lane='cargo'),
         Step('focused benchmark fixture', 'docs', [python, 'benchmarks/harness/check_fixture.py'], jadpo=True),
         Step('example names', 'lint', [python, 'tools/checks/example_names.py', '--check']),
+        # The workflow `jadpo ci init github` writes passes actionlint, the
+        # one fetched by its pinned SHA-256 when none is installed (area 14,
+        # "Generated CI").
+        Step('generated CI workflow passes actionlint', 'lint', [python, 'tools/checks/generated_ci.py']),
         Step('golden contract verifier controls', 'lint', [python, 'benchmarks/contract/test_contract.py']),
         Step('golden shared database connection controls', 'lint', [python, 'benchmarks/contract/test_postgres.py']),
         # The docs renderer finishes every page, and its list parser's
