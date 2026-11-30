@@ -1088,7 +1088,7 @@ Every command takes `--json`, and `jadpo help --json` describes them all
 | Upgrade a package | `jadpo package update <name> --plan`, then without `--plan` | Fix compile errors, then as above |
 | Explain a production event | `jadpo incident <event>` | `jadpo test new --from-event` |
 
-Not built yet: `jadpo incident` and `jadpo test new --from-event`.
+Not built yet: `jadpo incident`.
 
 ## Examples: an API change, a package upgrade and an incident
 <!-- topic: records-worked-examples (was three-journeys) -->
@@ -1205,7 +1205,7 @@ that the path number can't be decoded.
 | Build stamp | Built for native and Workers deployables: `jadpo build` writes the build id (`b_` and twelve hex digits of a SHA-256 over the deployable's program digest, the compiler, the target and `jadpo.lock`), the commit, whether the tree was modified, the compiler, the deployable and the target into the binary or module as a constant, and every event it logs carries them ([A native deployable](14-tooling.md#a-native-deployable), [A Workers deployable](14-tooling.md#a-workers-deployable)). `jadpo check` writes the manifest's `source` (`commit`, left out when git doesn't track the project, and `modified`) and `deployables`, each deployable's target, build id and the disk stores that keep it on one server (`one_server`), which digests a declared deployable's declaration too, so two deployables of one app never share one ([Declared deployables](14-tooling.md#declared-deployables)); a project with errors has none. |
 | Approval | Built: `jadpo approval` builds the before side, keeps its manifest and writes [the report](17-debugging-and-review.md#reviewing-a-change) to `build/review/`. |
 | `jadpo inspect` | Built: the manifest from the graph `jadpo check` builds, or one node and its fields ([Tools](14-tooling.md#jadpo-inspect)). |
-| Package upgrade plans, `jadpo incident` and `jadpo test new --from-event` | Not built yet. |
+| Package upgrade plans and `jadpo incident` | Not built yet. |
 | `jadpo package outdated` | Not built yet: every installed package's newer releases and advisories, listed ([Which packages have a newer release](#which-packages-have-a-newer-release-jadpo-package-outdated)). |
 
 ## Errors

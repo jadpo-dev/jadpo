@@ -1041,7 +1041,7 @@ status = [
   "17-debugging-and-review: `jadpo traces`, `metrics` and `logs`",
   "17-debugging-and-review: `jadpo watch`; path coverage, production counts in review, `jadpo replay` and query cost",
 ]
-missing = "jadpo incident, trace, watch, call, test new --from, replay and mcp"
+missing = "jadpo incident, trace, watch, call, replay and mcp"
 topics = [
   "debugging-and-review",
   "errors-point-at-the-jadpo-line",
