@@ -40,6 +40,9 @@ pub struct Privacy {
     /// Whether it says `erasure_log:` at all, read cleanly or not, so an
     /// erasure isn't told to add what is reported where it is written.
     pub log_written: bool,
+    /// `erasure_log: { reader: }`: the `SigningKey` setting a backup
+    /// service reads the log with, when it reads cleanly (chunk O5).
+    pub reader: Option<String>,
     /// Whether anything under `privacy:` but the log is written, so its
     /// generated routes are on.
     pub on: bool,
@@ -91,6 +94,15 @@ impl Privacy {
     /// `emails:`'s entry for the email called `setting`, when it has one.
     pub fn mail(&self, setting: &str) -> Option<&OwnMail> {
         self.emails.iter().find(|mail| mail.setting == setting)
+    }
+
+    /// Where the runtime serves the erasure log to a backup service's key,
+    /// `/privacy/erasure-log` under `path:`, when `reader:` names one.
+    pub fn reader_path(&self) -> Option<Vec<String>> {
+        self.reader.as_ref()?;
+        let mut path = self.path.clone();
+        path.push(jadpo_std::erasure::READER_SEGMENT.to_string());
+        Some(path)
     }
 
     /// Whether its data requests are on: routes or operations.
@@ -785,6 +797,8 @@ fn erasure_log(
         let word = name_text(&setting).unwrap_or_default();
         if word == "store" {
             named = Some(value);
+        } else if word == "reader" {
+            out.reader = reader(db, project, path, &value, &mut out.problems);
         } else {
             out.problems.push(invalid(
                 format!("`{word}` isn't a setting of `erasure_log:`"),
@@ -856,6 +870,118 @@ fn erasure_log(
         }
     }
     out.log = kind.map(|kind| (written, kind));
+}
+
+/// `erasure_log: { reader: config.<name> }` (area 15, "What a backup
+/// service reads"; chunk O5): the setting a backup service's key is, when
+/// it is a `SigningKey` setting nothing else reads, with
+/// `data.erasure_log_reader_invalid` when it isn't. A key that also signed
+/// sessions, tokens or a `crypto` call would give the service more than the
+/// log.
+fn reader(
+    db: &dyn Db,
+    project: Project,
+    path: &str,
+    entry: &ast::Member,
+    problems: &mut Vec<Diagnostic>,
+) -> Option<String> {
+    let declare = "Declare `erasure_log_reader: SigningKey` in `config.jadpo`, and write `reader: config.erasure_log_reader`";
+    let value = entry.value();
+    let span = value.as_ref().map_or_else(
+        || node_span(path, entry.syntax()),
+        |value| node_span(path, value.syntax()),
+    );
+    let read = value
+        .as_ref()
+        .and_then(tree::dotted)
+        .filter(|(first, rest)| {
+            tree::name_ref_text(first).as_deref() == Some("config") && rest.len() == 1
+        })
+        .and_then(|(_, rest)| rest.first().and_then(tree::name_ref_text));
+    let Some(read) = read else {
+        let literal = matches!(value, Some(ast::Expr::Literal(_)));
+        let (message, label) = if literal {
+            (
+                "The erasure log's reader key is written in the source",
+                "a secret in source",
+            )
+        } else {
+            ("`reader:` doesn't read a setting", "not `config.<name>`")
+        };
+        problems.push(
+            Diagnostic::new(&rule::DATA_ERASURE_LOG_READER_INVALID, message)
+                .at(span, label)
+                .reason("A backup service reads the erasure log with a key of its own, which comes only from secret configuration (area 10): a `SigningKey` setting, read as `config.<name>`.")
+                .next(declare),
+        );
+        return None;
+    };
+    let config = crate::config::config(db, project);
+    if let Some(setting) = config.setting(&read) {
+        let lookup = crate::lookups::Lookup::new(db, project);
+        if lookup.base_prim(&setting.ty) != Some(jadpo_std::Builtin::SigningKey) {
+            problems.push(
+                Diagnostic::new(
+                    &rule::DATA_ERASURE_LOG_READER_INVALID,
+                    format!("`reader:` reads `{read}`, which isn't a `SigningKey`"),
+                )
+                .at(span, format!("`{read}` is `{}`", setting.ty))
+                .reason("A backup service's key is a `SigningKey` setting: secret, at least 32 characters, and replaced by moving the old value to the variable with `_PREVIOUS` after its name (area 10).")
+                .next(format!("Declare `{read}: SigningKey` in `config.jadpo`")),
+            );
+            return None;
+        }
+    }
+    if let Some(other) = other_read(db, project, &read, &span) {
+        problems.push(
+            Diagnostic::new(
+                &rule::DATA_ERASURE_LOG_READER_INVALID,
+                format!("`{read}` is the erasure log's reader key, and is read somewhere else too"),
+            )
+            .at(span, "the backup service's key")
+            .also(other, "read here too")
+            .reason(format!(
+                "The backup service holds this key, so whatever else reads `{read}` it could do too: sign sessions or tokens, or make the signatures a `crypto` call makes. Its key reads the erasure log and nothing else."
+            ))
+            .next(format!(
+                "Declare a `SigningKey` setting of its own for `reader:`, and leave `{read}` to the other"
+            )),
+        );
+        return None;
+    }
+    Some(read)
+}
+
+/// Where `config.<name>` is read anywhere in the project but at `own`, the
+/// first by file and place.
+fn other_read(db: &dyn Db, project: Project, name: &str, own: &Span) -> Option<Span> {
+    let mut files: Vec<_> = project.files(db).clone();
+    files.sort_by(|a, b| a.path(db).cmp(b.path(db)));
+    for file in files {
+        let path = file.path(db).clone();
+        let Some(source) = tree::source(db, file) else {
+            continue;
+        };
+        for node in source.syntax().descendants() {
+            let Some(expr) = ast::Expr::cast(node) else {
+                continue;
+            };
+            let Some((first, rest)) = tree::dotted(&expr) else {
+                continue;
+            };
+            if tree::name_ref_text(&first).as_deref() != Some("config")
+                || rest.len() != 1
+                || rest.first().and_then(tree::name_ref_text).as_deref() != Some(name)
+            {
+                continue;
+            }
+            let at = node_span(&path, expr.syntax());
+            if at != *own {
+                return Some(at);
+            }
+        }
+    }
+    None
 }
 
 /// The first entity, by name, in database `store` whose records erasing a

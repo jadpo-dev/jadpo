@@ -129,6 +129,7 @@ operations on it live in a package or on another page.
 | A `PasswordHash` never leaves the server | It is stored as its PHC string, but refused in an `Output`, a request's `Input`, a failure's fields and `json.write` and `json.read`, as `type.password_hash_exposed` or `type.mismatch` |
 | JWTs | `crypto.verify_jwt` verifies EdDSA, RS256 and ES256, verification only, each key's own algorithm; `as:` decodes the claims into an application's `Object`, a field named for a registered claim filled with the value checked; a `Jwt` is a secret value |
 | Encrypted fields | An `encrypted: true` field setting, specified in area 15, with one application key, kept out of indexes, unique rules, filters, ordering, search and logs; per-person keys stay out |
+| Restoring what is sealed (2026-11-29, decided by Richard, who accepted Claude's recommendation; chunk O5) | The keys a restore needs, the field encryption key among them, are held in a different secret store from the backups, so a stolen backup can't be decrypted and a restore can still replay erasures; a restore is given them as `FIELD_ENCRYPTION_KEY` and `_PREVIOUS`, and a start that finds a sealed value under a key it wasn't given doesn't serve. Recorded in full in area 15's notes, "What a backup service reads, and what a restore needs" |
 | Randomness | A generated `random` namespace, actions only, seeded per test, recorded for replay, with `random.token` and `random.code` |
 | No gates or bits | No logic gates beyond `and`, `or`, `not` (`!=` is exclusive or); no bitwise operations |
 | SQL forms | Used by computed backfills and by aggregate queries, each tested against the runtime |
@@ -137,6 +138,7 @@ operations on it live in a package or on another page.
 | `TokenUsage` keeps no total | Its `input`, `output` and optional `cached`; the total is `input + output`, worked out where needed, and a `total` member is refused |
 | Generated scopes narrow `OAuthScope` | Area 9's enum of an application's declared scopes narrows the standard `OAuthScope` to them, a closed subset, rather than reusing the name |
 | A key's `key_ops` | Read and held as `Set<Text>`, not refused: RFC 7517 §4.3 allows it and WebCrypto always writes it. A key whose `key_ops` leaves out `"verify"` checks no signature (Richard, 2026-10-30) |
+| Lists Jadpo doesn't ship | Decided by Richard, who accepted Claude's recommendation, 2026-11-29: Jadpo ships no list its owner licenses. `IataAirport`, `IcaoAirport`, `IataAirline`, `Icd10Code` and `UnLocode` are checked by their published form only, never for membership, and `BankAccount` doesn't run the UK modulus check, which needs Vocalink's tables. Two reasons. Licence cost and terms: IATA and ICAO sell their lists, WHO doesn't allow ICD-10 to be redistributed in software without its permission, Vocalink publishes its tables with all rights reserved, and UNECE's terms don't say whether UN/LOCODE may be redistributed; a licence for an open-source compiler would cost money and bind every app built with it. And keeping the compiler free of third-party data, which each release would otherwise have to track as the lists change. An app that needs membership gets it from a library package that ships the list, whose author holds the licence: the existing package mechanism, a function taking the standard type and failing when the list hasn't the code (area 19, "Checking a code against its list"). Not a capability, since a capability is a job Jadpo does itself (area 11, "Capabilities"), and no hook on the standard type, which would be a second mechanism |
 | A UK postcode's parts | In the standard library, not a package: seven `postal` operations on a `PostalCode`, one per part as `money.minor` and `money.currency` are, each giving `Text` (`sub_district` `Text?`) and failing `not_uk_format` outside Royal Mail's format, since a `PostalCode` holds no country; a postcode written out in the format needs no arm. The format's shape only, not Royal Mail's list of areas, which `text.parse` with `country:` keeps; `GIR 0AA` and `BFPO` numbers have no parts; no `0`/`O` or `1`/`I` correction, which would widen what `text.parse` accepts (Richard, 2026-11-07) |
 | Text operations from the held-out runs | Richard accepted the recommendation, 2026-11-23 (chunk 10.3): `text` gains `normalise(value, form:)` with `NormalForm.nfc` and `NormalForm.nfkc`; `index_of` and `last_index_of`, `Int?` in code points from 0, `none` when absent, `""` at 0 and last at the length, so `slice` cuts from the position; `trim_start`, `trim_end` and `pad_end`, mirroring `trim` and `pad_start`; `truncate(value, length)`, the name agents reach for, which ends a cut text in `…` counted inside `length`, so it is never longer than `length` or than the text, and `""` at 0; and `equals_ignoring_case` and `contains_ignoring_case`. Agents in 10.2 wrote each by hand, or reached for one that wasn't there. An `ellipsis:` option and grapheme-aware cutting were left out, one way each |
 | SQL forms of the new text operations | Richard accepted the recommendation, 2026-11-23: a form where one is exact and an index can hold it: `ltrim` and `rtrim` with the `White_Space` characters, `rpad` as `pad_start`'s `lpad`, `truncate` as a `CASE` with `left`, `index_of` as `strpos` less one, `NULLIF` giving `NULL` for `none`, and `last_index_of` through `reverse`. None for `normalise`, since PostgreSQL's `normalize` follows the Unicode release PostgreSQL was built with, not the runtime's pinned one; and none for the two that ignore case, since PostgreSQL 16's case mapping follows the collation. `index_of` and `last_index_of` may give `none`, so a query's condition doesn't compare them |
@@ -355,37 +357,49 @@ to [Calendar events](../19-standard-library.md#calendar-events) work as they do.
 
 A UK account number also has to fit its sort code, by the modulus check
 Vocalink publishes for Pay.UK's schemes ("Validating account numbers: UK
-modulus checking", version 9.10, 5 September 2026). Each range of sort
-codes has one or two checks, a standard modulus 10 or 11 or a double
-alternate, with fourteen exceptions. The check needs Vocalink's weight
-table and sort code substitution table, published with the specification
-under "all rights reserved", so no release ships them. A `BankAccount`
-takes any sort code and account number that are each well formed, since
-the specification (§2.2.1) says to presume valid a sort code its table
-doesn't cover; the check isn't wired into construction or `json.read`.
+modulus checking", version 9.10, 5 September 2026). The check needs
+Vocalink's weight table and sort code substitution table, `valacdos.txt`
+and `scsubtab.txt`, published under "© Vocalink Limited 2026. All rights
+reserved", which says the information may be used only for the purpose it
+was provided for, with no licence to redistribute it. Jadpo ships no list
+its owner licenses (Decisions, "Lists Jadpo doesn't ship"), so a
+`BankAccount` takes any sort code and account number that are each well
+formed, as the specification (§2.2.1) presumes valid a sort code its
+table doesn't cover. No part of the tables is in the repository, and its
+test values are Vocalink's published test cases, cited by number. A
+package that ships the tables under its author's licence does the check
+in Jadpo, as any library package's function does.
 
-`jadpo_std::standard::modulus` holds the check, ready for the tables once
-they may ship: the standard modulus 10 and 11 checks, the double
-alternate check and exceptions 1 to 14, with the order of the checks and
-which exceptions need only one to pass taken from the specification's 34
-test cases where its flow diagram disagrees with them (exception 5 needs
-both, as cases 23 and 24 say). It reads Vocalink's tables in their own
-text format.
+### The published forms the unlisted codes are checked by
 
-The tables, `valacdos.txt` and `scsubtab.txt`, are published under "©
-Vocalink Limited 2026. All rights reserved", which says the information
-may be used only for the purpose it was provided for, with no licence to
-redistribute it. This repository is Apache-2.0, so no release ships them,
-as for UN/LOCODE, pending Vocalink's permission, and no part of them is
-in the repository.
+Each type whose list isn't shipped checks the form its standard
+publishes, cited here rather than the list:
 
-The check's own tests run on a weight and a substitution table made up
-for them, covering every method and exceptions 1 to 14. The 34 cases
-(each only its sort code, account number and expected result, cited by
-number) run against Vocalink's tables only when `JADPO_VOCALINK_TABLES`
-names a folder holding the two files downloaded from Vocalink's site,
-`JADPO_VOCALINK_TABLES=<folder> cargo test -p jadpo-std modulus`, and are
-skipped with a message otherwise; with the tables, it passes all 34.
+- **`IataAirport`**: IATA Resolution 763's location identifiers, three
+  letters.
+- **`IcaoAirport`**: ICAO Doc 7910's location indicators, four letters.
+- **`IataAirline`**: IATA Resolution 762's two-character designators,
+  letters or a letter and a digit either way round, never two digits.
+- **`Icd10Code`**: WHO's ICD-10 Volume 2 writes a category as a letter
+  followed by digits, a subcategory's digit after a dot; ICD-10-CM's
+  Official Guidelines for Coding and Reporting (FY 2027, Section I.A.2,
+  "Format and Structure") make every category three characters, each a
+  letter or a digit, and a code 3 to 7, with the placeholder `X`
+  (Section I.A.4). The pattern is both: a letter and a digit, as every
+  category of both is written, then a digit or a letter (ICD-10-CM's
+  `C4A`, `M1A`, `O9A`, `Z3A`), and after the dot up to four letters or
+  digits. The dot is part of the canonical text, as the classification
+  prints it, so `I219` is refused. A code needing a seventh character is
+  invalid without it in ICD-10-CM, but only the tabular list says which,
+  so that isn't checked.
+- **`UnLocode`**: UNECE Recommendation 16, a country's ISO 3166-1
+  alpha-2 code and three letters or the digits 2 to 9. The country must
+  be current, read from `Country`'s list, which is ISO's and is shipped.
+- **`BankAccount.uk`**: a six-digit sort code and an eight-digit account
+  number, the form Vocalink's specification checks.
+
+An invalid literal of one of these types says that only its form is
+checked (`jadpo_std::standard::UNSHIPPED_LISTS`).
 
 ## Text, text formats, hashing and signed tokens
 
@@ -688,7 +702,7 @@ page. Only `crypto.verify_totp` and HS256 are not built yet
 | Gap | Fix | Owning area | Unblocks |
 |---|---|---|---|
 | Walking sets and maps | `for` takes a `Set`, in area 2's canonical order; maps through `map.keys` | 2, 3 | Walking sets and maps |
-| A map literal | `[]` where a map is expected; area 2 has no literal with entries | 2 | Building maps |
+| A map literal | `[]` where a map is expected, and its entries written out as `["key": value]` (area 2, decided 2026-11-29 and built in chunk Q13); a key known only while the program runs is added with `map.with` | 2 | Building maps, a lookup table as a constant |
 | Inline functions of two values | Two parameters, `(a, b) -> ...`, for standard operations only (area 3) | 3 | `list.zip_with`, `map.filter`, `map.map_values` |
 | Maths without a `Float` | Maths on `Decimal` with `scale:` and `rounding:`, deterministic everywhere; still no `Float` | 2 | 8 `decimal` operations; geospatial distance |
 | Using a secret without reading it | Opaque key settings, used only as a `crypto` call's `key:` | 10 | `crypto` |

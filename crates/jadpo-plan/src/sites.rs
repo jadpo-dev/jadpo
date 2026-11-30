@@ -68,6 +68,9 @@ pub enum Decoded {
         map: bool,
         validator: ValidatorId,
     },
+    /// A map literal written where a map goes (area 2, "A map literal"):
+    /// its type's validator, which a named map's lengths are in.
+    Map { validator: ValidatorId },
     /// `value.field`: the field's own name, as a value holds it.
     Field { name: String },
     /// `reject Failure { ... }`.
@@ -1188,6 +1191,9 @@ impl Decoder<'_> {
             Node::Expr(Expr::List { .. }) => Decoded::List {
                 set: self.types.is_set(&site.ty),
                 map: self.types.is_map(&site.ty),
+                validator: self.types.validator_id(&site.ty),
+            },
+            Node::Expr(Expr::Map { .. }) => Decoded::Map {
                 validator: self.types.validator_id(&site.ty),
             },
             Node::Expr(Expr::Field { field, .. }) => Decoded::Field {

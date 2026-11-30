@@ -2015,6 +2015,7 @@ name = "jadpo-std"
 version = "0.6.0"
 dependencies = [
  "ammonia",
+ "blake3",
  "html5ever",
  "idna",
  "regex",

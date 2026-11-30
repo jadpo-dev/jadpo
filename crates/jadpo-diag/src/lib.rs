@@ -216,6 +216,8 @@ rules! {
         "A file given to `jadpo package import` is JSON but not an OpenAPI 3.0 or 3.1 document";
     CLI_PACKAGE_UNREADABLE: "cli.package_unreadable", area 14, Error, Agent,
         "A file given to `jadpo package import` isn't there, can't be read, or isn't JSON";
+    CLI_PATH_ARGUMENTS: "cli.path_arguments", area 14, Error, Agent,
+        "A `jadpo path` command isn't given a build and a path, or the build isn't this source's, or the path isn't one of the build's";
     CLI_PRESENTATION_ARGUMENTS: "cli.presentation_arguments", area 14, Error, Agent,
         "A `--color` flag holds something other than `auto`, `always` or `never`, or nothing";
     CLI_PRIVACY_ARGUMENTS: "cli.privacy_arguments", area 14, Error, Agent,
@@ -378,6 +380,8 @@ rules! {
         "Erasing a person keeps records with `Erasure.retained`, their own or others', but their entity has no `retention:` saying when they go";
     DATA_ERASE_UNREACHED: "data.erase_unreached", area 15, Error, Agent,
         "A field's `erase:` is on a field erasing a person never reaches: one that isn't a reference, or a reference to records erasure never deletes";
+    DATA_ERASURE_LOG_READER_INVALID: "data.erasure_log_reader_invalid", area 15, Error, Agent,
+        "The erasure log's `reader:` reads something other than a `SigningKey` setting of its own";
     DATA_ERASURE_LOG_REQUIRED: "data.erasure_log_required", area 15, Error, Human,
         "An action erases a person, and the application doesn't say where the erasure log is kept, so restoring a backup would bring them back";
     DATA_ERASURE_LOG_STORE: "data.erasure_log_store", area 15, Error, Human,
@@ -1564,6 +1568,8 @@ rules! {
         "Code outside an action looks a person up by email with `<Entity>.lookup`";
     TYPE_MAP_KEY_BOUNDARY: "type.map_key_boundary", area 2, Error, Agent,
         "An `Input` or an `Output` holds a map keyed by a type built on something other than `Text` or `Uuid`, though JSON writes a map's keys as text";
+    TYPE_MAP_LITERAL_KEY: "type.map_literal_key", area 2, Error, Agent,
+        "A map literal's key is a variable, a parameter, a constant or a call, when each key is written out as a literal or an enum variant";
     TYPE_MATCH_ARM_VALUE: "type.match_arm_value", area 3, Error, Agent,
         "An arm of a `match` that gives a value is a block that can reach its end without one";
     TYPE_MATCH_DUPLICATE_PATTERN: "type.match_duplicate_pattern", area 3, Error, Agent,

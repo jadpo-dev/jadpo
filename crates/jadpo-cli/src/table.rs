@@ -325,7 +325,12 @@ pub static COMMANDS: &[Command] = &[
                       through its connection to the provider's sandbox, the connection's settings read \
                       as jadpo dev reads them, and each of the app's own integrations' conformance \
                       suites through --live; it fails when no case sends an unconfirmed operation \
-                      written from the provider's documentation, and never calls a live API.",
+                      written from the provider's documentation, and never calls a live API. \
+                      jadpo test new --from <request id> writes a route test beside the route that \
+                      replays a request jadpo dev kept: its clock, the records it read as fixtures \
+                      made through their entities' builders, personal fields given generated values, \
+                      its provider calls' answers as fakes: and assertions of what was observed; \
+                      --from-event <file> writes the same from a production event, without fixtures.",
         arguments: &[Argument {
             name: "path",
             description: "A test file, <file>:<line>, or a folder",
@@ -381,11 +386,33 @@ pub static COMMANDS: &[Command] = &[
                 description: "Keep a failed test's database to inspect",
                 values: &[],
             },
+            Flag {
+                name: "--from",
+                value: Some("request id"),
+                description: "With new: replay a request jadpo dev kept",
+                values: &[],
+            },
+            Flag {
+                name: "--from-event",
+                value: Some("file"),
+                description: "With new: replay a logged event's request",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "With new: the database to read records from",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
                 description: "Run every test in the project you are in",
                 command: "jadpo test",
+            },
+            Example {
+                description: "Write a route test that replays a request jadpo dev answered, to reproduce a bug",
+                command: "jadpo test new --from req_0b1e",
             },
             Example {
                 description: "Run the test at line 12 of a file, in the order seed 48213 gives",
@@ -2185,6 +2212,49 @@ pub static COMMANDS: &[Command] = &[
         run: commands::trace,
     },
     Command {
+        name: "path",
+        synonyms: &[],
+        group: "Look things up",
+        summary: "Draw the way a request went",
+        description: "Draws the way one request went through the app from its path alone \
+                      (area 16, \"Path IDs\"): the route, each action and function it ran, \
+                      each choice and the line it took, the ways each loop's turns took, the \
+                      queries and writes on the way, and where each returned or stopped. A \
+                      request's telemetry carries its build as `jadpo.build` and its path as \
+                      `jadpo.path`, and its failure's and fault's events `path`; `dev` is the \
+                      build `jadpo dev` runs. It reads the path against that build's manifest, \
+                      as the manifest protocol gives a monitoring product, so it draws what the \
+                      product would; a build this source doesn't make can't be drawn.",
+        arguments: &[
+            Argument {
+                name: "build",
+                description: "The build the request ran: `dev`, or a build id",
+                required: true,
+                values: Values::Fixed(&[]),
+            },
+            Argument {
+                name: "path",
+                description: "The path the request carries, as `jadpo.path`",
+                required: true,
+                values: Values::Fixed(&[]),
+            },
+        ],
+        flags: &[],
+        examples: &[
+            Example {
+                description: "Draw a path `jadpo dev` recorded",
+                command: "jadpo path dev 37",
+            },
+            Example {
+                description: "Draw a path a deployed build recorded",
+                command: "jadpo path b_9a1f03c6d2e4 4177",
+            },
+        ],
+        arguments_rule: &rule::CLI_PATH_ARGUMENTS,
+        raises: &[&rule::TOOLCHAIN_PROJECT_NOT_FOUND],
+        run: commands::path,
+    },
+    Command {
         name: "traces",
         synonyms: &[],
         group: "Look things up",
@@ -2197,7 +2267,7 @@ pub static COMMANDS: &[Command] = &[
                       trace, whatever `telemetry: { detail: }` sends, the last 500 in build/dev/, \
                       which is never committed.",
         arguments: &[],
-        flags: TELEMETRY_FLAGS,
+        flags: TRACES_FLAGS,
         examples: &[
             Example {
                 description: "See the requests the app answered",
@@ -3249,6 +3319,12 @@ const REQUEST_FLAG: Flag = Flag {
     description: "Only the request whose id starts so",
     values: &[],
 };
+const PATH_FLAG: Flag = Flag {
+    name: "--path",
+    value: Some("path"),
+    description: "Only requests that took this path or key",
+    values: &[],
+};
 const FOLLOW_FLAG: Flag = Flag {
     name: "--follow",
     value: None,
@@ -3266,6 +3342,19 @@ const TELEMETRY_FLAGS: &[Flag] = &[
     FOLLOW_FLAG,
 ];
 
+/// `jadpo traces`' flags: the shared filters and the path a request took,
+/// which its root span carries and a metric doesn't (chunk E1).
+const TRACES_FLAGS: &[Flag] = &[
+    ROUTE_FLAG,
+    ACTION_FLAG,
+    DOMAIN_FLAG,
+    FAILURE_FLAG,
+    SLOWER_FLAG,
+    REQUEST_FLAG,
+    PATH_FLAG,
+    FOLLOW_FLAG,
+];
+
 /// `jadpo logs`' flags: the shared filters and the lowest level listed.
 const LOG_FLAGS: &[Flag] = &[
     ROUTE_FLAG,
@@ -3274,6 +3363,7 @@ const LOG_FLAGS: &[Flag] = &[
     FAILURE_FLAG,
     SLOWER_FLAG,
     REQUEST_FLAG,
+    PATH_FLAG,
     FOLLOW_FLAG,
     Flag {
         name: "--level",

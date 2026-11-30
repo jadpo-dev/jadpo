@@ -108,6 +108,11 @@ pub struct RuntimePlan {
     /// key, a webhook reply's action or a package's own `decode:` and
     /// `encode:` functions.
     pub callables: BTreeMap<String, u32>,
+    /// What a request's path reads of each callable's frames, by callable
+    /// number (area 16, "Path IDs"; chunk E1): the same numbers both
+    /// executors' bodies add as they take each branch.
+    #[serde(default)]
+    pub paths: Vec<crate::path_ids::Shape>,
     /// What compiled code's sites name by number (chunk 8.1f): every
     /// constant, each query's and entity `get`'s read, each write site's
     /// plan and each outside call's site.

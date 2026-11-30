@@ -340,6 +340,11 @@ enum Task<'p> {
         at: SiteId,
         count: usize,
     },
+    /// A map literal's `count` entries, each its key and then its value.
+    Map {
+        at: SiteId,
+        count: usize,
+    },
     MatchValue {
         at: SiteId,
         arms: &'p [Arm],
@@ -1535,6 +1540,24 @@ impl<'p> Machine<'p> {
                 }
                 self.values.push(list);
             }
+            Task::Map { at, count } => {
+                let parts = self.take(count * 2);
+                let mut parts = parts.into_iter();
+                let mut entries = Vec::with_capacity(count);
+                while let (Some(key), Some(value)) = (parts.next(), parts.next()) {
+                    entries.push((key, value));
+                }
+                let map = Value::map(entries);
+                // A literal written into a named map's lengths is proved
+                // by the checker.
+                if self.program.proof_checks()
+                    && let Some(Decoded::Map { validator }) = self.decoded(at)
+                    && let Err(invalid) = self.program.validator(*validator).check(&map)
+                {
+                    return Err(self.proof_broken(ctx, &invalid, at));
+                }
+                self.values.push(map);
+            }
             Task::MatchValue { at, arms } => {
                 let value = self.pop();
                 let patterns = match self.decoded(at) {
@@ -1742,7 +1765,13 @@ impl<'p> Machine<'p> {
                         );
                     }
                     self.activations.pop();
-                    ctx.leave();
+                    // A `return` leaves its frame as running to its end
+                    // does; anything else stopped it where it is.
+                    if matches!(stop, Stop::Return(_)) {
+                        ctx.leave();
+                    } else {
+                        ctx.leave_stopped();
+                    }
                     let last = self.activations.is_empty();
                     match stop {
                         Stop::Return(value) if last => return Flow::Done(Ok(value)),
@@ -2205,6 +2234,17 @@ impl<'p> Machine<'p> {
                 });
                 for item in items.iter().rev() {
                     self.tasks.push(Task::Expr(*item));
+                }
+            }
+            // Each key and then its value, in the order written.
+            Expr::Map { entries } => {
+                self.tasks.push(Task::Map {
+                    at: id,
+                    count: entries.len(),
+                });
+                for (key, value) in entries.iter().rev() {
+                    self.tasks.push(Task::Expr(*value));
+                    self.tasks.push(Task::Expr(*key));
                 }
             }
             Expr::Binary { op, lhs, rhs } => {

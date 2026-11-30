@@ -643,8 +643,8 @@ own expression kinds (store read, store write, emit, integration call,
 clock, new identity, flag read), which replay, `why` and coverage need.
 Queries are declarative nodes, not bodies. Executors walk the structured
 body, and each way through it is numbered from the same structure
-("Path numbers" below); branch coverage and review paths are not built
-yet.
+("Path numbers" below), which a request's path is written from (§2.6,
+"Request paths"); branch coverage and review paths are not built yet.
 
 Typed bodies (`jadpo_graph::body`) cover functions, actions,
 fixtures, library functions, tests and seeds: one salsa query per callable
@@ -2359,8 +2359,9 @@ it takes it (an `if` arm's block, a `match` arm, an `and`'s right side
 worked out, a `return` leaving the regions around it), `Ctx::turn` and
 `Ctx::turned` around each turn of a region that opens them, and
 `Ctx::cut` after a statement a region is cut at, every number from the
-plan's numbering; compiled code holds them as literals in its `testing`
-build only, so a deployable makes none of those calls. `Ctx::enter` opens
+plan's numbering; compiled code holds them as literals, and since chunk
+E1 makes the calls in every build, where a request's path is kept from
+them (§2.6, "Request paths"). `Ctx::enter` opens
 the body's region 0 and `Ctx::leave` closes every region its frame has
 open, so a run a stop cuts short is counted with the number it reached; a
 turn a stop cuts short is closed when its frame next adds to a region
@@ -2889,6 +2890,26 @@ see the replay erase again and a second one find nothing; its tests run compiled
 with the interpreter's records in the gate's compiled step, and a deployable's
 start in `deployable.rs`.
 
+**What a backup service reads, and what a restore needs (chunk O5).**
+`erasure_log: { reader: }` is checked in `jadpo_check::privacy` (a
+`SigningKey` setting no other `config.<name>` in the project reads,
+`data.erasure_log_reader_invalid`), and the plan gives `ErasurePlan::reader`
+its path (`Privacy::reader_path`, the privacy path and
+`erasure::READER_SEGMENT`) and the setting's number. The route trie takes the
+path as one of the runtime's own (`Routes::with_erasure_log`,
+`Found::ErasureLog`), answered in `http::respond` after health and the
+webhooks, counted by address first; `http::erasure_log` checks the bearer
+key against the ring `Keys` holds for that setting, `_PREVIOUS` included, as
+`verify_hmac` of a fixed label under the key sent, so the comparison takes
+the same time whatever it finds, and reads a page through
+`erasure::log_page` (`READER_PAGE`, a store of files' times read from each
+entry's file). `routes::table_problems` refuses a route of the app's own at
+the path. Each `ResealPlan` carries `probe`, `jadpo_sql::reseal_probe`: the
+first and last `write::KEY_PROBE` values by `id` against the current and
+previous key's identities. `deployable::check_field_keys` runs it after the
+replay, natively in `start`, on Workers in `ready` and in `jadpo dev`, and a
+value under neither key is the problem `field_key_missing`.
+
 **Logs and access records.** `jadpo_runtime::logging` writes what the
 runtime records about a person's data through `Host::log`: a deployable's
 standard output or console, or a test's record so the two executors'
@@ -3236,7 +3257,39 @@ does. `manifest_protocol` holds what a manifest must be
 manifest protocol` runs, request by request against a live endpoint;
 the CLI's tests run both against a product double
 (`tests/support/fake_product.rs`), one switch for each way a product can
-differ.
+differ. Each callable's node carries its `flow` and the manifest the
+build's `routes`, in table order (chunk E1, below).
+
+**Request paths** (area 16, "Path IDs"; chunk E1). The plan holds each
+callable's `jadpo_std::path_ids::Shape` (`RuntimePlan::paths`, made by
+`jadpo_graph::flow::shape` from the body and its numbering, which an
+executor gives through `Executor::path_shapes`): the radix of each digit
+its frame writes, its calls to bodies by site with their callees, and its
+identity, a hash of its key and content digest. The HTTP
+component starts a request's `path_ids::RequestPath` once its route is
+found (`Ctx::record_path`), and every `Ctx::enter`, `leave`,
+`leave_stopped`, `branch`, `turn`, `turned` and `cut` both executors
+already make adds to it, kept by frame: compiled code now makes those
+calls in every build, not only a test's. A frame left by a stop is left
+with `leave_stopped`, which keeps the site the frame stood at. The path
+is written once the action ends (`Ctx::finish_path`, in the route's run),
+before its failure's event, as a mixed-radix number in decimal and a key,
+`jadpo_std::path_ids::write`, and carried with what the root span keeps
+from outside (`Response::path`) to the root span, `operation.failed` and
+the timeline. Its state is one box on `Ctx` with a test's paths
+(`path_ids::Tracked`), its hooks are out of line, and nothing answering a
+request holds across a wait grows for it: in a WebAssembly module's debug
+build every such word is held once for each future around it, and the
+guest house's route tests on workerd come within its stack's reserve.
+A test keeps each request's path in its record (`Entry::RequestPath`),
+so the differential run compares every route test's paths across the
+executors. `jadpo_graph::flow::Flow` is a callable's shape with its
+steps, which the manifest protocol carries; `flow::read` and `flow::draw`
+read a number back against it, and `jadpo path` draws what they give
+from the manifest's own JSON. Proved by `crates/jadpo-check/tests/flows.rs`,
+every way of a body drawn back from its number, and by
+`crates/jadpo-cli/tests/path_ids.rs` and `deployable.rs`, each request's
+path drawn from `jadpo dev` and a native deployable alike.
 
 **The request guarantees,** in the same component. A body
 over `BODY_LIMIT` (1 MB) is 413 before routing; the native host stops

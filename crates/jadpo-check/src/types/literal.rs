@@ -77,6 +77,26 @@ pub fn check(table: &dyn TypeView, expected: &Ty, value: &Const) -> Result<(), P
             }
             return vector_holding(table, expected, items);
         }
+        Const::Map(entries) => {
+            let structure = table.structure(expected);
+            let Ty::Map(key_ty, value_ty) = &structure else {
+                return Err(Problem::Kind { fix: None });
+            };
+            for (k, v) in entries {
+                check(table, key_ty, k)?;
+                check(table, value_ty, v)?;
+            }
+            let keys: Vec<Const> = entries.iter().map(|(k, _)| k.clone()).collect();
+            if repeated_key(table, key_ty, &keys).is_some() {
+                return Err(Problem::Builtin(
+                    "has a key twice, and a map holds each key once".to_string(),
+                ));
+            }
+            for (host, rules) in table.rule_chain(expected) {
+                check_rules(rules, value).map_err(|broken| Problem::Broken(host, broken))?;
+            }
+            return Ok(());
+        }
         _ => {}
     }
     let Some(base) = table.base_prim(expected) else {
@@ -273,11 +293,6 @@ pub fn vector_holding(table: &dyn TypeView, expected: &Ty, items: &[Const]) -> R
 /// The first value a list literal gives twice, as written for a reason
 /// line (area 2, question 5).
 pub fn repeated(items: &[Const]) -> Option<String> {
-    let same = |a: &Const, b: &Const| match (a, b) {
-        (Const::Number { value: x, .. }, Const::Number { value: y, .. }) => x.compare(*y).is_eq(),
-        (Const::Other | Const::TooLong, _) | (_, Const::Other | Const::TooLong) => false,
-        _ => a == b,
-    };
     items.iter().enumerate().find_map(|(i, item)| {
         items[..i]
             .iter()
@@ -290,6 +305,38 @@ pub fn repeated(items: &[Const]) -> Option<String> {
                 Const::Path(names) => format!("`{}`", names.join(".")),
                 _ => "a value".to_string(),
             })
+    })
+}
+
+/// Whether two literals are one value: numbers by value, so `1.5` is
+/// `1.50`; a computed value is never known to be another.
+fn same(a: &Const, b: &Const) -> bool {
+    match (a, b) {
+        (Const::Number { value: x, .. }, Const::Number { value: y, .. }) => x.compare(*y).is_eq(),
+        (Const::Other | Const::TooLong, _) | (_, Const::Other | Const::TooLong) => false,
+        _ => a == b,
+    }
+}
+
+/// A map literal's key written again (area 2, "A map literal"), as one
+/// value of the key type, so a `Uuid` in capitals is the one in small
+/// letters: the repeat's position and the first's.
+pub fn repeated_key(table: &dyn TypeView, key: &Ty, keys: &[Const]) -> Option<(usize, usize)> {
+    let uuid = table
+        .base_prim(key)
+        .is_some_and(|prim| prim.representation() == Prim::Uuid);
+    let canonical: Vec<Const> = keys
+        .iter()
+        .map(|written| match written {
+            Const::Str(text) if uuid => Const::Str(text.to_ascii_lowercase()),
+            other => other.clone(),
+        })
+        .collect();
+    canonical.iter().enumerate().find_map(|(i, item)| {
+        canonical[..i]
+            .iter()
+            .position(|earlier| same(earlier, item))
+            .map(|first| (i, first))
     })
 }
 
@@ -656,13 +703,26 @@ pub fn diagnostic(
                 && jadpo_std::standard::text_rules(&broken.rule).is_some() =>
         {
             let standard = broken.rule;
+            // Said as the type checks it: its pattern, its own check where
+            // it has one, and never a list Jadpo doesn't ship (area 19,
+            // "Checking a code against its list").
+            let checks = if jadpo_std::standard::standard_type(&standard)
+                .is_some_and(|entry| entry.validator.is_some())
+            {
+                "its pattern and its own check accept"
+            } else {
+                "its pattern accepts"
+            };
+            let list = jadpo_std::standard::unshipped_list(&standard).map_or(String::new(), |list| {
+                format!(" Only its form is checked, not whether it is in {list}.")
+            });
             Diagnostic::new(
                 &rule::TYPE_INVALID_LITERAL,
                 format!("`{written}` isn't a valid `{expected}`"),
             )
             .at(span, format!("not a valid `{standard}`"))
             .reason(format!(
-                "The value {}: its pattern and check digits accept only `{standard}`'s canonical text, and a literal is checked while compiling.",
+                "The value {}: {checks} only `{standard}`'s canonical text, and a literal is checked while compiling.{list}",
                 broken.why
             ))
             .next(format!("Write a valid `{standard}` in its canonical text"))

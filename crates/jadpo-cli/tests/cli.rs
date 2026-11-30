@@ -77,6 +77,7 @@ Look things up
   ai            Show prompts, record, usage   show, record, usage
   calls         Show provider calls in dev    list, show, script
   trace         Show what one request did
+  path          Draw the way a request went
   traces        List the requests jadpo dev traced
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
@@ -172,6 +173,7 @@ Look things up
   ai            Show prompts, record, usage   show · record · usage
   calls         Show provider calls in dev    list · show · script
   trace         Show what one request did
+  path          Draw the way a request went
   traces        List the requests jadpo dev traced
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
@@ -368,6 +370,7 @@ fn help_json_is_the_whole_command_reference() {
             "ai",
             "calls",
             "trace",
+            "path",
             "traces",
             "metrics",
             "logs",
@@ -506,6 +509,9 @@ fn help_json_is_the_whole_command_reference() {
             ("--affected", &serde_json::Value::Null),
             ("--interactive", &serde_json::Value::Null),
             ("--keep-failed", &serde_json::Value::Null),
+            ("--from", &serde_json::json!("request id")),
+            ("--from-event", &serde_json::json!("file")),
+            ("--url", &serde_json::json!("url")),
         ]
     );
 }
@@ -857,6 +863,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "ai\tShow prompts, record, usage",
             "calls\tShow provider calls in dev",
             "trace\tShow what one request did",
+            "path\tDraw the way a request went",
             "traces\tList the requests jadpo dev traced",
             "metrics\tAdd up the metrics jadpo dev kept",
             "logs\tList the log events jadpo dev kept",

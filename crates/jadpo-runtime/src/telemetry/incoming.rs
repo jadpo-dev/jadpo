@@ -72,6 +72,7 @@ impl Outside {
             parent: self.parent(),
             link: self.link(),
             attributes: self.attributes,
+            path: None,
         };
         (outward.parent.is_some() || outward.link.is_some() || !outward.attributes.is_empty())
             .then(|| Box::new(outward))
@@ -94,12 +95,15 @@ impl Outside {
 /// and made only when there is something, so a request's futures are no
 /// larger than they were before any of it: the trusted caller's span it is
 /// a child of, the trace context its caller named and didn't have
-/// continued, which it links to, and its attributes from outside.
+/// continued, which it links to, and its attributes from outside; and the
+/// path the request took (area 16, "Path IDs"; chunk E1), which its root
+/// span carries beside them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outward {
     pub parent: Option<[u8; 8]>,
     pub link: Option<Trace>,
     pub attributes: Vec<(String, String)>,
+    pub path: Option<crate::path_ids::PathId>,
 }
 
 /// Each header an external ID is read from, the source it is kept under,

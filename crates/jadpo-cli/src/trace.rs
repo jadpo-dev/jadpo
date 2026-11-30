@@ -64,6 +64,33 @@ impl DevTimelines {
         self.keep(DELIVERIES, document);
     }
 
+    /// Keeps a request whole for `jadpo test new --from` (chunk E0c), in a
+    /// file only its owner can read, since it holds personal data.
+    pub(crate) fn captured(&self, document: &Value) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let path = self.root.join(crate::capture::REQUESTS);
+            if let Some(folder) = path.parent() {
+                let _ = std::fs::create_dir_all(folder);
+            }
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(&path);
+        }
+        self.keep(crate::capture::REQUESTS, document);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                self.root.join(crate::capture::REQUESTS),
+                std::fs::Permissions::from_mode(0o600),
+            );
+        }
+    }
+
     /// Appends `document` to `file`, dropping the oldest once it holds a
     /// fifth more than [`KEPT`].
     fn keep(&self, file: &str, document: &Value) {
@@ -613,6 +640,16 @@ impl Shown<'_> {
         if let Some(place) = document["routePlace"].as_str() {
             let mut line = label(2, "route", None);
             line.push(text(place));
+            out.push(line);
+        }
+        // The path it took (area 16, "Path IDs"; chunk E1), which `jadpo
+        // path dev <path>` draws.
+        if let Some(path) = document["pathId"].as_str() {
+            let mut line = label(2, "path", None);
+            line.push(text(path));
+            if let Some(key) = document["pathKey"].as_str() {
+                line.push(muted(format!(" · {key}")));
+            }
             out.push(line);
         }
         let spans = spans(document);

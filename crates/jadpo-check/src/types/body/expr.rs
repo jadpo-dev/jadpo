@@ -152,6 +152,22 @@ impl Body<'_> {
                 }
             }
         }
+        // A map literal's entries where a map goes (area 2, "A map
+        // literal").
+        if let Expr::MapExpr(map) = expr {
+            match self.table.structure(expected) {
+                Ty::Map(key, value) => {
+                    self.map_literal(expr, map, expected, &key, &value);
+                    return;
+                }
+                Ty::Error | Ty::Var(_) | Ty::Opaque(..) => {}
+                _ => {
+                    let actual = self.infer(expr);
+                    self.mismatch(expr, &actual, expected);
+                    return;
+                }
+            }
+        }
         if let Expr::CallExpr(call) = expr {
             let actual = self.call(call, Some(expected));
             self.facts
@@ -810,6 +826,7 @@ impl Body<'_> {
                 }
                 Ty::List(Box::new(item))
             }
+            Expr::MapExpr(map) => self.infer_map_literal(map),
             Expr::BinExpr(binary) => self.binary(binary),
             Expr::AttemptExpr(attempt) => self.attempt(attempt, None),
             Expr::MatchExpr(subject) => self.match_value(subject, None),

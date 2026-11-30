@@ -1,6 +1,6 @@
 # Jadpo roadmap
 
-**Updated:** 2026-11-14. This page is the only list of outstanding work: the
+**Updated:** 2026-11-29. This page is the only list of outstanding work: the
 delivery plan for building Jadpo from the decided language, one chunk per
 session. Record language decisions on the [area pages](language/README.md)
 and process rules in [AGENTS.md](../AGENTS.md), not here. A finished chunk
@@ -194,6 +194,14 @@ The application itself is built in the jadpo.dev repository against
 these chunks are what is left on either side.
 
 - [x] **R10b What an app's contract run sends**: [Reporting what a package can't decode](language/11-integrations.md#reporting-what-a-package-cant-decode), [`package.decode_reports_invalid`](errors/package.decode_reports_invalid.md) and the decision in [the notes](language/notes/11-integrations.md).
+- [ ] **R13 A provider's own package** `opus · high`: area 11, "Names and
+  publishers" and "The registry protocol"; its notes, "A provider's own
+  package". The package's answer saying it is the provider's own, `jadpo
+  package add`, `show` and `search` printing it, and a reserved brand name
+  allowed only to a publisher who proved its domain, against the local
+  registry the tests use. Done when a proved publisher's package there
+  prints as the provider's own, and an unproved one taking `Stripe` is
+  refused.
 - [ ] **R11 What the registry application has left** **needs a maintainer**
   to start the jadpo.dev session, after R10: area 14, "Suggestions" and "The
   suggestions report"; `docs/registry/tasks.md`. `POST fingerprints/query`
@@ -204,7 +212,8 @@ these chunks are what is left on either side.
   REG-35 (publishers verified by a domain they prove, shown by `jadpo package
   add`); REG-36 (the last contract run on a package's page); a
   capability's listing holding only releases whose verification's
-  `conformance` passed, pinned to their digest. Sign-up beyond
+  `conformance` passed, pinned to their digest; and the provider's-own
+  mark R13 adds to the protocol, from REG-35's proved domains. Sign-up beyond
   the short list waits on terms and a privacy notice.
 - [ ] **R12 Jadpo HQ** **needs a maintainer**: area 14, "HQ's agent" and
   "`jadpo suggest`". The service `jadpo suggest share` sends to, built against
@@ -273,24 +282,30 @@ work below (Richard, 2026-11-08).
    `bot_check` and `scanning` capabilities and image variants stay under
    item 5; the `telemetry:` section and custom metrics are item 13.
    - [x] **B16 What the audit trail keeps**: area 16, "Personal data in a history" to "Erasure and the records it keeps", and its notes, "What the audit trail keeps, as built"; area 15, "What erasure reaches".
+   - [ ] **B17 Flags for named tenants** `opus · high`: area 16, "A flag
+     for each tenant", "Who gets which value", "Flag rules: declaring,
+     reading, testing" and "Flag rules: changing, listing, removing"; area
+     14, "`jadpo flags`". `by: FlagKey.tenant`, reads naming the tenant
+     (`flag.tenant_read`), named tenants and a percentage of tenants,
+     `jadpo flags set --tenants`, and `GET /flags?tenant=` for a member. Done
+     when one company's users all get the flag set for it, in a route and a
+     subscriber, on both executors, and a non-member's `GET /flags` leaves
+     it out.
+   - [ ] **B18 Turning a rate limit off** `opus · high`: area 16, "Turning a
+     limit off: `rate_limit: none`"; area 7, "The public API record" and
+     "OpenAPI"; area 18, "Acceptances". `rate_limit: none` on a route or an
+     API, `PolicyChange.rate_limit_removed`, `rate_limit none` in the
+     record, `x-jadpo-rate-limit` and `jadpo routes`, a refused credential
+     still counted and generated routes kept. Done when a route with it
+     takes a thousand requests a minute natively and on workerd, and
+     `jadpo check` fails until its acceptance is there.
 3. Debugging and review (area 17): `why` for anything but a schedule,
    `jadpo trace` and the timelines (the trace `--keep-failed` keeps, each
    step's state, an email's link to its trace), `test new --from` and
    `--from-event`, `call`, mapped `.jadpo` stacks and `jadpo incident`.
    - [x] **E0 The request timeline and `jadpo trace`**: area 17, "The request timeline in `jadpo dev`" and its "What is built", and its notes, "How the request timeline is kept and read"; area 13, "Keeping a failed test's database: `--keep-failed`"; area 16, "The inbox page".
    - [x] **E0b The other forms of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` reads its answers"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
-   - [ ] **E0c `test new --from` and `--from-event`** `opus · high` after
-     E0b: area 17, "Capturing a failing request as a test", "What the
-     captured test holds" and "From a production event"; area 13, "Shared
-     test data: fixtures". `jadpo dev`'s timeline keeping the full request
-     for this alone, in `build/dev/`; a route test written beside the
-     route, replaying it, the records it read as fixtures through the
-     entities' generated operations, personal fields replaced with
-     generated values, provider calls as `fakes:`, asserting what was
-     observed; `--from-event <file>` writing the same without fixtures.
-     Done when the page's captured test is written from a recorded
-     request and fails until its assertion is changed, and no personal
-     value reaches the test file.
+   - [x] **E0c `test new --from` and `--from-event`**: area 17, "Capturing a failing request as a test" and its "What is built", and its notes, "How a captured test is written"; `cli.test_arguments`.
    - [ ] **E0d `jadpo call`** `opus · high` after E0c: area 17, "Running a
      query or action: `jadpo call`", "Policy always applies" and "Writes,
      on your machine only". One query or action against the local
@@ -311,17 +326,29 @@ work below (Richard, 2026-11-08).
      the line then and now by stable identity, or saying it changed, was
      removed or split. Done when the page's fault event and incident
      screen come out of a compiled deployable on both targets.
-   - [ ] **E1 Path IDs, coverage and replay** `opus · xhigh` after item 3's
-     trace: area 16, "`path`" and "Setting and changing them"; area 17,
-     "Replaying a production request". `path` and `path_key` on requests,
-     `jadpo path`, path coverage in `jadpo test`, production counts and
-     query cost in review, metrics for each flag value's path, and
-     `jadpo replay`. Done when a request's number draws its route on both
-     executors and a replay gives the same results.
+   - [x] **E1 Path IDs on requests and `jadpo path`**: area 16, "Path IDs" and "The manifest protocol", and its notes, "How a request's path is written" to "`jadpo path`"; area 14, "`jadpo path`"; compiler-runtime §2.6, "Request paths".
+   - [ ] **E1b Path coverage, production evidence and replay**
+     `opus · xhigh` after E1, split from it (2026-11-29) once requests
+     carried path IDs: area 16, "Setting and changing them"; area 17,
+     "Coverage by path", "Production in review", "Replaying a production
+     request" and "Query cost of a change". Path coverage in `jadpo
+     test`, production path counts and query cost in review, metrics for
+     each flag value's path, a webhook's request's path, and `jadpo
+     replay`. Done when `jadpo test` reports which paths its tests ran
+     and a replayed production request gives the same results.
 4. Tooling completeness (area 14): interactive tests, full completion.
-   - [ ] **T5 Generated CI** `opus · high` after L3: area 14, "Tools for
-     agents". Generated CI belongs here, once a page says what generates it
-     (L3).
+   - [ ] **T5 Generated CI** `opus · high`: area 14, "Generated CI" in
+     "Tools for agents", and "`jadpo new`"; its notes, "What generates a
+     project's CI". `jadpo ci` running check, `fmt --check`, every test,
+     every deployable's build and, with a registry package, `package
+     audit`, in order and stopping at the first failure, with `--json`;
+     `jadpo ci init github` and `gitlab`; `jadpo new` writing GitHub's
+     file, `--ci gitlab` and `--ci none`, and the scaffold's one hidden
+     folder said on the page. "The `jadpo` command" is at its 3,000-word
+     limit, so split it to list `ci`. Done when `jadpo ci` on the golden
+     todo runs each step in order and stops at a check error before any
+     test, and the written workflows pass `actionlint` with every action
+     pinned to a commit.
 5. Packages and capabilities after the first build (decided 2026-10-16):
    services run by Jadpo (`runs:`, Docker or Podman hidden behind
    `jadpo services`, and `jadpo dev` starting them); the `documents`
@@ -347,6 +374,26 @@ work below (Richard, 2026-11-08).
    - [x] **K4b The conformance run a release shows**: area 11, "Proving a package works", "What a release shows" and "The verifier"; area 14, "`jadpo package check`" and "`jadpo package verify`"; and the notes for area 11.
    - [x] **K5 Types from recordings and recipes' tests**: area 11, "Recordings" and "Package subscribers and recipes in `sample/`"; area 14, "`jadpo package record`"; and the notes for area 11.
    - [x] **K6 What's left of `ai`**: area 21, "Keeping prompts and answers" and "Streams, embeddings and the OpenAI and Anthropic packages"; and the notes for area 21.
+   - [ ] **K7 What a package reads, and `jadpo package outdated`** `opus ·
+     high`: area 11, "What package code may do"; area 18, "Which packages
+     have a newer release"; area 14, "Commands for packages", at its
+     3,000-word limit, so split it to list `outdated`. `package.reads_app`
+     for a `use` line leaving a package, the app's own integration
+     included; `outdated` over registry and git packages with `--json`;
+     `update --to <version> --plan`, a downgrade included. Done when a
+     package reading `shared/` is refused with its page, and `outdated`
+     lists the delivery desk's packages against the local registry the tests use.
+   - [ ] **K8 Personal-data labels on what a package sends** `opus · high`
+     after K7: area 15, "What a package sends" and "What the compiler
+     checks"; area 11, "Shape and name detection", "How the surface and
+     the publishing bar work" and "How a release's facts, change record
+     and fingerprints are worked out". `personal: none`,
+     `package.personal_unlabelled` at the bar and in an app's own
+     integration, `data.personal_into_unmarked`, the facts and change
+     record, and every package in this repository's examples and fixtures
+     labelled. Done when an unlabelled sent field fails `jadpo package
+     check`, and an app sending an `Email` into a `none` field is refused
+     naming its host.
 6. Product work: the developer console and MCP, acting as an OAuth
    provider, D1 (area 5, "Actions on D1", with `jadpo sql` for SQLite) and
    row-level security (opt-in, design notes for area 6). The console holds
@@ -406,6 +453,51 @@ work below (Richard, 2026-11-08).
       "Caches".
     - [x] **Q10 Entities and geometries in Redis**: area 5, "Entities in Redis", and its notes; area 6, "Reading and writing entities in Redis"; area 16, "How an entity is kept"; area 20, "What is built"; compiler-runtime, "Entities in Redis".
     - [x] **Q9b Record caches**: area 5, "A record cache", and its notes, "Record caches, as built"; area 9, "Caches and personal data"; area 15, "Sensitive fields"; compiler-runtime, "Record caches".
+    - [x] **Q13 A map literal with entries**: area 2, "A map literal", and its notes, "A map literal as built"; area 19, "Maps" and "`LocalisedText`"; `docs/errors/type.map_literal_key.md`.
+    - [ ] **Q14 Rules across an entity's fields** `opus · high`: area 5,
+      "Rules across an entity's fields" and "A field's rules in the
+      database"; area 6, "When a write is refused" and "A one-step update
+      that refuses"; area 2, "Rules across fields"; area 15, "What erasure
+      reaches". `rule` on an entity, each write proved or mapped in
+      `conflict:` keyed `Entity.rule`, an update by `id` checking it in its
+      statement, `CHECK` constraints `<table>_<rule>_rule` through
+      migrations, the check on read, and a rule reading an erased field
+      refused. Done when the page's booking is a `check` block, and a write
+      that breaks the rule is refused by the action on both executors and
+      by PostgreSQL for a row written around Jadpo.
+    - [ ] **Q16 A record's version and conditional headers** `opus · high`:
+      area 6, "A change made from an old copy"; area 7, "Conditional
+      headers" and "A `GET` that runs an action"; area 5, "Fields and their
+      settings". `RecordVersion` kept in each change's statement, Redis's
+      revision and D1's version column as it, `expected_version:` on
+      updates, transitions and deletes mapped under `conflict:`, `If-Match`
+      and `If-Unmodified-Since` answered 412, and a `HEAD` keeping no
+      events. Done when two renames from one copy end in one
+      `TodoChanged` on both executors, a counter beside them still
+      commits, and a `HEAD` of area 7's dish route emits nothing.
+    - [ ] **Q15 Clearing only the cache entries a change affects** `opus ·
+      xhigh`: area 5, "What a change clears" and its notes; area 16, "How a
+      cache is kept"; area 14, "The `build/` folder" (the query report);
+      compiler-runtime, "Caches" and "Record caches". Entries kept apart by
+      each `==` against an argument and by tenant, with a generation per
+      value; a write's statement giving the old values of the fields that
+      decide them; a record cache cleared by `id`; everything else by
+      entity, as now. Done when, on both executors, a change to a product
+      leaves another category's cached page served from the cache, moving
+      it clears both categories, one tenant's change clears nothing of
+      another's, and a cascade still clears the entity.
+    - [ ] **Q17 Totals the runtime keeps** `opus · xhigh` after Q14 and Q15:
+      area 5, "Totals the runtime keeps"; area 6, "Counters and other
+      one-step updates" and "A one-step update that refuses"; area 9,
+      "What else shows a field"; area 18, "Acceptances". `total: count(...)`
+      and `sum(...)` with a condition, kept in each counted record's write
+      (old values read in its statement, as Q15 reads them), a bound on the
+      total's type refusing the write, cascades, purges and erasure kept,
+      queries ordering by it, its proof as a stored copy, and its migration
+      and the next working it out. Done when the page's cheer count holds
+      through a create, a move, a delete, a cascade, a purge and an erasure
+      on both executors, a bound refuses the second of two racing creates,
+      and a public count over private cheers needs its acceptance.
 11. Background work and tests (areas 12 and 13), added by the audit of
     2026-11-08.
     - [x] **J3 Delivery and operator gaps**: area 12, "How long between tries", "Running background work" and "Watching schedules", and its notes; `cli.signal_handler_failed`'s page.
@@ -434,19 +526,11 @@ work below (Richard, 2026-11-08).
     - [x] **O2 Trace context and outside request IDs**: area 16, "Trace context and request IDs from outside" and its notes; area 11, "How the API is reached: `provider.jadpo`" and "How webhooks are received"; area 7, "How failures reach the client"; compiler-runtime §2.6, "Trace context from outside".
     - [x] **O3 The build manifest as an open protocol**: area 16, "The manifest protocol" and its notes; area 14, "`jadpo manifest`"; area 18, "Production builds"; compiler-runtime §2.6, "The manifest protocol".
     - [x] **O4 Who may read an app's telemetry**: area 16, "Who may read the telemetry" and its notes, "Roles in the manifest protocol"; area 9, "The permissions report", and its notes, "What a role sees, as built"; area 18, "Production builds", and its notes; compiler-runtime §2.6, "The manifest protocol".
-    - [ ] **O5 What a backup service reads** **needs a maintainer**: area
-      15, "What erasure doesn't rewrite"; area 19, "Encrypted fields". The
-      erasure log's replay on restore is designed; how a service outside
-      the app reads the log, and holds the keys a restore needs apart from
-      the backups, isn't.
+    - [x] **O5 What a backup service reads**: area 15, "What a backup service reads" and "What a restore needs", and its notes; area 19, "Encrypted fields"; area 14, "Starting".
     - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
-    - [ ] **L1 Lists that need a licence** **needs a maintainer**: area 19,
-      "What is built". The UK modulus check in `BankAccount`, on Vocalink's
-      permission to ship its tables; checking `UnLocode`, `IataAirport`,
-      `IcaoAirport`, `IataAirline` and `Icd10Code` against their lists, on
-      licences that allow shipping them.
+    - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".
     - [x] **L2a Age ratings, sizes and symbologies**: area 19, "Age ratings", "Sizes" and "Barcodes, amounts and ratings", and its notes' decisions "More age-rating bodies", "More size systems" and "More symbologies".
     - [x] **L2b Legacy encodings in the file readers**: area 19, "A file in a legacy encoding", and its notes' decision "Legacy encodings in the file readers"; area 12, "Encodings"; compiler-runtime, "Legacy encodings".
     - [ ] **L2c A calendar file's writer** `opus · high`: area 19, "Calendar
@@ -463,19 +547,7 @@ work below (Richard, 2026-11-08).
     - [ ] **L2g Kafka as a built-in driver** `opus · high`: area 11, "Queues".
     - [ ] **L2h Gemini's envelope** `opus · high`: area 21, "A package filling
       `ai`".
-    - [ ] **L3 Language questions the pages leave open** **needs a maintainer**:
-      each needs a decision, recorded on its area page, before it can be built.
-      A map literal with entries and a rule on an entity (area 2); clearing only
-      the cache entries a change affects (area 5); `If-Match` and
-      `ETag`, and a stream failing after its headers (notes for areas 4
-      and 7); totals kept on an entity (notes for area 6); what generates a
-      project's CI (area 14); flags for named tenants (area 16); turning a
-      rate limit off, which has no syntax (area 16); realtime subscriptions
-      and generated admin screens (area 16); whether a package may read the
-      app's `shared/`, whether the registry marks and caches a provider's own
-      package, and what `jadpo packages outdated` does (notes for area 11);
-      and, from the registry's asks, personal-data labels on every field a
-      package sends and a way for a `GET` to count what it serves.
+    - [x] **L3 Language questions the pages leave open**: each decision is written on its area page and as a row of its notes' Decisions: area 2, "A map literal"; area 5, "Rules across an entity's fields", "Totals the runtime keeps" and "What a change clears"; area 6, "A change made from an old copy"; area 7, "Conditional headers" and the notes' "A `GET` that counts what it serves"; area 4's notes, "A stream failing after its headers"; area 14, "Generated CI"; area 16, "A flag for each tenant", "Turning a limit off" and "What isn't built in"; area 11, "What package code may do" and "Names and publishers"; area 18, "Which packages have a newer release"; area 15, "What a package sends".
 
 ## How we work
 

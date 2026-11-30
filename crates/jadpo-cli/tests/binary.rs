@@ -122,6 +122,7 @@ fn bash_completes_commands_and_values() {
             "ai",
             "calls",
             "trace",
+            "path",
             "traces",
             "metrics",
             "logs",

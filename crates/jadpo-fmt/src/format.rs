@@ -338,7 +338,7 @@ impl Formatter {
             SOURCE_FILE => self.file(node, false),
             SNIPPET => self.file(node, true),
             MEMBER_LIST | BLOCK | MATCH_ARM_LIST => self.braces(node),
-            PARAM_LIST | ARG_LIST | LIST_EXPR => self.bracketed(node),
+            PARAM_LIST | ARG_LIST | LIST_EXPR | MAP_EXPR => self.bracketed(node),
             USE_NAMES => self.use_names(node),
             _ => self.sequence(node),
         }

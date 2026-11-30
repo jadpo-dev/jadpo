@@ -67,28 +67,26 @@ fn text(text: &str) -> Literal {
     Literal::string(text)
 }
 
-/// What taking `edge` adds to its region's path number, kept only in a
-/// test's build, where a run's paths are recorded (chunk 9.3).
+/// What taking `edge` adds to its region's path number: a test's record
+/// keeps a run's paths (chunk 9.3), and every build a request's (area 16,
+/// "Path IDs"; chunk E1).
 fn took(edge: Option<jadpo_graph::paths::Edge>) -> TokenStream {
     match edge {
         Some(jadpo_graph::paths::Edge { region, increment }) => {
             let (region, increment) = (number(region), Literal::u64_unsuffixed(increment));
-            quote!(#[cfg(feature = "testing")] cx.branch(#region, #increment);)
+            quote!(cx.branch(#region, #increment);)
         }
         None => TokenStream::new(),
     }
 }
 
-/// The start and end of a turn of region `region`, kept only in a test's
-/// build (chunk 9.3); nothing for a body that opens none.
+/// The start and end of a turn of region `region` (chunks 9.3 and E1);
+/// nothing for a body that opens none.
 fn turns(region: Option<u32>) -> (TokenStream, TokenStream) {
     match region {
         Some(region) => {
             let region = number(region);
-            (
-                quote!(#[cfg(feature = "testing")] cx.turn(#region);),
-                quote!(#[cfg(feature = "testing")] cx.turned(#region);),
-            )
+            (quote!(cx.turn(#region);), quote!(cx.turned(#region);))
         }
         None => (TokenStream::new(), TokenStream::new()),
     }
@@ -380,7 +378,7 @@ impl Emitter<'_> {
         match self.callable.paths.cut(id) {
             Some(region) => {
                 let (region, at) = (number(region), number(id.0));
-                quote!(#code #[cfg(feature = "testing")] cx.cut(#region, #at);)
+                quote!(#code cx.cut(#region, #at);)
             }
             None => code,
         }
@@ -741,6 +739,23 @@ impl Emitter<'_> {
                 quote!({
                     #(let #names = #items;)*
                     rt::list(vec![#(#names),*], #set, #map)
+                })
+            }
+            // Each key and then its value, worked out in the order written.
+            Expr::Map { entries } => {
+                let keys: Vec<TokenStream> =
+                    entries.iter().map(|(key, _)| self.expr(*key)).collect();
+                let values: Vec<TokenStream> =
+                    entries.iter().map(|(_, value)| self.expr(*value)).collect();
+                let key_names: Vec<proc_macro2::Ident> = (0..entries.len())
+                    .map(|at| format_ident!("k{}", at))
+                    .collect();
+                let value_names: Vec<proc_macro2::Ident> = (0..entries.len())
+                    .map(|at| format_ident!("v{}", at))
+                    .collect();
+                quote!({
+                    #(let #key_names = #keys; let #value_names = #values;)*
+                    Value::map(vec![#((#key_names, #value_names)),*])
                 })
             }
             Expr::Binary { op, lhs, rhs } => self.binary(id, op, lhs, rhs),

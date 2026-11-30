@@ -914,7 +914,21 @@ pub async fn call(ctx: &mut Ctx<'_>, calling: Calling<'_>, input: Option<Value>)
         }
         other => other,
     };
-    made(ctx, &providers, number, input, &settings, calling.site).await
+    let done = made(ctx, &providers, number, input, &settings, calling.site).await;
+    // What it answered, for `jadpo test new --from` (chunk E0c).
+    if ctx.watching()
+        && let Some((_, op, connection)) = providers.numbered(number)
+    {
+        let answer = match &done {
+            Done::Value(value) => Some(Ok(value.clone())),
+            Done::Failed(failure) => Some(Err(failure.code.clone())),
+            Done::Fault(_) => None,
+        };
+        if let Some(answer) = answer {
+            ctx.timeline_called(format!("{connection}.{}", op.name), answer);
+        }
+    }
+    done
 }
 
 /// [`call`] of the operation numbered `number`, with `providers` and the

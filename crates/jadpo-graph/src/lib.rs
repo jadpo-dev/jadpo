@@ -17,6 +17,7 @@
 pub mod body;
 pub mod catalogue;
 pub mod diff;
+pub mod flow;
 mod graph;
 pub mod impact;
 pub mod json;
