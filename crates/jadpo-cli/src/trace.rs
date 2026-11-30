@@ -64,6 +64,33 @@ impl DevTimelines {
         self.keep(DELIVERIES, document);
     }
 
+    /// Keeps a request whole for `jadpo test new --from` (chunk E0c), in a
+    /// file only its owner can read, since it holds personal data.
+    pub(crate) fn captured(&self, document: &Value) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let path = self.root.join(crate::capture::REQUESTS);
+            if let Some(folder) = path.parent() {
+                let _ = std::fs::create_dir_all(folder);
+            }
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(&path);
+        }
+        self.keep(crate::capture::REQUESTS, document);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                self.root.join(crate::capture::REQUESTS),
+                std::fs::Permissions::from_mode(0o600),
+            );
+        }
+    }
+
     /// Appends `document` to `file`, dropping the oldest once it holds a
     /// fifth more than [`KEPT`].
     fn keep(&self, file: &str, document: &Value) {

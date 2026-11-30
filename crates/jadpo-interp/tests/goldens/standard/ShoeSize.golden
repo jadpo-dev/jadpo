@@ -26,3 +26,9 @@ text EU 38.5
 json "EU 38.5"
 stored system 'EU'
 stored size '38.5'
+
+example JP 26.5
+text JP 26.5
+json "JP 26.5"
+stored system 'JP'
+stored size '26.5'

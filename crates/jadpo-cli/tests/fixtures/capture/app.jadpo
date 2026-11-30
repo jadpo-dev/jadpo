@@ -1,0 +1,20 @@
+use accounts/entities { User }
+
+application {
+    apis: {
+        main: {
+            prefix: /
+            authentication: [
+                AuthenticationMethod.browser_session,
+                AuthenticationMethod.external_token
+            ]
+        }
+    }
+}
+
+principal {
+    user: {
+        subject: User.subject
+        active: User.active == true
+    }
+}

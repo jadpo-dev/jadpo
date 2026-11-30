@@ -509,6 +509,9 @@ fn help_json_is_the_whole_command_reference() {
             ("--affected", &serde_json::Value::Null),
             ("--interactive", &serde_json::Value::Null),
             ("--keep-failed", &serde_json::Value::Null),
+            ("--from", &serde_json::json!("request id")),
+            ("--from-event", &serde_json::json!("file")),
+            ("--url", &serde_json::json!("url")),
         ]
     );
 }

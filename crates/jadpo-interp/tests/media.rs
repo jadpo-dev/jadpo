@@ -70,13 +70,36 @@ fn a_thumbnail_fits_its_tile_and_is_never_enlarged() {
 #[test]
 fn a_rating_is_one_of_its_body_s_categories() {
     let program = main(SOURCE).with_proof_checks();
-    for raw in ["BBFC 12A", "MPA PG-13", "PEGI 16", "ESRB E10+"] {
+    for raw in [
+        "BBFC 12A",
+        "MPA PG-13",
+        "PEGI 16",
+        "ESRB E10+",
+        "USK 12",
+        "usk 0",
+        "ACB MA 15+",
+        "ACB RC",
+        "US-TV TV-14",
+        "us-tv TV-Y7",
+    ] {
         let Value::Record(rating) = value(&program, "film_rating", vec![text(raw)]) else {
             panic!("a rating");
         };
         assert!(rating.get("scheme").is_some(), "{raw}");
     }
-    for raw in ["BBFC PG-13", "PEGI 15", "MPAA R", "12A", "BBFC  12A"] {
+    for raw in [
+        "BBFC PG-13",
+        "PEGI 15",
+        "MPAA R",
+        "12A",
+        "BBFC  12A",
+        "USK 15",
+        "ACB MA15+",
+        "ACB MA  15+",
+        "US-TV TV-Y7-FV",
+        "US-TV PG",
+        "FSK 12",
+    ] {
         assert_eq!(
             failure(&program, "film_rating", vec![text(raw)]).name,
             "NotARating",
