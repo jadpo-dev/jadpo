@@ -546,19 +546,11 @@ work below (Richard, 2026-11-08).
     - [x] **O2 Trace context and outside request IDs**: area 16, "Trace context and request IDs from outside" and its notes; area 11, "How the API is reached: `provider.jadpo`" and "How webhooks are received"; area 7, "How failures reach the client"; compiler-runtime §2.6, "Trace context from outside".
     - [x] **O3 The build manifest as an open protocol**: area 16, "The manifest protocol" and its notes; area 14, "`jadpo manifest`"; area 18, "Production builds"; compiler-runtime §2.6, "The manifest protocol".
     - [x] **O4 Who may read an app's telemetry**: area 16, "Who may read the telemetry" and its notes, "Roles in the manifest protocol"; area 9, "The permissions report", and its notes, "What a role sees, as built"; area 18, "Production builds", and its notes; compiler-runtime §2.6, "The manifest protocol".
-    - [ ] **O5 What a backup service reads** **needs a maintainer**: area
-      15, "What erasure doesn't rewrite"; area 19, "Encrypted fields". The
-      erasure log's replay on restore is designed; how a service outside
-      the app reads the log, and holds the keys a restore needs apart from
-      the backups, isn't.
+    - [x] **O5 What a backup service reads**: area 15, "What a backup service reads" and "What a restore needs", and its notes; area 19, "Encrypted fields"; area 14, "Starting".
     - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
-    - [ ] **L1 Lists that need a licence** **needs a maintainer**: area 19,
-      "What is built". The UK modulus check in `BankAccount`, on Vocalink's
-      permission to ship its tables; checking `UnLocode`, `IataAirport`,
-      `IcaoAirport`, `IataAirline` and `Icd10Code` against their lists, on
-      licences that allow shipping them.
+    - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".
     - [x] **L2a Age ratings, sizes and symbologies**: area 19, "Age ratings", "Sizes" and "Barcodes, amounts and ratings", and its notes' decisions "More age-rating bodies", "More size systems" and "More symbologies".
     - [ ] **L2b Legacy encodings in the file readers** `opus · high`: area 19,
       "`csv`" and "`json_lines`". Reading the legacy encodings a format
