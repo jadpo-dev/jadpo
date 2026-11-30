@@ -326,6 +326,23 @@ fn json_reads_a_files_list_where_items_at_says_and_any_reader_unpacks() {
             "json_lines.read(sheet, items_at: \"items\", as: ListRow, each: listed -> note_listed(listed))",
             vec!["type.named_argument_unknown"],
         ),
+        // Every reader takes `encoding:`, a `TextEncoding` (chunk L2b).
+        (
+            "json_lines.read(sheet, as: ListRow, each: listed -> note_listed(listed), encoding: TextEncoding.windows_1252)",
+            vec![],
+        ),
+        (
+            "json.read(sheet, items_at: \"items\", as: ListRow, each: listed -> note_listed(listed), max_unpacked_size: 1mb, encoding: TextEncoding.shift_jis)",
+            vec![],
+        ),
+        (
+            "json_lines.read(sheet, as: ListRow, each: listed -> note_listed(listed), encoding: label)",
+            vec!["type.mismatch"],
+        ),
+        (
+            "json_lines.read(sheet, as: ListRow, each: listed -> note_listed(listed), encoding: TextEncoding.latin_1)",
+            vec!["type.unknown_enum_variant"],
+        ),
     ] {
         let source = read(call);
         let found = ids(&[
