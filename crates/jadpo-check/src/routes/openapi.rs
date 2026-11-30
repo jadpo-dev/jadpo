@@ -833,19 +833,44 @@ fn flags_operation(
                 );
             }
         }
+        // A tenant's flag is answered only for `?tenant=` to its members
+        // (chunk B17).
+        if flag.by_tenant {
+            property.set(
+                "description",
+                "Decided by tenant: answered for the tenant `tenant` names, to a member of it, and left out otherwise.",
+            );
+        } else {
+            required.push(Value::from(flag.name.as_str()));
+        }
         properties.set(&flag.name, property);
-        required.push(Value::from(flag.name.as_str()));
     }
     schema.set("properties", properties);
     schema.set("required", required);
     schema.set("additionalProperties", false);
-    generated_get(
+    let mut operation = generated_get(
         served,
         methods,
         failure_schemas,
         "The flags with `client: true`, each worked out for the caller as the server works it out.",
         response("Each flag's value for the caller.", Some(schema)),
-    )
+    );
+    if flags.flags.iter().any(|flag| flag.client && flag.by_tenant) {
+        let mut uuid = Value::object();
+        uuid.set("type", "string");
+        uuid.set("format", "uuid");
+        let mut tenant = Value::object();
+        tenant.set("name", "tenant");
+        tenant.set("in", "query");
+        tenant.set("required", false);
+        tenant.set(
+            "description",
+            "The tenant whose flags decided by tenant are answered, when the caller is a member of it.",
+        );
+        tenant.set("schema", uuid);
+        operation.set("parameters", vec![tenant]);
+    }
+    operation
 }
 
 /// A `GET` the runtime answers itself under the API's own default

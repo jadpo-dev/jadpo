@@ -282,7 +282,7 @@ pub struct Ctx<'p> {
     /// The flags' state the operation's first flag fixed, and each flag's
     /// value once worked out, by number: fixed for the operation.
     flag_state: Option<std::rc::Rc<crate::flags::State>>,
-    flag_values: Vec<(u32, Value)>,
+    flag_values: Vec<(u32, Option<String>, Value)>,
     /// The credentials a route test's `as:` signed its callers in with,
     /// each sent again by the same caller's later requests (area 13,
     /// "Signing in for a route test"; chunk A11).
@@ -1774,7 +1774,23 @@ impl<'p> Ctx<'p> {
     /// out once per operation, and never failing: a flag no state names
     /// gives its `default:`. `None` for a number no flag has.
     pub fn flag(&mut self, at: u32) -> Option<Value> {
-        if let Some((_, value)) = self.flag_values.iter().find(|(number, _)| *number == at) {
+        self.flag_for(at, None)
+    }
+
+    /// `flags.<name>(<tenant>)`, flag number `at` read for the tenant whose
+    /// `id` is `tenant` (area 16, "A flag for each tenant"; chunk B17): on
+    /// a flag decided by tenant, what the state gives that tenant, whoever
+    /// is calling, so everyone in it and the background work done for it
+    /// get one value; a test's own value is every tenant's. With no tenant
+    /// a flag decided by tenant gives everyone's value. Worked out once per
+    /// operation for each tenant.
+    pub fn flag_for(&mut self, at: u32, tenant: Option<&Value>) -> Option<Value> {
+        let tenant = crate::flags::tenant_of(tenant);
+        if let Some((_, _, value)) = self
+            .flag_values
+            .iter()
+            .find(|(number, kept, _)| *number == at && *kept == tenant)
+        {
             return Some(value.clone());
         }
         let started = self.started();
@@ -1785,12 +1801,16 @@ impl<'p> Ctx<'p> {
                 let state = self
                     .flag_state
                     .get_or_insert_with(|| started.flags().state());
-                let user = crate::flags::user_of(self.caller.as_ref());
-                state.choose(at, flag, user.as_deref())
+                let key = if flag.by_tenant {
+                    tenant.clone()
+                } else {
+                    crate::flags::user_of(self.caller.as_ref())
+                };
+                state.choose(at, flag, key.as_deref())
             }
         };
         let value = crate::flags::value(flag, place);
-        self.flag_values.push((at, value.clone()));
+        self.flag_values.push((at, tenant, value.clone()));
         Some(value)
     }
 

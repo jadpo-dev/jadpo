@@ -304,6 +304,12 @@ enum Task<'p> {
         op: UnaryOp,
         at: SiteId,
     },
+    /// Reads flag number `flag` for the tenant whose `id` is on top (area
+    /// 16, "A flag for each tenant"; chunk B17).
+    FlagFor {
+        flag: u32,
+        at: SiteId,
+    },
     /// Calls `target` with the `count` values on top.
     Invoke {
         target: Target,
@@ -1308,6 +1314,13 @@ impl<'p> Machine<'p> {
                     ));
                 }
             },
+            Task::FlagFor { flag, at } => {
+                let tenant = self.pop();
+                match ctx.flag_for(flag, Some(&tenant)) {
+                    Some(value) => self.values.push(value),
+                    None => return Err(self.defect(ctx, "a flag the plan doesn't hold", at)),
+                }
+            }
             Task::Unary { op, at } => {
                 let value = self.pop();
                 let result = match (op, &value) {
@@ -2354,10 +2367,21 @@ impl<'p> Machine<'p> {
             },
             // A flag's value for the caller, fixed for the operation (area
             // 16).
-            Expr::Flag { .. } => match self.decoded(id) {
-                Some(Decoded::Flag(Some(flag))) => match ctx.flag(*flag) {
-                    Some(value) => self.values.push(value),
-                    None => return Err(self.defect(ctx, "a flag the plan doesn't hold", id)),
+            Expr::Flag { tenant, .. } => match self.decoded(id) {
+                // Read for the tenant it names, once that is worked out
+                // (chunk B17).
+                Some(Decoded::Flag(Some(flag))) => match tenant {
+                    Some(tenant) => {
+                        self.tasks.push(Task::FlagFor {
+                            flag: *flag,
+                            at: id,
+                        });
+                        self.tasks.push(Task::Expr(*tenant));
+                    }
+                    None => match ctx.flag(*flag) {
+                        Some(value) => self.values.push(value),
+                        None => return Err(self.defect(ctx, "a flag the plan doesn't hold", id)),
+                    },
                 },
                 _ => return Err(self.defect(ctx, "a flag the checker would have refused", id)),
             },

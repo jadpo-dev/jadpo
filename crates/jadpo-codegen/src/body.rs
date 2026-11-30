@@ -916,10 +916,21 @@ impl Emitter<'_> {
                     quote!({ #defect })
                 }
             },
-            Expr::Flag { .. } => match self.decoded(id) {
+            Expr::Flag { tenant, .. } => match self.decoded(id) {
                 Some(Decoded::Flag(Some(flag))) => {
                     let flag = number(*flag);
-                    self.tri(quote!(rt::flag(cx, #flag, #at)))
+                    match tenant {
+                        // Read for the tenant it names (chunk B17).
+                        Some(tenant) => {
+                            let tenant = self.expr(tenant);
+                            let read = self.tri(quote!(rt::flag_for(cx, #flag, &tenant, #at)));
+                            quote!({
+                                let tenant = #tenant;
+                                #read
+                            })
+                        }
+                        None => self.tri(quote!(rt::flag(cx, #flag, #at))),
+                    }
                 }
                 _ => {
                     let defect = self.defect("a flag the checker would have refused", id);

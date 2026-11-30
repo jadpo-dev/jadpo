@@ -248,8 +248,13 @@ pub enum Run {
     Confirmation(u32),
     /// `GET <prefix>/flags` (area 16, "Flags in browsers and apps"; chunk
     /// B10): each `client: true` flag, by its number in the flags plan,
-    /// worked out for the caller.
-    Flags(Vec<u32>),
+    /// worked out for the caller. One decided by tenant is answered only
+    /// for `?tenant=<id>` to a caller `member` finds holding a membership
+    /// there (chunk B17).
+    Flags {
+        numbers: Vec<u32>,
+        member: Option<crate::flags::TenantMember>,
+    },
 }
 
 /// The last segment of each API's generated `GET <prefix>/flags`.
