@@ -1012,6 +1012,27 @@ app and the compile errors and migration that would follow
 ([How packages are installed and
 linked](11-integrations.md#how-packages-are-installed-and-linked)).
 
+### Which packages have a newer release: `jadpo package outdated`
+
+`jadpo package outdated` lists every package the app installs, one line
+each, so you can choose which to move first:
+
+- the release installed;
+- the release `jadpo package update` would take: the newest of the same
+  major version at least three days old, or one marked urgent;
+- the newest release of a later major version, which `update --to` takes;
+- each advisory against the release installed, and whether the app
+  reaches it, as `jadpo package audit` says.
+
+It asks the registry for registry packages and the repository's tags for
+git packages, and says `not checked` for a folder or a linked checkout. It
+changes nothing and compiles nothing: `jadpo package update <name> --plan`
+is the plan for one package. It passes whatever it finds, since an update
+waiting is no fault, and a registry or repository it can't reach is said
+on that package's line. It takes `--json`.
+
+Not built yet: `jadpo package outdated`.
+
 ## Production builds
 <!-- topic: production-builds -->
 
@@ -1185,6 +1206,7 @@ that the path number can't be decoded.
 | Approval | Built: `jadpo approval` builds the before side, keeps its manifest and writes [the report](17-debugging-and-review.md#reviewing-a-change) to `build/review/`. |
 | `jadpo inspect` | Built: the manifest from the graph `jadpo check` builds, or one node and its fields ([Tools](14-tooling.md#jadpo-inspect)). |
 | Package upgrade plans and `jadpo incident` | Not built yet. |
+| `jadpo package outdated` | Not built yet: every installed package's newer releases and advisories, listed ([Which packages have a newer release](#which-packages-have-a-newer-release-jadpo-package-outdated)). |
 
 ## Errors
 
