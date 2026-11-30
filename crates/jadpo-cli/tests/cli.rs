@@ -79,6 +79,7 @@ Look things up
   ai            Show prompts, record, usage   show, record, usage
   calls         Show provider calls in dev    list, show, script
   trace         Show what one request did
+  incident      Explain a production event
   path          Draw the way a request went
   replay        Replay a request a deployment recorded
   traces        List the requests jadpo dev traced
@@ -178,6 +179,7 @@ Look things up
   ai            Show prompts, record, usage   show · record · usage
   calls         Show provider calls in dev    list · show · script
   trace         Show what one request did
+  incident      Explain a production event
   path          Draw the way a request went
   replay        Replay a request a deployment recorded
   traces        List the requests jadpo dev traced
@@ -378,6 +380,7 @@ fn help_json_is_the_whole_command_reference() {
             "ai",
             "calls",
             "trace",
+            "incident",
             "path",
             "replay",
             "traces",
@@ -874,6 +877,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "ai\tShow prompts, record, usage",
             "calls\tShow provider calls in dev",
             "trace\tShow what one request did",
+            "incident\tExplain a production event",
             "path\tDraw the way a request went",
             "replay\tReplay a request a deployment recorded",
             "traces\tList the requests jadpo dev traced",

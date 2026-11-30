@@ -47,6 +47,7 @@ mod fmt;
 mod help;
 mod hq;
 mod inbox_page;
+mod incident;
 mod inspect;
 mod install;
 pub mod interactive;

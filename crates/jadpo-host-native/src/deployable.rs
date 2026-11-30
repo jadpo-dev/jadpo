@@ -117,6 +117,9 @@ pub fn run(deployable: &Deployable) -> ExitCode {
     // schedules").
     crate::name_instance();
     let log = Log::new(deployable.stamp, standard_output);
+    // A panic is logged as `runtime.panicked`, its frame the part of
+    // Jadpo it happened in, never its message (area 17).
+    log.on_panic();
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     let outcome = match Command::read(&arguments) {
         Some(Command::Serve) => start(deployable, &log).map(|()| ExitCode::SUCCESS),

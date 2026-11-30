@@ -204,6 +204,10 @@ rules! {
         "A `jadpo help` command names more than one command or rule, or a topic the docs don't have";
     CLI_IMPACT_ARGUMENTS: "cli.impact_arguments", area 14, Error, Agent,
         "A `jadpo impact` command names no declaration, one the project doesn't have, or a name two domains share";
+    CLI_INCIDENT_ARGUMENTS: "cli.incident_arguments", area 14, Error, Agent,
+        "A `jadpo incident` command is given more than one file, one it can't read, or nothing where there is no terminal to give text at";
+    CLI_INCIDENT_INVALID: "cli.incident_invalid", area 14, Error, Agent,
+        "The log text `jadpo incident` was given holds no deployable's `operation.failed` or `failure.rejected` event";
     CLI_INSPECT_ARGUMENTS: "cli.inspect_arguments", area 14, Error, Agent,
         "A `jadpo inspect` command names a declaration the project doesn't have, or a name two domains share";
     CLI_LOGS_ARGUMENTS: "cli.logs_arguments", area 14, Error, Agent,

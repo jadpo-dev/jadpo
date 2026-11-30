@@ -104,6 +104,7 @@ mod geography;
 mod github_sign_in;
 mod hidden_records;
 mod http;
+mod incident;
 mod inspect;
 mod installing;
 mod interactive;

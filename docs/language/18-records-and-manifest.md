@@ -1072,10 +1072,12 @@ events already show `.jadpo` frames
 
 - **The manifest is rebuilt, not shipped.** Builds are deterministic
   ([Tools](14-tooling.md)), so `jadpo incident` builds the event's
-  commit, checks that the build id matches, and caches the result.
-  Nothing is archived. `jadpo` fetches and runs the exact compiler
-  version the stamp names, as `rustup` installs a pinned toolchain, so an
-  old build can always be rebuilt.
+  commit, checks that the build id matches, and caches the result in
+  `build/incident/<commit>.json`. Nothing is archived. `jadpo` is to fetch
+  and run the exact compiler version the stamp names, as `rustup`
+  installs a pinned toolchain, so an old build can always be rebuilt;
+  until then a build another version made is rebuilt with this one, and
+  the command says its id can't be checked.
 - **A monitoring product is given it.** `jadpo manifest send`, run as you
   deploy, gives the product your telemetry goes to the part of each
   build's manifest that decodes it, through [the manifest
@@ -1093,8 +1095,6 @@ events already show `.jadpo` frames
 - **Deploy only commits that stay in history**, on the default branch or
   a tag. A build from a modified tree is marked as such, and can be
   explained only from that exact tree.
-
-`jadpo incident` isn't built yet ([What is built](#what-is-built)).
 
 ## What an agent runs
 <!-- topic: what-an-agent-runs -->
@@ -1114,8 +1114,6 @@ Every command takes `--json`, and `jadpo help --json` describes them all
 | Look something up | `jadpo inspect <name> --json` | One node from the manifest |
 | Upgrade a package | `jadpo package update <name> --plan`, then without `--plan` | Fix compile errors, then as above |
 | Explain a production event | `jadpo incident <event>` | `jadpo test new --from-event` |
-
-Not built yet: `jadpo incident`.
 
 ## Examples: an API change, a package upgrade and an incident
 <!-- topic: records-worked-examples (was three-journeys) -->
@@ -1194,25 +1192,33 @@ version with the new one in the same way.
 ### A production incident traced to source
 
 A Worker logs a fault carrying its stamp (`build b_9a1f…`,
-`commit 8d113e6`), its `.jadpo` frames and a path number. Someone pastes
-it into `jadpo incident`:
+`commit 8d113e6`) and its `.jadpo` frames. Someone pastes it into
+`jadpo incident`:
 
 ```text
 $ jadpo incident
-int_overflow in action price_line
-  build  b_9a1f03c6d2e4  rebuilt from 8d113e6, matches
-  then   domains/ordering/actions/price_line.jadpo:4
-  now    domains/ordering/actions/line_price.jadpo:6   renamed, changed since (2 commits)
-  path   POST /orders → place_order → price_line, branch "discounted"
-  next   jadpo test new --from-event
+? Paste the log text  then ctrl-d on a line of its own
+✗ fault  int_overflow in action price_line
+  build     b_9a1f03c6d2e4 from 8d113e6, rebuilt and it matches
+  then      domains/ordering/actions/price_line.jadpo:6
+         5 │     var each: Points = Points(order.quantity * order.points_each)
+         6 │     return Points(each * 100)
+           │     ^^^^^^^^^^^^^^^^^^^^^^^^^ int_overflow
+         7 │ }
+  now       domains/ordering/actions/line_price.jadpo:9
+            changed in 2 commits since 8d113e6
+            renamed from `price_line`
+  path      POST /orders → place_order → price_line
+  request   req_0b1e5c
+
+→ jadpo test new --from-event <file>  captures it, saved to a file, as a test
 ```
 
-"Now" comes from the registry and the current manifest. If the local
-compiler is a different version, the build id can't match. The frames and
-names are still exact, because they are in the event, and the output says
-that the path number can't be decoded.
-
-`jadpo incident` isn't built yet ([What is built](#what-is-built)).
+"Now" comes from the registry and the current manifest: the declaration
+`price_line` was born as is `line_price` now. If the local compiler is a
+different version, the build id can't match. The frames and names are
+still exact, because they are in the event, and the output says that the
+id can't be checked.
 
 ## What is built
 <!-- topic: records-and-manifest-built -->
@@ -1234,7 +1240,7 @@ that the path number can't be decoded.
 | `jadpo inspect` | Built: the manifest from the graph `jadpo check` builds, or one node and its fields ([Tools](14-tooling.md#jadpo-inspect)). |
 | Package upgrade plans | Built: `jadpo package update <name> --plan`, with `--to <version>` for a chosen release, an older one included ([Package upgrades](#package-upgrades)). |
 | `jadpo package outdated` | Built: every installed package's newer releases and advisories, listed from the registry and git tags alone ([Which packages have a newer release](#which-packages-have-a-newer-release-jadpo-package-outdated)). |
-| `jadpo incident` | Not built yet. |
+| `jadpo incident` | Partly built: the event's commit rebuilt from git, its build id checked and the result kept in `build/incident/<commit>.json`, and the line followed to where it is now by its key ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)). Not built yet: fetching the version of Jadpo a build names. |
 
 ## Errors
 
