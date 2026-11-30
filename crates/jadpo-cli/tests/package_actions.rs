@@ -46,7 +46,7 @@ fn files(sandbox: &str) -> Vec<(String, String)> {
         ),
         package(
             "types/pay_request.jadpo",
-            "/// What each call takes.\npublic type PayRequest = Object {\n    reference: Reference\n}\n",
+            "/// What each call takes.\npublic type PayRequest = Object {\n    reference: Reference {\n        personal: none\n    }\n}\n",
         ),
         package(
             "types/pay_reply.jadpo",

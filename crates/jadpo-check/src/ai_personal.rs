@@ -41,6 +41,12 @@ pub struct Mark {
     pub category: Option<String>,
     /// `to_models: false`.
     pub refused: bool,
+    /// `personal: none` on a field a package sends: it never holds
+    /// personal data (area 15, "What a package sends").
+    pub none: bool,
+    /// Whether it says `personal:` at all, read or not: one that names no
+    /// category is refused where it is written, and isn't unlabelled too.
+    pub written: bool,
 }
 
 /// Every marked field of an entity, an event, an email or a package's own
@@ -115,7 +121,14 @@ pub fn marks(db: &dyn Db, project: Project) -> Arc<Marks> {
                 let mut mark = Mark::default();
                 for (key, value) in settings {
                     match key.as_str() {
-                        PERSONAL => mark.category = category_of(value),
+                        PERSONAL => {
+                            mark.written = true;
+                            if *value == Const::None {
+                                mark.none = true;
+                            } else {
+                                mark.category = category_of(value);
+                            }
+                        }
                         TO_MODELS => mark.refused = *value == Const::Bool(false),
                         _ => {}
                     }
@@ -221,6 +234,51 @@ pub(crate) fn mark_problem(key: &str, value: &Const, span: Span) -> Option<Diagn
         ),
         _ => None,
     }
+}
+
+/// `personal: none` where it can't be written (`type.setting_value`): on
+/// a field of an entity, an event or an email, which is marked only when
+/// it holds personal data, or on a package's field whose type is personal
+/// data whatever holds it, `standard`. `None` where it can.
+pub(crate) fn none_problem(
+    span: Span,
+    host: &Ty,
+    sent: bool,
+    standard: Option<&str>,
+) -> Option<Diagnostic> {
+    let (host, field) = match host {
+        Ty::Field(host, path) => (
+            host.rsplit('.').next().unwrap_or(host).to_string(),
+            path.join("."),
+        ),
+        other => (other.to_string(), String::new()),
+    };
+    if !sent {
+        return Some(
+            Diagnostic::new(
+                &rule::TYPE_SETTING_VALUE,
+                "`personal: none` labels only a field a package sends",
+            )
+            .at(span, "not a field a package sends")
+            .reason(format!(
+                "`personal: none` says a field a provider package sends never holds personal data, so an app can't send any into it. `{host}.{field}` is the app's own: a field it keeps is marked `personal:` with a category when it holds personal data, and left unmarked when it doesn't."
+            ))
+            .next(format!("Remove `{PERSONAL}: none`")),
+        );
+    }
+    let standard = standard?;
+    Some(
+        Diagnostic::new(
+            &rule::TYPE_SETTING_VALUE,
+            format!("`{host}.{field}` can't be labelled `personal: none`"),
+        )
+        .at(span, format!("{} is personal data", a_type(standard)))
+        .reason(format!(
+            "`{field}` holds {}, which is personal data whatever holds it, so the field always may, and needs no label of its own.",
+            a_type(standard)
+        ))
+        .next(format!("Remove `{PERSONAL}: none`")),
+    )
 }
 
 /// `personal:` on a field of a type that can't carry it: an app's own
@@ -728,4 +786,152 @@ fn push(out: &mut Vec<(String, String)>, name: &str, category: &str) {
     if !out.contains(&entry) {
         out.push(entry);
     }
+}
+
+/// The label a field a package sends carries (area 15, "What a package
+/// sends"; chunk K8).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Label {
+    /// `personal: PersonalData.<category>`: it holds personal data, or may.
+    Category(String),
+    /// A standard type that is personal data whatever holds it, `Email`.
+    Standard(String),
+    /// `personal: none`: it never holds personal data.
+    None,
+    /// No label: `package.personal_unlabelled` in a package an app can
+    /// change, and one that may hold personal data in one it installed.
+    Unlabelled,
+}
+
+/// One field of a value a package sends, and its label.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SentField {
+    /// The type it is a field of, as the tables know it:
+    /// `Tidepay.ChargeRequest`.
+    pub host: String,
+    pub field: String,
+    /// Where it is in the value sent, each field's name in turn from the
+    /// top: `["customer", "email"]`.
+    pub path: Vec<String>,
+    pub label: Label,
+}
+
+/// Every field of a value of `ty` that a package sends, however deep:
+/// through lists, sets, options and maps' values, and into each object,
+/// input or output it holds, whose own fields carry the labels. A field
+/// holding one needs no label of its own; any other field does.
+pub fn sent_fields(lookup: &dyn TypeView, marks: &Marks, ty: &Ty) -> Vec<SentField> {
+    let mut out = Vec::new();
+    sent_into(
+        lookup,
+        marks,
+        ty,
+        &mut Vec::new(),
+        &mut BTreeSet::new(),
+        &mut out,
+    );
+    out
+}
+
+fn sent_into(
+    lookup: &dyn TypeView,
+    marks: &Marks,
+    ty: &Ty,
+    path: &mut Vec<String>,
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<SentField>,
+) {
+    let Some((host, fields)) = structured(lookup, ty) else {
+        return;
+    };
+    if !seen.insert(host.clone()) {
+        return;
+    }
+    for field in fields {
+        let mark = label_mark(lookup, marks, &host, &field);
+        let label = match mark {
+            Some(Mark {
+                category: Some(category),
+                ..
+            }) => Some(Label::Category(category.clone())),
+            // A standard type that is personal data is that whatever its
+            // label says, and `none` on one is refused where it is written.
+            _ => match standard_personal(lookup, &field.declared).first() {
+                Some((standard, _)) => Some(Label::Standard(standard.clone())),
+                None if mark.is_some_and(|mark| mark.none) => Some(Label::None),
+                // A `personal:` that names no category is refused as written.
+                None if mark.is_some_and(|mark| mark.written) => None,
+                None if structured(lookup, &field.declared).is_some() => None,
+                None => Some(Label::Unlabelled),
+            },
+        };
+        path.push(field.name.clone());
+        if let Some(label) = label {
+            out.push(SentField {
+                host: host.clone(),
+                field: field.name.clone(),
+                path: path.clone(),
+                label,
+            });
+        }
+        sent_into(lookup, marks, &field.declared, path, seen, out);
+        path.pop();
+    }
+    seen.remove(&host);
+}
+
+/// The mark `host`'s `field` carries: its own, or, for a field copied from
+/// another type (`include:`, `pick:`), the one it was copied from.
+fn label_mark<'m>(
+    lookup: &dyn TypeView,
+    marks: &'m Marks,
+    host: &str,
+    field: &crate::types::FieldDef,
+) -> Option<&'m Mark> {
+    let mut at = (host.to_string(), field.name.clone());
+    let mut declared = field.declared.clone();
+    for _ in 0..8 {
+        if let Some(mark) = marks.fields.get(&at) {
+            return Some(mark);
+        }
+        let mut ty = &declared;
+        while let Ty::Nullable(inner) = ty {
+            ty = inner;
+        }
+        let Ty::Field(next, path) = ty else {
+            return None;
+        };
+        let [only] = path.as_slice() else {
+            return None;
+        };
+        at = (next.clone(), only.clone());
+        declared = lookup.field(next, path)?.declared.clone();
+    }
+    None
+}
+
+/// The object, input or output a value of `ty` is, or each item of it is,
+/// with its fields.
+fn structured(lookup: &dyn TypeView, ty: &Ty) -> Option<(String, Vec<crate::types::FieldDef>)> {
+    let mut ty = ty;
+    for _ in 0..16 {
+        match ty {
+            Ty::List(inner) | Ty::Set(inner) | Ty::Nullable(inner) | Ty::Map(_, inner) => {
+                ty = inner;
+            }
+            Ty::Named(name) => match lookup.def(name)? {
+                Def::Fields {
+                    base: FieldsBase::Object | FieldsBase::Input | FieldsBase::Output,
+                    fields,
+                    ..
+                } => {
+                    return Some((name.clone(), fields.clone()));
+                }
+                Def::Scalar { parent, .. } => ty = parent,
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    None
 }

@@ -352,7 +352,7 @@ provider {
     ),
     (
         "shared/providers/acme_pay/v1/types/pay_request.jadpo",
-        "/// What each call takes.\npublic type PayRequest = Object {\n    reference: Reference\n}\n",
+        "/// What each call takes.\npublic type PayRequest = Object {\n    reference: Reference {\n        personal: none\n    }\n}\n",
     ),
     (
         "shared/providers/acme_pay/v1/types/pay_reply.jadpo",

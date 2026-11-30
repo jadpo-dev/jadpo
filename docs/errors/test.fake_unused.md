@@ -89,7 +89,9 @@ public type BookingId = Text {
 ```jadpo check project=e-fake-unused file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -262,7 +264,9 @@ public type BookingId = Text {
 ```jadpo check project=e-fake-unused-fix-1 file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -404,7 +408,9 @@ public type BookingId = Text {
 ```jadpo check project=e-fake-unused-fix-2 file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 

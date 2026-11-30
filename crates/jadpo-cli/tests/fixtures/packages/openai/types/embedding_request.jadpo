@@ -4,10 +4,14 @@
 public type EmbeddingRequest = Object {
     model: Text {
         max_length: 200
+        personal: none
     }
-    input: List<Text>
+    input: List<Text> {
+        personal: PersonalData.identifying
+    }
     dimensions: Int? {
         min: 1
         max: 16000
+        personal: none
     }
 }

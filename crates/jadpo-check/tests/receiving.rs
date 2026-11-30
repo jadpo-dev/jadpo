@@ -49,7 +49,7 @@ fn package(provider: &str, mapping: &str) -> Vec<(String, String)> {
         ),
         (
             format!("{HOME}/types/receive_request.jadpo"),
-            "/// Which queue to read.\npublic type ReceiveRequest = Object {\n    queue_url: Text {\n        wire_name: \"QueueUrl\"\n    }\n    max: Int {\n        wire_name: \"Max\"\n    }\n}\n".to_string(),
+            "/// Which queue to read.\npublic type ReceiveRequest = Object {\n    queue_url: Text {\n        wire_name: \"QueueUrl\"\n        personal: none\n    }\n    max: Int {\n        wire_name: \"Max\"\n        personal: none\n    }\n}\n".to_string(),
         ),
         (
             format!("{HOME}/types/received.jadpo"),
@@ -61,7 +61,7 @@ fn package(provider: &str, mapping: &str) -> Vec<(String, String)> {
         ),
         (
             format!("{HOME}/types/delete_request.jadpo"),
-            "/// The message to delete.\npublic type DeleteRequest = Object {\n    queue_url: Text {\n        wire_name: \"QueueUrl\"\n    }\n    handle: Text {\n        wire_name: \"Handle\"\n    }\n}\n".to_string(),
+            "/// The message to delete.\npublic type DeleteRequest = Object {\n    queue_url: Text {\n        wire_name: \"QueueUrl\"\n        personal: none\n    }\n    handle: Text {\n        wire_name: \"Handle\"\n        personal: none\n    }\n}\n".to_string(),
         ),
         (format!("{HOME}/provides/receiving.jadpo"), mapping.to_string()),
     ]

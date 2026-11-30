@@ -166,7 +166,7 @@ provider {{
         ),
         (
             "shared/providers/acme_pay/v1/types/customer_request.jadpo",
-            "/// Who a customer is.\npublic type CustomerRequest = Object {\n    reference: Reference\n}\n"
+            "/// Who a customer is.\npublic type CustomerRequest = Object {\n    reference: Reference {\n        personal: none\n    }\n}\n"
                 .to_string(),
         ),
         (
@@ -176,7 +176,7 @@ provider {{
         ),
         (
             "shared/providers/acme_pay/v1/types/subscription_request.jadpo",
-            "/// A customer's subscription to a plan.\npublic type SubscriptionRequest = Object {\n    customer: Reference\n    plan: Reference\n}\n"
+            "/// A customer's subscription to a plan.\npublic type SubscriptionRequest = Object {\n    customer: Reference {\n        personal: none\n    }\n    plan: Reference {\n        personal: none\n    }\n}\n"
                 .to_string(),
         ),
         (
@@ -206,7 +206,9 @@ use shared/providers/acme_pay
 
 /// What a partner's system sends to start a subscription.
 type SubscriptionChoice = Input {
-    customer: AcmePay.Reference
+    customer: AcmePay.Reference {
+        personal: none
+    }
     offer_id: Offer.id
 }
 "#

@@ -675,7 +675,10 @@ fn through_acme(
     for (name, holds) in types {
         owned.push((
             format!("{ACME}/types/{}.jadpo", name.to_lowercase()),
-            format!("/// {name}.\npublic type {name} = Object {{\n{holds}}}\n"),
+            format!(
+                "/// {name}.\npublic type {name} = Object {{\n{}}}\n",
+                support::labelled(holds, "PersonalData.identifying")
+            ),
         ));
     }
     let mut files: Vec<(&str, &str)> = BASE.to_vec();

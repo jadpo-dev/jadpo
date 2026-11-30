@@ -1987,15 +1987,22 @@ Changes since 2.0.0
 
 When the package compiles and sends personal data, a section before the bar
 says where: each host, then each operation with what it sends and its
-category ([Where personal data goes](15-personal-data.md#where-personal-data-goes)).
-`--json` gives the same as `personal_data`, `null` for a package with errors:
+category ([Where personal data goes](15-personal-data.md#where-personal-data-goes)),
+then each field it labels `personal: none`
+([What a package sends](15-personal-data.md#what-a-package-sends)).
+`--json` gives the same as `personal_data`, `null` for a package with errors,
+the `none` fields as its `not_personal`:
 
 ```text
 Personal data sent
   to https://api.acme-pay.example
   to https://sandbox.acme-pay.example
   customers.create  CustomerRequest.notes  health, sensitive
+  customers.create  CustomerRequest.plan   personal: none
 ```
+
+A field an operation sends with no label fails the `compiles` row
+([`package.personal_unlabelled`](../errors/package.personal_unlabelled.md)).
 
 ### `jadpo package publish`
 

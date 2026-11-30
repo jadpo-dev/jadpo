@@ -88,7 +88,7 @@ pub(crate) fn desk(name: &str, sandbox: &str, development: &str) -> PathBuf {
     write(
         &root,
         "shared/providers/acme_couriers/v1/types/create_booking.jadpo",
-        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode\n}\n",
+        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n}\n",
     );
     write(
         &root,

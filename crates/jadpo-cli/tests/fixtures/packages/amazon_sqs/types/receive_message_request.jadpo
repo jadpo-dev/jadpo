@@ -2,10 +2,12 @@
 public type ReceiveMessageRequest = Object {
     queue_url: Text {
         wire_name: "QueueUrl"
+        personal: none
     }
     max_number_of_messages: Int {
         wire_name: "MaxNumberOfMessages"
         min: 1
         max: 10
+        personal: none
     }
 }

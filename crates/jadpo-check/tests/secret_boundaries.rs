@@ -50,7 +50,10 @@ fn package(
         ),
         at(
             "types/bind_request.jadpo",
-            format!("/// A sign-in to check against the directory.\npublic type BindRequest = Object {{\n{fields}}}\n"),
+            format!(
+                "/// A sign-in to check against the directory.\npublic type BindRequest = Object {{\n{}}}\n",
+                labelled(fields)
+            ),
         ),
         at(
             "types/bind_result.jadpo",
@@ -66,6 +69,31 @@ fn package(
 }
 
 /// The app's own action, which calls `binds.create` as `body` says.
+/// `fields` each with a personal-data label (area 15, "What a package
+/// sends"): a person's password or name may identify them, and the app's
+/// key never does.
+fn labelled(fields: &str) -> String {
+    fields
+        .lines()
+        .map(|line| {
+            let label = if line.starts_with("    secret:") {
+                "none"
+            } else {
+                "PersonalData.identifying"
+            };
+            if line.starts_with("    ")
+                && !line.starts_with("     ")
+                && line.contains(": ")
+                && !line.ends_with('{')
+            {
+                format!("{line} {{\n        personal: {label}\n    }}\n")
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect()
+}
+
 fn app(body: &str, above: &str) -> Vec<(String, String)> {
     vec![
         ("app.jadpo".to_string(), APP.to_string()),
@@ -112,7 +140,7 @@ fn a_password_in_an_operations_input_is_refused_however_deep() {
     // A type built on one, and each container the input can reach it by.
     let built =
         "/// A staff password.\npublic type StaffPassword = Password {\n    min_length: 12\n}\n";
-    let held = "/// What a bind holds.\npublic type Held = Object {\n    password: Password\n}\n";
+    let held = "/// What a bind holds.\npublic type Held = Object {\n    password: Password {\n        personal: PersonalData.identifying\n    }\n}\n";
     let fields = "/// A password or none.\npublic type Choice = Enum {\n    keyed: {\n        password: Password\n    }\n    open\n}\n";
     for (extra, field, why) in [
         (

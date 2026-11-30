@@ -393,8 +393,12 @@ provider {
         r#"/// A sign-in link and code to send.
 public type SignInMessage = Object {
     to: Email
-    link: Url
-    code: SignInCode
+    link: Url {
+        personal: PersonalData.online
+    }
+    code: SignInCode {
+        personal: PersonalData.online
+    }
 }
 "#,
     ),

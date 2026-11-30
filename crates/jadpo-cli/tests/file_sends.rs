@@ -70,7 +70,7 @@ fn files_at(sandbox: &str) -> Vec<(String, String)> {
         ),
         owned(
             &format!("{ACME}/types/upload.jadpo"),
-            "/// A sheet to file, and the sheets it replaces.\npublic type Upload = Object {\n    title: Text\n    sheet: File\n    replaces: List<File>\n}\n",
+            "/// A sheet to file, and the sheets it replaces.\npublic type Upload = Object {\n    title: Text {\n        personal: PersonalData.identifying\n    }\n    sheet: File {\n        personal: PersonalData.identifying\n    }\n    replaces: List<File> {\n        personal: PersonalData.identifying\n    }\n}\n",
         ),
         owned(
             &format!("{ACME}/types/filed.jadpo"),

@@ -122,6 +122,7 @@ provider {{
 public type ParcelLookup = Object {
     parcel_id: ParcelId {
         wire_name: "parcelId"
+        personal: none
     }
 }
 "#
