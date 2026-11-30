@@ -932,11 +932,11 @@ a copy `jadpo_test::database::TestDatabases` makes, through
 
 **Outside, access and services** (areas 8, 10, 11 and 12). A package's
 declarations are its files' parts: a `package` node for its index, keyed
-by the name its declarations are written through (`package SwiftCouriers`,
+by the name its declarations are written through (`package SwiftSenders`,
 `package Postcodes.v2` while two versions are held), with its version
 folder, whether it is a library or provider and whether it is installed;
 a `resource` and an `operation` for each of a provider's resources and
-operations (`operation SwiftCouriers.pickups.create`, under its resource,
+operations (`operation SwiftSenders.pickups.create`, under its resource,
 with its method, path, input and output, `raises` edges to its failures);
 and a `capability_mapping` for each `provide <capability>`, which its
 package `provides` and which `calls` each operation a `call:` in it names.
@@ -954,7 +954,7 @@ its own (`graph::areas`): `outside_nodes`, a `connection` for each entry of
 `uses` edges to its package and the settings it reads), a `host` for each
 row of the network report (one list, `connections::hosts`, so the report
 and the graph never disagree), keyed by its connection and, where a
-setting chooses one, the environment (`host couriers.live`), so a changed
+setting chooses one, the environment (`host senders.live`), so a changed
 address reads as a change, not a new host, and a `lock_entry` for each line
 of `jadpo.lock` under its package; `access_nodes`, a `principal` for each
 kind of caller (using its entity and subject field), an
@@ -3179,6 +3179,26 @@ duration a threshold names is a histogram bucket (`RuntimePlan::
 buckets`). A start with nowhere to send fails
 (`deployable::start`).
 
+**When the collector can't be reached** (area 16, "When the collector
+can't be reached"; chunk O6). `Telemetry::answered` and `flush` hand
+one `Sender` to the host's deferred work: it sends what is new while
+nothing waits, and keeps it in the program's `telemetry::unsent::Unsent`
+while something does or the collector can't be reached
+(`Delivery::of`: no answer, 429, 502, 503 or 504), then sends what
+waits, oldest first, `MOST_A_SEND` at a time, holding the buffer's
+`claim` so one sender at a time takes it. `Retry`, one a program thread,
+waits 1 s doubling to 60 s between tries. What was dropped is kept as
+counts (`Dropped`) and posted as `otlp::dropped`, a metrics payload of
+its own, once the collector has taken something, counted off when it is
+taken. Workers keep the default, `InMemory` (4 MiB); a native
+deployable makes one `jadpo_host_native::unsent::OnDisk` as it starts
+(`telemetry_unsent`), shared by every worker as `Arc`, in the folder
+`unsent::folder` names below `JADPO_TELEMETRY_BUFFER`, each change made
+holding the folder's `.lock` and each sender holding `.sending`
+(`File::lock`), so processes sharing it never take one payload twice;
+`jadpo dev --export-telemetry` makes one in `build/dev/telemetry/
+unsent/`.
+
 **Trace context from outside** (area 16, "Trace context and request IDs
 from outside"; chunk O2). `telemetry::incoming` reads what a request
 brings, each header one line within 256 bytes in its own format or not
@@ -3199,7 +3219,13 @@ of its own.
 **The manifest protocol** (area 16, "The manifest protocol"; chunk O3).
 `jadpo_graph::manifest::build_manifest` is the build manifest's view for
 one deployable, the nodes `Reached::callables` holds that have a place,
-without descriptions, digests or edges. `jadpo manifest send` makes each
+without descriptions, digests or edges, and `roles` (chunk O4):
+`jadpo_check::policy::sight::sights` takes each role held across the
+whole application and asks of each action and query reached, and each
+route served, what route checking asks (`reach::reached`, `line_gate`,
+`query_gate`), counting a grant only when it names the role,
+`Access.authenticated` or `Access.public` and the effect isn't on a
+tenant's records. `jadpo manifest send` makes each
 deployable's program as `jadpo build` does (`stamp::program`) for its
 build id, reads the endpoint and credential with `telemetry::
 destination_by_variable`, which reads only those two settings, and
