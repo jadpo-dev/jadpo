@@ -2220,14 +2220,15 @@ check failed: 1 error, 1 file
 
 ### A map literal
 
-A fixed table, such as the delivery charge for each region, is a map
-written out in the code. Its entries go in square brackets, each a key, a
-colon and a value, separated by commas as a list's items are. Here a
-constant holds the charges, read through a library function:
+A fixed table, such as the surcharge delivery to each region adds to an
+order, is a map written out in the code. Its entries go in square
+brackets, each a key, a colon and a value, separated by commas as a list's
+items are. Here a constant holds the surcharges, read through a library
+function:
 
-```jadpo fragment
-type Pence = Int {
-    min: 0
+```jadpo check project=map-literal
+type DeliverySurcharge = Percentage {
+    min: 0%
 }
 
 type Region = Enum {
@@ -2236,25 +2237,34 @@ type Region = Enum {
     overseas
 }
 
-type Charges = Map<Region, Pence> {
+type Surcharges = Map<Region, DeliverySurcharge> {
     min_length: 1
 }
 
 library delivery {
-    constant charges: Charges = [
-        Region.mainland: 395,
-        Region.islands: 795,
-        Region.overseas: 1495
+    constant surcharges: Surcharges = [
+        Region.mainland: 0%,
+        Region.islands: 15%,
+        Region.overseas: 40%
     ]
 
-    /// What delivery to a region costs.
-    function charge(region: Region) -> Pence {
-        var found: Pence = match map.get(charges, region) {
-            some(charge) -> charge
-            none -> 0
+    /// What delivery to a region adds to an order.
+    function surcharge(region: Region) -> DeliverySurcharge {
+        var found: DeliverySurcharge = match map.get(surcharges, region) {
+            some(surcharge) -> surcharge
+            none -> 0%
         }
         return found
     }
+}
+```
+
+```jadpo check project=map-literal file=main.test.jadpo
+test "each region's delivery surcharge" {
+    assert delivery.surcharge(Region.mainland) == 0%
+    assert delivery.surcharge(Region.islands) == 15%
+    assert delivery.surcharge(Region.overseas) == 40%
+    assert delivery.surcharges == [Region.overseas: 40%, Region.islands: 15%, Region.mainland: 0%]  // in any order
 }
 ```
 
@@ -2282,8 +2292,41 @@ library delivery {
   order is the canonical order of its keys, whatever order it is written
   in, and it is sent as a JSON object ([Collections](#collections)).
 
-Not built yet: a map literal with entries. Until it is, start from `[]`
-and add each entry with `map.with`.
+A key that isn't written out is refused, and its edit starts from the
+entries that are and adds it with `map.with`:
+
+```jadpo check project=e-map-literal-key expect=type.map_literal_key
+type Loaf = Text {
+    min_length: 1
+}
+
+type Stock = Int {
+    min: 0
+}
+
+function first_delivery(loaf: Loaf) -> Map<Loaf, Stock> {
+    return ["rye": 12, loaf: 3]
+}
+```
+
+```text output
+error: `loaf` can't be a map literal's key
+ --> main.jadpo:10:24
+   |
+10 |     return ["rye": 12, loaf: 3]
+   |                        ^^^^ not a literal or a variant
+  reason: A map literal's keys are written out, each a literal of the key type or an enum variant, so every key is known while compiling and none can repeat another. Written as a key, `loaf` could be read as the text `"loaf"`.
+  next: Add this entry with `map.with` instead (agent)
+  fix:
+    10 - return ["rye": 12, loaf: 3]
+    10 + return map.with(["rye": 12], loaf, 3)
+  rule: type.map_literal_key
+  help: https://jadpo.dev/docs/errors/type.map_literal_key
+
+check failed: 1 error, 1 file
+
+next: jadpo fix  fixes this error for you, then checks again
+```
 
 ## When one type can stand in for another
 <!-- topic: when-one-type-can-stand-in-for-another -->
@@ -2426,7 +2469,6 @@ hovering over the `_` in the editor shows the same.
 | Feature | Status |
 |---|---|
 | Everything else on this page | Built. |
-| A map literal with entries | Not built yet: `["key": value]` where a map is expected ([A map literal](#a-map-literal)); until then, `[]` and `map.with`. |
 | `OAuthGrant` and the `Document` base | Not built yet: each comes with the features that use it. |
 | `FileUpload` and `UploadSlot` | Built: only the runtime makes an `UploadSlot`, which an action gives a client and a program reads as `token` and `max_size`, and as optional `url` on a plain slot or `part_size` and `parts_url` on one in parts. A `FileUpload` is text on the wire, sent in an `Input` and set on a `File` field by a write ([Uploading](16-built-in-services.md#uploading)). |
 | `BatchRun`, `BatchProgress`, `RowProblem`, `ImportSummary`, `ExportSummary`, `File` and `FileContents` | Partly built: only the runtime builds one. A program reads the batch types' fields, and an entity field keeps a `BatchRun` or a `File` as its JSON; a program reads no part of a `File` or a `FileContents`, which is `type.field_on_non_record`, and a `File` a route sends goes out as a signed link ([Downloading](16-built-in-services.md#downloading)). |
@@ -2483,6 +2525,7 @@ triggers it and the compiler's actual output.
 - [`type.copy_clash`](../errors/type.copy_clash.md)
 - [`type.copy_cycle`](../errors/type.copy_cycle.md)
 - [`type.map_key_boundary`](../errors/type.map_key_boundary.md)
+- [`type.map_literal_key`](../errors/type.map_literal_key.md)
 - [`syntax.type_parent_required`](../errors/syntax.type_parent_required.md)
 - [`syntax.type_block_required`](../errors/syntax.type_block_required.md)
 - [`syntax.variable_type_required`](../errors/syntax.variable_type_required.md)

@@ -698,7 +698,7 @@ page. Only `crypto.verify_totp` and HS256 are not built yet
 | Gap | Fix | Owning area | Unblocks |
 |---|---|---|---|
 | Walking sets and maps | `for` takes a `Set`, in area 2's canonical order; maps through `map.keys` | 2, 3 | Walking sets and maps |
-| A map literal | `[]` where a map is expected; entries as `["key": value]`, decided in area 2 (2026-11-29) and not built yet | 2 | Building maps |
+| A map literal | `[]` where a map is expected, and its entries written out as `["key": value]` (area 2, decided 2026-11-29 and built in chunk Q13); a key known only while the program runs is added with `map.with` | 2 | Building maps, a lookup table as a constant |
 | Inline functions of two values | Two parameters, `(a, b) -> ...`, for standard operations only (area 3) | 3 | `list.zip_with`, `map.filter`, `map.map_values` |
 | Maths without a `Float` | Maths on `Decimal` with `scale:` and `rounding:`, deterministic everywhere; still no `Float` | 2 | 8 `decimal` operations; geospatial distance |
 | Using a secret without reading it | Opaque key settings, used only as a `crypto` call's `key:` | 10 | `crypto` |
