@@ -199,13 +199,17 @@ public type ContentRating = Object {
     rating: Text
 }
 
-/// A body that rates films or games for age (area 19), written as it
-/// writes its name: `BBFC`, `MPA`, `PEGI`, `ESRB`.
+/// A body that rates films, games or television for age (area 19),
+/// written as it writes its name: `BBFC`, `MPA`, `PEGI`, `ESRB`, `USK`,
+/// `ACB`, and `US-TV` for US television's Parental Guidelines.
 public type ContentRatingScheme = Enum {
     bbfc
     mpa
     pegi
     esrb
+    usk
+    acb
+    us_tv
 }
 
 /// A continent (area 19), as UN M49 groups the world: written as its own
@@ -1410,8 +1414,9 @@ public type ZonedTime = ZonedTime {}
 // (chunk 5.5m2).
 
 /// What a barcode encodes, by its symbology (area 19): a GS1 retail code,
-/// Code 128's printable ASCII or a QR code's ISO 8859-1 text. Shown as its
-/// data.
+/// Code 128's printable ASCII, Code 39's 43 characters, PDF417's ASCII, or
+/// a QR code's, a Data Matrix's or an Aztec code's ISO 8859-1 text. Shown
+/// as its data.
 public type Barcode = Enum {
     ean13: {
         data: Ean13
@@ -1423,6 +1428,18 @@ public type Barcode = Enum {
         data: Text
     }
     qr_code: {
+        data: Text
+    }
+    code39: {
+        data: Text
+    }
+    data_matrix: {
+        data: Text
+    }
+    pdf417: {
+        data: Text
+    }
+    aztec: {
         data: Text
     }
 }
@@ -1464,11 +1481,15 @@ public type ClothingSize = Object {
 }
 
 /// The system a clothing size is in (area 19), written as its code: `UK`,
-/// `EU`, `US`.
+/// `EU`, `US`, `FR`, `IT`, `JP`, `AU`.
 public type ClothingSizeSystem = Enum {
     uk
     eu
     us
+    fr
+    it
+    jp
+    au
 }
 
 /// A shoe size in its system (area 19), written as a box writes it: `UK
@@ -1479,11 +1500,12 @@ public type ShoeSize = Object {
 }
 
 /// The system a shoe size is in (area 19), written as its code: `UK`,
-/// `EU`, `US`.
+/// `EU`, `US`, `JP`.
 public type ShoeSizeSystem = Enum {
     uk
     eu
     us
+    jp
 }
 
 /// A box's length, width and height (area 19), none below 0. Shown in

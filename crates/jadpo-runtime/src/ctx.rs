@@ -825,6 +825,40 @@ impl<'p> Ctx<'p> {
         }
     }
 
+    /// Keeps a route's values as it read them, for `jadpo test new
+    /// --from` (chunk E0c).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_route(
+        &self,
+        params: &[Option<jadpo_value::Value>],
+        input: Option<&jadpo_value::Value>,
+    ) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.route_read(self.now(), params, input);
+        }
+    }
+
+    /// Keeps each record a read gave, for `jadpo test new --from` (chunk
+    /// E0c).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_records(&self, plan: &jadpo_std::read::ReadPlan, value: &Value) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.records_read(plan, value);
+        }
+    }
+
+    /// Keeps what a provider call answered, for `jadpo test new --from`
+    /// (chunk E0c).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_called(&self, operation: String, answer: Result<Value, String>) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.called(operation, answer);
+        }
+    }
+
     /// Keeps a provider's request ID on the call span `begun` started
     /// (chunk O2).
     pub(crate) fn span_request_id(&mut self, begun: crate::spans::Begun, id: String) {

@@ -1556,6 +1556,10 @@ async fn run_with_caller(
         Read::Problems(problems) => return invalid_input(request_id, &problems),
         Read::Values { params, input } => (params, input),
     };
+    // What `jadpo test new --from` replays it with (chunk E0c).
+    if ctx.watching() {
+        ctx.timeline_route(&params, input.as_ref());
+    }
     let mut deadline = deadline;
     // A person's confirmation with their passkey, before anything runs
     // (area 8, "Confirm one request with a passkey"); taken as given for

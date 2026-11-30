@@ -39,7 +39,7 @@ fn jadpo(cwd: &Path, args: &[&str]) -> Output {
 /// A courier desk with a route that books a collection through its own
 /// integration, whose sandbox is `sandbox`; `development` is the
 /// connection's `development:` block, if any.
-fn desk(name: &str, sandbox: &str, development: &str) -> PathBuf {
+pub(crate) fn desk(name: &str, sandbox: &str, development: &str) -> PathBuf {
     let root = folder(name);
     write(
         &root,

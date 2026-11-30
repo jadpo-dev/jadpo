@@ -240,6 +240,13 @@ p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 # a run never holds more than it reads. The gzip members around the
 # deflate data (RFC 1952) and their CRC-32 are jadpo-runtime's own.
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+# The legacy encodings a file reader's `encoding:` declares (area 19,
+# "`csv`"; chunk L2b): encoding_rs, Firefox's decoder, (Apache-2.0 OR MIT)
+# AND BSD-3-Clause, whose tables are the WHATWG Encoding Standard's
+# indexes; pure Rust, its one dependency `cfg-if`, built for wasm32. Only
+# its decoders are reached, without replacement, so a byte its encoding
+# doesn't map stops the run rather than becoming U+FFFD.
+encoding_rs = { version = "=0.8.35" }
 # The code generator (jadpo-codegen only; docs/compiler-runtime.md §2.5,
 # "Compiled code"; chunk 8.1f): Rust built with `quote!` as tokens, parsed
 # into `syn`'s syntax tree, so output that doesn't parse is the generator's

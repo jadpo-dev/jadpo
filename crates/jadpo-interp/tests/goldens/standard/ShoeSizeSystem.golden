@@ -16,3 +16,8 @@ example US
 text US
 json "US"
 stored 'US'
+
+example JP
+text JP
+json "JP"
+stored 'JP'

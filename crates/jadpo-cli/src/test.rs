@@ -21,6 +21,23 @@ use crate::watch::WatchArgs;
 const CONTRACT: &str = "contract";
 
 pub fn test(call: &Call) -> Reply {
+    // A captured test (area 17, "Capturing a failing request as a test";
+    // chunk E0c).
+    if call.arguments.first().map(String::as_str) == Some("new") {
+        return crate::capture::test_new(call);
+    }
+    for flag in ["--from", "--from-event", "--url"] {
+        if call.value(flag).is_some() {
+            return Reply::failed(
+                Diagnostic::new(
+                    &rule::CLI_TEST_ARGUMENTS,
+                    format!("`{flag}` goes with `jadpo test new`"),
+                )
+                .reason("`jadpo test new` writes a route test that replays a request; running tests takes no request.")
+                .next(format!("Run `jadpo test new {flag} …`")),
+            );
+        }
+    }
     let contract = call.value("--kind") == Some(CONTRACT);
     let kind = match call.value("--kind") {
         None => None,

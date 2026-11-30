@@ -6320,6 +6320,19 @@ holds. `jadpo_batch_runs.estimated_total` is written by `ADVANCE` (a
 `NULL` keeps the last): a query's run's from `read::count`, its first
 page's statement under `count(*)` with its limit `NULL`, behind a
 savepoint; a file's from its items over how far into its text they end.
+
+**Legacy encodings** (area 19, "A file in a legacy encoding"; chunk
+L2b). A reader's `encoding:` is `READ_PARAMS`' last, a `TextEncoding`
+saved with the run right after the file, its place `FileRows::encoding`
+and its type in the run's shape. `batches::file::open` reads it from the
+saved values and `rows::read_in` takes it when the file has no
+byte-order mark; `rows::Encoding::Legacy` decodes a character at a time
+through encoding_rs's decoder for the WHATWG encoding `rows::whatwg`
+names, a byte at a time and without replacement, so a character a window
+cuts waits for the next window and a byte the index doesn't map is
+`RowFault::NotText`. Big5's four two-code-point sequences are
+`Next::Two`, which the CSV reader and the JSON walker read as two
+characters. Both executors reach it the same way, through the plan.
 `batches.status` gives it, and the items done once finished. `jadpo
 batches` reads the same rows through `batches::operator` (its list, a
 run by its id's last digits, a page of problems), works the estimated

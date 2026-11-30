@@ -1,0 +1,10 @@
+use planning/entities { Todo }
+
+/// No todo has that id.
+type TodoNotFound = Failure {
+    kind: FailureKind.not_found
+    message: "Todo not found."
+    client: {
+        todo_id: Todo.id
+    }
+}
