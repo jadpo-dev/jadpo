@@ -206,9 +206,7 @@ use shared/providers/acme_pay
 
 /// What a partner's system sends to start a subscription.
 type SubscriptionChoice = Input {
-    customer: AcmePay.Reference {
-        personal: none
-    }
+    customer: AcmePay.Reference
     offer_id: Offer.id
 }
 "#

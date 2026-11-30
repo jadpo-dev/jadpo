@@ -301,7 +301,7 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
         .collect();
     if !into_none.is_empty() {
         markdown.push_str(
-            "## Sent into fields labelled not personal\n\nEach action or function that sends personal data into a field its package labels `personal: none`, and why.\n\n| Where | Reason |\n|---|---|\n",
+            "## Sent into fields that are never personal\n\nEach action or function that sends personal data into a field its package labels `personal: none`, and why.\n\n| Where | Reason |\n|---|---|\n",
         );
         for decline in &into_none {
             let place = match &decline.subject {

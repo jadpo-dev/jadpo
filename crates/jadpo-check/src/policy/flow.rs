@@ -1024,11 +1024,11 @@ pub fn flow_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnosti
 #[salsa::tracked(returns(ref))]
 pub fn model_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic> {
     let models = crate::ai::settings(db, project).written;
-    let labelled = crate::ai_personal::marks(db, project)
+    let none_written = crate::ai_personal::marks(db, project)
         .fields
         .values()
         .any(|mark| mark.none);
-    if !(models || labelled) || !super::policy_clean(db, project) {
+    if !(models || none_written) || !super::policy_clean(db, project) {
         return Vec::new();
     }
     let mut out = Vec::new();

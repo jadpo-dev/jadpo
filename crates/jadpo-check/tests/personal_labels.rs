@@ -191,7 +191,7 @@ fn none_is_only_for_a_field_a_package_sends_that_can_be_none() {
     assert_eq!(
         found,
         [format!(
-            "{HOME}/types/charge_request.jadpo type.setting_value: `ChargeRequest.receipt_email` can't be labelled `personal: none`"
+            "{HOME}/types/charge_request.jadpo type.setting_value: `ChargeRequest.receipt_email` can't say `personal: none`"
         )]
     );
     let mut files = own(CHARGE_REQUEST, PAYER, &charge("", "\"order-1\""));
@@ -322,7 +322,7 @@ fn a_decline_with_a_reason_answers_it_and_the_report_lists_it() {
     let report = jadpo_check::personal_data::report(&db, project);
     assert!(
         report.markdown.contains(
-            "## Sent into fields labelled not personal\n\nEach action or function that sends personal data into a field its package labels `personal: none`, and why.\n\n| Where | Reason |\n|---|---|\n| `charge` in `domains/billing/actions/charge.jadpo` | Tidepay's contract treats references as personal data |\n"
+            "## Sent into fields that are never personal\n\nEach action or function that sends personal data into a field its package labels `personal: none`, and why.\n\n| Where | Reason |\n|---|---|\n| `charge` in `domains/billing/actions/charge.jadpo` | Tidepay's contract treats references as personal data |\n"
         ),
         "{}",
         report.markdown

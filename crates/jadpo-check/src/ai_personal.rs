@@ -270,7 +270,7 @@ pub(crate) fn none_problem(
     Some(
         Diagnostic::new(
             &rule::TYPE_SETTING_VALUE,
-            format!("`{host}.{field}` can't be labelled `personal: none`"),
+            format!("`{host}.{field}` can't say `personal: none`"),
         )
         .at(span, format!("{} is personal data", a_type(standard)))
         .reason(format!(

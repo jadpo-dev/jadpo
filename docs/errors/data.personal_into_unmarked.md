@@ -287,6 +287,8 @@ publisher:
 /// Charges a user.
 decline data.personal_into_unmarked: "Tidepay's contract with us covers references as personal data"
 action charge(user_id: User.id) fails UserNotFound -> Tidepay.Charge {
+    ...
+}
 ```
 
 ```jadpo check project=pi-unmarked-declined file=domains/billing/actions/charge.jadpo hidden
@@ -400,7 +402,7 @@ entity User {
 ```
 
 The address is still sent, and the personal-data report lists the action
-under "Sent into fields labelled not personal" with your reason.
+under "Sent into fields that are never personal" with your reason.
 
 ## Related
 
