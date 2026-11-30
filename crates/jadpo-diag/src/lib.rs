@@ -666,6 +666,8 @@ rules! {
         "Flags' settings in `app.jadpo` hold something other than a database's `store:`";
     FLAG_STORE_REQUIRED: "flag.store_required", area 16, Error, Human,
         "An app declares flags but no database named to keep their state in, because it has several databases or none";
+    FLAG_TENANT_READ: "flag.tenant_read", area 16, Error, Agent,
+        "A read of a flag decided by tenant names no tenant, or a read of a flag decided by user names one";
     FLAG_UNKNOWN: "flag.unknown", area 16, Error, Agent,
         "Code or a test's `flags:` names a flag that `flags { }` doesn't declare";
     FLAG_VALUE_UNTESTED: "flag.value_untested", area 16, Error, Agent,

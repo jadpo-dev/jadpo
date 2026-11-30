@@ -284,12 +284,18 @@ fn flags_entry(db: &dyn Db, project: Project, served: &super::served::Served) ->
         entry.push("authentication none");
     }
     entry.push("status 200");
-    for flag in crate::flags::flags(db, project)
-        .flags
-        .iter()
-        .filter(|flag| flag.client)
-    {
-        entry.push(format!("flag {}: {}", flag.name, flag.ty));
+    let flags = crate::flags::flags(db, project);
+    let client: Vec<&crate::flags::Flag> = flags.flags.iter().filter(|flag| flag.client).collect();
+    // A tenant's flags are asked for with `?tenant=` (chunk B17).
+    if client.iter().any(|flag| flag.by_tenant) {
+        entry.push("query tenant: Uuid");
+    }
+    for flag in client {
+        if flag.by_tenant {
+            entry.push(format!("flag {}: {} by tenant", flag.name, flag.ty));
+        } else {
+            entry.push(format!("flag {}: {}", flag.name, flag.ty));
+        }
     }
     Generated {
         at: (path, order_of(jadpo_std::HttpMethod::Get)),

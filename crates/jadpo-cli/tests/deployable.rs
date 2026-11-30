@@ -2127,6 +2127,59 @@ fn terminate(child: &Child) {
         .expect("kill runs");
 }
 
+/// Flags decided by tenant in compiled code (area 16, "A flag for each
+/// tenant"; chunk B17): the deployable answers what `jadpo dev` answers
+/// (`tenant_flags.rs`), one company's members all getting the value set
+/// for it, in a route and a subscriber, and anyone else's `GET /flags`
+/// leaving it out.
+#[test]
+fn a_deployable_gives_one_companys_members_its_flag() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/tenant-flags");
+    let _ = fs::remove_dir_all(root.join("database"));
+    for (path, text) in crate::tenant_flags::files() {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+        fs::write(path, text).expect("source");
+    }
+    for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
+        let done = jadpo(&root, args);
+        assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
+    }
+    let built = jadpo(&root, &["build", "--json"]);
+    assert_eq!(built.code, 0, "{}{}", built.stdout, built.stderr);
+    let server = jadpo_test::postgres::Server::start().expect("server");
+    let main = server.create_database("tenant_flags").expect("main");
+    let loaded = jadpo_db::load(&root);
+    let steps = jadpo_check::data::migrations::store_steps(
+        jadpo_check::data::migrations::migrations(&loaded.db, loaded.project),
+    );
+    apply(&main, &steps["main"]);
+    let url = as_url(&main);
+    let binary = root.join("build/target/app/app");
+    let (mut child, lines) = start(&binary, &[("PORT", "0"), ("DATABASE_URL", url.as_str())]);
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("an address").to_string();
+    crate::tenant_flags::one_company_gets_its_flag(&root, &url, &|method, path, token, body| {
+        let bearer = token.map(|token| format!("Bearer {token}"));
+        let headers: Vec<(&str, &str)> = bearer
+            .as_deref()
+            .map(|bearer| vec![("authorization", bearer)])
+            .unwrap_or_default();
+        let (status, _, body) = exchanged_with(&address, method, path, &headers, body);
+        (status, body)
+    });
+    terminate(&child);
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// A compiled deployable takes an erased person out of both flag tables
 /// (area 16, "The log"): with the flags beside the member, by the response.
 #[test]

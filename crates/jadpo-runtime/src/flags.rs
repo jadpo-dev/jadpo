@@ -15,7 +15,10 @@
 //! of users chosen by a stable hash of the flag's name and the user's `id`
 //! ([`bucket`]); then everyone's value, at first the `default:`. A service,
 //! a schedule's run and a subscriber's delivery have no user, so they get
-//! everyone's value.
+//! everyone's value. A flag decided by tenant (chunk B17) is chosen the
+//! same way by the tenant each read names, from its named tenants and
+//! its share of tenants, whoever is calling, so everyone in a company,
+//! and the background work done for it, gets one value.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -30,7 +33,8 @@ use crate::{Executor, Host, SqlValue};
 pub const REFRESH_MS: i64 = 5_000;
 
 /// Reads every flag's state.
-pub const READ: &str = "SELECT \"flag\", \"value\", \"users\", \"shares\" FROM \"jadpo_flags\"";
+pub const READ: &str =
+    "SELECT \"flag\", \"value\", \"users\", \"shares\", \"tenants\" FROM \"jadpo_flags\"";
 
 /// One flag's state, as `jadpo_flags` keeps it, each value as its place
 /// among the flag's values.
@@ -40,8 +44,11 @@ pub struct Row {
     pub value: Option<u32>,
     /// Each named user's fixed value, by the user's `id` in lowercase.
     pub users: Vec<(String, u32)>,
-    /// Each share of users given a value, in order, as a percentage.
+    /// Each share of users given a value, in order, as a percentage: of
+    /// tenants, on a flag decided by tenant.
     pub shares: Vec<(u32, u8)>,
+    /// Each named tenant's fixed value, by the tenant's `id` in lowercase.
+    pub tenants: Vec<(String, u32)>,
 }
 
 /// Every flag's state, by the flag's number in the plan; a flag with no
@@ -60,30 +67,31 @@ impl State {
             rows: vec![None; plan.flags.len()],
         };
         for row in rows {
-            let [SqlValue::Text(name), value, users, shares, ..] = row.as_slice() else {
+            let [SqlValue::Text(name), value, users, shares, rest @ ..] = row.as_slice() else {
                 continue;
             };
             let Some((at, flag)) = plan.flag(name) else {
                 continue;
+            };
+            let flag_value = |text: &str| flag.value(text);
+            let named = |column: Option<&SqlValue>| -> Vec<(String, u32)> {
+                match column.and_then(json) {
+                    Some(serde_json::Value::Object(named)) => named
+                        .into_iter()
+                        .filter_map(|(id, value)| {
+                            Some((id.to_ascii_lowercase(), flag_value(value.as_str()?)?))
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                }
             };
             let read = Row {
                 value: match value {
                     SqlValue::Text(text) => flag.value(text),
                     _ => None,
                 },
-                users: json(users)
-                    .and_then(|users| match users {
-                        serde_json::Value::Object(users) => Some(
-                            users
-                                .into_iter()
-                                .filter_map(|(id, value)| {
-                                    Some((id.to_ascii_lowercase(), flag.value(value.as_str()?)?))
-                                })
-                                .collect(),
-                        ),
-                        _ => None,
-                    })
-                    .unwrap_or_default(),
+                users: named(Some(users)),
+                tenants: named(rest.first()),
                 shares: json(shares)
                     .and_then(|shares| match shares {
                         serde_json::Value::Array(shares) => Some(
@@ -110,14 +118,20 @@ impl State {
     }
 
     /// The value flag number `at` gives the user whose `id` is `user`, or
-    /// anyone else with `None`, as a place among its values.
+    /// anyone else with `None`, as a place among its values; on a flag
+    /// decided by tenant, `user` is the `id` of the tenant the read names.
     pub fn choose(&self, at: u32, flag: &FlagPlan, user: Option<&str>) -> u32 {
         let Some(Some(row)) = self.rows.get(at as usize) else {
             return flag.default;
         };
         if let Some(user) = user {
             let user = user.to_ascii_lowercase();
-            if let Some((_, value)) = row.users.iter().find(|(id, _)| *id == user) {
+            let named = if flag.by_tenant {
+                &row.tenants
+            } else {
+                &row.users
+            };
+            if let Some((_, value)) = named.iter().find(|(id, _)| *id == user) {
                 return *value;
             }
             let bucket = bucket(&flag.name, &user);
@@ -141,8 +155,8 @@ fn json(value: &SqlValue) -> Option<serde_json::Value> {
     }
 }
 
-/// Where the user whose `id` is `user` falls for flag `flag`, from 0 to
-/// 99: the first eight bytes of the BLAKE3 hash of the flag's name, a zero
+/// Where the user, or the tenant, whose `id` is `user` falls for flag
+/// `flag`, from 0 to 99: the first eight bytes of the BLAKE3 hash of the flag's name, a zero
 /// byte and the id in lowercase, as a little-endian number, modulo 100.
 /// The same user always falls in the same place, so raising a share from
 /// 10% to 20% keeps the first 10% in, and each flag places users apart.
@@ -170,6 +184,15 @@ pub fn user_of(caller: Option<&crate::Caller>) -> Option<String> {
                 _ => None,
             }
         }
+        _ => None,
+    }
+}
+
+/// The `id` a read names its tenant by, as the runtime holds it: what a
+/// flag decided by tenant is chosen by (chunk B17).
+pub fn tenant_of(tenant: Option<&Value>) -> Option<String> {
+    match tenant? {
+        Value::Uuid(id) => Some(id.to_string()),
         _ => None,
     }
 }
@@ -271,21 +294,40 @@ pub struct Given {
     pub users: Vec<(String, String)>,
     /// Each share, in order, with its percentage.
     pub shares: Vec<(String, u8)>,
+    /// Each named tenant's value, by the tenant's `id` in lowercase, in
+    /// `id` order: only on a flag decided by tenant (chunk B17).
+    pub tenants: Vec<(String, String)>,
+}
+
+/// Ids named with a value, as a JSON object.
+fn named_json(named: &[(String, String)]) -> serde_json::Value {
+    serde_json::Value::Object(
+        named
+            .iter()
+            .map(|(id, value)| (id.clone(), serde_json::Value::String(value.clone())))
+            .collect(),
+    )
+}
+
+/// Ids named with a value as `jadpo_flags` keeps them: a JSON object, or
+/// `NULL` for none.
+fn named_column(named: &[(String, String)]) -> SqlValue {
+    if named.is_empty() {
+        return SqlValue::Null(jadpo_std::SqlType::Json);
+    }
+    SqlValue::Json(named_json(named).to_string())
 }
 
 impl Given {
     /// Its named users as `jadpo_flags` keeps them: a JSON object, or
     /// `NULL` for none.
     fn users_column(&self) -> SqlValue {
-        if self.users.is_empty() {
-            return SqlValue::Null(jadpo_std::SqlType::Json);
-        }
-        let object: serde_json::Map<String, serde_json::Value> = self
-            .users
-            .iter()
-            .map(|(id, value)| (id.clone(), serde_json::Value::String(value.clone())))
-            .collect();
-        SqlValue::Json(serde_json::Value::Object(object).to_string())
+        named_column(&self.users)
+    }
+
+    /// Its named tenants as `jadpo_flags` keeps them.
+    fn tenants_column(&self) -> SqlValue {
+        named_column(&self.tenants)
     }
 
     /// Its shares as `jadpo_flags` keeps them: a JSON array of `[value,
@@ -307,18 +349,20 @@ impl Given {
     }
 
     /// The whole state as one JSON object, as `jadpo_flag_changes` logs
-    /// it and `--json` shows it: `value`, `users` and `shares`.
+    /// it and `--json` shows it: `value`, `users` and `shares`, and
+    /// `tenants` when it names any.
     pub fn json(&self) -> serde_json::Value {
-        let users: serde_json::Map<String, serde_json::Value> = self
-            .users
-            .iter()
-            .map(|(id, value)| (id.clone(), serde_json::Value::String(value.clone())))
-            .collect();
-        serde_json::json!({
+        let mut json = serde_json::json!({
             "value": self.value,
-            "users": users,
+            "users": named_json(&self.users),
             "shares": self.shares_json(),
-        })
+        });
+        if !self.tenants.is_empty()
+            && let Some(object) = json.as_object_mut()
+        {
+            object.insert("tenants".to_string(), named_json(&self.tenants));
+        }
+        json
     }
 
     /// The one value every caller gets, when there is one: each named
@@ -326,7 +370,11 @@ impl Given {
     /// are the same.
     pub fn uniform<'a>(&'a self, default: &'a str) -> Option<&'a str> {
         let everyone = self.value.as_deref().unwrap_or(default);
-        let same = self.users.iter().all(|(_, value)| value == everyone)
+        let same = self
+            .users
+            .iter()
+            .chain(&self.tenants)
+            .all(|(_, value)| value == everyone)
             && self
                 .shares
                 .iter()
@@ -346,13 +394,13 @@ pub struct Stored {
 }
 
 /// Every flag's row, in name order.
-pub const READ_STORED: &str = "SELECT \"flag\", \"value\", \"users\", \"shares\", \"set_at\" FROM \"jadpo_flags\" ORDER BY \"flag\"";
+pub const READ_STORED: &str = "SELECT \"flag\", \"value\", \"users\", \"shares\", \"set_at\", \"tenants\" FROM \"jadpo_flags\" ORDER BY \"flag\"";
 
 /// A change kept, with its log row: `INSERT` while the flag has no row.
-pub const INSERT_STATE: &str = "WITH \"c\" AS (INSERT INTO \"jadpo_flags\" (\"flag\", \"value\", \"users\", \"shares\", \"set_at\") VALUES ($1, $2, $3, $4, $5) ON CONFLICT (\"flag\") DO NOTHING RETURNING \"flag\") INSERT INTO \"jadpo_flag_changes\" (\"id\", \"made_at\", \"flag\", \"action\", \"was\", \"now\", \"operator\", \"role\") SELECT $6, $5, \"c\".\"flag\", $7, NULL, $8, $9, session_user FROM \"c\" RETURNING \"role\"";
+pub const INSERT_STATE: &str = "WITH \"c\" AS (INSERT INTO \"jadpo_flags\" (\"flag\", \"value\", \"users\", \"shares\", \"set_at\", \"tenants\") VALUES ($1, $2, $3, $4, $5, $10) ON CONFLICT (\"flag\") DO NOTHING RETURNING \"flag\") INSERT INTO \"jadpo_flag_changes\" (\"id\", \"made_at\", \"flag\", \"action\", \"was\", \"now\", \"operator\", \"role\") SELECT $6, $5, \"c\".\"flag\", $7, NULL, $8, $9, session_user FROM \"c\" RETURNING \"role\"";
 
 /// A change kept, with its log row, to the row as it was read.
-pub const UPDATE_STATE: &str = "WITH \"c\" AS (UPDATE \"jadpo_flags\" SET \"value\" = $2, \"users\" = $3, \"shares\" = $4, \"set_at\" = $5 WHERE \"flag\" = $1 AND \"set_at\" = $10 RETURNING \"flag\") INSERT INTO \"jadpo_flag_changes\" (\"id\", \"made_at\", \"flag\", \"action\", \"was\", \"now\", \"operator\", \"role\") SELECT $6, $5, \"c\".\"flag\", $7, $11, $8, $9, session_user FROM \"c\" RETURNING \"role\"";
+pub const UPDATE_STATE: &str = "WITH \"c\" AS (UPDATE \"jadpo_flags\" SET \"value\" = $2, \"users\" = $3, \"shares\" = $4, \"set_at\" = $5, \"tenants\" = $12 WHERE \"flag\" = $1 AND \"set_at\" = $10 RETURNING \"flag\") INSERT INTO \"jadpo_flag_changes\" (\"id\", \"made_at\", \"flag\", \"action\", \"was\", \"now\", \"operator\", \"role\") SELECT $6, $5, \"c\".\"flag\", $7, $11, $8, $9, session_user FROM \"c\" RETURNING \"role\"";
 
 /// The row deleted, so everyone gets the `default:`, with its log row.
 pub const DELETE_STATE: &str = "WITH \"c\" AS (DELETE FROM \"jadpo_flags\" WHERE \"flag\" = $1 AND \"set_at\" = $6 RETURNING \"flag\") INSERT INTO \"jadpo_flag_changes\" (\"id\", \"made_at\", \"flag\", \"action\", \"was\", \"now\", \"operator\", \"role\") SELECT $3, $2, \"c\".\"flag\", $4, $7, NULL, $5, session_user FROM \"c\" RETURNING \"role\"";
@@ -369,21 +417,26 @@ pub async fn stored(database: &dyn crate::Database) -> Result<Vec<Stored>, crate
                 users,
                 shares,
                 SqlValue::Timestamp(set_at),
-                ..,
+                rest @ ..,
             ] = row.as_slice()
             else {
                 return None;
             };
-            let mut users: Vec<(String, String)> = match json(users) {
-                Some(serde_json::Value::Object(users)) => users
-                    .into_iter()
-                    .filter_map(|(id, value)| {
-                        Some((id.to_ascii_lowercase(), value.as_str()?.to_string()))
-                    })
-                    .collect(),
-                _ => Vec::new(),
+            let named = |column: Option<&SqlValue>| -> Vec<(String, String)> {
+                let mut named: Vec<(String, String)> = match column.and_then(json) {
+                    Some(serde_json::Value::Object(named)) => named
+                        .into_iter()
+                        .filter_map(|(id, value)| {
+                            Some((id.to_ascii_lowercase(), value.as_str()?.to_string()))
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                named.sort();
+                named
             };
-            users.sort();
+            let users = named(Some(users));
+            let tenants = named(rest.first());
             let shares = match json(shares) {
                 Some(serde_json::Value::Array(shares)) => shares
                     .iter()
@@ -408,6 +461,7 @@ pub async fn stored(database: &dyn crate::Database) -> Result<Vec<Stored>, crate
                     },
                     users,
                     shares,
+                    tenants,
                 },
                 set_at: *set_at,
             })
@@ -465,6 +519,7 @@ pub async fn change(
                         SqlValue::Text(action.to_string()),
                         logged(now),
                         SqlValue::Text(operator.to_string()),
+                        now.tenants_column(),
                     ],
                 )
                 .await?
@@ -485,6 +540,7 @@ pub async fn change(
                         SqlValue::Text(operator.to_string()),
                         SqlValue::Timestamp(was.set_at),
                         logged(&was.kept),
+                        now.tenants_column(),
                     ],
                 )
                 .await?
@@ -525,6 +581,7 @@ mod tests {
                     values: vec!["classic".into(), "compact".into(), "wide".into()],
                     default: 0,
                     client: false,
+                    by_tenant: false,
                 },
                 FlagPlan {
                     name: "new_checkout".into(),
@@ -532,6 +589,15 @@ mod tests {
                     values: vec!["false".into(), "true".into()],
                     default: 0,
                     client: false,
+                    by_tenant: false,
+                },
+                FlagPlan {
+                    name: "new_invoices".into(),
+                    enum_type: None,
+                    values: vec!["false".into(), "true".into()],
+                    default: 0,
+                    client: true,
+                    by_tenant: true,
                 },
             ],
             store: Some("main".into()),
@@ -557,6 +623,7 @@ mod tests {
             text(value),
             json(users),
             json(shares),
+            SqlValue::Null(jadpo_std::SqlType::Json),
         ]
     }
 
@@ -684,6 +751,60 @@ mod tests {
     }
 
     #[test]
+    fn a_flag_decided_by_tenant_is_chosen_by_the_tenant_named_never_by_a_user() {
+        let plan = plan();
+        let flag = &plan.flags[2];
+        let northwind = user(1);
+        let mut row = row(
+            "new_invoices",
+            Some("false"),
+            Some(&format!(r#"{{"{}": "true"}}"#, user(2))),
+            Some(r#"[["true", 30]]"#),
+        );
+        row[4] = SqlValue::Json(format!(r#"{{"{}": "true"}}"#, northwind.to_uppercase()));
+        let state = State::read(&plan, &[row]);
+        assert_eq!(state.rows[2].as_ref().expect("a row").tenants.len(), 1);
+        // A named tenant's value, whoever reads it.
+        assert_eq!(state.choose(2, flag, Some(&northwind)), 1);
+        // A named user's id is never a tenant's: it falls in the share or
+        // gets everyone's value, as any other tenant.
+        let expected = u32::from(bucket("new_invoices", &user(2)) < 30);
+        assert_eq!(state.choose(2, flag, Some(&user(2))), expected);
+        // A share of tenants, stable by the tenant's id.
+        let tenants: Vec<String> = (10..1010).map(user).collect();
+        let on = tenants
+            .iter()
+            .filter(|id| state.choose(2, flag, Some(id)) == 1)
+            .count();
+        assert!((220..380).contains(&on), "{on} of 1000 in a 30% share");
+        for id in &tenants {
+            assert_eq!(
+                state.choose(2, flag, Some(id)),
+                u32::from(bucket("new_invoices", id) < 30)
+            );
+        }
+        // No tenant named gives everyone's value.
+        assert_eq!(state.choose(2, flag, None), 0);
+    }
+
+    #[test]
+    fn named_tenants_are_kept_logged_and_counted_in_one_value() {
+        let given = Given {
+            value: Some("false".into()),
+            users: Vec::new(),
+            shares: Vec::new(),
+            tenants: vec![(user(1), "true".into())],
+        };
+        assert_eq!(given.uniform("false"), None);
+        assert_eq!(given.json()["tenants"][user(1)], "true");
+        assert!(Given::default().json().get("tenants").is_none());
+        assert_eq!(
+            given.tenants_column(),
+            SqlValue::Json(format!(r#"{{"{}":"true"}}"#, user(1)))
+        );
+    }
+
+    #[test]
     fn a_state_is_uniform_only_when_every_caller_gets_one_value() {
         let given = |value: Option<&str>, users: &[&str], shares: &[(&str, u8)]| Given {
             value: value.map(str::to_string),
@@ -696,6 +817,7 @@ mod tests {
                 .iter()
                 .map(|(value, percent)| (value.to_string(), *percent))
                 .collect(),
+            tenants: Vec::new(),
         };
         assert_eq!(given(None, &[], &[]).uniform("false"), Some("false"));
         assert_eq!(

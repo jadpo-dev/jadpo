@@ -158,6 +158,7 @@ pub(super) fn children(node: &Node) -> Vec<SiteId> {
             }
             Expr::Binary { lhs, rhs, .. } => out.extend([*lhs, *rhs]),
             Expr::Unary { operand, .. } => out.push(*operand),
+            Expr::Flag { tenant, .. } => out.extend(*tenant),
             Expr::Match { subject, arms, .. } => {
                 out.extend(*subject);
                 for arm in arms {
@@ -224,7 +225,6 @@ pub(super) fn children(node: &Node) -> Vec<SiteId> {
             | Expr::Stored { .. }
             | Expr::Propagate { .. }
             | Expr::Config { .. }
-            | Expr::Flag { .. }
             | Expr::Constant { .. }
             | Expr::Now
             | Expr::Made { .. }

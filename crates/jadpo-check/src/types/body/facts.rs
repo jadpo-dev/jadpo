@@ -118,6 +118,10 @@ pub(crate) enum Reach {
     },
     /// `prompts.render(prompt)` (area 21): the prompt's name.
     Prompt(String),
+    /// `flags.<name>(<tenant id>)`, a flag decided by tenant read for the
+    /// tenant named (area 16, "A flag for each tenant"; chunk B17): the
+    /// flag's name.
+    Flag(String),
     /// `ai.generate(prompt, as: T)` (area 21, "The `ai` capability"; chunk
     /// 5.5v3): the prompt's name, the model's in `ai: { models: }` and the
     /// call's options, written out. `T` is the call's type.

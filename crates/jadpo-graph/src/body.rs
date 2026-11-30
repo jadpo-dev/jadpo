@@ -433,9 +433,12 @@ pub enum Expr {
         field: Key,
     },
     /// `flags.<name>`: a feature flag's value, worked out for the caller
-    /// once per operation (area 16, "Feature flags").
+    /// once per operation (area 16, "Feature flags"); `flags.<name>(<id>)`
+    /// on a flag decided by tenant, for the tenant `tenant` gives (chunk
+    /// B17).
     Flag {
         flag: Key,
+        tenant: Option<SiteId>,
     },
     /// A constant's value (area 3, Constants): `free_delivery_from` beside
     /// its declaration, `pricing.vat_rate` from a library. Its value was
