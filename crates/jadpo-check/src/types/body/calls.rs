@@ -226,6 +226,10 @@ impl Body<'_> {
         let mut head = text(&first);
         let mut rest: Vec<String> = rest.iter().map(text).collect();
         let written = format!("{head}.{}", rest.join("."));
+        // A flag read for the tenant it names (area 16; chunk B17).
+        if head == crate::flags::FLAGS && !self.is_local(&head) {
+            return self.flag_call(callee, call, &rest);
+        }
         // A package's names are written through it (area 11):
         // `Postcodes.uk.parse(...)` calls its library `Postcodes.uk`, and
         // `Postcodes.UkPostcode(...)` builds its type.
@@ -1035,6 +1039,98 @@ impl Body<'_> {
 
     pub(super) fn arg_name(arg: &ast::Arg) -> Option<String> {
         arg.name().as_ref().and_then(tree::name_text)
+    }
+
+    /// `flags.<name>(<tenant id>)` (area 16, "A flag for each tenant";
+    /// chunk B17): a flag decided by tenant, read for the tenant whose
+    /// `id` is given, as the tenancy reference's type. Naming a tenant on
+    /// a flag decided by user, or none on one decided by tenant, is
+    /// `flag.tenant_read`.
+    fn flag_call(
+        &mut self,
+        callee: &Expr,
+        call: &ast::CallExpr,
+        rest: &[String],
+    ) -> (Ty, CallKind, Reach) {
+        let refused = (Ty::Error, CallKind::Other, Reach::Unknown);
+        let span = self.span(callee);
+        let [name] = rest else {
+            self.args_only(call);
+            self.out.push(crate::not_value::member_diagnostic(
+                &tree::written(callee.syntax()),
+                span,
+            ));
+            return refused;
+        };
+        let written = format!("{}.{name}", crate::flags::FLAGS);
+        let found = crate::flags::flag_type(
+            self.db,
+            self.project,
+            crate::lookups::Name::new(self.db, name.clone()),
+        );
+        let Some(ty) = found.clone() else {
+            self.args_only(call);
+            self.out.push(crate::flags::unknown(
+                self.db,
+                self.project,
+                name,
+                span,
+                false,
+            ));
+            return refused;
+        };
+        if ty.is_error() {
+            self.args_only(call);
+            return refused;
+        }
+        if self.context.is_pure() {
+            self.args_only(call);
+            self.out.push(crate::flags::read_context(
+                &written,
+                self.context.with_a(),
+                span,
+            ));
+            return refused;
+        }
+        let by_tenant = crate::flags::flag_by_tenant(
+            self.db,
+            self.project,
+            crate::lookups::Name::new(self.db, name.clone()),
+        )
+        .unwrap_or(false);
+        if !by_tenant {
+            self.args_only(call);
+            let whole = self.span(call);
+            self.out.push(crate::flags::tenant_given(name, whole));
+            return refused;
+        }
+        let tenant = crate::flags::tenant_id_type(self.db, self.project);
+        if Self::arguments(call).is_empty() {
+            let shown = tenant.as_ref().map(|ty| match ty {
+                Ty::Field(entity, _) => entity.clone(),
+                other => other.to_string(),
+            });
+            let whole = self.span(call);
+            self.out
+                .push(crate::flags::tenant_missing(name, shown.as_deref(), whole));
+            return refused;
+        }
+        match tenant {
+            Some(tenant) => {
+                let sig = Sig {
+                    params: vec![("tenant".to_string(), tenant)],
+                    result: ty.clone(),
+                    fails: Vec::new(),
+                };
+                self.args(&sig, call, &written);
+            }
+            // The flag's declaration says the app has no tenant.
+            None => self.args_only(call),
+        }
+        self.facts
+            .flags
+            .insert(node_key(call.syntax()), name.clone());
+        (ty, CallKind::Other, Reach::Flag(name.clone()))
     }
 
     /// Types every argument without an expected type.

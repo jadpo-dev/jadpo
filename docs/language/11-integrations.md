@@ -4402,18 +4402,18 @@ written once and tested, without reaching into the apps that install it.
   Package events travel through the app's outbox like any other.
 - **Package code runs only when started**: by the app calling it, or by
   the outside world through a webhook or a poll the app subscribes to.
-- **A package reads only its own code.** Its `use` lines name its own
-  folders, and it may use the built-in types and the standard library, but
-  nothing of the app that installs it: not `shared/`, a domain, a root
-  file or another package. So a package means the same in every app, and
+- **A package reads only its own code.** It names its own declarations
+  bare, with no `use` line, and it may use the built-in types and the
+  standard library, but nothing of the app that installs it: not `shared/`,
+  a domain, a root file or another package. So a package means the same in every app, and
   the verifier, which checks it with no app at all, checks what each app
   runs. A value of the app's reaches a package only as an argument of the
   package's own types, or as an `AnyObject`
   ([Other built-in types](02-values-and-types.md#other-built-in-types)).
   The app's own integration in `shared/providers/` follows the same rule,
-  so it can be published unchanged. A `use` line that reaches out of the
-  package is `package.reads_app`. Not built yet: that error; until it is,
-  keep a package's `use` lines to its own folders.
+  so it can be published unchanged. A `use` line in a package, or a name
+  only the app declares or written through another package, is
+  [`package.reads_app`](../errors/package.reads_app.md).
 
 A package's API can also be a container Jadpo runs, which isn't built yet:
 [Running a service in a container](#running-a-service-in-a-container).
@@ -8987,6 +8987,7 @@ package's name, as its types are.
 | The package format, names and the lock | Built. |
 | The surface, `jadpo package show` and `jadpo package check` with the publishing bar | Built. |
 | Installing: `add` from a folder or git, `update`, `remove`, `link` and `unlink` | Built. |
+| What package code reads (`package.reads_app`), installed and the app's own integration | Built. |
 | Connections to packages and the network report | Built. |
 | Lazy loading, the package cache and two versions side by side | Built. |
 | The OpenAPI importer, and the scoped review of an import's types | Built. |
@@ -9028,8 +9029,9 @@ index's keys, `provider.jadpo`'s keys, `hosts:` with `runs:`, reserved
 and taken names, a `provide` mapping that computes a value or names no
 capability a package fills (`package.provider_invalid`), a resource and
 an action of one name and a public action that emits
-(`package.action_invalid`), and subscribing to a non-public event
-(`package.not_public`) under "Package errors"; a
+(`package.action_invalid`), subscribing to a non-public event
+(`package.not_public`) and package code reading the app
+(`package.reads_app`) under "Package errors"; a
 surface that differs at install and a link in CI under "Installing
 errors"; a decoder that fails on a recording and a field's `decode:` and
 `encode:` that don't round-trip under "Recording errors"; a connection's
@@ -9209,6 +9211,7 @@ public type SlotTaken = Failure {
 - [`package.reserved_name`](../errors/package.reserved_name.md)
 - [`package.name_taken`](../errors/package.name_taken.md)
 - [`package.not_public`](../errors/package.not_public.md)
+- [`package.reads_app`](../errors/package.reads_app.md)
 - [`package.action_invalid`](../errors/package.action_invalid.md)
 - [`package.not_locked`](../errors/package.not_locked.md)
 - [`package.not_installed`](../errors/package.not_installed.md)

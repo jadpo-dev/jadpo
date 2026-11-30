@@ -1643,76 +1643,23 @@ unknown state or action `cli.privacy_arguments`.
 
 A package is code you install rather than write: a library, or a provider
 package that calls an outside service such as Stripe ([External
-services](11-integrations.md)). These commands install, inspect, change and
-publish them. Each built one takes `--json`, and an unknown package,
-connection or operation is `cli.package_arguments`, with the nearest.
+services](11-integrations.md)). These commands install, inspect and change
+the packages an app uses; making and publishing one is [Commands for making
+and publishing packages](#commands-for-making-and-publishing-packages). Each
+built one takes `--json`, and an unknown package, connection or operation is
+`cli.package_arguments`, with the nearest.
 
 | Command | Does |
 |---|---|
-| `jadpo package new <Name> --library` or `--provider` `[--publisher <handle>]` | Starts a package in its own repository |
 | `jadpo package add <name or source>` | Installs a package |
 | `jadpo package import <format> <file>` | Turns a published API description into the app's own integration |
-| `jadpo package update <name> [--plan]` / `remove <name>` | Moves a package to a new version, shows what moving it would reach, or removes it |
+| `jadpo package update <name> [--to <version>] [--plan]` / `remove <name>` | Moves a package to a new version, shows what moving it would reach, or removes it |
+| `jadpo package outdated` | Lists each installed package's newer releases and advisories |
 | `jadpo package show <name> [<declaration>]` | Prints a package's description and public surface |
 | `jadpo package link <path>` / `unlink <name>` | Compiles the app against a package's live checkout |
 | `jadpo package recipe <package> <recipe> --into <domain>` | Copies a package's recipe into your code |
-| `jadpo package record <connection> <operation>` | Confirms an operation against the sandbox and saves the recording |
-| `jadpo package conform <package> <capability>` | Runs a capability's conformance suite |
-| `jadpo package protocol <document>` | Checks a registry's OpenAPI document against the registry protocol |
-| `jadpo package check` | Runs the publishing bar on a package |
-| `jadpo package publish [--dry-run]` | Asks the registry to release the package from a tag |
-| `jadpo package preview [<folder>]` | Serves the package's registry page locally |
 | `jadpo package search <words> [--from <type>] [--to <type>] [--kind <kind>]` | Finds packages and standard-library functions for a need |
 | `jadpo package audit` | Lists the advisories against the app's packages, and whether the app reaches each |
-| `jadpo package verify <folder> [--previous <folder>] [--publisher <handle>] [--no-run]`, `jadpo package verify --serve` | The registry's verifier: the bar, facts, change record and fingerprints, and the service that answers the registry |
-
-### `jadpo package new`
-
-Starts a package in its own repository ([Developing and publishing a
-package](11-integrations.md#developing-and-publishing-a-package)): `new <Name>
---library` for code an app calls, or `--provider` for a package that describes
-an API. `<Name>` is its name in code, in UpperCamelCase and without a version,
-since it starts at `v1`. The folder is made where the command runs and named as
-the registry writes the name: `AcmeCouriers` goes in `acme-couriers/`.
-
-It writes the package format, `recipes/`, a `sample/` app and `GUIDE.md`, with
-a small example of each kind of file to replace, and the `CHANGELOG.md` and
-`surface.jadpo_record` of its first release, so it passes `jadpo package check`
-as written and that command has nothing to change. A library starts with the
-`starter` library, a recipe and a test. A provider starts with the `account`
-resource, its two types listed in `reviewed:`, a recipe and hosts ending
-`.example`, and no recording, so its contract says nothing is confirmed until
-`jadpo package record` has called the API. A type you add goes in `reviewed:`
-once you have gone through it against the API's documentation.
-`.gitignore` and `.gitattributes` sit beside them, and git isn't run: making the
-repository is yours.
-
-- `--publisher <handle>` writes the index's `publisher:`. Without it the command
-  asks on a terminal, where enter leaves the key out, and leaves it out
-  everywhere else, `--json` included.
-- The licence is `Licence.proprietary` until you choose another, because which
-  rights to give others is yours to say. `check` passes it, and `verify` and
-  `publish` refuse it (`publish.licence_proprietary`).
-- A name that isn't one, or that a package can't compile under, is
-  `cli.package_arguments`. A folder that holds anything, or a file of that name,
-  is refused as `jadpo new` refuses it, and if a write fails partway the command
-  removes what it wrote.
-
-The screen is one status line, then the command to run next:
-
-```text
-Created acme-couriers
-    package    AcmeCouriers.v1, provider
-    publisher  @acme
-    licence    proprietary, publishing needs an open one
-    jadpo      X.Y
-    files      15 written
-
-next: cd acme-couriers && jadpo package check  runs the publishing bar on it
-```
-
-With `--json`, `data` holds the `path`, the `root`, the `package`, its `kind`,
-`publisher` and `licence`, the `jadpo` line and the `files` it wrote.
 
 ### `jadpo package add`
 
@@ -1764,9 +1711,26 @@ compiles the app against the release in a scratch copy and follows each
 change record entry, along the walk [`jadpo impact`](#jadpo-impact) takes,
 to the actions, routes, jobs and stored fields it reaches, then lists the
 compile errors, out-of-date records, schema changes and `Needs a person`
-review that would follow. Run it before an update. Its screen and its
-`--json` are in [How packages are installed and
+review that would follow. Run it before an update. With `--to <version>`
+it plans that release, an older one included: going back says `back to`,
+and its change record is worked out from the two surfaces, since the
+registry's records run forwards. Its screen and its `--json` are in [How
+packages are installed and
 linked](11-integrations.md#how-packages-are-installed-and-linked).
+
+### `jadpo package outdated`
+
+Lists every package the app installs, one line each: the release
+installed, the one `update` would take, the newest of a later major, and
+each advisory against the release installed ([Which packages have a newer
+release](18-records-and-manifest.md#which-packages-have-a-newer-release-jadpo-package-outdated)).
+It asks the registry and reads a git repository's `v<version>` tags by
+name, says `not checked` for a folder or a link, and reads nothing else: it
+compiles nothing, runs no package code and changes nothing, so it passes
+whatever it finds. A source it can't reach is said on its line. Whether the
+app reaches an advisory is `audit`'s, which the hint names; the plan for one
+package is `update <name> --plan`, and a package name given to `outdated`
+is `cli.package_arguments`.
 
 ### `jadpo package show`
 
@@ -1804,6 +1768,101 @@ same path under `domains/<domain>/`, all or nothing, and never over a file
 the app has. The screen lists each file written, then `jadpo check` as
 the hint. `jadpo package check` compiles each recipe in the package's
 `sample/` app and runs the recipe's own tests there.
+
+### `jadpo package search`
+
+`search <words> [--from <type>] [--to <type>] [--kind <library or provider>]`
+asks the registry for what answers a need, the standard library's first, each
+result naming the function and why it matched ([Search](11-integrations.md#search)).
+`--from` and `--to` read a standard type, or a type of the app here, and send
+its shape, never its name or source.
+
+### `jadpo package audit`
+
+Lists the advisories against the app's packages from the registry, and says
+whether the app reaches each declaration they name. One it reaches is
+`package.advisory`, which fails the command, so CI stops on it; one it doesn't
+is listed, and the command passes. It is the one check that goes online
+([Yanks, takedowns and advisories](11-integrations.md#yanks-takedowns-and-advisories)).
+
+Not built yet:
+
+- `jadpo package add` from another Jadpo app's folder (its OpenAPI, such as
+  `../orders`), or from a URL serving an OpenAPI document. Another app's
+  folder says `toolchain.not_built_yet` until the importer. A package from git needs a person's
+  acceptance once installed (`PackageChange.git_source`), unless its
+  repository is under one of `packages:`'s `own_sources:`.
+- `jadpo package import` for `smithy`, `postman`, `har` and `dts`. They
+  are `toolchain.not_built_yet` until first needed.
+
+## Commands for making and publishing packages
+<!-- topic: commands-for-making-and-publishing-packages -->
+
+These commands start a package in its own repository, confirm it against
+its API, hold it to the publishing bar and release it on the registry
+([Developing and publishing a
+package](11-integrations.md#developing-and-publishing-a-package)). Using
+the packages an app installs is [Commands for
+packages](#commands-for-packages). Each takes `--json`.
+
+| Command | Does |
+|---|---|
+| `jadpo package new <Name> --library` or `--provider` `[--publisher <handle>]` | Starts a package in its own repository |
+| `jadpo package record <connection> <operation>` | Confirms an operation against the sandbox and saves the recording |
+| `jadpo package conform <package> <capability>` | Runs a capability's conformance suite |
+| `jadpo package protocol <document>` | Checks a registry's OpenAPI document against the registry protocol |
+| `jadpo package check` | Runs the publishing bar on a package |
+| `jadpo package publish [--dry-run]` | Asks the registry to release the package from a tag |
+| `jadpo package preview [<folder>]` | Serves the package's registry page locally |
+| `jadpo package verify <folder> [--previous <folder>] [--publisher <handle>] [--no-run]`, `jadpo package verify --serve` | The registry's verifier: the bar, facts, change record and fingerprints, and the service that answers the registry |
+
+### `jadpo package new`
+
+Starts a package in its own repository ([Developing and publishing a
+package](11-integrations.md#developing-and-publishing-a-package)): `new <Name>
+--library` for code an app calls, or `--provider` for a package that describes
+an API. `<Name>` is its name in code, in UpperCamelCase and without a version,
+since it starts at `v1`. The folder is made where the command runs and named as
+the registry writes the name: `AcmeCouriers` goes in `acme-couriers/`.
+
+It writes the package format, `recipes/`, a `sample/` app and `GUIDE.md`, with
+a small example of each kind of file to replace, and the `CHANGELOG.md` and
+`surface.jadpo_record` of its first release, so it passes `jadpo package check`
+as written and that command has nothing to change. A library starts with the
+`starter` library, a recipe and a test. A provider starts with the `account`
+resource, its two types listed in `reviewed:`, a recipe and hosts ending
+`.example`, and no recording, so its contract says nothing is confirmed until
+`jadpo package record` has called the API. A type you add goes in `reviewed:`
+once you have gone through it against the API's documentation.
+`.gitignore` and `.gitattributes` sit beside them, and git isn't run: making the
+repository is yours.
+
+- `--publisher <handle>` writes the index's `publisher:`. Without it the command
+  asks on a terminal, where enter leaves the key out, and leaves it out
+  everywhere else, `--json` included.
+- The licence is `Licence.proprietary` until you choose another, because which
+  rights to give others is yours to say. `check` passes it, and `verify` and
+  `publish` refuse it (`publish.licence_proprietary`).
+- A name that isn't one, or that a package can't compile under, is
+  `cli.package_arguments`. A folder that holds anything, or a file of that name,
+  is refused as `jadpo new` refuses it, and if a write fails partway the command
+  removes what it wrote.
+
+The screen is one status line, then the command to run next:
+
+```text
+Created acme-couriers
+    package    AcmeCouriers.v1, provider
+    publisher  @acme
+    licence    proprietary, publishing needs an open one
+    jadpo      X.Y
+    files      15 written
+
+next: cd acme-couriers && jadpo package check  runs the publishing bar on it
+```
+
+With `--json`, `data` holds the `path`, the `root`, the `package`, its `kind`,
+`publisher` and `licence`, the `jadpo` line and the `files` it wrote.
 
 ### `jadpo package record`
 
@@ -1938,22 +1997,6 @@ Personal data sent
   customers.create  CustomerRequest.notes  health, sensitive
 ```
 
-### `jadpo package search`
-
-`search <words> [--from <type>] [--to <type>] [--kind <library or provider>]`
-asks the registry for what answers a need, the standard library's first, each
-result naming the function and why it matched ([Search](11-integrations.md#search)).
-`--from` and `--to` read a standard type, or a type of the app here, and send
-its shape, never its name or source.
-
-### `jadpo package audit`
-
-Lists the advisories against the app's packages from the registry, and says
-whether the app reaches each declaration they name. One it reaches is
-`package.advisory`, which fails the command, so CI stops on it; one it doesn't
-is listed, and the command passes. It is the one check that goes online
-([Yanks, takedowns and advisories](11-integrations.md#yanks-takedowns-and-advisories)).
-
 ### `jadpo package publish`
 
 Asks the registry to release the package in this repository from its tag,
@@ -2026,17 +2069,8 @@ archives come from. It needs `JADPO_VERIFIER_TOKEN` and a sandbox, and serves
 only on Linux, from its container image (`cli.verifier_start_failed`; [The
 verifier](11-integrations.md#the-verifier)).
 
-Not built yet:
-
-- `jadpo package add` from another Jadpo app's folder (its OpenAPI, such as
-  `../orders`), or from a URL serving an OpenAPI document. Another app's
-  folder says `toolchain.not_built_yet` until the importer. A package from git needs a person's
-  acceptance once installed (`PackageChange.git_source`), unless its
-  repository is under one of `packages:`'s `own_sources:`.
-- `jadpo package import` for `smithy`, `postman`, `har` and `dts`. They
-  are `toolchain.not_built_yet` until first needed.
-- `jadpo package conform` for a capability whose mapping isn't read yet
-  (`toolchain.not_built_yet`).
+Not built yet: `jadpo package conform` for a capability whose mapping isn't
+read yet (`toolchain.not_built_yet`).
 
 ## Commands for services, calls, email and stored data
 <!-- topic: commands-for-services-calls-email-and-stored-data -->
@@ -2068,7 +2102,8 @@ removes a flag from the source
 synonym, and it takes `--json`.
 
 - `jadpo flags`, or `list`, is a table of each flag: everyone's value,
-  how many users are named, its shares, the day it last changed and its
+  how many users, or on a flag decided by tenant tenants, are named, its
+  shares, the day it last changed and its
   state: `○ default` for a flag never changed, `● rolling out` while
   callers get different values, `● true for everyone` once one value
   holds, and `✓ ready to remove` when it has held for seven days. A
@@ -2076,13 +2111,14 @@ synonym, and it takes `--json`.
   follow. It succeeds whatever it lists.
 - `set <flag> [<value>]` changes one part of the state and leaves the
   rest: with no option, everyone's value; `--users <id>,…` the named
-  users'; `--percent <n>` one share, `0` removing the shares; `--split
-  <value>=<n>,…` a share for each value. A `Bool` flag's value is
+  users', or `--tenants <id>,…` the named tenants' on a flag decided by
+  tenant; `--percent <n>` one share, of users or tenants, `0` removing
+  the shares; `--split <value>=<n>,…` a share for each value. A `Bool` flag's value is
   `true` when an option is given without one. It shows what the flag
   gave before and gives now, who made the change and that every server
   has it within ten seconds.
-- `reset <flag>` gives everyone the `default:` again; with `--users` it
-  stops naming those users.
+- `reset <flag>` gives everyone the `default:` again; with `--users` or
+  `--tenants` it stops naming those users or tenants.
 - `remove <flag> --keep <value>` rewrites the source as if the flag had
   always held that value, lists every change file by file, and checks
   the result, undoing it when it doesn't check
@@ -2101,7 +2137,9 @@ Each change writes a row of `jadpo_flag_changes` in the same statement,
 with the operator's name and the database role, as `jadpo deliveries`
 does. The database is `--url`'s, the connection's setting's, or a
 running `jadpo dev`'s; there is no `--env` flag. An unknown action,
-flag, value, user or share is `cli.flags_arguments`, with the nearest,
+flag, value, user, tenant or share, and `--tenants` on a flag decided by
+user or `--users` on one decided by tenant, is `cli.flags_arguments`,
+with the nearest,
 and a database it can't read or a flag that changed meanwhile is
 `flags.unavailable`.
 

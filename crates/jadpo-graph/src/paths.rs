@@ -404,6 +404,7 @@ pub fn children_of(expr: &Expr) -> Vec<SiteId> {
         Expr::Map { entries } => out.extend(entries.iter().flat_map(|(key, value)| [*key, *value])),
         Expr::Binary { lhs, rhs, .. } => out.extend([*lhs, *rhs]),
         Expr::Unary { operand, .. } => out.push(*operand),
+        Expr::Flag { tenant, .. } => out.extend(*tenant),
         Expr::Match { subject, .. } => out.extend(*subject),
         Expr::Attempt { inner, .. } => out.extend(*inner),
         Expr::Write {
@@ -465,7 +466,6 @@ pub fn children_of(expr: &Expr) -> Vec<SiteId> {
         | Expr::Stored { .. }
         | Expr::Propagate { .. }
         | Expr::Config { .. }
-        | Expr::Flag { .. }
         | Expr::Constant { .. }
         | Expr::Now
         | Expr::Made { .. }

@@ -602,9 +602,63 @@ impl Names<'_> {
             out.push(problem);
             return;
         }
-        let candidates = self.type_names(want);
-        let near = nearest(&text, candidates.iter().map(String::as_str)).map(str::to_string);
-        out.push(unknown_name(&text, near.as_deref(), span));
+        out.push(self.unknown(&text, self.type_names(want), span));
+    }
+
+    /// `semantic.unknown_name` for `text`, suggesting the nearest of
+    /// `candidates`; in a package's code, `package.reads_app` when the name
+    /// is the app's, and only the package's own names suggested, since its
+    /// code reads nothing else (area 11, "What package code may do").
+    fn unknown(&self, text: &str, candidates: Vec<String>, span: Span) -> Diagnostic {
+        let Some(home) = self.ownership.package() else {
+            let near = nearest(text, candidates.iter().map(String::as_str)).map(str::to_string);
+            return unknown_name(text, near.as_deref(), span);
+        };
+        if text != home.code && self.table.all().homes.contains_key(text) {
+            return Diagnostic::new(
+                &rule::PACKAGE_READS_APP,
+                format!(
+                    "`{text}` is another package the app installs, not package `{}`'s",
+                    home.code
+                ),
+            )
+            .at(span, "another package")
+            .reason(format!(
+                "A package reads only its own code: packages have no dependencies, so `{}` can't count on `{text}` being installed beside it, or at the version it was written against.",
+                home.code
+            ))
+            .next(format!(
+                "Declare what `{}` needs in its own folders, or let the app pass `{text}`'s value in through one of `{}`'s types",
+                home.code, home.code
+            ));
+        }
+        let outside = self.table.all().declarations.get(text).and_then(|found| {
+            found
+                .iter()
+                .find(|symbol| symbol.ownership.package() != Some(home))
+        });
+        if let Some(symbol) = outside {
+            return Diagnostic::new(
+                &rule::PACKAGE_READS_APP,
+                format!("`{text}` is the app's, not the package's"),
+            )
+            .at(span, "the app's")
+            .reason(format!(
+                "`{text}` is declared in `{}`, outside `{}`. A package reads only its own code, so it means the same in every app that installs it, and the verifier, which checks it with no app, checks what each app runs.",
+                symbol.path, home.folder
+            ))
+            .next(format!(
+                "Declare what the package needs in its own folders; a value of the app's comes in as an argument of one of `{}`'s types",
+                home.code
+            ));
+        }
+        let own: Vec<&str> = candidates
+            .iter()
+            .map(String::as_str)
+            .filter(|name| self.std.is_type(name) || self.table.get(name).is_some())
+            .collect();
+        let near = nearest(text, own).map(str::to_string);
+        unknown_name(text, near.as_deref(), span)
     }
 
     /// `Option<Tag>` written for `Tag?`: reported, with the edit that
@@ -1102,10 +1156,7 @@ impl Names<'_> {
         }
         let Some(symbol) = self.table.get(&text).cloned() else {
             if !self.table.is_package(&text) {
-                let candidates = self.type_names(Want::Type);
-                let near =
-                    nearest(&text, candidates.iter().map(String::as_str)).map(str::to_string);
-                out.push(unknown_name(&text, near.as_deref(), span));
+                out.push(self.unknown(&text, self.type_names(Want::Type), span));
             }
             return;
         };
@@ -1229,9 +1280,7 @@ impl Names<'_> {
             return;
         }
         let Some(symbol) = self.table.get(&text).cloned() else {
-            let candidates = self.type_names(Want::Type);
-            let near = nearest(&text, candidates.iter().map(String::as_str)).map(str::to_string);
-            out.push(unknown_name(&text, near.as_deref(), span));
+            out.push(self.unknown(&text, self.type_names(Want::Type), span));
             return;
         };
         if calls

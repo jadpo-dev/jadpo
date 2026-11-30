@@ -591,7 +591,7 @@ fn repository(written: &str, cwd: &Path, root: &Path) -> Repository {
 }
 
 /// The lock's repository as git reads it, from the root.
-fn repository_url(locked: &str, root: &Path) -> String {
+pub(crate) fn repository_url(locked: &str, root: &Path) -> String {
     repository(locked, root, root).url
 }
 

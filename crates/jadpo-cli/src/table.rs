@@ -1282,15 +1282,18 @@ pub static COMMANDS: &[Command] = &[
                       where it becomes the app's own code, never writing over a file it has. `add \
                       @<publisher>/<name>` installs that exact name from the registry, checked against \
                       its public log; `update` then takes the newest release at least three days old, \
-                      or an urgent one at once, and `--to <version>` takes that release at once. \
+                      or an urgent one at once, and `--to <version>` takes that release at once, \
+                      an older one included; `--plan` shows what either would reach and changes nothing. \
                       `search <words>` finds packages and standard-library functions for a need, `audit` \
                       lists the advisories against the app's packages and whether the app reaches each, \
+                      `outdated` lists each installed package's newer releases and advisories, reading \
+                      only what the registry and git tags say, \
                       `publish [--dry-run]` asks the registry to release the package from its pushed tag, \
                       and `preview` serves the package's registry page on this machine.",
         arguments: &[
             Argument {
                 name: "action",
-                description: "What to do: show, check, verify, import, record, conform, protocol, add, update, remove, link, unlink, recipe, search, audit, publish or preview",
+                description: "What to do: show, check, verify, import, record, conform, protocol, add, update, remove, link, unlink, recipe, search, audit, outdated, publish or preview",
                 required: true,
                 values: Values::Fixed(crate::package::ACTIONS),
             },
@@ -1461,6 +1464,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "See whether an advisory touches what the app reaches",
                 command: "jadpo package audit",
+            },
+            Example {
+                description: "See which packages have a newer release",
+                command: "jadpo package outdated",
             },
             Example {
                 description: "Run the registry's verifier on the pushed tag, publishing nothing",
@@ -1853,9 +1860,15 @@ pub static COMMANDS: &[Command] = &[
                 values: &[],
             },
             Flag {
+                name: "--tenants",
+                value: Some("ids"),
+                description: "Tenants, by `id`, separated by commas",
+                values: &[],
+            },
+            Flag {
                 name: "--percent",
                 value: Some("n"),
-                description: "The share of users given it, 0 to 100",
+                description: "The share of users or tenants, 0 to 100",
                 values: &[],
             },
             Flag {
@@ -1883,6 +1896,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Compare two variants, half the users each",
                 command: "jadpo flags set banner_style --split old=50,new=50",
+            },
+            Example {
+                description: "Turn a flag decided by tenant on for one tenant",
+                command: "jadpo flags set beta_banner --tenants 0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d",
             },
             Example {
                 description: "Remove a flag every user has had on for a week",

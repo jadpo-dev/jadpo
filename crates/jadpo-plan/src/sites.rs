@@ -1277,7 +1277,7 @@ impl Decoder<'_> {
                     .collect(),
             },
             Node::Expr(Expr::Config { field }) => Decoded::Config((self.setting)(field)),
-            Node::Expr(Expr::Flag { flag }) => Decoded::Flag((self.flag)(flag)),
+            Node::Expr(Expr::Flag { flag, .. }) => Decoded::Flag((self.flag)(flag)),
             // An amount scaled by a number rounds by its type's `rounding:`,
             // `half_even` when it declares none (area 19).
             Node::Expr(Expr::Binary {

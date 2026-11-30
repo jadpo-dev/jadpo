@@ -872,6 +872,15 @@ pub fn flag(cx: &mut Ctx<'_>, n: u32, at: u32) -> Ran {
     }
 }
 
+/// `flags.<name>(<tenant>)`, flag `n` read for the tenant `tenant` (area
+/// 16, "A flag for each tenant"; chunk B17).
+pub fn flag_for(cx: &mut Ctx<'_>, n: u32, tenant: &Value, at: u32) -> Ran {
+    match cx.flag_for(n, Some(tenant)) {
+        Some(value) => Ok(value),
+        None => Err(defect(cx, "a flag the plan doesn't hold", at)),
+    }
+}
+
 /// What the runtime refused an operation at site `at` with, as what stops
 /// the body: a condition for its call's `attempt` to map, or a fault.
 fn refused(cx: &mut Ctx<'_>, refused: Refused, at: u32) -> Stop {

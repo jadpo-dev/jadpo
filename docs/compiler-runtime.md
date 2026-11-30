@@ -4523,6 +4523,18 @@ so a person whose record is gone is still found). `jadpo_check::flags::store`
 is `None` with no flag declared, so the schema stops asking for the tables,
 which `next_snapshot` keeps as any system table; `migrate new --drop
 jadpo_flags` (`jadpo_graph::migration::without_flag_tables`) drops both.
+A flag decided by tenant (chunk B17) carries `by_tenant` from
+`by: FlagKey.tenant` to `FlagPlan`; `flags.<name>(<id>)` is typed in
+`dotted_call` (`Reach::Flag`, the argument checked against the tenant's
+`id` type, `flag.tenant_read` otherwise) and lowers to `Expr::Flag` with
+its `tenant` site, which each executor works out first and passes to
+`Ctx::flag_for` (`rt::flag_for` compiled), keyed per tenant for the
+operation; `State::choose` takes the tenant's `id` in place of the
+user's, against `jadpo_flags.tenants`. `Run::Flags` carries a
+`TenantMember` statement, planned by `policy::tenant_member` as an
+`EXISTS` of the caller's membership in each membership held in the
+tenant, its tenant argument 0, which `GET /flags?tenant=` runs before it
+answers a tenant's flags.
 
 **Monitoring thresholds** (area 16, "What Jadpo generates from
 thresholds"). `jadpo_check::thresholds` reads each domain's `thresholds {
