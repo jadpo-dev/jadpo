@@ -283,6 +283,15 @@ impl<'a> Canon<'a> {
                 C::Tag("build", parts)
             }
             Expr::List { items } => C::Tag("list", items.iter().map(|id| self.site(*id)).collect()),
+            // A map is in the order of its keys, however it is written.
+            Expr::Map { entries } => {
+                let mut parts: Vec<C> = entries
+                    .iter()
+                    .map(|(key, value)| C::Tag("entry", vec![self.site(*key), self.site(*value)]))
+                    .collect();
+                parts.sort_by_key(C::render);
+                C::Tag("map", parts)
+            }
             Expr::Binary { op, lhs, rhs } => {
                 let (lhs, rhs) = (self.site(*lhs), self.site(*rhs));
                 binary(*op, lhs, rhs)

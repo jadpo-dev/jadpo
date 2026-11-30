@@ -111,3 +111,10 @@ impl DeclineRule {
             .collect()
     }
 }
+
+impl MapExpr {
+    /// The entries as written, each `key: value`.
+    pub fn entries(&self) -> AstChildren<MapEntry> {
+        self.map_entrys()
+    }
+}

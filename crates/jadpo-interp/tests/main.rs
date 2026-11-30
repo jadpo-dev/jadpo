@@ -31,6 +31,7 @@ mod geospatial;
 mod identity_providers;
 mod lists;
 mod logic;
+mod map_literals;
 mod maths;
 mod media;
 mod money;

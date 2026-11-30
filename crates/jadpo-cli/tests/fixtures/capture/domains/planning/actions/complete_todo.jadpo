@@ -1,0 +1,22 @@
+use planning/entities { Todo }
+use planning/failures { TodoMutationConflict, TodoNotFound }
+use planning/types { TodoView }
+
+/// Marks a todo done; one done already is a conflict.
+action complete_todo(todo_id: Todo.id) fails TodoNotFound, TodoMutationConflict -> TodoView {
+    var todo: Todo = attempt Todo.get(todo_id)
+    if (todo.done) {
+        reject TodoMutationConflict
+    }
+    var done: Todo = attempt Todo.update(todo_id) {
+        set: {
+            done: true
+        }
+    }
+    return TodoView {
+        id: done.id
+        title: done.title
+        done: done.done
+        notify: done.notify
+    }
+}

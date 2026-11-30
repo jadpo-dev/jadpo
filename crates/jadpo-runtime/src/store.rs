@@ -80,6 +80,11 @@ pub async fn store(
         ctx.name_span(begun, op);
     }
     let stored = stored(ctx, op, failures, json, args, site).await;
+    if let (StoreOp::Read(plan), Stored::Value(value)) = (op, &stored)
+        && ctx.watching()
+    {
+        ctx.timeline_records(plan, value);
+    }
     let (rows, ended) = match &stored {
         Stored::Value(value) => (Some(rows(op, value)), crate::spans::Ended::Value),
         Stored::Failed(failure) => (None, crate::spans::Ended::failed(failure)),
