@@ -21,6 +21,9 @@ pub struct Step {
     /// data leaves by.
     pub kind: String,
     pub place: Option<(String, i64)>,
+    /// The node's key (area 18, "Keys") when the step is a declaration or
+    /// one of its fields: what the review page copies for an agent.
+    pub key: Option<String>,
 }
 
 impl Step {
@@ -29,24 +32,58 @@ impl Step {
             name: name.into(),
             kind: "actor".to_string(),
             place: None,
+            key: None,
         }
     }
 
-    fn node(node: &Node<'_>) -> Step {
+    pub(super) fn node(node: &Node<'_>) -> Step {
         Step {
             name: node.shown(),
             kind: node.kind.to_string(),
             place: node.place(),
+            key: Some(node.id.to_string()),
         }
     }
 
-    fn output(name: impl Into<String>, place: Option<(String, i64)>) -> Step {
+    /// What the data leaves by, placed at `place`, and known by `key`
+    /// when it is a node of its own.
+    fn output(
+        name: impl Into<String>,
+        place: Option<(String, i64)>,
+        key: Option<&Node<'_>>,
+    ) -> Step {
+        Step::keyed(name, place, key.map(|node| node.id.to_string()))
+    }
+
+    fn keyed(name: impl Into<String>, place: Option<(String, i64)>, key: Option<String>) -> Step {
         Step {
             name: name.into(),
             kind: "output".to_string(),
             place,
+            key,
         }
     }
+}
+
+/// The field of type `ty` named `field`, by its parent: `field
+/// todo.TodoView.title` for `TodoView`'s `title`. A field the change
+/// removed is found on the other side, `also`, since its key still names
+/// it.
+fn field_of<'v>(
+    view: &'v View<'_>,
+    also: &'v View<'_>,
+    ty: &Node<'_>,
+    field: &str,
+) -> Option<String> {
+    let name = format!("{}.{field}", ty.name);
+    [view, also].into_iter().find_map(|side| {
+        side.nodes
+            .values()
+            .find(|node| {
+                node.kind == "field" && node.text("parent") == Some(ty.id) && node.name == name
+            })
+            .map(|node| node.id.to_string())
+    })
 }
 
 /// A decision's paths: the shortest few, and how many more there are.
@@ -426,8 +463,9 @@ fn output_of(trigger: &Node<'_>, last: Option<&Node<'_>>) -> Option<String> {
     })
 }
 
-/// The paths that make `need` true in `view`.
-pub fn paths(view: &View<'_>, need: &Need, public: &Public) -> Paths {
+/// The paths that make `need` true in `view`; `also`, the other side,
+/// names the fields `view` no longer has.
+pub fn paths(view: &View<'_>, also: &View<'_>, need: &Need, public: &Public) -> Paths {
     let Some(target) = target(view, need) else {
         return Paths::default();
     };
@@ -487,22 +525,28 @@ pub fn paths(view: &View<'_>, need: &Need, public: &Public) -> Paths {
                             continue;
                         }
                         path.push(match carried {
-                            Some(ty) => Step::output(format!("{}.{field}", ty.name), ty.place()),
+                            Some(ty) => Step::keyed(
+                                format!("{}.{field}", ty.name),
+                                ty.place(),
+                                field_of(view, also, ty, field).or(Some(ty.id.to_string())),
+                            ),
                             None => Step::output(
                                 format!("{entity}.{field}"),
                                 view.get(field_id).and_then(Node::place),
+                                view.get(field_id),
                             ),
                         });
                     }
                     None => path.push(match output {
-                        Some(output) => Step::output(
-                            output.clone(),
-                            view.type_named(&output, trigger.domain())
-                                .and_then(Node::place),
-                        ),
-                        None => {
-                            Step::output(entity.clone(), view.get(&entity_id).and_then(Node::place))
+                        Some(output) => {
+                            let ty = view.type_named(&output, trigger.domain());
+                            Step::output(output.clone(), ty.and_then(Node::place), ty)
                         }
+                        None => Step::output(
+                            entity.clone(),
+                            view.get(&entity_id).and_then(Node::place),
+                            view.get(&entity_id),
+                        ),
                     }),
                 }
                 found.extend(started(path, &chain));
@@ -516,6 +560,7 @@ pub fn paths(view: &View<'_>, need: &Need, public: &Public) -> Paths {
                 path.push(Step::output(
                     entity.clone(),
                     view.get(&entity_id).and_then(Node::place),
+                    view.get(&entity_id),
                 ));
                 found.extend(started(path, &chain));
             }
@@ -538,10 +583,8 @@ pub fn paths(view: &View<'_>, need: &Need, public: &Public) -> Paths {
                 let last = chain.get(1).and_then(|id| view.get(id));
                 let mut path = steps(view, &chain);
                 if let Some(output) = output_of(route, last) {
-                    let place = view
-                        .type_named(&output, route.domain())
-                        .and_then(Node::place);
-                    path.push(Step::output(output, place));
+                    let ty = view.type_named(&output, route.domain());
+                    path.push(Step::output(output, ty.and_then(Node::place), ty));
                 }
                 found.extend(started(path, &chain));
             }
@@ -557,14 +600,19 @@ pub fn paths(view: &View<'_>, need: &Need, public: &Public) -> Paths {
                     continue;
                 }
                 let ty = view.type_named(name, route.domain());
-                let shown = match field {
-                    Some(field) => format!("{name}.{field}"),
-                    None => name.clone(),
+                let (shown, keyed) = match field {
+                    Some(field) => (
+                        format!("{name}.{field}"),
+                        ty.and_then(|ty| {
+                            field_of(view, also, ty, field).or(Some(ty.id.to_string()))
+                        }),
+                    ),
+                    None => (name.clone(), ty.map(|ty| ty.id.to_string())),
                 };
                 found.extend(started(
                     vec![
                         Step::node(route),
-                        Step::output(shown, ty.and_then(Node::place)),
+                        Step::keyed(shown, ty.and_then(Node::place), keyed),
                     ],
                     &[route.id],
                 ));
@@ -582,7 +630,7 @@ pub fn paths(view: &View<'_>, need: &Need, public: &Public) -> Paths {
                 let raises = |node: &Node<'_>| node.edges("raises").contains(&failure.id);
                 for chain in ways(view, &triggers, &raises) {
                     let mut path = steps(view, &chain);
-                    path.push(Step::output(failure.name, failure.place()));
+                    path.push(Step::output(failure.name, failure.place(), Some(failure)));
                     found.extend(started(path, &chain));
                 }
             }
@@ -603,7 +651,7 @@ pub fn paths(view: &View<'_>, need: &Need, public: &Public) -> Paths {
                     .collect();
                 for chain in ways(view, &triggers, &emits) {
                     let mut path = steps(view, &chain);
-                    path.push(Step::output(shown.clone(), event.place()));
+                    path.push(Step::output(shown.clone(), event.place(), Some(event)));
                     path.extend(subscribers.iter().cloned());
                     found.extend(started(path, &chain));
                 }
@@ -637,7 +685,12 @@ pub fn paths(view: &View<'_>, need: &Need, public: &Public) -> Paths {
                 for chain in ways(view, &triggers, &through) {
                     let mut path = steps(view, &chain);
                     path.push(Step::node(connection));
-                    path.push(Step::output(name.clone(), None));
+                    path.push(Step::output(
+                        name.clone(),
+                        None,
+                        view.get(&package)
+                            .or_else(|| view.find("package", None, name)),
+                    ));
                     found.extend(started(path, &chain));
                 }
             }
@@ -654,9 +707,9 @@ pub fn paths(view: &View<'_>, need: &Need, public: &Public) -> Paths {
 }
 
 /// Every callable each trigger reaches, by the callable's id: the names
-/// of the triggers that reach it.
-fn reached<'m>(view: &View<'m>) -> BTreeMap<&'m str, BTreeSet<String>> {
-    let mut out: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+/// of the triggers that reach it, each with the trigger's id.
+fn reached<'m>(view: &View<'m>) -> BTreeMap<&'m str, BTreeMap<String, &'m str>> {
+    let mut out: BTreeMap<&str, BTreeMap<String, &'m str>> = BTreeMap::new();
     for trigger in view
         .nodes
         .values()
@@ -673,7 +726,9 @@ fn reached<'m>(view: &View<'m>) -> BTreeMap<&'m str, BTreeSet<String>> {
             if !callable(node) {
                 continue;
             }
-            out.entry(node.id).or_default().insert(label.clone());
+            out.entry(node.id)
+                .or_default()
+                .insert(label.clone(), trigger.id);
             queue.extend(node.edges("calls"));
         }
     }
@@ -698,6 +753,9 @@ pub struct Reachable {
     pub place: Option<(String, i64)>,
     /// The triggers that reach it now and didn't before.
     pub from: Vec<String>,
+    /// The way from each of those triggers to it: the trigger and the
+    /// callables it runs and calls, in turn.
+    pub paths: Vec<Vec<Step>>,
 }
 
 /// The callables on both sides whose source is the same and which a
@@ -714,18 +772,27 @@ pub fn newly_reachable(before: &View<'_>, after: &View<'_>) -> Vec<Reachable> {
         {
             continue;
         }
-        let empty = BTreeSet::new();
-        let had = was.get(id).unwrap_or(&empty);
-        let new: Vec<String> = from.difference(had).cloned().collect();
+        let had = was.get(id);
+        let new: Vec<(&String, &&str)> = from
+            .iter()
+            .filter(|(label, _)| !had.is_some_and(|had| had.contains_key(*label)))
+            .collect();
         if new.is_empty() {
             continue;
         }
+        let paths = new
+            .iter()
+            .filter_map(|(_, trigger)| after.get(trigger))
+            .flat_map(|trigger| ways(after, &[trigger], &|node: &Node<'_>| node.id == *id))
+            .map(|chain| steps(after, &chain))
+            .collect();
         out.push(Reachable {
             id: id.to_string(),
             kind: node.kind.to_string(),
             name: node.shown(),
             place: node.place(),
-            from: new,
+            from: new.into_iter().map(|(label, _)| label.clone()).collect(),
+            paths,
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));

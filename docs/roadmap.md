@@ -215,17 +215,7 @@ these chunks are what is left on either side.
 What shows a developer why Jadpo is worth trying, so it comes ahead of the
 work below (Richard, 2026-11-08).
 
-- [ ] **U1 The review web view** **needs a maintainer**: Richard plans it and
-  its design first (2026-11-08), then `opus · high`: area 17, "Reviewing a change"
-  and "The web view". A static page in `build/review/` written by `jadpo
-  approval`, from the report's JSON: decisions first, each with its state and
-  the command that writes its acceptance, then the change in the report's
-  order, the graph of the change as a flow chart, each path opened to see what
-  surrounds it, what the change newly reaches, and links from every line to
-  its source. A button copies the selected nodes' keys and the reviewer's
-  request for a coding agent, and nothing written in the change. No accounts
-  and no approvals; acceptances stay files. Done when a change to the golden
-  todo opens as this page and CI can publish it beside the pull request.
+- [x] **U1 The review web view**: [The web view](language/17-debugging-and-review.md#the-web-view), its design and the decisions behind it in [the notes](language/notes/17-debugging-and-review.md), and pages in the [CLI design language](cli-design-language.md#pages).
 - [ ] **U2 `jadpo review <pr>`** `opus · high` after U1: area 17, "The web
   view". Fetches a pull request into a worktree of its own, never touching
   the developer's checkout or uncommitted work, runs the report and opens the

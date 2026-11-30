@@ -420,6 +420,18 @@ pub fn full_commit(root: &Path, commit: &str) -> Option<String> {
     )
 }
 
+/// The text of each of `paths`, project-relative, as commit `commit` holds
+/// it, for the project at `root`: what the review page shows of the before
+/// side. A path the commit doesn't hold is left out.
+pub fn texts_at(root: &Path, commit: &str, paths: &[String]) -> BTreeMap<String, String> {
+    let Some(top) = line(root, &["rev-parse", "--show-toplevel"]) else {
+        return BTreeMap::new();
+    };
+    let prefix = line(root, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+    let wanted: Vec<&String> = paths.iter().collect();
+    contents(Path::new(&top), commit, &prefix, &wanted)
+}
+
 /// Every file of the project at `root` as commit `commit` holds it, by
 /// project-relative path, as [`jadpo_db::read`] finds a project on disk:
 /// the files a project can hold, hidden ones and `build/` left out

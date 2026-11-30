@@ -74,6 +74,7 @@ mod records;
 mod registry;
 mod releases;
 mod rename;
+mod review_page;
 mod routes;
 mod run;
 mod runs;

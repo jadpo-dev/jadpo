@@ -1378,7 +1378,9 @@ commit>` compares with another base, as `jadpo check`'s does.
 ### `jadpo approval`
 
 `jadpo approval` writes `build/review/approval.md` and `.json`, the
-difference between this change and its before side: the default branch at
+difference between this change and its before side, and the page that
+shows it, `approval.html`
+([The web view](17-debugging-and-review.md#the-web-view)): the default branch at
 its merge base, or the branch or commit `--before <ref>` names, as `jadpo
 check`'s does. It builds the before side with this compiler, once per
 commit, keeping its manifest in `build/before/<commit>/`
@@ -2894,7 +2896,7 @@ build/
     openslo.yaml              an OpenSLO objective for each percentile and server-failure limit
   compatibility/              public-failure-codes.json
   before/<commit>/            the before side's manifest and declines (jadpo approval only)
-  review/                     approval.md and approval.json (jadpo approval only)
+  review/                     approval.md, approval.json and the page approval.html (jadpo approval only)
   rust/                       a deployable's Rust and cargo's builds of it (jadpo build only)
   target/                     the runnable app (jadpo build only)
 ```

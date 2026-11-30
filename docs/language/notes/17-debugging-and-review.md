@@ -87,7 +87,7 @@ review web view. See [the roadmap](../../roadmap.md).
 | The approval report's order and format | 14 |
 | Captured tests: fixtures, `fakes:`, personal fields replaced | 13 |
 | The developer console and MCP server; application graph and overlays; production monitoring | Product work |
-| The review web view; interdiff between agent revisions | Product work |
+| The review web view (built, chunk U1); interdiff between agent revisions | Product work |
 | Breakpoints in `.jadpo` on the Rust and WebAssembly targets | Roadmap |
 | Path IDs and per-path query counts | 16 |
 | Path coverage in `jadpo test`; production counts as a test input | 13 |
@@ -95,6 +95,36 @@ review web view. See [the roadmap](../../roadmap.md).
 | `jadpo watch`, `calls`, `traces`, `metrics` and `logs`, and `jadpo dev --export-telemetry`, `--fake`, `--sandbox` and `grants add`, in the command reference | 14 |
 | Unfinished multi-step runs and `diverged` deliveries as operator items, in `jadpo deliveries` | 12, 14 |
 | Unverified publishers and service approvals in the approval report | 11, 18 |
+
+## How the review web view was designed (chunk U1)
+
+Planned and designed by Claude at Richard's request, 2026-11-29, in his
+place: he had kept U1's plan and design for himself, then handed both over
+("it needs to be absolutely perfect"). Who it is for: a developer reviewing a
+change a coding agent wrote to their app, often against time, who must find
+the decisions only they can make, judge each from what changed and the path
+that makes it true, and trust what they skip. It was shaped with the design
+skills in `.agents/skills/`: seven structures ranked, three dealt by the
+skills' roll (the walk, a dossier with places in the margin, lanes by
+caller), the walk built, then two independent reviews (a design critique and
+an audit of the rendered page in a browser) and one round of fixes.
+
+| Decision | Chosen | Rejected, and why |
+|---|---|---|
+| Structure | A walk through the report's order: a route down the side, then a stop per decision and one each for newly reachable code, the flow chart, the other behaviour and the source, `j` and `k` between them | A dashboard of counts (hides what needs a person behind numbers); the chart as the page (decisions are sentences first); a pull request's file view with decisions as comments (a line diff is what hides reach); lanes by caller (API, package and event decisions have no caller, and the order is the report's); one decision at a time with no overview (the area page opens on all of them) |
+| What it is | One file, drawn by its script from the report's JSON carried in it, the same JSON as `approval.json` | Markup written in Rust (a second renderer of one report); a local server (U3 decides that); anything fetched (it must open offline, from a pull request's checks) |
+| Safety | Inline style and script pinned by SHA-256 in a strict policy with Trusted Types, text nodes only, the data block's `<`, `>` and `&` escaped, invisible and direction-changing characters shown as marks | Escaping alone (one slip is a script); a nonce (a file has nothing to keep it secret); framing the code (still markup) |
+| Source | Every file the report names, now and at the base, in the page, shown beside it as now, before or the lines that changed; VS Code offered only where `jadpo approval` wrote the page | Links to files (browsers download unknown types); links to the git host (no host or head commit the source decides, and an artifact has no tree); an editor link everywhere (only true in place) |
+| The graph | `graph` in the report's JSON: each node a change, a path or newly reached code touches, and one step around each, with edges and what the change did to them | The page reading the manifest (two files to keep in step); the whole app (too large); working neighbours out in the page (the compiler already has them) |
+| Flow chart | Four columns, callers to data and types; edges for what runs, calls, reads, writes, emits and hears what, in a neutral line; a decision's paths lit on demand; on a phone, a list per column naming where each node leads | Five columns (didn't fit beside the route); uses edges (a tangle); every path always violet (the colour stopped meaning anything); a zoomable canvas (no text a screen reader can read) |
+| What surrounds a path | Per step, by verb, what else reaches it and what it reaches; a type's fields as what it carries, other uses of fields left out | Every edge (a callable's fields are how it filters, which drowned the rest) |
+| The copy | The page's own words, the reviewer's request, keys (area 18) and acceptance entries of the compiler's form, checked in `review_page/request.js`, whose tests run in Node; the exact text shown before copying; each toggle says `select`, then `selected` | Sentences, reasons, descriptions or paths (written in the change); a test's key, which holds its sentence; bare checkboxes, which read as "seen" on an approval page |
+| Accepting | Each decision gives its entry and `jadpo acceptance new <purpose>`, copied without the placeholder, saying it drafts every waiting change so a reviewer keeps the lines they accept; the page never writes an acceptance | A draft acceptance per decision, or a button that records one (acceptances stay files, approved on the git host) |
+| The close | The CLI's own `◆ decision` block: an `ask` per decision waiting, a `reason` per one missing its reason, the `accept` entries and `next` | A summary of counts (a checklist ends a review better) |
+| Look | The CLI design language's tokens and symbols, drawn; the dev inbox's grounds, solid; system sans for sentences and mono for names; `›` where the reader is; colour only for meaning, code set apart by weight, a diff's faint washes the one fill; light and dark by the system, kept per viewer | A palette of its own; web fonts (a request); coloured syntax (colour already means added, removed, a decision); glass panels and a coloured side stripe on the linked line (decoration) |
+| A source with errors | A page saying no report was written, with the errors; the Markdown and JSON an earlier run wrote removed | Leaving them (a reviewer could act on a report of other source); keeping the last good one, marked (U3) |
+| Publishing | The run's artifact from the existing workflow, no secret, nothing hosted; this repository's docs job publishes the golden todo's page on each pull request | Pages or another host (a place to keep and secure); a bot commenting on the pull request (a token that writes) |
+| Keys | `j` `k` walk, `o` source, `x` select, `r` request, `c` copy, `/` filter, `?` keys, `esc` close; never animated | Arrows (they scroll); `a` (the CLI's run all) |
 
 ## Decisions
 
@@ -127,3 +157,4 @@ review web view. See [the roadmap](../../roadmap.md).
 | How `jadpo traces`, `metrics` and `logs` read (chunk O1; 2026-11-14) | Each reads the OTLP payloads `jadpo dev` keeps, the same bytes a collector is sent, rather than a format of its own. Their filters choose requests, and a metric or a log is shown with its request: a log by the trace it is tied to or the request id it names. `jadpo metrics` adds up each series, a histogram as its mean, a counter as its total and a gauge as its last value; `jadpo logs` takes `--level`. `--follow` prints the rows that arrive, polling the files, and `jadpo metrics --follow` adds them up again. The screens are `jadpo calls`' list: a table, a footer and one hint |
 | How the request timeline is kept and read (chunk E0; 2026-11-27) | Built from the spans area 16 already records, with what `jadpo dev`'s host keeps beside them, its transactions wrapped as they begin so neither executor adds anything: each statement under the span it ran in, with its SQL and its parameters by area 4's log rule, each transaction's end, each event the outbox was written, the caller and the failure that ended it with where it was raised. One document a line in `build/dev/timelines.jsonl`, the last 500, `schemaVersion` 1; each attempt at a delivery in `build/dev/deliveries.jsonl`, joined to its request by its trace's id; each provider call joined from the call log by request. A statement's parameters carry only their SQL types, so an enum's variant is hashed as text is, which shows less, never more. The runtime's own statements (an idempotency key, the outbox) stay in the document but off the screen. `jadpo trace <id>` takes any start of a request's id or of its trace's id, so a caught mail's trace leads to its request; the inbox page and `jadpo email show` name the command rather than link to a page, which the console will have. A request is flagged for more than one statement its reads sent, an include's counting, or for a query the query report finds no index for; writes aren't counted, as in the query report. `--keep-failed` keeps a failed test's timeline, the same document with the test's name, in `build/test/traces/t-<8 hex>.json`, the newest 500, its report's `trace` line naming it. The screen: the headline, then the route and each span nested as it ran at the grid's columns, a statement and its parameters muted under its read or write, cut to fit with `--full` giving them whole, only a failure and its place in the failure colour, then the outcome line and a `then` line per subscriber run, and one hint when anything was cut |
 | Packages in the approval report | Unverified third-party packages from git, new or changed service images, outbound grants for services, connections that cannot erase and fail-open bot checks need a person's acceptance |
+| The review web view (chunk U1; 2026-11-29) | Planned and designed by Claude at Richard's request: `build/review/approval.html`, a walk through the report's order drawn from its JSON, with the change's graph and the source of every file it names, a copy of keys, entries and the reviewer's words only, and the page a source with errors leaves; see "How the review web view was designed" above |

@@ -4,7 +4,8 @@
 //! base or the branch or commit `--before` names, keeping its manifest in
 //! `build/before/<commit>/manifest.json` so each base is built once, and
 //! writes the difference of the two manifests to `build/review/approval.md`
-//! and `.json`, decisions first.
+//! and `.json`, decisions first, and the page that shows it,
+//! `build/review/approval.html` ([`crate::review_page`]; chunk U1).
 //!
 //! What a first record holds that a person decides leads the report (area
 //! 18, "What a first record holds"; chunk A15); with no before side to build
@@ -28,6 +29,8 @@
 //!   source    8 declarations in 7 files
 //!
 //! ✓ Wrote build/review/approval.md
+//!     page  build/review/approval.html
+//!
 //! ◆ decision  5 changes wait for a person's acceptance
 //!   next      Stop and ask your user whether to accept them; once they
 //!             agree to these changes, `jadpo acceptance new <purpose>`
@@ -99,14 +102,14 @@ pub fn approval(call: &Call) -> Reply {
                 return Reply::failed(nothing_to_compare(reason));
             }
             if !blocking.is_empty() {
-                return crate::migrate::blocked(loaded, &cwd, blocking, "approval not written");
+                return blocked(loaded, &cwd, blocking);
             }
             return written(loaded, &approval::first_report(db, project, reason));
         }
         Before::NotRead => return Reply::failed(nothing_to_compare("not a git repository")),
     };
     if !blocking.is_empty() {
-        return crate::migrate::blocked(loaded, &cwd, blocking, "approval not written");
+        return blocked(loaded, &cwd, blocking);
     }
     let Some(after) = read_manifest(&loaded.root.join("build/manifest.json")) else {
         return Reply::failed(not_written("build/manifest.json"));
@@ -132,19 +135,41 @@ pub fn approval(call: &Call) -> Reply {
     written(loaded, &report)
 }
 
-/// Writes `report` to `build/review/` and says so.
+/// Writes `report` to `build/review/`, as Markdown, JSON and the page
+/// drawn from that JSON, and says so.
 fn written(loaded: &jadpo_db::Loaded, report: &Report) -> Reply {
     let mut data = report.json();
+    let page = crate::review_page::page(&crate::review_page::report_data(
+        &loaded.root,
+        report,
+        &data,
+    ));
     for (path, text) in [
         (approval::MARKDOWN, report.markdown()),
         (approval::JSON, data.to_document()),
+        (crate::review_page::PAGE, page),
     ] {
         if let Err(problem) = crate::derived::put(&loaded.root, path, &text) {
             return Reply::failed(*problem);
         }
     }
     data.set("file", approval::MARKDOWN);
+    data.set("page", crate::review_page::PAGE);
     Reply::screen(screen(report), crate::help::from_graph(&data))
+}
+
+/// A source with errors: no report, and a page that says why in place of
+/// one an earlier run wrote (area 17, "Reviewing a change").
+fn blocked(loaded: &jadpo_db::Loaded, cwd: &Path, problems: Vec<Diagnostic>) -> Reply {
+    let sources = jadpo_db::source_texts(&loaded.db, loaded.project);
+    crate::review_page::write_blocked(&loaded.root, &problems, &sources);
+    crate::migrate::blocked(loaded, cwd, problems, "approval not written")
+}
+
+/// The status line's row naming the page, the same report for a person to
+/// open.
+fn page_row() -> Vec<(String, String)> {
+    vec![("page".to_string(), crate::review_page::PAGE.to_string())]
 }
 
 fn nothing_to_compare(reason: &str) -> Diagnostic {
@@ -248,7 +273,7 @@ fn screen(report: &Report) -> Screen {
         screen.push(Block::Status {
             outcome: Outcome::Success,
             text: format!("Wrote {}", approval::MARKDOWN),
-            rows: Vec::new(),
+            rows: page_row(),
         });
         return screen;
     }
@@ -329,20 +354,13 @@ fn screen(report: &Report) -> Screen {
         ));
     }
     let mut fields = vec![("before".to_string(), before)];
-    let label = |key: &'static str| -> &'static str {
-        match key {
-            "integrations" => "outside",
-            "personal_data" => "personal",
-            key => key,
-        }
-    };
     let mut other = false;
     for section in &report.other {
         if section.is_empty() {
             continue;
         }
         other = true;
-        fields.push((label(section.key).to_string(), section.counts().join(", ")));
+        fields.push((section.label().to_string(), section.counts().join(", ")));
     }
     if !other {
         fields.push(("other".to_string(), "no other change".to_string()));
@@ -363,7 +381,7 @@ fn screen(report: &Report) -> Screen {
     screen.push(Block::Status {
         outcome: Outcome::Success,
         text: format!("Wrote {}", approval::MARKDOWN),
-        rows: Vec::new(),
+        rows: page_row(),
     });
     let (missing, reason) = report.waiting();
     if missing > 0 {

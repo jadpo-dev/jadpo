@@ -214,6 +214,38 @@ Everything left out comes back with `--full`, in every mode.
 - Every `--json` document has `durationMs`, how long the command took: the
   one thing in it that changes from run to run of the same source.
 
+## Pages
+
+The pages Jadpo writes or serves, the dev inbox and the review page
+(`build/review/approval.html`), carry the same tokens, symbols and voice
+into a browser.
+
+- **Grounds.** Light `#ffffff` with `#f6f7f8` for a side panel and
+  `#eef0f2` for a raised row; dark `#1e1e1e`, `#242527` and `#2c2e31`;
+  lines `#e2e3e6` and `#34363a`. The tokens keep their values above, and
+  muted passes 4.5:1 on every ground. The theme follows the system, and a
+  page may let its reader choose, kept in their browser.
+- **Type.** The system sans for sentences and the system mono for names,
+  keys, paths, commands and code: no web font, since a page asks for
+  nothing. Labels are lower case, in a column, as on the terminal.
+- **Symbols** are drawn, `◆ ✓ ✗ ▲` in one weight, so every font shows the
+  same mark. `›` in accent marks where the reader is, a stop or a line;
+  `+ ~ -` stay in change lists, so a toggle that selects something is a
+  square with its word, `select`, never `+` and never a bare box a reader
+  could take for "seen".
+- **Colour** still only repeats a word or a symbol. Code is set apart by
+  weight, not hue, because hue already means added, removed or a decision;
+  something dimmed changes colour, never opacity, so its text still reads,
+  and lines between things keep 3:1. The one fill is a diff's: added and
+  removed lines carry a faint wash of their token beside their sign,
+  because a reader scans a long diff by them. Panels are solid, never
+  glass.
+- **Focus** is a 2px accent outline, offset 2px, on everything a key can
+  reach.
+- **Motion** says what changed state and nothing else: under 250 ms, eased
+  out, never on a key press, and only fades when the reader asks for less
+  motion.
+
 ## Voice and wording
 
 - Short, plain British English (colour, behaviour, "isn't").

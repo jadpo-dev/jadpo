@@ -783,6 +783,7 @@ $ jadpo approval --before main
   source    6 declarations in 4 files
 
 ✓ Wrote build/review/approval.md
+    page  build/review/approval.html
 
 ◆ decision  1 change waits for a person's acceptance
   next      Stop and ask your user whether to accept them; once they agree to
@@ -790,8 +791,8 @@ $ jadpo approval --before main
             its reason quotes their words. (human)
 ```
 
-With `--json`, `data` holds the same report as `build/review/approval.json`
-and the `file` it was written to. A source with errors writes no report:
+With `--json`, `data` holds the same report as `build/review/approval.json`,
+the `file` it was written to and the `page` that shows it. A source with errors writes no report:
 what changed can only be worked out from a source that reads
 (`approval not written`, with each error). An argument, a `--before` git
 doesn't know, or nothing to compare with is
@@ -840,6 +841,54 @@ command that writes its acceptance, then follows the report's order. A
 button copies the selected nodes' keys and your request for a coding agent,
 and nothing written in the change, since descriptions and code are written
 by whoever opened the pull request.
+
+`jadpo approval` writes it as `build/review/approval.html`, beside
+`approval.md` and `approval.json`, and names it on the line under `Wrote`.
+It is one file that asks for nothing outside itself, so it opens from your
+disk or from a pull request's checks with no network. It is drawn from the
+report's JSON, which it carries, with the source of every file the report
+names as it is now and as it was:
+
+- **A walk through the change.** A route down the side lists each decision
+  with its state, then newly reachable code, the flow chart, the other
+  behaviour and the source; `j` and `k` step through them in that order, and
+  `?` lists every key.
+- **Each decision on its own.** Its sentence and state, its acceptance
+  entry, the record line it shows in, the record's lines that changed, and
+  the paths that make it true, each opened on what else reaches each step
+  and what each step reaches besides. `jadpo acceptance new <purpose>`
+  drafts one acceptance of every change still waiting, so a reviewer keeps
+  the lines they accept and writes why on its `///` line.
+- **The flow chart** draws what the change touches, from callers to the
+  data and types read and carried: each declaration it added, changed or
+  removed, the decisions' paths through what it didn't, and what it newly
+  reaches. A decision's paths light up on their own.
+- **Every line leads to its source,** shown beside the page as it is now,
+  as it was, or as the lines that changed. Opened where `jadpo approval`
+  wrote it, the page also offers each file in VS Code.
+- **What the button copies** is the page's own words, your request, the
+  keys of the nodes you selected and the entries of the decisions you
+  chose, which the page shows before you copy. Nothing else the change
+  wrote goes, no string, description, acceptance's reason or line of code,
+  and invisible or direction-changing characters in the change are shown as
+  marks rather than obeyed.
+
+A source with errors leaves a page that says no report was written and
+lists the errors, and removes the Markdown and JSON an earlier run wrote,
+so no report outlives the source it came from.
+
+CI publishes it as the run's artifact, beside the pull request, with no
+secret and nothing hosted, from a checkout of the whole history, as `jadpo
+check` needs:
+
+```yaml
+- run: jadpo approval
+- uses: actions/upload-artifact@v7
+  if: always() && github.event_name == 'pull_request'
+  with:
+    name: review
+    path: build/review/
+```
 
 `jadpo review <pr>` fetches a pull request into a worktree of its own, runs
 the report and opens this page. The base branch's `jadpo` release produces
@@ -937,6 +986,8 @@ personal value in a report follows the rules for
 | The request timeline and `jadpo trace` | Partly built: `jadpo dev` keeps each request's timeline, the last 500 in `build/dev/timelines.jsonl`, and each attempt at a delivery it set off in `build/dev/deliveries.jsonl`; a request that ran more than one query, or a query no index serves, is flagged on its line (`▲ 2 queries · no index`); `jadpo trace <id>` shows the route, the caller, each action, query and write with its time, rows, SQL and parameters, each provider call with what was sent and answered and where the answer came from, each step's state, the failure and where it was raised, the outcome and the events emitted, and each subscriber run with its state, from any start of a request's or trace's id; `--full` and `--json`; `jadpo test --keep-failed` keeps a failed test's trace in `build/test/traces/`, named in its report; a caught mail names the `jadpo trace` command for the request that sent it. Not built yet: an enum's variant among a statement's parameters is hashed as text is, since a statement's parameters carry no type; a step shows the states its record keeps (answered, replayed, failed, in doubt, diverged, outcome unknown), not `recorded` or `sent` while it is under way; a write refused for a changed revision shows its code, not the revisions; a subscriber's run shows its state and time, not its own queries. |
 | Mapped `.jadpo` stacks, `jadpo incident`, the other forms of `why`, `test new --from` and `call` | Not built yet. |
 | `jadpo dev grants add` | Not built yet. |
-| The developer console, MCP (`jadpo mcp`) and the review web view | Not built yet. |
+| The review web view | Built: `build/review/approval.html`, written by `jadpo approval` beside the report and drawn from its JSON, with the source of every file it names, and the page a source with errors leaves. |
+| `jadpo review <pr>`, a page that follows an agent's edits, and what changed between its revisions | Not built yet. |
+| The developer console and MCP (`jadpo mcp`) | Not built yet. |
 | `jadpo traces`, `metrics` and `logs` | Partly built: what `jadpo dev` keeps of each request's telemetry, filtered and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). Not built yet: `--path`, which comes with path IDs on requests. |
 | `jadpo watch`; path coverage, production counts in review, `jadpo replay` and query cost | Not built yet. |
