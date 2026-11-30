@@ -396,6 +396,25 @@ rules are checked. NFC writes each character one standard way, so equal
 text compares equal however the client spelled it
 ([Standard library](19-standard-library.md)).
 
+### Conditional headers
+
+HTTP lets a client make a request conditional on what it saw before, with
+an entity tag (`ETag`) or a date. Jadpo answers with neither, so it can't
+honour such a condition:
+
+- **`If-Match` or `If-Unmodified-Since`** answers 412
+  `precondition_failed` before anything runs, on any method. With no tag
+  or date to compare, the condition can't hold, and a client that believes
+  its write is guarded never has it go ahead unguarded.
+- **`If-None-Match` and `If-Modified-Since`** change nothing: the route
+  answers as it would without them.
+
+A client that must not write over someone else's change sends the
+record's version in the body instead
+([A change made from an old copy](06-reads-and-writes.md#a-change-made-from-an-old-copy)).
+
+Not built yet: the 412. Today these headers are ignored.
+
 ## Output and status
 <!-- topic: output-and-status -->
 
@@ -1088,6 +1107,10 @@ since nothing was set off, and browsers and caches may repeat it. A `GET`
 calling a model costs money each time it's repeated: `ai: { limits: }` caps
 that, and a route that should not be open to the world says who may call it,
 as any route does.
+
+A `HEAD` keeps none of the events its action emits: it serves nothing, so
+a count of what a `GET` serves, such as a download count, counts only the
+`GET`s. Not built yet: today a `HEAD` keeps them as the `GET` does.
 
 ### Listing tokens and keys
 
@@ -2313,6 +2336,8 @@ where an app uses it.
 | `x-jadpo-events` | Partly built: each API's document carries it ([The `x-jadpo` fields](#the-x-jadpo-fields)); the importer doesn't read it yet. |
 | Rate limits | Built: a route's own `rate_limit:` and an API's, counted in the Redis store `rate_limits:` names, natively and on Workers ([Rate limits](16-built-in-services.md#rate-limits)). |
 | Classifying breaking changes and their acceptances | Built ([Acceptances](18-records-and-manifest.md#acceptances)). |
+| Conditional headers | Not built yet: `If-Match` and `If-Unmodified-Since` answered 412 `precondition_failed` before anything runs ([Conditional headers](#conditional-headers)); today they are ignored. |
+| A `HEAD` keeping no events | Not built yet: a `HEAD` of a `GET` that runs an action keeps the events the action emits ([A `GET` that runs an action](#a-get-that-runs-an-action)). |
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
 
 ## Errors

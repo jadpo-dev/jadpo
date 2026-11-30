@@ -1980,6 +1980,7 @@ the files it keeps, and check a deploy before it happens.
 | `jadpo flags` | Lists feature flags; `set`, `reset`, `remove` |
 | `jadpo calls` | The development call log |
 | `jadpo trace` | What one request did, or a failed test's kept trace |
+| `jadpo path` | The way a request went, drawn from its path |
 | `jadpo traces` | The requests `jadpo dev` traced |
 | `jadpo metrics` | The metrics of those requests, added up |
 | `jadpo logs` | The events the app logged under `jadpo dev` |
@@ -2065,10 +2066,29 @@ and SQL, each provider call with what was sent and answered, each step's
 state, the failure and where it was raised, and the outcome, with the
 events emitted and the subscribers they ran. It takes any start of a
 request's id or of its trace's id, or the id of a failed test's trace
-`jadpo test --keep-failed` kept (`t-7f3a9c1e`). Statements and values are
+`jadpo test --keep-failed` kept (`t-7f3a9c1e`). It gives the path the
+request took and its key ([Path IDs](16-built-in-services.md#path-ids)),
+which `jadpo path dev` draws. Statements and values are
 cut to fit; `--full` gives them whole, and `--json` gives the timeline's
 document. An id nothing kept, or the start of several requests' ids, is
 [`cli.trace_arguments`](../errors/cli.trace_arguments.md).
+
+### `jadpo path`
+
+Draws the way one request went from its path alone
+([Path IDs](16-built-in-services.md#path-ids)). `jadpo path <build>
+<path>` takes the two a request carries: `jadpo.build` and `jadpo.path`
+on its root span, `build` and `path` on its failure's and fault's events.
+`dev` is the build `jadpo dev` runs. It checks the project, finds the
+build among those this source makes, and reads the path against that
+build's manifest as [the manifest protocol](16-built-in-services.md#the-manifest-protocol)
+gives it to a monitoring product, so it draws what the product reads:
+the route, each action and function entered, each choice with the line
+it took, each loop's ways, the queries and writes on the way, and where
+each frame returned or stopped, each with its line of source. `--json`
+gives the same as a tree. A build this source doesn't make, or a number
+that isn't one of its paths, is
+[`cli.path_arguments`](../errors/cli.path_arguments.md).
 
 ### `jadpo traces`, `jadpo metrics` and `jadpo logs`
 
@@ -2077,7 +2097,9 @@ last 500 requests' worth in `build/dev/telemetry/`
 ([Traces, metrics and logs in development](17-debugging-and-review.md#traces-metrics-and-logs-in-development)).
 Each takes `--json` and the same filters, which choose requests:
 `--route`, `--action`, `--domain`, `--failure`, `--slower-than` and
-`--request`. `--follow` keeps printing as new ones arrive.
+`--request`; `jadpo traces` and `jadpo logs` take `--path` too, a path's
+number or its key ([Path IDs](16-built-in-services.md#path-ids)).
+`--follow` keeps printing as new ones arrive.
 
 - `jadpo traces` is a table of the requests, oldest first: each one's id,
   route, how it ended, its time, its spans and its trace's id.
@@ -2334,8 +2356,7 @@ Not built yet: the debugging commands of [Debugging and
 review](17-debugging-and-review.md), which are proposed there:
 `jadpo watch`, `jadpo call`,
 `jadpo console`, `jadpo mcp`, `jadpo replay` and `jadpo test new --from`;
-`jadpo path` ([Path IDs](16-built-in-services.md#path-ids)); and
-`jadpo privacy requests` ([Personal data](15-personal-data.md)). Also
+and `jadpo privacy requests` ([Personal data](15-personal-data.md)). Also
 `jadpo incident [file | -]`,
 which explains a runtime event from a file, from standard input
 (`pbpaste | jadpo incident -`, or a log stream piped in), or, with no
@@ -3025,13 +3046,54 @@ before it changes something shared, it asks what the change reaches.
     turns out to need a value per deployment is moved with
     `jadpo config move <constant>`, not by hand.
 - **Generated CI runs `jadpo check` first**, so a name clash or any other
-  check error fails in seconds, before tests or a build. No page says yet
-  what generates a project's CI (`jadpo new` creates none); whatever does
-  must follow this.
+  check error fails in seconds, before tests or a build
+  ([Generated CI](#generated-ci)).
 
-Not built yet: generated CI. The catalogues, the schema and query
-reports, the similar-helper check, `jadpo explain`, `jadpo inspect`, `jadpo impact`,
-`jadpo rename`, the `jadpo domain` commands and the agent skill are built.
+### Generated CI
+
+`jadpo ci` runs everything a change must pass before it merges, in this
+order, and stops at the first step that fails:
+
+1. `jadpo check`, so a name clash, a missing acceptance or an out-of-date
+   record fails in seconds;
+2. `jadpo fmt --check`;
+3. `jadpo test`, every test, on a disposable PostgreSQL started from the
+   machine's tools or the server `JADPO_TEST_DATABASE_URL` names
+   ([The test database](13-testing.md#the-test-database));
+4. `jadpo build`, every deployable;
+5. `jadpo package audit`, when the app has a package from the registry, so
+   an advisory the app reaches stops the merge.
+
+Each step runs with `CI` set, so nothing is written for you and
+acceptances are judged against the base branch, as `jadpo check` judges
+them there. With `--json`, `jadpo ci` prints one envelope holding each
+step's result.
+
+`jadpo ci init github` writes `.github/workflows/jadpo.yml`, and
+`jadpo ci init gitlab` writes `.gitlab-ci.yml`. Each runs `jadpo ci` on
+every push and pull request and holds no steps of its own, so a release of
+Jadpo that adds a step needs no change to the file. What it does:
+
+- installs `jadpo` with its installer, whose launcher runs the release the
+  project names ([Which jadpo runs](#which-jadpo-runs));
+- checks out the whole history, so the base commit is there to compare
+  with;
+- keeps Jadpo's cache folder between runs, so releases, the Rust toolchain
+  and crates are fetched once;
+- asks for read access to the repository and nothing else, pins each
+  action it uses to a commit, and gives no secret to a pull request from a
+  fork, since `jadpo ci` needs none.
+
+The file is yours once it is written: add a job that deploys beside it.
+`jadpo new` writes GitHub's file too, the one hidden folder it makes,
+since GitHub reads workflows only from `.github/`; `jadpo new --ci gitlab`
+writes GitLab's, and `--ci none` neither. On any other host, run
+`jadpo ci`.
+
+Not built yet: generated CI, `jadpo ci` and `jadpo ci init`. The
+catalogues, the schema and query reports, the similar-helper check,
+`jadpo explain`, `jadpo inspect`, `jadpo impact`, `jadpo rename`, the
+`jadpo domain` commands and the agent skill are built.
 
 ## Suggestions
 <!-- topic: suggestions -->
@@ -4676,10 +4738,10 @@ Each row says what is built and what is specified but not built yet.
 | Error messages | Built: one error per mistake, in the field order [Error messages](#error-messages) gives, `impact` only when it says something, edits on the next step where one exists, and help links to each error's page on the site. |
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Partly built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
-| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `services`, `dev grants`, `search reindex`, `trace`, `traces`, `metrics`, `logs`, `watch`, `call`, `console`, `mcp`, `replay`, `path`, `incident` and `test new --from`. |
+| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `ci`, `package outdated`, `services`, `dev grants`, `search reindex`, `trace`, `traces`, `metrics`, `logs`, `watch`, `call`, `console`, `mcp`, `replay`, `incident` and `test new --from`. |
 | Language server | Partly built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
-| Agent tools | Partly built: the catalogues and the similar-helper check, a declinable error, are built; `migrate` is built; the agent skill is built, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain` are built; generated CI is not built yet. |
+| Agent tools | Partly built: the catalogues and the similar-helper check, a declinable error, are built; `migrate` is built; the agent skill is built, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain` are built; generated CI, `jadpo ci` and `jadpo ci init`, is not built yet ([Generated CI](#generated-ci)). |
 | Suggestions | Partly built: `jadpo suggest` with its eight signal kinds and taught signals, `published` asking the registry by fingerprint prefix and `function` reading the operation table, the catalogue, accepted findings, `ignore`, `found`, `share`, `suggestions { }` and the committed taught record, `share` against a fake of Jadpo HQ. Not built yet: HQ itself, so a real `share` has nowhere to go; the public registry's `POST fingerprints/query`, so until jadpo.dev serves it a scan says `registry not reached`. |
 | Review and sign-off | Built: `jadpo check` judging acceptances against the default branch at its merge base, `--before`, `jadpo acceptance new` ([Acceptances](18-records-and-manifest.md#acceptances)) and [`jadpo approval`](#jadpo-approval). |
 | Build-only errors | Built: `jadpo build` for the one deployable an app that declares none has and for declared deployables, what a target can't run reported by `jadpo check` as `deployable.target_unsupported`; its `settings` line, and a Worker's `secrets: { required: [ ] }`, name every setting a deployable reads, its connections' included. |

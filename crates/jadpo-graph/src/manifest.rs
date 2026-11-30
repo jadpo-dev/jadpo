@@ -7,8 +7,9 @@
 //! since chunk 8.1o2: `source`, the commit and whether the tree was
 //! modified, and `deployables`, each one's target and build id (areas 14
 //! and 18). Fields a later area fills are not written until it does:
-//! personal data (15), thresholds (16) and the control flow path numbers
-//! decode against (16, 18).
+//! personal data (15) and thresholds (16). The control flow path numbers
+//! decode against is in the manifest protocol's view of one build
+//! ([`build_manifest`]; chunk E1).
 
 use std::collections::BTreeMap;
 
@@ -111,6 +112,89 @@ pub fn manifest(graph: &Graph, stamp: &Stamp) -> Value {
 /// removed or changes meaning.
 pub const PROTOCOL: i64 = 1;
 
+/// The control flow a build's request paths decode against (area 16,
+/// "Path IDs" and "The manifest protocol"; chunk E1): its route table in
+/// order, and each callable's flow by key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ControlFlow {
+    pub routes: Vec<FlowRoute>,
+    pub flows: BTreeMap<String, crate::flow::Flow>,
+}
+
+/// One route of a build's route table, as a path names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlowRoute {
+    /// Its key, `route POST /todos`.
+    pub id: String,
+    pub file: String,
+    pub line: u32,
+    /// The callable its action is, by key, when it runs one.
+    pub runs: Option<String>,
+}
+
+impl ControlFlow {
+    /// As the manifest protocol writes the routes.
+    fn routes_json(&self) -> Value {
+        Value::Array(
+            self.routes
+                .iter()
+                .map(|route| {
+                    let mut entry = Value::object();
+                    entry.set("id", route.id.as_str());
+                    entry.set("file", route.file.as_str());
+                    entry.set("line", route.line);
+                    entry.set_some("runs", route.runs.as_deref());
+                    entry
+                })
+                .collect(),
+        )
+    }
+
+    /// Reads the control flow back from a manifest the protocol wrote:
+    /// `None` when its routes or a node's flow aren't the protocol's.
+    pub fn read(manifest: &Value) -> Option<ControlFlow> {
+        let routes = manifest
+            .get("routes")
+            .and_then(Value::as_array)
+            .unwrap_or(&[])
+            .iter()
+            .map(|route| {
+                Some(FlowRoute {
+                    id: route.get("id")?.as_str()?.to_string(),
+                    file: route.get("file")?.as_str()?.to_string(),
+                    line: match route.get("line")? {
+                        Value::Int(line) => u32::try_from(*line).ok()?,
+                        _ => return None,
+                    },
+                    runs: route
+                        .get("runs")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let mut flows = BTreeMap::new();
+        for node in manifest
+            .get("nodes")
+            .and_then(Value::as_array)
+            .unwrap_or(&[])
+        {
+            let Some(flow) = node.get("flow") else {
+                continue;
+            };
+            let id = node.get("id")?.as_str()?.to_string();
+            flows.insert(id, crate::flow::Flow::read(flow)?);
+        }
+        Some(ControlFlow { routes, flows })
+    }
+}
+
+impl crate::flow::Flows for ControlFlow {
+    fn flow(&self, callable: &str) -> Option<&crate::flow::Flow> {
+        self.flows.get(callable)
+    }
+}
+
 /// One deployable's build, as the manifest protocol sends it.
 #[derive(Clone, Copy, Debug)]
 pub struct Build<'a> {
@@ -135,16 +219,19 @@ pub struct Role {
 /// against (area 16, "The manifest protocol"): the build's stamp and each
 /// node the deployable reaches that has a place in the source, in key
 /// order, with its key (what `jadpo.identity` carries), kind, name, domain,
-/// file and lines (what `jadpo.source` points into). Nothing else: no
-/// description, digest or edge, so a product holds no more of the app than
-/// decoding needs, and every part of it is decided by the build id. With
-/// `roles`, the app's roles held across the whole application and what
-/// each sees (chunk O4): an addition, so `protocol` stays 1.
+/// file and lines (what `jadpo.source` points into), and the control flow
+/// `jadpo.path` decodes against: the route table in order, as `routes`,
+/// and each callable's `flow` (chunk E1). Nothing else: no description,
+/// digest or edge, so a product holds no more of the app than decoding
+/// needs, and every part of it is decided by the build id. With `roles`,
+/// the app's roles held across the whole application and what each sees
+/// (chunk O4). Both are additions, so `protocol` stays 1.
 pub fn build_manifest(
     graph: &Graph,
     build: &Build<'_>,
     reached: &std::collections::BTreeSet<Key>,
     roles: &[Role],
+    flow: &ControlFlow,
 ) -> Value {
     let mut nodes: Vec<&Node> = reached
         .iter()
@@ -158,6 +245,7 @@ pub fn build_manifest(
     out.set("deployable", build.deployable);
     out.set("target", build.target);
     out.set("compiler", build.compiler);
+    out.set_some("routes", flow.routes_json());
     out.set(
         "nodes",
         Value::Array(
@@ -175,6 +263,9 @@ pub fn build_manifest(
                             "lines",
                             vec![Value::from(place.lines.0), Value::from(place.lines.1)],
                         );
+                    }
+                    if let Some(callable) = flow.flows.get(node.key.as_str()) {
+                        entry.set("flow", callable.json());
                     }
                     entry
                 })

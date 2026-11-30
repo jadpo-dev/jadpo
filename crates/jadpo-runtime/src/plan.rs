@@ -49,6 +49,13 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// What a request's path reads of each callable's frames, by callable
+    /// number (area 16, "Path IDs"; chunk E1): apart from [`Loaded::plan`]'s
+    /// view, which the stack holds copies of while a request is answered.
+    pub fn path_shapes(&self) -> &[jadpo_std::path_ids::Shape] {
+        &self.plan.paths
+    }
+
     /// Each of `plan`'s validators, compiled, by number: what every
     /// thread's [`Loaded`] shares, so a project's patterns are compiled
     /// once.
