@@ -45,8 +45,9 @@ pub struct Api {
     /// (area 7, "OpenAPI"): unless `serve_openapi: false`.
     pub serve_openapi: bool,
     /// The limit its routes that write none count in place of the default
-    /// limits (`rate_limit:`, area 16, "Rate limits"), sharing one count.
-    pub rate_limit: Option<super::limit::Limit>,
+    /// limits (`rate_limit:`, area 16, "Rate limits"), sharing one count,
+    /// or `rate_limit: none`, which turns theirs off.
+    pub rate_limit: Option<super::limit::Written>,
 }
 
 impl Api {
@@ -132,9 +133,13 @@ pub fn api_table(db: &dyn Db, project: Project) -> Apis {
                             idempotency,
                             methods,
                             serve_openapi,
-                            rate_limit: rate_limit.as_ref().map(|(limit, _)| *limit),
+                            rate_limit: rate_limit.as_ref().map(|(written, _)| *written),
                         };
-                        out.limits.extend(rate_limit);
+                        if let Some((written, Some(within))) = rate_limit
+                            && let Some(limit) = written.limit()
+                        {
+                            out.limits.push((limit, within));
+                        }
                         if let Some(other) = overlap {
                             out.problems.push(
                                 Diagnostic::new(
@@ -178,7 +183,7 @@ struct Read {
     idempotency: Idempotency,
     methods: Option<Vec<AuthenticationMethod>>,
     serve_openapi: bool,
-    rate_limit: Option<(super::limit::Limit, Span)>,
+    rate_limit: Option<(super::limit::Written, Option<Span>)>,
 }
 
 fn read_api(

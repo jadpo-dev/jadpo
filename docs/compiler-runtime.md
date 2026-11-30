@@ -3949,8 +3949,12 @@ turn on, is the double they count in, in-process or on a port, and the
 run's real server when it has one (`JADPO_TEST_REDIS_URL`, as CI's
 jobs set). A route's or an
 API's own `rate_limit:` reaches the runtime on its `RoutePlan`
-(`RouteRateLimit`, its count's key starting with the route's key or `api
-<name>`), counted in place of the defaults through the same capability. A
+(`RouteLimit::Own` of a `RouteRateLimit`, its count's key starting with
+the route's key or `api <name>`), counted in place of the defaults through
+the same capability; `rate_limit: none` is `RouteLimit::Off`, which counts
+nothing but a credential the route refuses, against the address's default
+(chunk B18). The API record's `rate_limit none` is what
+`acceptances::compare::rate_limits` compares, a new route or API included. A
 route the runtime answers has no `rate_limit:`: `limit::generated`,
 `limit::magic_link` and `limit::privacy` say what it is limited to, for
 OpenAPI and `jadpo routes`, and a magic link's or an address check's

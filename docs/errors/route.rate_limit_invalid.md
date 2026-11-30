@@ -51,7 +51,7 @@ error: `30d` can't be a limit's `within:`
    |
 24 |             within: 30d
    |                     ^^^ not whole seconds from 1s to 24h
-  reason: A rate limit says how many requests (`requests:`, a whole number of at least 1) over how long (`within:`, whole seconds from `1s` to `24h`), and what it counts them by (`by:`, `RateLimitKey.caller`, the default, or `RateLimitKey.ip`). A longer allowance is a plan's limit, which is the application's data.
+  reason: A rate limit says how many requests (`requests:`, a whole number of at least 1) over how long (`within:`, whole seconds from `1s` to `24h`), and what it counts them by (`by:`, `RateLimitKey.caller`, the default, or `RateLimitKey.ip`). A longer allowance is a plan's limit, which is the application's data. `rate_limit: none` turns the limits off, with a person's acceptance.
   next: Write a duration such as `within: 1m` (agent)
   rule: route.rate_limit_invalid
   help: https://jadpo.dev/docs/errors/route.rate_limit_invalid
@@ -102,7 +102,7 @@ error: `0` can't be a limit's `requests:`
    |
 23 |             requests: 0
    |                       ^ not a whole number of at least 1
-  reason: A rate limit says how many requests (`requests:`, a whole number of at least 1) over how long (`within:`, whole seconds from `1s` to `24h`), and what it counts them by (`by:`, `RateLimitKey.caller`, the default, or `RateLimitKey.ip`). A longer allowance is a plan's limit, which is the application's data.
+  reason: A rate limit says how many requests (`requests:`, a whole number of at least 1) over how long (`within:`, whole seconds from `1s` to `24h`), and what it counts them by (`by:`, `RateLimitKey.caller`, the default, or `RateLimitKey.ip`). A longer allowance is a plan's limit, which is the application's data. `rate_limit: none` turns the limits off, with a person's acceptance.
   next: Write a whole number of requests, such as `requests: 100` (agent)
   rule: route.rate_limit_invalid
   help: https://jadpo.dev/docs/errors/route.rate_limit_invalid
@@ -149,7 +149,7 @@ error: `rate_limit:` says no `within:`
    |
 22 |         rate_limit: {
    |         ^^^^^^^^^^^^^ no `within:`
-  reason: A rate limit says how many requests (`requests:`, a whole number of at least 1) over how long (`within:`, whole seconds from `1s` to `24h`), and what it counts them by (`by:`, `RateLimitKey.caller`, the default, or `RateLimitKey.ip`). A longer allowance is a plan's limit, which is the application's data.
+  reason: A rate limit says how many requests (`requests:`, a whole number of at least 1) over how long (`within:`, whole seconds from `1s` to `24h`), and what it counts them by (`by:`, `RateLimitKey.caller`, the default, or `RateLimitKey.ip`). A longer allowance is a plan's limit, which is the application's data. `rate_limit: none` turns the limits off, with a person's acceptance.
   next: Add `within: 1m`, the window it counts them over (agent)
   rule: route.rate_limit_invalid
   help: https://jadpo.dev/docs/errors/route.rate_limit_invalid
@@ -198,7 +198,7 @@ error: `ip` isn't a `RateLimitKey`
    |
 25 |             by: ip
    |                 ^^ not a `RateLimitKey`
-  reason: A rate limit says how many requests (`requests:`, a whole number of at least 1) over how long (`within:`, whole seconds from `1s` to `24h`), and what it counts them by (`by:`, `RateLimitKey.caller`, the default, or `RateLimitKey.ip`). A longer allowance is a plan's limit, which is the application's data.
+  reason: A rate limit says how many requests (`requests:`, a whole number of at least 1) over how long (`within:`, whole seconds from `1s` to `24h`), and what it counts them by (`by:`, `RateLimitKey.caller`, the default, or `RateLimitKey.ip`). A longer allowance is a plan's limit, which is the application's data. `rate_limit: none` turns the limits off, with a person's acceptance.
   next: Write `by: RateLimitKey.ip` or `by: RateLimitKey.caller` (agent)
   rule: route.rate_limit_invalid
   help: https://jadpo.dev/docs/errors/route.rate_limit_invalid
@@ -252,6 +252,11 @@ routes Memos {
 
 The route now takes 5 requests a minute from each caller, and answers 429
 to more.
+
+**If something else already limits the route**, such as a gateway in front
+of your own services, `rate_limit: none` turns its limits off, and `jadpo
+check` asks for a person's acceptance
+([Turning a limit off](../language/16-built-in-services.md#turning-a-limit-off-rate_limit-none)).
 
 ## Related
 
