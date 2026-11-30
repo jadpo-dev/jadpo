@@ -1,0 +1,6 @@
+use planning/entities { Todo }
+
+/// A todo's owner asked to be reminded of it.
+type ReminderDue = Event {
+    todo_id: Todo.id
+}

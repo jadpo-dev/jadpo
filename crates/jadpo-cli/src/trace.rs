@@ -230,6 +230,8 @@ pub(crate) fn delivery_document(attempt: &jadpo_runtime::call_log::DeliveryAttem
         "subscriber": attempt.subscriber,
         "state": attempt.state,
         "ms": attempt.ms,
+        "outbox": jadpo_runtime::uuid_text(&attempt.outbox),
+        "code": attempt.code,
     })
 }
 
@@ -867,7 +869,7 @@ impl Shown<'_> {
         }
         let caller = match document["caller"].as_str() {
             Some(caller) => match caller.split_once(' ') {
-                Some((kind, id)) => format!("as {kind} {}", short(id)),
+                Some((kind, id)) => format!("as {kind} {}", short(id.trim_matches('"'))),
                 None => format!("as {caller}"),
             },
             None => "not signed in".to_string(),

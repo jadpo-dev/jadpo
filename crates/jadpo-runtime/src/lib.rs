@@ -190,7 +190,7 @@ pub use boundary::{
 };
 pub use ctx::{
     Binding, CallKey, Caller, Capabilities, Ctx, EmitRefused, Forced, Generated, Held,
-    SessionEffect, SignInRefused, System,
+    SessionEffect, SignInRefused, System, deepest_stack, reset_deepest_stack,
 };
 pub use env::{Clock, Env};
 pub use executor::{Executor, Stalled, YieldNow, block_on, yield_now};

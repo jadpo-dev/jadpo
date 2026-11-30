@@ -82,7 +82,7 @@ Look things up
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
   email         Read the dev inbox and check mail
-  why           Explain why a schedule didn't run
+  why           Explain a decision the language made
 
 Change safely
   api           Rewrite the API records       update
@@ -178,7 +178,7 @@ Look things up
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
   email         Read the dev inbox and check mail
-  why           Explain why a schedule didn't run
+  why           Explain a decision the language made
 
 Change safely
   api           Rewrite the API records       update
@@ -865,7 +865,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "metrics\tAdd up the metrics jadpo dev kept",
             "logs\tList the log events jadpo dev kept",
             "email\tRead the dev inbox and check mail",
-            "why\tExplain why a schedule didn't run",
+            "why\tExplain a decision the language made",
             "api\tRewrite the API records",
             "records\tList and update the records",
             "acceptance\tDraft a person's acceptance",

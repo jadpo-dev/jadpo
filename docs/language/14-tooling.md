@@ -2293,7 +2293,7 @@ Not built yet:
 
 | Command | Does |
 |---|---|
-| `jadpo why <schedule>` | Says why a schedule didn't run, or how its last run went |
+| `jadpo why <id>` | Says why the language decided something for a request, an event, a delivery or a record, or why a schedule didn't run |
 | `jadpo lsp` | Runs the language server for editors |
 | `jadpo help [command]` | Help for one command; `--help` works everywhere |
 | `jadpo help <rule>` | A rule's page, offline, by the id on an error's `rule:` line |
@@ -2304,9 +2304,15 @@ Not built yet:
 | `jadpo version` | Prints the version |
 | `jadpo toolchain` | Lists, removes and pins the Jadpo releases kept for projects |
 
-`jadpo why <schedule>` ends with the schedule's `.jadpo` place, and takes
-`--json` ([Watching schedules](12-jobs-and-events.md#watching-schedules)).
-Another name is `cli.why_arguments`.
+`jadpo why` explains one decision and ends with the `.jadpo` place that
+made it, and takes `--json`. It takes a request's id (`req_…`), with
+`--query <name>` for where one query's read came from; an event's
+(`evt_…`); a delivery's; a record and a caller (`<Entity> <id> --as
+<user>`); or a schedule's name
+([`jadpo why`](17-debugging-and-review.md#jadpo-why-why-the-language-decided-something);
+[Watching schedules](12-jobs-and-events.md#watching-schedules)). An id
+nothing kept, or a name nothing declares, is `cli.why_arguments`, naming
+the nearest.
 
 `jadpo lsp` is what your editor runs ([Editor support](#editor-support)).
 
@@ -2348,7 +2354,7 @@ naming the nearest rule.
 
 Not built yet: the debugging commands of [Debugging and
 review](17-debugging-and-review.md), which are proposed there:
-`jadpo watch`, `jadpo why` for anything but a schedule, `jadpo call`,
+`jadpo watch`, `jadpo call`,
 `jadpo console`, `jadpo mcp`, `jadpo replay` and `jadpo test new --from`;
 and `jadpo privacy requests` ([Personal data](15-personal-data.md)). Also
 `jadpo incident [file | -]`,
@@ -4637,7 +4643,7 @@ yet, or that other commands replace.
 | `cli.watch_input_read_failed` | `watch` | Watched project inputs could not be read |
 | `cli.watch_output_failed` | `watch` | Watch lifecycle event could not be written |
 | `cli.verifier_start_failed` | `package verify` | The verifier won't start, for want of its credential or a sandbox to run packages in, or because it can't listen |
-| `cli.why_arguments` | `why` | A `jadpo why` command names no schedule, one the project doesn't declare, or more than one |
+| `cli.why_arguments` | `why` | A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, or more than one thing |
 
 ## Database command errors
 <!-- topic: database-command-errors -->
