@@ -108,6 +108,13 @@ pub enum Entry {
         place: String,
         taken: Vec<(u64, u64)>,
     },
+    /// The path one request a test made took (area 16, "Path IDs"; chunk
+    /// E1): its route, and its path's number and key.
+    RequestPath {
+        route: String,
+        path: String,
+        key: String,
+    },
     /// An attempt at a delivery between a test's steps (chunk W3): its
     /// event and subscriber as written, how it ended, and for one to be
     /// tried again, its attempt and when.
@@ -360,6 +367,9 @@ impl Entry {
                     .map(|(path, times)| format!("{path}×{times}"))
                     .collect();
                 format!("path {place} | {}", taken.join(", "))
+            }
+            Entry::RequestPath { route, path, key } => {
+                format!("request {route} | path {path} | {key}")
             }
             Entry::Delivery {
                 event,
