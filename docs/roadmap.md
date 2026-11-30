@@ -329,18 +329,7 @@ work below (Richard, 2026-11-08).
      replay`. Done when `jadpo test` reports which paths its tests ran
      and a replayed production request gives the same results.
 4. Tooling completeness (area 14): interactive tests, full completion.
-   - [ ] **T5 Generated CI** `opus · high`: area 14, "Generated CI" in
-     "Tools for agents", and "`jadpo new`"; its notes, "What generates a
-     project's CI". `jadpo ci` running check, `fmt --check`, every test,
-     every deployable's build and, with a registry package, `package
-     audit`, in order and stopping at the first failure, with `--json`;
-     `jadpo ci init github` and `gitlab`; `jadpo new` writing GitHub's
-     file, `--ci gitlab` and `--ci none`, and the scaffold's one hidden
-     folder said on the page. "The `jadpo` command" is at its 3,000-word
-     limit, so split it to list `ci`. Done when `jadpo ci` on the golden
-     todo runs each step in order and stops at a check error before any
-     test, and the written workflows pass `actionlint` with every action
-     pinned to a commit.
+   - [x] **T5 Generated CI**: area 14, "Generated CI" and "Building, running and CI"; its notes, "What generates a project's CI" to "Where `jadpo ci` is written".
 5. Packages and capabilities after the first build (decided 2026-10-16):
    services run by Jadpo (`runs:`, Docker or Podman hidden behind
    `jadpo services`, and `jadpo dev` starting them); the `documents`

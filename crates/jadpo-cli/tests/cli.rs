@@ -61,6 +61,7 @@ Build and check
   test          Run tests
   dev           Run the app and reload on every save
   build         Build the app to deploy
+  ci            Run what a change must pass   init
   fmt           Format source files
   package       Show, check, import and install packages
 
@@ -158,6 +159,7 @@ Build and check
   test          Run tests
   dev           Run the app and reload on every save
   build         Build the app to deploy
+  ci            Run what a change must pass   init
   fmt           Format source files
   package       Show, check, import and install packages
 
@@ -360,6 +362,7 @@ fn help_json_is_the_whole_command_reference() {
             "test",
             "dev",
             "build",
+            "ci",
             "fmt",
             "package",
             "migrate",
@@ -854,6 +857,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "test\tRun tests",
             "dev\tRun the app and reload on every save",
             "build\tBuild the app to deploy",
+            "ci\tRun what a change must pass",
             "fmt\tFormat source files",
             "package\tShow, check, import and install packages",
             "migrate\tWrite and apply migrations",
@@ -949,6 +953,7 @@ fn tab_completes_argument_values() {
         complete(&["help", "c"]),
         [
             "check\tCheck the project for errors",
+            "ci\tRun what a change must pass",
             "call\tRun one query or action on your machine",
             "calls\tShow provider calls in dev",
             "config\tCheck and set local settings",

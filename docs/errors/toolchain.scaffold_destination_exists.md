@@ -46,7 +46,7 @@ jadpo new todo-service
 Created todo-service
     jadpo  X.Y
     route  POST /hello
-    files  14 written
+    files  15 written
 
 next: cd todo-service && jadpo dev  serves it on http://localhost:3000
 ```

@@ -16,6 +16,8 @@ mod call;
 mod calls;
 mod capture;
 mod check;
+mod ci;
+mod ci_init;
 mod commands;
 mod completion;
 pub mod config;

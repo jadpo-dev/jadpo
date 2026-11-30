@@ -544,6 +544,8 @@ pub fn spinner(args: &[String], env: &Environment) -> jadpo_term::Spinner {
     let doing = match (command, action.as_deref()) {
         (Some("test"), _) => "Running tests",
         (Some("check"), _) => "Checking",
+        // Each step in turn, which says its own words (chunk T5).
+        (Some("ci"), None) => "Running CI",
         // Checking, then building the before side once per commit (chunk V2).
         (Some("approval"), _) => "Checking",
         // Checking, writing the Rust, then cargo (chunk 8.1o).

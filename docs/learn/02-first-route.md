@@ -25,6 +25,7 @@ todo-app/
   AGENTS.md
   .gitignore
   .gitattributes
+  .github/workflows/jadpo.yml
 ```
 
 Each code block on these pages starts with the path of the file it goes
@@ -66,7 +67,8 @@ It holds the app's settings, and has none yet; page 9 adds the first.
 `.gitignore` keeps the `build/` folder, where `jadpo` writes its
 reports, out of git, and `.gitattributes` keeps the files Jadpo
 generates readable in a diff. `AGENTS.md` tells a coding agent what
-Jadpo is and where its docs are.
+Jadpo is and where its docs are. `.github/workflows/jadpo.yml` runs
+`jadpo ci`, every check, test and build, each time you push to GitHub.
 
 ## Clear out the starter
 

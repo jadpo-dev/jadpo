@@ -41,7 +41,7 @@ jadpo new .
 Created .
     jadpo  X.Y
     route  POST /hello
-    files  14 written
+    files  15 written
 
 next: jadpo dev  serves it on http://localhost:3000
 ```
@@ -58,7 +58,7 @@ jadpo new todo-app
 Created todo-app
     jadpo  X.Y
     route  POST /hello
-    files  14 written
+    files  15 written
 
 next: cd todo-app && jadpo dev  serves it on http://localhost:3000
 ```
