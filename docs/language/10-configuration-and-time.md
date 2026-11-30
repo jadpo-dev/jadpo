@@ -416,7 +416,9 @@ keeps it on the server:
 - an authentication `signing_key:`
   ([The application and revocation](08-identity.md#the-application-and-revocation));
 - the application's `field_encryption_key:`
-  ([Encrypted fields](15-personal-data.md#encrypted-fields)).
+  ([Encrypted fields](15-personal-data.md#encrypted-fields));
+- the erasure log's `reader:`
+  ([What a backup service reads](15-personal-data.md#what-a-backup-service-reads)).
 
 All of these are written in `app.jadpo` or `authentication.jadpo`. The one
 other place is a `crypto` call's `key:`, written `key: config.<name>` with

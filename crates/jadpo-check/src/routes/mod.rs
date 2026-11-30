@@ -636,6 +636,7 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     // Each API's OpenAPI document (area 7, "OpenAPI").
     let documents = served::served(db, project);
     let flag_routes = served::flags_served(db, project);
+    let reader_path = crate::privacy::privacy(db, project).reader_path();
     for (i, (group, route, span)) in routes.iter().enumerate() {
         let document = documents.iter().find(|served| {
             let segments: Vec<Segment> = served
@@ -880,6 +881,23 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 )
                 .at(span.clone(), "answered by the runtime")
                 .reason("The runtime answers `/health/live` and `/health/ready` itself, before any route, so this route would never run.")
+                .next(format!("Give `{}` in `{group}` another path", route.label())),
+            );
+            continue;
+        }
+        // The runtime answers the erasure log's reader there (area 15,
+        // "What a backup service reads"; chunk O5).
+        if fixed.len() == route.segments.len()
+            && let Some(log) = reader_path.as_deref()
+            && fixed.iter().copied().eq(log.iter().map(String::as_str))
+        {
+            out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_PATH_OVERLAP,
+                    format!("`{}` is where the runtime serves the erasure log", route.path()),
+                )
+                .at(span.clone(), "answered by the runtime")
+                .reason("`erasure_log: { reader: }` has the runtime answer this path itself, before any route, for a backup service's key, so this route would never run.")
                 .next(format!("Give `{}` in `{group}` another path", route.label())),
             );
             continue;

@@ -1835,6 +1835,22 @@ impl Plan {
         // Each store's share of an erasure clears everything every cache
         // holds (area 15, "What erasure reaches"; chunk Q9).
         events.erasure.clears = caching.everything();
+        // Where the log is served to a backup service's own key, and the
+        // setting that key is (area 15, "What a backup service reads";
+        // chunk O5).
+        let privacy = jadpo_check::privacy::privacy(db, project);
+        events.erasure.reader = events
+            .erasure
+            .log
+            .as_ref()
+            .and(privacy.reader.as_deref())
+            .zip(privacy.reader_path())
+            .and_then(|(name, path)| {
+                Some(jadpo_std::erasure::LogReader {
+                    path,
+                    key: setting_number(name)?,
+                })
+            });
         let schedules = schedules_plan(
             db,
             project,

@@ -3763,6 +3763,9 @@ Then it replays the erasure log, so a restored backup is erased before it
 serves anything ([What erasure doesn't
 rewrite](15-personal-data.md#what-erasure-doesnt-rewrite)), waiting the same
 way for a store that can't be reached. One it can't finish stops the start.
+So does a sealed field holding a value sealed with a key it wasn't given,
+the problem `field_key_missing` naming the field
+([What a restore needs](15-personal-data.md#what-a-restore-needs)).
 
 Then it listens on `PORT` (8080 when unset) on `HOST` (every IPv4
 interface when unset), with a worker per core.

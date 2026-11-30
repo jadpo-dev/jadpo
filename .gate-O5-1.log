@@ -1,0 +1,249 @@
+ok      183.8 s  build the workspace and its tests
+ok        0.1 s  golden shared database connection controls
+ok        0.2 s  editor grammar in step with the lexer
+ok        0.2 s  issue agent workflow
+ok        0.3 s  reference manifest
+ok        0.6 s  release tools
+ok        0.7 s  Decimal maths reference values in step with their generator
+ok        0.8 s  issue agent workflow check
+ok        1.2 s  files repeating the version in step with it
+ok        1.6 s  benchmark trusted proxy controls
+ok        2.4 s  golden contract verifier controls
+ok        4.7 s  issue agent
+FAILED    4.9 s  dependency advisories (cargo audit)
+ok        7.6 s  start a PostgreSQL server for the run
+FAILED    8.7 s  dependency licences, sources and bans (cargo deny)
+ok        9.1 s  agent guidance in step with the docs
+ok       10.0 s  agent-changes harness controls
+ok       14.5 s  benchmark verifier contracts
+ok       17.2 s  agent guidance tests
+ok       19.4 s  commit type check reads the catalogue jadpo lists
+ok       22.4 s  focused benchmark fixture
+ok       22.9 s  commit type check
+ok       23.2 s  example names
+ok       25.6 s  first examples stand alone
+    first examples: Language: 20 page(s), 19 with a first example, 0 fail, 0 planned
+    first examples: Data: 4 page(s), 4 with a first example, 0 fail, 0 planned
+    first examples: APIs: 3 page(s), 3 with a first example, 0 fail, 0 planned
+    first examples: Background work: 5 page(s), 4 with a first example, 0 fail, 0 planned
+    first examples: Built-in services: 14 page(s), 12 with a first example, 0 fail, 2 planned
+    first examples: External services: 7 page(s), 7 with a first example, 0 fail, 1 planned
+    first examples: Configuration: 3 page(s), 2 with a first example, 0 fail, 0 planned
+    first examples: Testing: 1 page(s), 1 with a first example, 0 fail, 0 planned
+    first examples: Tools: 15 page(s), 4 with a first example, 0 fail, 0 planned
+    first examples: Errors: 1 page(s), 1 with a first example, 0 fail, 0 planned
+    first examples: Guides: 23 page(s), 22 with a first example, 0 fail, 0 planned
+    first examples: 0 of 79 fail
+ok       28.4 s  first examples tests
+ok       30.6 s  focused TypeScript baseline types and Unicode contracts
+ok       50.9 s  benchmark load correctness
+ok        0.9 s  benchmark load formatting
+ok       66.2 s  teaching examples: check, format and jadpo test
+    skipped: jadpo test for 22-plant-helpline, whose nearest queries need pgvector 0.8.0, which the server doesn't offer
+ok       75.7 s  rust formatting
+ok      105.7 s  OpenAPI documents are valid OpenAPI 3.1
+ok      131.6 s  teaching examples cover every built feature
+    note: 46 built feature(s) no example uses yet; the phase's examples chunk adds them (JADPO_REQUIRE_EXAMPLES=1 fails on them):
+    note:   body assert an event was emitted
+    note:   body expr flag
+    note:   body fill a field with a data builder's value
+    note:   body keep a fixture file in a test
+    note:   body operator negate
+    note:   body pattern caller
+    note:   body read what a provider was sent
+    note:   body tell a store of files to fail
+    note:   body write update refusing a stored value's rule
+    note:   builtin SearchText
+    note:   builtin WebhookSecret
+    note:   generated telemetry.note
+    note:   graph node audit
+    note:   graph node cache
+    note:   graph node flag
+    note:   graph node oauth_scope
+    note:   graph node retention
+    note:   place monitoring
+    note:   query condition related
+    note:   query condition search
+    note:   query section cache
+    note:   query section include_erased
+    note:   query section include_hidden
+    note:   std NormalForm.nfc
+    note:   std NormalForm.nfkc
+    note:   std Rounding.half_up
+    note:   std bytes.concat
+    note:   std crypto.new_key
+    note:   std names.registry_part
+    note:   std postal.area
+    note:   std postal.district
+    note:   std postal.inward_code
+    note:   std postal.outward_code
+    note:   std postal.sector
+    note:   std postal.sub_district
+    note:   std postal.unit
+    note:   std text.contains_ignoring_case
+    note:   std text.equals_ignoring_case
+    note:   std text.index_of
+    note:   std text.last_index_of
+    note:   std text.normalise
+    note:   std text.pad_end
+    note:   std text.trim_end
+    note:   std text.trim_start
+    note:   std text.truncate
+    note:   syntax METRIC_DECL
+ok      415.7 s  format idempotence
+ok      493.2 s  live PostgreSQL: step_records (not listed in POSTGRES)
+ok      504.2 s  live PostgreSQL: sql (not listed in POSTGRES)
+ok      506.0 s  live PostgreSQL: lifecycles, purge, retention, erasure, audit and encrypted fields
+ok      507.1 s  live PostgreSQL: tables readable without Jadpo
+ok      518.3 s  live PostgreSQL: capability_deliveries (not listed in POSTGRES)
+ok      523.2 s  live PostgreSQL: file_sends (not listed in POSTGRES)
+ok      534.3 s  live PostgreSQL: writes and concurrent changes
+ok      538.0 s  live PostgreSQL: pooled_statements (not listed in POSTGRES)
+ok      543.3 s  live PostgreSQL: hidden_records (not listed in POSTGRES)
+ok      548.0 s  live PostgreSQL: kept_ai_calls (not listed in POSTGRES)
+ok      575.8 s  live PostgreSQL: policy
+ok      618.8 s  live PostgreSQL: batch_operators (not listed in POSTGRES)
+ok      626.4 s  live PostgreSQL: generated_tests (not listed in POSTGRES)
+ok      632.6 s  live PostgreSQL: rules_in_the_database (not listed in POSTGRES)
+ok      635.1 s  live PostgreSQL: file_exports (not listed in POSTGRES)
+ok      648.6 s  proofs hold when they run
+ok      641.4 s  live PostgreSQL: external_tokens (not listed in POSTGRES)
+ok      649.8 s  live PostgreSQL: token_subjects (not listed in POSTGRES)
+ok      650.2 s  live PostgreSQL: tenant_reach (not listed in POSTGRES)
+ok      652.9 s  live PostgreSQL: system_statements (not listed in POSTGRES)
+ok      679.5 s  live PostgreSQL: every_record (not listed in POSTGRES)
+ok      687.6 s  live PostgreSQL: file_uploads (not listed in POSTGRES)
+ok      697.7 s  live PostgreSQL: tick_deletes (not listed in POSTGRES)
+ok      700.4 s  live PostgreSQL: webhooks (not listed in POSTGRES)
+ok      705.0 s  live PostgreSQL: routes over HTTP
+ok      710.8 s  live PostgreSQL: round trips and signed sessions
+ok      718.3 s  live PostgreSQL: passkeys, magic links and configuration
+ok      679.7 s  clippy
+ok      732.0 s  live PostgreSQL: schedules (not listed in POSTGRES)
+ok      740.3 s  live PostgreSQL: purge_schedule (not listed in POSTGRES)
+ok      742.3 s  live PostgreSQL: step_deliveries (not listed in POSTGRES)
+ok      747.5 s  live PostgreSQL: batch_tests (not listed in POSTGRES)
+ok      755.8 s  live PostgreSQL: batch_tenants (not listed in POSTGRES)
+ok      757.6 s  live PostgreSQL: step_operators (not listed in POSTGRES)
+ok      757.6 s  live PostgreSQL: swaps (not listed in POSTGRES)
+ok      763.6 s  live PostgreSQL: batch_limits (not listed in POSTGRES)
+ok      768.5 s  live PostgreSQL: caches (not listed in POSTGRES)
+ok      768.8 s  live PostgreSQL: unique_parts (not listed in POSTGRES)
+ok      773.6 s  live PostgreSQL: jadpo migrate, backfills and renames
+ok      777.1 s  live PostgreSQL: deliveries (not listed in POSTGRES)
+ok      786.7 s  live PostgreSQL: related_records (not listed in POSTGRES)
+ok      795.4 s  live PostgreSQL: receiving (not listed in POSTGRES)
+ok      800.2 s  live PostgreSQL: erasure_providers (not listed in POSTGRES)
+ok      809.9 s  live PostgreSQL: events (not listed in POSTGRES)
+ok      813.9 s  live PostgreSQL: file_downloads (not listed in POSTGRES)
+ok      816.5 s  live PostgreSQL: step_development (not listed in POSTGRES)
+ok      837.3 s  live PostgreSQL: step_crashes (not listed in POSTGRES)
+ok      841.6 s  live PostgreSQL: emails (not listed in POSTGRES)
+ok      857.2 s  live PostgreSQL: scopes (not listed in POSTGRES)
+ok      868.7 s  live PostgreSQL: settle (not listed in POSTGRES)
+ok      881.2 s  live PostgreSQL: geography
+ok      897.2 s  live PostgreSQL: system_tenants (not listed in POSTGRES)
+FAILED  902.7 s  live PostgreSQL: disk_files (not listed in POSTGRES)
+ok      919.1 s  live PostgreSQL: request_timeline (not listed in POSTGRES)
+ok      920.7 s  live PostgreSQL: tenant_moves (not listed in POSTGRES)
+ok      926.1 s  live PostgreSQL: vectors
+    skipped: the server offers pgvector 0.7.0, and nearest queries need 0.8.0
+    skipped: the server offers pgvector 0.7.0, and nearest queries need 0.8.0
+    skipped: the server offers pgvector 0.7.0, and nearest queries need 0.8.0
+    skipped: the server offers pgvector 0.7.0, and nearest queries need 0.8.0
+ok      931.3 s  live PostgreSQL: operation_conditions (not listed in POSTGRES)
+ok      937.1 s  live PostgreSQL: generated_erasure (not listed in POSTGRES)
+ok      943.4 s  live PostgreSQL: background_budget (not listed in POSTGRES)
+ok      944.3 s  live PostgreSQL: ai_embed (not listed in POSTGRES)
+    skipped: the server offers pgvector 0.7.0, and nearest queries need 0.8.0
+ok      954.0 s  live PostgreSQL: provider_calls (not listed in POSTGRES)
+ok      953.7 s  live PostgreSQL: dev_tokens (not listed in POSTGRES)
+ok      984.7 s  live PostgreSQL: circuit_breaker (not listed in POSTGRES)
+ok      989.5 s  live PostgreSQL: SQL forms
+    running 1 test
+    test sql_forms::every_sql_form_gives_what_the_runtime_gives has been running for over 60 seconds
+    47 operations' and 15 operators' SQL forms agree with the runtime on 240957 inputs, 6104 of which stop both
+    test sql_forms::every_sql_form_gives_what_the_runtime_gives ... ok
+    
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1409 filtered out; finished in 152.48s
+ok      999.3 s  live PostgreSQL: package_subscribers (not listed in POSTGRES)
+ok     1013.3 s  live PostgreSQL: batches
+ok     1019.8 s  live PostgreSQL: ai_steps (not listed in POSTGRES)
+ok     1021.6 s  live PostgreSQL: external_first_sign_in (not listed in POSTGRES)
+ok     1027.5 s  live PostgreSQL: jwk_upgrade (not listed in POSTGRES)
+ok     1033.5 s  live PostgreSQL: github_sign_in (not listed in POSTGRES)
+ok     1048.1 s  live PostgreSQL: delivery_limits (not listed in POSTGRES)
+ok     1054.2 s  live PostgreSQL: package_polls (not listed in POSTGRES)
+ok     1058.3 s  live PostgreSQL: provider sign-in
+ok     1067.1 s  live PostgreSQL: seeds
+ok     1069.8 s  live PostgreSQL: signing_out_on_delete (not listed in POSTGRES)
+ok     1087.5 s  live PostgreSQL: server_only_writes (not listed in POSTGRES)
+FAILED 1095.3 s  live PostgreSQL: erasure_stores (not listed in POSTGRES)
+ok     1095.3 s  live PostgreSQL: issued_scopes (not listed in POSTGRES)
+ok     1099.4 s  live PostgreSQL: queries
+ok     1108.5 s  live PostgreSQL: step_replays (not listed in POSTGRES)
+ok     1117.9 s  live PostgreSQL: cloudflare_queues (not listed in POSTGRES)
+ok     1118.2 s  live PostgreSQL: dev_inbox (not listed in POSTGRES)
+ok     1129.9 s  live PostgreSQL: audit_kept (not listed in POSTGRES)
+ok     1134.4 s  live PostgreSQL: file_deletes (not listed in POSTGRES)
+ok     1142.6 s  live PostgreSQL: flags (not listed in POSTGRES)
+ok     1143.3 s  live PostgreSQL: refits (not listed in POSTGRES)
+ok     1146.7 s  live PostgreSQL: marked_logs (not listed in POSTGRES)
+ok     1153.0 s  live PostgreSQL: staff_providers (not listed in POSTGRES)
+ok     1158.4 s  live PostgreSQL: search (not listed in POSTGRES)
+ok     1158.9 s  live PostgreSQL: batch_stores (not listed in POSTGRES)
+ok     1181.5 s  live PostgreSQL: outgoing_webhooks (not listed in POSTGRES)
+ok     1190.1 s  live PostgreSQL: lookup_by_email (not listed in POSTGRES)
+ok     1194.4 s  live PostgreSQL: field_rules_on_read (not listed in POSTGRES)
+    skipped: the server offers pgvector 0.7.0, and nearest queries need 0.8.0
+ok     1233.2 s  live PostgreSQL: file_imports (not listed in POSTGRES)
+ok     1236.7 s  live PostgreSQL: webhook_replies (not listed in POSTGRES)
+ok     1329.5 s  live PostgreSQL
+    running 33 tests
+    test ai_accounting::app_only_waiters_recheck_locked_current_tokens_and_cost ... ok
+    test ai_accounting::app_only_first_existing_rows_refuse_atomically_and_release_exactly ... ok
+    test ai_accounting::refusal_rolls_back_every_window_and_its_timestamp_even_on_first_rows ... ok
+    test ai_accounting::first_rows_and_existing_rows_share_atomic_token_and_cost_limits ... ok
+    test ai_accounting::reservations_waiting_on_app_recheck_its_committed_current_count ... ok
+    test ai_accounting::statement_errors_keep_all_reservations_and_debit_counts_every_window ... ok
+    test postgres::a_batch_runs_statements_one_after_another ... ok
+    test postgres::a_connection_keeps_no_session_state_between_transactions ... ok
+    test postgres::a_copy_given_back_is_emptied_and_used_again ... ok
+    test postgres::a_failed_tests_database_is_kept_when_asked ... ok
+    test postgres::a_row_changed_since_the_snapshot_is_a_concurrent_change ... ok
+    test postgres::a_reused_copy_starts_its_sequences_again ... ok
+    test postgres::a_server_that_cant_be_reached_is_unavailable ... ok
+    test postgres::a_test_that_never_uses_a_store_starts_nothing ... ok
+    test postgres::a_run_makes_no_more_copies_than_its_tests_can_use ... ok
+    test postgres::a_transaction_commits_or_rolls_back_as_a_whole ... ok
+    test postgres::arrays_go_as_parameters_for_in_and_includes ... ok
+    test postgres::constraint_violations_are_conflicts_named_by_their_constraint ... ok
+    sixty tests on ten threads, each writing: 6.74114775s
+    test postgres::copies_keep_up_with_tests_on_many_threads ... ok
+    test postgres::copies_left_by_one_run_are_used_by_the_next ... ok
+    test postgres::decimals_keep_their_digits_and_scale ... ok
+    server, template and two copies: 11.068109875s
+    eight more copies, each used: 1.058839875s
+    test postgres::each_test_gets_its_own_copy_of_the_migrated_template ... ok
+    test postgres::every_value_round_trips_through_a_table_and_as_parameters ... ok
+    test postgres::migrations_apply_once_in_order_and_refuse_a_changed_one ... ok
+    test postgres::related_column_types_read_as_the_runtimes_types ... ok
+    test postgres::copies_of_a_template_with_rows_start_with_those_rows ... ok
+    test postgres_tls::a_certificate_for_another_name_is_refused ... ok
+    test postgres_tls::a_private_authority_named_by_the_connection_is_trusted ... ok
+    test postgres_tls::an_address_that_sets_tls_itself_is_refused ... ok
+    test postgres_tls::an_authority_mozilla_doesnt_list_is_refused ... ok
+    test postgres_tls::a_server_elsewhere_is_reached_only_over_tls ... ok
+    test postgres_tls::tls_false_reaches_a_plain_server_elsewhere ... ok
+    test postgres_tls::this_machine_is_reached_without_tls ... ok
+    
+    test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 92.85s
+ok     1668.1 s  a released jadpo builds outside this checkout
+ok     1753.2 s  live PostgreSQL: outcome-and-effect records
+ok     1827.2 s  manifest determinism
+FAILED 2095.3 s  compiler tests
+ok     2301.4 s  docs renderer
+ok     2488.6 s  live PostgreSQL: standard types stored and SQL literals
+ok     3597.7 s  live PostgreSQL: publishing (not listed in POSTGRES)
+ok     3058.9 s  golden todo: all 44 cases interpreted and native
+    passed: golden todo · 88/88 cases

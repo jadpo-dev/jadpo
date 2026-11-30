@@ -2299,6 +2299,146 @@ fn a_deployable_erases_across_stores_and_replays_the_log_as_it_starts() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// A native deployable serves the erasure log to the backup service's own
+/// key (area 15, "What a backup service reads"; chunk O5): the key or the one
+/// it replaced, a page at a time in the log's order, each entry its three
+/// fields; no key or another is refused, before anything is read.
+#[test]
+fn a_deployable_serves_the_log_to_the_backup_services_key() {
+    if !jadpo_test::live() {
+        return;
+    }
+    use crate::erasure_stores::{OLD_READER_KEY, READER_KEY, assert_page, bearer};
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/erasure-reader");
+    let _ = fs::remove_dir_all(root.join("database"));
+    let application = "    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        archive: {
+            driver: Driver.postgres
+            url: config.archive_url
+        }
+        erasures: {
+            driver: Driver.postgres
+            url: config.erasures_url
+        }
+    }
+    privacy: {
+        erasure_log: {
+            store: erasures
+            reader: config.erasure_log_reader
+        }
+    }
+";
+    let config = "    archive_url: PostgresUrl\n    erasure_log_reader: SigningKey\n    erasures_url: PostgresUrl\n    main_url: PostgresUrl\n";
+    for (path, text) in crate::erasure_stores::served_files(application, config) {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+        fs::write(path, text).expect("source");
+    }
+    for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
+        let done = jadpo(&root, args);
+        assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
+    }
+    let built = jadpo(&root, &["build", "--json"]);
+    assert_eq!(built.code, 0, "{}{}", built.stdout, built.stderr);
+    let server = jadpo_test::postgres::Server::start().expect("server");
+    let main = server.create_database("reader_main").expect("main");
+    let archive = server.create_database("reader_archive").expect("archive");
+    let erasures = server.create_database("reader_log").expect("the log");
+    let loaded = jadpo_db::load(&root);
+    let steps = jadpo_check::data::migrations::store_steps(
+        jadpo_check::data::migrations::migrations(&loaded.db, loaded.project),
+    );
+    apply(&main, &steps["main"]);
+    apply(&archive, &steps["archive"]);
+    apply(&erasures, &steps["erasures"]);
+    // 150 people erased before, then one through its routes.
+    let earlier: Vec<String> = (0..150)
+        .map(|at| format!("0190f4c2-6a8b-7c3d-9e1f-{at:012x}"))
+        .collect();
+    for id in &earlier {
+        rows(
+            &erasures,
+            &format!(
+                "INSERT INTO jadpo_erasure_log (entity, person_id, erased_at) VALUES ('Member', '{id}', '2026-11-01T09:00:00Z')"
+            ),
+        );
+    }
+    let (main_url, archive_url, erasures_url) =
+        (as_url(&main), as_url(&archive), as_url(&erasures));
+    let settings = [
+        ("PORT", "0"),
+        ("MAIN_URL", main_url.as_str()),
+        ("ARCHIVE_URL", archive_url.as_str()),
+        ("ERASURES_URL", erasures_url.as_str()),
+        ("ERASURE_LOG_READER", READER_KEY),
+        ("ERASURE_LOG_READER_PREVIOUS", OLD_READER_KEY),
+    ];
+    let binary = root.join("build/target/app/app");
+    let (mut child, lines) = start(&binary, &settings);
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("an address").to_string();
+    let (status, body) = exchange(&address, "POST", "/members", r#"{"handle":"ada"}"#);
+    assert_eq!(status, 201, "{body}");
+    let joined: Value = serde_json::from_str(&body).expect("JSON");
+    let id = joined["id"].as_str().expect("an id").to_string();
+    let (status, body) = exchange(&address, "POST", &format!("/members/{id}/close"), "");
+    assert_eq!(status, 200, "{body}");
+    let waited = std::time::Instant::now();
+    while count(&erasures, "jadpo_erasure_log") < 151 {
+        assert!(waited.elapsed() < Duration::from_secs(30), "not logged");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let read = |path: &str, key: Option<&str>| {
+        let headers = bearer(key);
+        let headers: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let (status, head, body) = exchanged_with(&address, "GET", path, &headers, "");
+        (status, head, body)
+    };
+    let log = "/privacy/erasure-log";
+    for key in [None, Some("not-the-backup-services-key-0123456789")] {
+        let (status, _, body) = read(log, key);
+        assert_eq!(status, 401, "{body}");
+        assert!(body.contains("authentication_required"), "{body}");
+    }
+    let mut all: Vec<&str> = earlier.iter().map(String::as_str).collect();
+    all.push(&id);
+    all.sort_unstable();
+    // The key it replaced reads it too, while a deployment rotates it.
+    for key in [READER_KEY, OLD_READER_KEY] {
+        let (status, head, body) = read(log, Some(key));
+        assert_eq!(status, 200, "{body}");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("cache-control: no-store"),
+            "{head}"
+        );
+        let first: Value = serde_json::from_str(&body).expect("JSON");
+        assert_page(&first, &all[..100], true);
+        let next = first["next"].as_str().expect("next").to_string();
+        let (status, _, body) = read(&format!("{log}?after={next}"), Some(key));
+        assert_eq!(status, 200, "{body}");
+        assert_page(
+            &serde_json::from_str(&body).expect("JSON"),
+            &all[100..],
+            false,
+        );
+    }
+    terminate(&child);
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// A native deployable logs each failure as `failure.rejected`, a marked
 /// field held only as a hash under `JADPO_LOG_HASH_KEY`, and a read of a
 /// sensitive field as an access record (area 4, "Logging"; area 15,
@@ -2673,6 +2813,50 @@ fn a_deployable_keeps_a_sealed_field_sealed() {
         serde_json::from_str::<Value>(&body).expect("JSON")["notes"],
         "Allergic to penicillin."
     );
+    child.kill().expect("stopped");
+    let _ = child.wait();
+
+    // A restore given a new key and not the one its values were sealed
+    // with doesn't start, naming the field and the variable to give it in;
+    // given that key as `_PREVIOUS`, it serves (area 15, "What a restore
+    // needs"; chunk O5).
+    let (mut child, lines) = start(
+        &binary,
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("FIELD_ENCRYPTION_KEY", crate::encrypted_fields::SECOND_KEY),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let refused = next(&lines, 60);
+    assert_eq!(refused["event"], "runtime.startup_failed", "{refused}");
+    let problem = &refused["problems"][0];
+    assert_eq!(problem["problem"], "field_key_missing", "{refused}");
+    assert_eq!(problem["field"], "Consultation.notes", "{refused}");
+    let said = refused.to_string();
+    assert!(said.contains("FIELD_ENCRYPTION_KEY_PREVIOUS"), "{said}");
+    assert!(
+        !said.contains(crate::encrypted_fields::FIRST_KEY)
+            && !said.contains(crate::encrypted_fields::SECOND_KEY),
+        "{said}"
+    );
+    assert_eq!(ended(&mut child, 10), Some(1));
+    let (mut child, lines) = start(
+        &binary,
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("FIELD_ENCRYPTION_KEY", crate::encrypted_fields::SECOND_KEY),
+            (
+                "FIELD_ENCRYPTION_KEY_PREVIOUS",
+                crate::encrypted_fields::FIRST_KEY,
+            ),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
     child.kill().expect("stopped");
     let _ = child.wait();
 }

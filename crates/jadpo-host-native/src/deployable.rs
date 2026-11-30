@@ -178,6 +178,9 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     if !stop.load(Ordering::SeqCst) {
         replay_erasures(&program, &stop, log)?;
     }
+    if !stop.load(Ordering::SeqCst) {
+        check_field_keys(&program, &stop)?;
+    }
     if stop.load(Ordering::SeqCst) {
         log.event("runtime.stopped", []);
         return Ok(());
@@ -507,6 +510,35 @@ fn replay_erasures(program: &Program, stop: &AtomicBool, log: &Log) -> Result<()
             }
             Some(Err(stopped)) => return Err(vec![replay_problem(&stopped)]),
         }
+    }
+}
+
+/// Checks the field key it was given opens what each sealed field holds,
+/// before anything is served (area 15, "What a restore needs"; chunk O5): a
+/// restored backup sealed with a key it wasn't given stops the start.
+fn check_field_keys(program: &Program, stop: &AtomicBool) -> Result<(), Vec<Value>> {
+    let Some(started) = program.started() else {
+        return Ok(());
+    };
+    if started.field_ring().is_none() || program.plan().reseals.is_empty() {
+        return Ok(());
+    }
+    let runtime = Runtime::new().map_err(|error| {
+        vec![problem(
+            "runtime",
+            format!("Its runtime couldn't start: {error}."),
+        )]
+    })?;
+    let drivers = Drivers::build(
+        &program.runtime().connections,
+        &started,
+        &deployable_supplies(),
+    );
+    let host = NativeHost::new().with_drivers(drivers);
+    let checked = jadpo_runtime::deployable::check_field_keys(&host, program.plan(), &started);
+    match unless_stopped(&runtime, stop, checked) {
+        None | Some(Ok(())) => Ok(()),
+        Some(Err(problem)) => Err(vec![problem]),
     }
 }
 

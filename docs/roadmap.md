@@ -449,11 +449,7 @@ work below (Richard, 2026-11-08).
       readers with different permissions needs the app's roles and what
       each may see. Recommended: the manifest carries them, read from the
       app's own policy, so there is no second permission system.
-    - [ ] **O5 What a backup service reads** **needs a maintainer**: area
-      15, "What erasure doesn't rewrite"; area 19, "Encrypted fields". The
-      erasure log's replay on restore is designed; how a service outside
-      the app reads the log, and holds the keys a restore needs apart from
-      the backups, isn't.
+    - [x] **O5 What a backup service reads**: area 15, "What a backup service reads" and "What a restore needs", and its notes; area 19, "Encrypted fields"; area 14, "Starting".
     - [ ] **O6 When the collector can't be reached** **needs a
       maintainer**: area 16, "Telemetry". The pages don't say what an app
       does when its endpoint is down, which an installation running

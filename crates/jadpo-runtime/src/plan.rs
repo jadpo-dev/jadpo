@@ -71,7 +71,10 @@ impl Loaded {
     /// [`Loaded::compile`] made from it, on this thread or another.
     pub fn sharing(plan: Arc<RuntimePlan>, validators: Arc<[Validator]>) -> Loaded {
         let shapes = plan.shapes.iter().map(Shape::new).collect();
-        let routes = Routes::new(&plan.routes, &plan.providers.webhooks);
+        let mut routes = Routes::new(&plan.routes, &plan.providers.webhooks);
+        if let Some(reader) = &plan.events.erasure.reader {
+            routes = routes.with_erasure_log(&reader.path);
+        }
         Loaded {
             plan,
             validators,

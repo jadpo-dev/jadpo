@@ -2866,6 +2866,26 @@ see the replay erase again and a second one find nothing; its tests run compiled
 with the interpreter's records in the gate's compiled step, and a deployable's
 start in `deployable.rs`.
 
+**What a backup service reads, and what a restore needs (chunk O5).**
+`erasure_log: { reader: }` is checked in `jadpo_check::privacy` (a
+`SigningKey` setting no other `config.<name>` in the project reads,
+`data.erasure_log_reader_invalid`), and the plan gives `ErasurePlan::reader`
+its path (`Privacy::reader_path`, the privacy path and
+`erasure::READER_SEGMENT`) and the setting's number. The route trie takes the
+path as one of the runtime's own (`Routes::with_erasure_log`,
+`Found::ErasureLog`), answered in `http::respond` after health and the
+webhooks, counted by address first; `http::erasure_log` checks the bearer
+key against the ring `Keys` holds for that setting, `_PREVIOUS` included, as
+`verify_hmac` of a fixed label under the key sent, so the comparison takes
+the same time whatever it finds, and reads a page through
+`erasure::log_page` (`READER_PAGE`, a store of files' times read from each
+entry's file). `routes::table_problems` refuses a route of the app's own at
+the path. Each `ResealPlan` carries `probe`, `jadpo_sql::reseal_probe`: the
+first and last `write::KEY_PROBE` values by `id` against the current and
+previous key's identities. `deployable::check_field_keys` runs it after the
+replay, natively in `start`, on Workers in `ready` and in `jadpo dev`, and a
+value under neither key is the problem `field_key_missing`.
+
 **Logs and access records.** `jadpo_runtime::logging` writes what the
 runtime records about a person's data through `Host::log`: a deployable's
 standard output or console, or a test's record so the two executors'

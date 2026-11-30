@@ -1827,3 +1827,148 @@ fn jadpo_dev_replays_the_log_as_it_starts() {
         dev.log()
     );
 }
+
+/// The backup service's own key, as a deployment gives it, and the one it
+/// replaced.
+pub(crate) const READER_KEY: &str = "the-backup-services-own-key-0123456789abcdef";
+pub(crate) const OLD_READER_KEY: &str = "the-key-it-replaced-0123456789abcdefghijkl";
+
+/// What a backup service is answered at the log's path with `key` sent as
+/// its bearer key, if any: the status and the body as JSON.
+pub(crate) fn bearer(key: Option<&str>) -> Vec<(&'static str, String)> {
+    key.map(|key| vec![("authorization", format!("Bearer {key}"))])
+        .unwrap_or_default()
+}
+
+/// What every answer at the log's path holds, whoever reads it: a page's
+/// entries are the log's three fields and nothing else, and `next` is the
+/// last one's `<entity>/<id>` when there are more.
+pub(crate) fn assert_page(page: &serde_json::Value, ids: &[&str], more: bool) {
+    let entries = page["entries"].as_array().expect("entries");
+    let found: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry["id"].as_str().expect("an id"))
+        .collect();
+    assert_eq!(found, ids, "{page}");
+    for entry in entries {
+        let keys: Vec<&String> = entry.as_object().expect("an entry").keys().collect();
+        assert_eq!(keys, ["entity", "erased_at", "id"], "{entry}");
+        assert_eq!(entry["entity"], "Member", "{entry}");
+        assert!(
+            entry["erased_at"]
+                .as_str()
+                .is_some_and(|at| at.ends_with('Z')),
+            "{entry}"
+        );
+    }
+    match ids.last().filter(|_| more) {
+        Some(last) => assert_eq!(page["next"], format!("Member/{last}"), "{page}"),
+        None => assert!(page["next"].is_null(), "{page}"),
+    }
+}
+
+/// `jadpo dev` serves the erasure log to the backup service's own key and
+/// to nothing else (area 15, "What a backup service reads"; chunk O5): no
+/// key, a wrong one or a key read as a session's is refused, a page holds
+/// each entry's three fields, and a page after the last is empty.
+#[test]
+fn jadpo_dev_serves_the_log_to_the_backup_services_key() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("erasure-reader-dev");
+    let _ = fs::remove_dir_all(&root);
+    let application = "    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        archive: {
+            driver: Driver.postgres
+            url: config.archive_url
+        }
+        erasures: {
+            driver: Driver.disk
+            path: \"/var/lib/desk/erasures\"
+            free_space_floor: 0%
+        }
+    }
+    privacy: {
+        erasure_log: {
+            store: erasures
+            reader: config.erasure_log_reader
+        }
+    }
+";
+    let config = "    archive_url: PostgresUrl\n    erasure_log_reader: SigningKey\n    main_url: PostgresUrl\n";
+    for (path, text) in served_files(application, config) {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+        fs::write(path, text).expect("write");
+    }
+    for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
+        let done = jadpo(&root, args);
+        assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
+    }
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server
+        .create_database("erasure_reader_dev")
+        .expect("a database");
+    let archive = server
+        .create_database("erasure_reader_dev_archive")
+        .expect("a database");
+    fs::write(
+        root.join(".env.local"),
+        format!(
+            "MAIN_URL={}\nARCHIVE_URL={}\nERASURE_LOG_READER={READER_KEY}\n",
+            super::deployable::as_url(&url),
+            super::deployable::as_url(&archive)
+        ),
+    )
+    .expect("the settings");
+    let dev = super::http::Dev::start_without_database(&root);
+    let joined = dev.send("POST", "/members", &[], r#"{"handle":"ada"}"#);
+    assert_eq!(joined.status, 201, "{joined:?}");
+    let id = joined.json()["id"].as_str().expect("an id").to_string();
+    let closed = dev.send("POST", &format!("/members/{id}/close"), &[], "");
+    assert_eq!(closed.status, 200, "{closed:?}");
+    let entry = root.join(format!(".jadpo/files/erasures/erasure-log/Member/{id}"));
+    let waited = std::time::Instant::now();
+    while !entry.exists() {
+        assert!(
+            waited.elapsed() < std::time::Duration::from_secs(30),
+            "no entry: {}",
+            dev.log()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let read = |path: &str, key: Option<&str>| {
+        let headers = bearer(key);
+        let headers: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        dev.send("GET", path, &headers, "")
+    };
+    let log = "/privacy/erasure-log";
+    for key in [None, Some(OLD_READER_KEY)] {
+        let refused = read(log, key);
+        assert_eq!(refused.status, 401, "{refused:?}");
+        assert_eq!(refused.json()["error"]["code"], "authentication_required");
+        assert!(!refused.text().contains(&id), "{refused:?}");
+    }
+    let page = read(log, Some(READER_KEY));
+    assert_eq!(page.status, 200, "{page:?}\n{}", dev.log());
+    assert_eq!(page.header("cache-control"), Some("no-store"));
+    assert_page(&page.json(), &[id.as_str()], false);
+    let after = read(&format!("{log}?after=Member/{id}"), Some(READER_KEY));
+    assert_eq!(after.status, 200, "{after:?}");
+    assert_page(&after.json(), &[], false);
+    for query in ["after=Member", "after=Member/not-an-id", "from=Member/0"] {
+        let refused = read(&format!("{log}?{query}"), Some(READER_KEY));
+        assert_eq!(refused.status, 422, "{query}: {refused:?}");
+        assert_eq!(refused.json()["error"]["code"], "invalid_input");
+    }
+    let posted = dev.send("POST", log, &[], "");
+    assert_eq!(posted.status, 405, "{posted:?}");
+}

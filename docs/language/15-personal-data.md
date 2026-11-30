@@ -1464,6 +1464,137 @@ A subscriber to it in an app with no person is
 - **Logs** aren't rewritten either. They hold identifiers and hashes,
   never marked values, and expire on their own retention.
 
+### What a backup service reads
+
+A backup service outside your app, one that keeps copies of your
+databases, needs the erasure log too: it says who the service's older
+copies still hold, and the service's own copy of it outlasts losing the
+store the log is kept in. The service reads the log with a credential of
+its own, which reads that log and nothing else: no record, no other
+setting and no other route. Name it in `erasure_log: { reader: }`:
+
+```jadpo check project=backup-reader file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        erasures: {
+            driver: Driver.postgres
+            url: config.erasures_url
+        }
+    }
+    privacy: {
+        erasure_log: {
+            store: erasures
+            reader: config.erasure_log_reader
+        }
+    }
+}
+```
+
+```jadpo check project=backup-reader file=config.jadpo
+config {
+    erasure_log_reader: SigningKey
+    erasures_url: PostgresUrl
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=backup-reader file=domains/club/entities/member.jadpo hidden migrate=initial
+/// Someone in the club.
+entity Member {
+    id: Uuid
+    decline data.personal_unread: "Read by code this example leaves out"
+    email: Email {
+        personal: PersonalData.contact
+    }
+
+    person: true
+}
+```
+
+`reader:` reads a `SigningKey` setting: secret, at least 32 characters,
+and rotated as any signing key is, through `ERASURE_LOG_READER_PREVIOUS`
+([Signing keys](10-configuration-and-time.md#signing-keys)). Give it to
+the backup service and nothing else. It signs no one in and is no
+principal, so policy can't grant it anything, and nothing else in your app
+may read the same setting, since a key that also signed sessions would let
+the service sign in as anyone
+([`data.erasure_log_reader_invalid`](../errors/data.erasure_log_reader_invalid.md)).
+
+The service asks for the log a page at a time, sending the key as
+`Authorization: Bearer <key>`:
+
+| Request | Answers |
+|---|---|
+| `GET /privacy/erasure-log` | `200` with the log's first page |
+| `GET /privacy/erasure-log?after=<next>` | `200` with the page after the one whose `next` it was |
+
+```json
+{
+  "entries": [
+    {
+      "entity": "Member",
+      "erased_at": "2026-11-29T10:15:00Z",
+      "id": "0190f4c2-6a8b-7c3d-9e1f-2a4b6c8d0e1f"
+    }
+  ],
+  "next": "Member/0190f4c2-6a8b-7c3d-9e1f-2a4b6c8d0e1f"
+}
+```
+
+Each entry holds what the replay reads and nothing more: the person
+entity's name as it was born, so a rename keeps its entries, the person's
+`id` and when they were erased. A page holds at most 100 entries, in the
+log's own order, by entity and then `id`, and the last page's `next` is
+`null`. Entries are only ever added, so reading the log from its start
+again finds every entry it held before, and any new one. The path is
+`/privacy/erasure-log` unless `privacy: { path: }` moves the privacy
+routes, and with no `reader:` it isn't served at all. Like the health
+checks, it is outside every API, its OpenAPI document and its record, and
+a route of your own at that path is
+[`route.path_overlap`](../errors/route.path_overlap.md). It answers `GET`,
+and `HEAD` and `OPTIONS` as every path does; a failure is in the usual
+envelope:
+
+- `401 authentication_required`: no key, or one that isn't the reader's;
+- `422 invalid_input`: an `after` that is no page's `next`;
+- `429 rate_limited`: the address has used its allowance, counted before
+  the key is checked, as a webhook's is;
+- `503 unavailable`: the log can't be read just now.
+
+### What a restore needs
+
+A restore needs keys a backup must never hold: the field encryption key,
+which opens what the backup holds sealed
+([Encrypted fields](#encrypted-fields)), and the settings of the store the
+log is kept in, so the replay can read it. Keep them in your secret store,
+such as the platform's secret manager or Wrangler's secrets, never beside
+the backups, and give the backup service only its reader's key. A stolen
+backup then holds sealed bytes that nothing it came with opens, and the app
+a restore starts reads the log from its own store and erases everyone in
+it again.
+
+A restore is given its keys as any start is. A backup's sealed values were
+sealed with the key that was current when it was taken: give that key as
+`FIELD_ENCRYPTION_KEY` if it still is, and otherwise as
+`FIELD_ENCRYPTION_KEY_PREVIOUS` beside the current one, so the re-seal
+moves its rows on ([Rotating the key](#rotating-the-key)). A restore that
+lacks a key doesn't serve:
+
+- **A sealed value no key it was given opens.** Before it serves, the app
+  looks at the first and last thousand values of each sealed field by
+  `id`, among which are a restored backup's own, and if one was sealed with
+  a key it wasn't given it stops, naming the field and
+  `FIELD_ENCRYPTION_KEY_PREVIOUS`, never a key: `runtime.startup_failed`
+  with the problem `field_key_missing` natively and on a Worker, at each
+  isolate's first request, and an error on `jadpo dev`. `jadpo config
+  rotation` counts every row.
+- **A log it can't read.** The replay can't finish, so the app doesn't
+  serve until it can (see above).
+
 ## Erasure at providers
 <!-- topic: erasure-at-providers -->
 
@@ -2371,7 +2502,9 @@ Sealing trades one risk for another, and some of what follows has no fix:
   once `jadpo config rotation` says so. Each rotation starts with a run of
   it.
 - **A restored backup needs the key it was written with.** Keep each old key
-  for as long as you keep a backup written under it.
+  for as long as you keep a backup written under it, in your secret store
+  rather than beside the backups
+  ([What a restore needs](#what-a-restore-needs)).
 - **A key leaked together with a copy of the database can't be fixed by
   rotating.** Rotating protects what is written from then on, and the copy
   still opens with the old key. Treat that as a breach of everything sealed.
@@ -2416,8 +2549,8 @@ This is not legal advice. A privacy professional reviews the report.
 | `include_erased:` on a query | Built: it finds the people erasure keeps a record of too, and is held to what they keep. |
 | `User.erase(id)` | Partly built. Built: for a caller with `delete` on the person's record, one statement deletes the record, hidden or not, with the sign-in state of anyone it deletes who signs in, and deletes, anonymises or keeps each record of theirs as its reference says, however deep, records with a lifecycle removed outright. A record that belongs to several people keeps its marked fields until the last of them is erased, and another person's own record loses only the reference ([Records that belong to several people](#records-that-belong-to-several-people)). The person's own record stays field by field, hidden, where one of their fields says so ([The person's own record](#the-persons-own-record)). The bytes of each `File` it deletes or clears go once it commits ([Files](16-built-in-services.md#deleting-and-erasing)), and an audited record it deletes takes its history with it. Records in another store go by a generated subscriber once it commits, retried and shown ([Records in another store](#records-in-another-store)); it emits [`PersonErased`](#who-was-erased-personerased) in its transaction; and each person erased has an entry in the log, replayed at every start, on `jadpo dev`, a native deployable and a Worker ([What erasure doesn't rewrite](#what-erasure-doesnt-rewrite)). Every entry every cache holds is deleted once it commits, and again as each other store's share does. An audited record it keeps keeps its history, with `<erased>` in place of the person's values ([Erasure and the records it keeps](16-built-in-services.md#erasure-and-the-records-it-keeps)). Each provider a connection's `erasure:` names is asked to erase the person after the commit, by a generated subscriber ([Erasure at providers](#erasure-at-providers)). |
 | `User.export(id)` | Built: `PersonalDataExport`, its JSON document and its count of records, for a caller with read on the person's record: the person, every record erasure deletes with them and every record kept that refers to one, hidden or not, in every store, each with the API's field names and no credential, with each entity's retention and the connections it leaves through, interpreted and compiled. After a test's erasure commits and delivers, the runtime checks the person's export holds nothing, a fault if it doesn't, and `jadpo test` writes such a test for each person entity no test erases ([Tests generated for each route](13-testing.md#tests-generated-for-each-route)). A `File` is exported as its signed link, however deep a structured value holds it ([Downloading](16-built-in-services.md#downloading)). |
-| `privacy:` in `application { }` and its routes | Built, interpreted and compiled: `erasure_log: { store: }`; `self_service:`, `path:` and `generate_routes:`; `exports:`, `erasures:` and `emails:`; `POST /privacy/requests`, `/requests/confirm`, `/requests/cancel` and `/exports/download`; signed-in `POST /privacy/export` and `/privacy/erasure`; `privacy.create_request`, `.request`, `.confirm`, `.cancel` and `.download`; each request a record with its deadline and its events; an export kept encrypted and given once; an erasure after its cooling-off, its cancel link and a completion email saying what was kept once every provider has confirmed; the alert and `PrivacyRequestOverdue` at the deadline; every email at its five levels; and `jadpo privacy requests`. A `File` a person's records hold is exported as a link that lasts as long as the export's. Exports and the erasure log may be kept in a store of files on either driver: the disk driver, native only, or the S3 driver, natively and on Workers. |
-| Encrypted fields | Built: `encrypted: true`, key-type, `TotpSecret` and `SecretText` fields, sealed on write and opened on read, interpreted, compiled and on Workers; each refusal above; rotation through `_PREVIOUS`, with `field_encryption.reseal` and `jadpo config rotation`. |
+| `privacy:` in `application { }` and its routes | Built, interpreted and compiled: `erasure_log: { store: }`; `self_service:`, `path:` and `generate_routes:`; `exports:`, `erasures:` and `emails:`; `POST /privacy/requests`, `/requests/confirm`, `/requests/cancel` and `/exports/download`; signed-in `POST /privacy/export` and `/privacy/erasure`; `privacy.create_request`, `.request`, `.confirm`, `.cancel` and `.download`; each request a record with its deadline and its events; an export kept encrypted and given once; an erasure after its cooling-off, its cancel link and a completion email saying what was kept once every provider has confirmed; the alert and `PrivacyRequestOverdue` at the deadline; every email at its five levels; and `jadpo privacy requests`. A `File` a person's records hold is exported as a link that lasts as long as the export's. Exports and the erasure log may be kept in a store of files on either driver: the disk driver, native only, or the S3 driver, natively and on Workers. `erasure_log: { reader: }` and `GET /privacy/erasure-log`, the log a page at a time for a backup service's own key, interpreted, compiled and on Workers ([What a backup service reads](#what-a-backup-service-reads)). |
+| Encrypted fields | Built: `encrypted: true`, key-type, `TotpSecret` and `SecretText` fields, sealed on write and opened on read, interpreted, compiled and on Workers; each refusal above; rotation through `_PREVIOUS`, with `field_encryption.reseal` and `jadpo config rotation`; a start that wasn't given the key a sealed value was sealed with doesn't serve, on `jadpo dev`, a native deployable and a Worker ([What a restore needs](#what-a-restore-needs)). |
 | The personal-data report | Partly built: `jadpo check` writes `build/report/personal-data.md` and `.json`, for a project with no errors: for each person entity, every marked field with its category, store, who may read it and its retention or "kept until erased", what erasure does to each record, and the queries that say `include_erased: true`; each store with the setting that says where it is; [where personal data goes](#where-personal-data-goes), with whether each connection's copy is erased or kept for an accepted reason; keys waiting in the outbox; step records; and what the language covers. `jadpo package check` shows what a package sends, and the approval review shows the report's difference from the before side's, a person, a store and a connection at a time. Each marked field's caches, beside its store. Not built yet: OAuth grants, which it lists as none, since none exists. |
 | `erasure:` on a package and on a connection | Built: each is read and checked, a connection that receives personal data and can't erase it needs an `ErasureNotPossible` acceptance, and after an erasure commits a generated subscriber calls each connection's erasure operation, retried until its provider confirms ([Erasure at providers](#erasure-at-providers)). |
 | Marked fields in logs | Built: a marked field and a standard type that is personal data, written as a keyed hash in a failure's log event and an audited entity's history, interpreted and compiled. |
@@ -2439,6 +2572,7 @@ it and the compiler's real output from `jadpo check`.
 - [`data.erase_required`](../errors/data.erase_required.md)
 - [`data.erase_retention_required`](../errors/data.erase_retention_required.md)
 - [`data.erase_unreached`](../errors/data.erase_unreached.md)
+- [`data.erasure_log_reader_invalid`](../errors/data.erasure_log_reader_invalid.md)
 - [`data.erasure_log_required`](../errors/data.erasure_log_required.md)
 - [`data.erasure_log_store`](../errors/data.erasure_log_store.md)
 - [`data.lookup_not_email`](../errors/data.lookup_not_email.md)

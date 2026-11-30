@@ -30,6 +30,8 @@
 //!   read only as JSON, and a query string or body a route doesn't read is
 //!   422 `invalid_input` (chunk 4.9);
 //! - `GET /health/live` and `GET /health/ready` ([`health`]);
+//! - `GET /privacy/erasure-log`, for a backup service's own key, once
+//!   `erasure_log: { reader: }` names it ([`erasure_log`]);
 //! - `Idempotency-Key` on every route but a `GET` ([`idempotency`]).
 //!
 //! Sign-in (chunk 4.3, [`identity`]): a route that needs a signed-in
@@ -49,6 +51,7 @@ pub mod address;
 mod blank_body;
 pub(crate) mod confirmation;
 pub mod downloads;
+mod erasure_log;
 pub mod external_token;
 #[cfg(test)]
 mod guarantees;
@@ -618,6 +621,20 @@ async fn respond(
             response.route = app.routes.webhook_label(at);
             return response;
         }
+    }
+    // The erasure log, for a backup service's own key (area 15, "What a
+    // backup service reads"; chunk O5), counted against its address before
+    // the key is read, as a webhook's credential is.
+    if found == Found::ErasureLog {
+        if let Some(response) = by_address(ctx, request_id).await {
+            return response;
+        }
+        if !headers_readable(request) {
+            return runtime_failure(HEADER_UNREADABLE, request_id, None);
+        }
+        let mut response = erasure_log::answer(ctx, request, request_id).await;
+        response.route = app.routes.erasure_log_label();
+        return response;
     }
     // A request with a credential counts against its caller once signed
     // in, or against its address if it isn't; every other request against

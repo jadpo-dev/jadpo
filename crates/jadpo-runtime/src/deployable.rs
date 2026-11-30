@@ -788,6 +788,56 @@ pub async fn replay_erasures(
     Ok(())
 }
 
+/// Whether the field key a deployable was given opens what each sealed
+/// field holds (area 15, "What a restore needs"; chunk O5): the problem
+/// that stops the start when one of the first or last thousand values of a
+/// sealed field by `id` was sealed with a key it wasn't given, as a restored
+/// backup's are when its key wasn't given back, naming the field and the
+/// variable, never a key. Nothing sealed, or no key, has nothing to check.
+pub async fn check_field_keys(
+    host: &dyn crate::Host,
+    plan: crate::Plan<'_>,
+    started: &crate::Started,
+) -> Result<(), Value> {
+    let Some(ring) = started.field_ring() else {
+        return Ok(());
+    };
+    if plan.reseals.is_empty() {
+        return Ok(());
+    }
+    let variable = plan
+        .field_key
+        .zip(plan.config)
+        .and_then(|(at, config)| config.fields.get(at as usize))
+        .map_or_else(
+            || "FIELD_ENCRYPTION_KEY".to_string(),
+            |field| field.variable.clone(),
+        );
+    match crate::sealed::missing_key(host, plan.reseals, ring).await {
+        Ok(None) => Ok(()),
+        Ok(Some(found)) => Err(field_key_missing(&found.field, &variable)),
+        Err((store, error)) => Err(problem(
+            "field_key_unchecked",
+            format!(
+                "The sealed fields in `{store}` couldn't be checked against the field key: {}. The app doesn't serve until they have been.",
+                store_error(&error)
+            ),
+        )),
+    }
+}
+
+/// `field_key_missing`: what a start that wasn't given the key a sealed
+/// value was sealed with says.
+pub fn field_key_missing(field: &str, variable: &str) -> Value {
+    json!({
+        "problem": "field_key_missing",
+        "field": field,
+        "message": format!(
+            "`{field}` holds a value sealed with a key this app wasn't given, as a restored backup's are. Give the key it was sealed with as `{variable}_PREVIOUS` beside `{variable}`, or as `{variable}` if it is still the key; the app doesn't serve until it has it."
+        ),
+    })
+}
+
 /// The problem a replay that can't finish is, once trying again won't help.
 pub fn replay_problem(stopped: &crate::erasure::ReplayStopped) -> Value {
     problem(
