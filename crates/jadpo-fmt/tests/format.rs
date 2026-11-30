@@ -125,6 +125,20 @@ fn short_lists_stay_on_one_line() {
 }
 
 #[test]
+fn a_map_literal_is_laid_out_as_a_lists_items() {
+    assert_eq!(
+        fmt("constant charges: Charges = [ Region.mainland :395,Region.islands:795, ]\n"),
+        "constant charges: Charges = [Region.mainland: 395, Region.islands: 795]\n"
+    );
+    assert_eq!(
+        fmt(
+            "constant charges: Charges = [Region.mainland: 395, Region.islands: 795, Region.overseas: 1495, Region.channel_islands: 1095]\n"
+        ),
+        "constant charges: Charges = [\n    Region.mainland: 395,\n    Region.islands: 795,\n    Region.overseas: 1495,\n    Region.channel_islands: 1095\n]\n"
+    );
+}
+
+#[test]
 fn records_and_operation_blocks_hold_one_member_per_line() {
     assert_eq!(
         fmt(

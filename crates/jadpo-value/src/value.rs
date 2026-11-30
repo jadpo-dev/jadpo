@@ -476,6 +476,12 @@ impl Value {
         Value::Set(Rc::from(items))
     }
 
+    /// A map from its entries: in the canonical order of its keys, a
+    /// later entry for a key replacing an earlier one.
+    pub fn map(entries: Vec<(Value, Value)>) -> Value {
+        Value::Map(Rc::new(entries.into_iter().collect()))
+    }
+
     /// An object of type `ty` with `fields` in its declared order.
     pub fn record(ty: &str, fields: Vec<(Rc<str>, Value)>) -> Value {
         Value::Record(Rc::new(Record {

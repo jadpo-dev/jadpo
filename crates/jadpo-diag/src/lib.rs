@@ -1572,6 +1572,8 @@ rules! {
         "Code outside an action looks a person up by email with `<Entity>.lookup`";
     TYPE_MAP_KEY_BOUNDARY: "type.map_key_boundary", area 2, Error, Agent,
         "An `Input` or an `Output` holds a map keyed by a type built on something other than `Text` or `Uuid`, though JSON writes a map's keys as text";
+    TYPE_MAP_LITERAL_KEY: "type.map_literal_key", area 2, Error, Agent,
+        "A map literal's key is a variable, a parameter, a constant or a call, when each key is written out as a literal or an enum variant";
     TYPE_MATCH_ARM_VALUE: "type.match_arm_value", area 3, Error, Agent,
         "An arm of a `match` that gives a value is a block that can reach its end without one";
     TYPE_MATCH_DUPLICATE_PATTERN: "type.match_duplicate_pattern", area 3, Error, Agent,

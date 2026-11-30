@@ -317,6 +317,7 @@ Expr =
 | RecordExpr
 | ParenExpr
 | ListExpr
+| MapExpr
 | OrderedExpr
 | BinExpr
 | PrefixExpr
@@ -362,6 +363,14 @@ ParenExpr =
 // Square brackets are the only way to write a list (area 2).
 ListExpr =
   '[' (Expr (',' Expr)* ','?)? ']'
+
+// A map's entries, `["rye": 450, "bap": 120]`, where a map is expected
+// (area 2, "A map literal"); `[]` is a `ListExpr`, the empty map there.
+MapExpr =
+  '[' (MapEntry (',' MapEntry)* ','?)? ']'
+
+MapEntry =
+  key:Expr ':' value:Expr
 
 // `order: [Todo.created_at desc]` (area 6), and
 // `order: [HelpArticle.body_meaning nearest question_meaning]` (area 21).

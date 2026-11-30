@@ -159,6 +159,7 @@ pub enum SyntaxKind {
     RECORD_EXPR,
     PAREN_EXPR,
     LIST_EXPR,
+    MAP_EXPR,
     ORDERED_EXPR,
     BIN_EXPR,
     PREFIX_EXPR,
@@ -174,6 +175,7 @@ pub enum SyntaxKind {
     HOLE_EXPR,
     ARG_LIST,
     ARG,
+    MAP_ENTRY,
     MATCH_ARM_LIST,
     MATCH_ARM,
     GENERIC_ARG_LIST,
@@ -197,7 +199,7 @@ pub enum SyntaxKind {
 
 use self::SyntaxKind::*;
 
-const ALL: [SyntaxKind; 187] = [
+const ALL: [SyntaxKind; 189] = [
     EOF,
     L_BRACE,
     R_BRACE,
@@ -351,6 +353,7 @@ const ALL: [SyntaxKind; 187] = [
     RECORD_EXPR,
     PAREN_EXPR,
     LIST_EXPR,
+    MAP_EXPR,
     ORDERED_EXPR,
     BIN_EXPR,
     PREFIX_EXPR,
@@ -366,6 +369,7 @@ const ALL: [SyntaxKind; 187] = [
     HOLE_EXPR,
     ARG_LIST,
     ARG,
+    MAP_ENTRY,
     MATCH_ARM_LIST,
     MATCH_ARM,
     GENERIC_ARG_LIST,

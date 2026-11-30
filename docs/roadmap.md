@@ -305,18 +305,7 @@ work below (Richard, 2026-11-08).
    `--from-event`, `call`, mapped `.jadpo` stacks and `jadpo incident`.
    - [x] **E0 The request timeline and `jadpo trace`**: area 17, "The request timeline in `jadpo dev`" and its "What is built", and its notes, "How the request timeline is kept and read"; area 13, "Keeping a failed test's database: `--keep-failed`"; area 16, "The inbox page".
    - [x] **E0b The other forms of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` reads its answers"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
-   - [ ] **E0c `test new --from` and `--from-event`** `opus · high` after
-     E0b: area 17, "Capturing a failing request as a test", "What the
-     captured test holds" and "From a production event"; area 13, "Shared
-     test data: fixtures". `jadpo dev`'s timeline keeping the full request
-     for this alone, in `build/dev/`; a route test written beside the
-     route, replaying it, the records it read as fixtures through the
-     entities' generated operations, personal fields replaced with
-     generated values, provider calls as `fakes:`, asserting what was
-     observed; `--from-event <file>` writing the same without fixtures.
-     Done when the page's captured test is written from a recorded
-     request and fails until its assertion is changed, and no personal
-     value reaches the test file.
+   - [x] **E0c `test new --from` and `--from-event`**: area 17, "Capturing a failing request as a test" and its "What is built", and its notes, "How a captured test is written"; `cli.test_arguments`.
    - [ ] **E0d `jadpo call`** `opus · high` after E0c: area 17, "Running a
      query or action: `jadpo call`", "Policy always applies" and "Writes,
      on your machine only". One query or action against the local
@@ -453,16 +442,7 @@ work below (Richard, 2026-11-08).
       "Caches".
     - [x] **Q10 Entities and geometries in Redis**: area 5, "Entities in Redis", and its notes; area 6, "Reading and writing entities in Redis"; area 16, "How an entity is kept"; area 20, "What is built"; compiler-runtime, "Entities in Redis".
     - [x] **Q9b Record caches**: area 5, "A record cache", and its notes, "Record caches, as built"; area 9, "Caches and personal data"; area 15, "Sensitive fields"; compiler-runtime, "Record caches".
-    - [ ] **Q13 A map literal with entries** `opus · high`: area 2, "A map
-      literal" and "Collections"; area 3, "Constants"; area 19, "Maps" and
-      "`LocalisedText`". `["key": value]` where a map is expected, typed
-      from its place, keys only literals and variants
-      (`type.map_literal_key`), a repeated key `type.invalid_literal`, a
-      named map's lengths checked while compiling, held by a constant,
-      formatted as a list's items, on both executors. Done when the page's
-      delivery charges are a `check` block whose tests pass interpreted
-      and compiled, and area 19's notes on building maps with `map.with`
-      say what is true.
+    - [x] **Q13 A map literal with entries**: area 2, "A map literal", and its notes, "A map literal as built"; area 19, "Maps" and "`LocalisedText`"; `docs/errors/type.map_literal_key.md`.
     - [ ] **Q14 Rules across an entity's fields** `opus · high`: area 5,
       "Rules across an entity's fields" and "A field's rules in the
       database"; area 6, "When a write is refused" and "A one-step update

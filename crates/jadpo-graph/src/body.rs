@@ -294,6 +294,11 @@ pub enum Expr {
     List {
         items: Vec<SiteId>,
     },
+    /// A map literal, `["rye": 450]`: each entry's key and value, in the
+    /// order written (area 2, "A map literal").
+    Map {
+        entries: Vec<(SiteId, SiteId)>,
+    },
     Binary {
         op: BinaryOp,
         lhs: SiteId,

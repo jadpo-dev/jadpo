@@ -2012,14 +2012,14 @@ that changes a map gives you a new one.
 - **Walk a map through its keys:** `for key in map.keys(prices)` goes
   through them in the canonical order. `for` over the map itself is
   `type.mismatch`, and its edit writes `map.keys(<the map>)`.
-- **An empty map is `[]` written where a map is expected,** just as a
-  list literal written where a set is expected is a set
-  ([Collections](02-values-and-types.md#collections)). A named map type's
-  `min_length` checks that literal's length (`type.invalid_literal`).
-  Add entries with `map.with`. A map literal with entries,
-  `["rye": 450]` ([A map literal](02-values-and-types.md#a-map-literal)),
-  isn't built yet, so a list with items in it, where a map is expected, is
-  `type.mismatch`.
+- **A map is written out as a map literal,** `["rye": 450]`, where a map
+  is expected, and an empty one as `[]`, just as a list literal written
+  where a set is expected is a set
+  ([A map literal](02-values-and-types.md#a-map-literal)). A named map
+  type's `min_length` and `max_length` check the literal's length while
+  compiling (`type.invalid_literal`). A key known only while the program
+  runs is added with `map.with`. A list with items in it, where a map is
+  expected, is `type.mismatch`.
 - **Named types.** As for lists, an operation that gives `V?`, `Set<K>`
   or `List<V>` keeps the named type of the keys or values. It doesn't
   keep a named map type, because `without` can break that type's
@@ -2083,7 +2083,7 @@ function restocked(stock: Map<Loaf, Stock>, per_tray: Stock) -> Map<Loaf, Stock>
 ```jadpo check project=map-operations file=main.test.jadpo
 test "map operations give new maps" {
     var no_stock: Map<Loaf, Stock> = []
-    var stock: Map<Loaf, Stock> = map.with(map.with(no_stock, "Rye", 4), "Bap", 0)
+    var stock: Map<Loaf, Stock> = ["Rye": 4, "Bap": 0]
     assert map.count(no_stock) == 0
     assert map.count(stock) == 2
     assert map.get(stock, "Rye") == 4
@@ -2092,18 +2092,19 @@ test "map operations give new maps" {
     assert not map.has(stock, "Spelt")
     assert map.keys(stock) == ["Bap", "Rye"]
     assert map.values(stock) == [0, 4]  // in the canonical order of their keys
-    assert map.with(stock, "Rye", 6) == map.with(map.with(no_stock, "Bap", 0), "Rye", 6)
-    assert map.without(stock, "Bap") == map.with(no_stock, "Rye", 4)
+    assert map.with(stock, "Rye", 6) == ["Bap": 0, "Rye": 6]
+    assert map.with(no_stock, "Rye", 4) == ["Rye": 4]
+    assert map.without(stock, "Bap") == ["Rye": 4]
     assert map.without(stock, "Spelt") == stock
-    var fresh: Map<Loaf, Stock> = map.with(no_stock, "Rye", 9)
-    assert map.merge(stock, fresh) == map.with(map.with(no_stock, "Bap", 0), "Rye", 9)
-    assert delivered(stock, "Bap", 12) == map.with(stock, "Bap", 12)
-    assert delivered(stock, "Spelt", 3) == map.with(stock, "Spelt", 3)
+    var fresh: Map<Loaf, Stock> = ["Rye": 9]
+    assert map.merge(stock, fresh) == ["Bap": 0, "Rye": 9]
+    assert delivered(stock, "Bap", 12) == ["Bap": 12, "Rye": 4]
+    assert delivered(stock, "Spelt", 3) == ["Bap": 0, "Rye": 4, "Spelt": 3]
     assert sold_out(stock) == ["Bap"]
     assert on_shelves(stock) == 4
     var three: Map<Loaf, Stock> = map.with(stock, "Spelt", 2)
-    assert on_show(three, "Spelt") == map.with(no_stock, "Rye", 4)
-    assert restocked(stock, 6) == map.with(map.with(no_stock, "Bap", 6), "Rye", 10)
+    assert on_show(three, "Spelt") == ["Rye": 4]
+    assert restocked(stock, 6) == ["Bap": 6, "Rye": 10]
 }
 ```
 
@@ -6253,11 +6254,11 @@ each locale's tag, `{"en-GB": "Rye loaf", "fr-FR": "Pain
 de seigle"}`, rather than a list of entries, so each locale has one entry
 by construction.
 
-Code builds one from a map, `LocalisedText(map.with(...))`, as it builds
-any named map of your application's
-([Named collection construction](02-values-and-types.md#named-collection-construction)),
-until a map literal with entries is built
-([A map literal](02-values-and-types.md#a-map-literal)).
+Code writes one as a map literal, `[Locale.en_gb: "Rye loaf"]`
+([A map literal](02-values-and-types.md#a-map-literal)), and builds one
+from a map, `LocalisedText(names)`, as it builds any named map of your
+application's
+([Named collection construction](02-values-and-types.md#named-collection-construction)).
 
 Its keys are `Locale`s like any other. One read from a request or from
 JSON is a locale your application supports: an unsupported tag breaks
@@ -6298,13 +6299,11 @@ action shelf_name(name: LocalisedText, shopper: Locale) -> ShelfName {
 
 ```jadpo check project=localised-text file=domains/catalogue/actions/shelf_name.test.jadpo
 test "a loaf's name in the shopper's language" {
-    var rye: LocalisedText = LocalisedText(
-        map.with(map.with([], Locale.fr_fr, "Pain de seigle"), Locale.en_gb, "Rye loaf")
-    )
+    var rye: LocalisedText = [Locale.fr_fr: "Pain de seigle", Locale.en_gb: "Rye loaf"]
     assert shelf_name(rye, Locale.fr_fr) == "Pain de seigle"  // its own entry
     assert shelf_name(rye, Locale.fr_ca) == "Pain de seigle"  // its language's
     assert shelf_name(rye, Locale.de_de) == "Rye loaf"  // the default locale's
-    var roggen: LocalisedText = LocalisedText(map.with([], Locale.de_de, "Roggenbrot"))
+    var roggen: LocalisedText = [Locale.de_de: "Roggenbrot"]
     assert shelf_name(roggen, Locale.fr_fr) == "Roggenbrot"  // the only one it has
 }
 ```

@@ -1192,6 +1192,13 @@ impl Lower<'_> {
             Expr::ListExpr(list) => typed::Expr::List {
                 items: list.exprs().map(|item| self.expr(&item)).collect(),
             },
+            Expr::MapExpr(map) => typed::Expr::Map {
+                entries: map
+                    .entries()
+                    .filter_map(|entry| Some((entry.key()?, entry.value()?)))
+                    .map(|(key, value)| (self.expr(&key), self.expr(&value)))
+                    .collect(),
+            },
             Expr::BinExpr(binary) => {
                 let op = binary
                     .op()
