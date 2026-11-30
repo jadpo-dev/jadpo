@@ -403,16 +403,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q9b Record caches**: area 5, "A record cache", and its notes, "Record caches, as built"; area 9, "Caches and personal data"; area 15, "Sensitive fields"; compiler-runtime, "Record caches".
     - [x] **Q13 A map literal with entries**: area 2, "A map literal", and its notes, "A map literal as built"; area 19, "Maps" and "`LocalisedText`"; `docs/errors/type.map_literal_key.md`.
     - [x] **Q14 Rules across an entity's fields**: area 5, "Rules across an entity's fields", and its notes, "Rules across an entity's fields, as built"; area 6, "When a write is refused" and "A one-step update that refuses"; area 2, "Rules across fields"; area 15, "What erasure reaches"; compiler-runtime §2.6, "The runtime".
-    - [ ] **Q16 A record's version and conditional headers** `opus · high`:
-      area 6, "A change made from an old copy"; area 7, "Conditional
-      headers" and "A `GET` that runs an action"; area 5, "Fields and their
-      settings". `RecordVersion` kept in each change's statement, Redis's
-      revision and D1's version column as it, `expected_version:` on
-      updates, transitions and deletes mapped under `conflict:`, `If-Match`
-      and `If-Unmodified-Since` answered 412, and a `HEAD` keeping no
-      events. Done when two renames from one copy end in one
-      `TodoChanged` on both executors, a counter beside them still
-      commits, and a `HEAD` of area 7's dish route emits nothing.
+    - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
     - [ ] **Q15 Clearing only the cache entries a change affects** `opus ·
       xhigh`: area 5, "What a change clears" and its notes; area 16, "How a
       cache is kept"; area 14, "The `build/` folder" (the query report);

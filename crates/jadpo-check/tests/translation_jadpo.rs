@@ -40,13 +40,14 @@ fn app(supported: &str, in_progress: &str) -> String {
 
 /// The messages Jadpo needs worded for an app with routes that need no
 /// caller.
-const REQUESTS: [&str; 10] = [
+const REQUESTS: [&str; 11] = [
     "deadline_exceeded",
     "idempotency_key_reused",
     "internal_fault",
     "invalid_input",
     "invalid_request",
     "method_not_allowed",
+    "precondition_failed",
     "rate_limited",
     "request_too_large",
     "route_not_found",

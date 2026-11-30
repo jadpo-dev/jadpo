@@ -2442,11 +2442,17 @@ impl Walk<'_> {
                 set,
                 patch,
                 when_supplied,
+                expected_version,
                 conflicts,
                 ..
             } => {
                 for arm in &conflicts {
                     self.failure(flow, &arm.failure, &arm.fields, None);
+                }
+                // The version a change was made from is compared, never
+                // stored (chunk Q16).
+                if let Some(expected) = expected_version {
+                    self.eval(flow, expected);
                 }
                 let entity = entity.name().to_string();
                 let effect = match op {

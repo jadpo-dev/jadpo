@@ -122,6 +122,10 @@ pub(crate) struct Boundary {
     /// G2): the graph proved it writes nothing, so its transaction is begun
     /// `READ ONLY` and asking to write is a fault, never a write.
     read_only: bool,
+    /// Whether it answers a `HEAD`, which serves nothing, so it keeps none
+    /// of the events it emits (area 7, "A `GET` that runs an action"; chunk
+    /// Q16).
+    serves_nothing: bool,
     /// Whether its open transaction has updated or deleted a record, which
     /// may have left a stored file held by none (area 16, "Deleting and
     /// erasing"; chunk B3): then, in a store keeping the record of held
@@ -157,6 +161,11 @@ impl Boundary {
 
     pub(crate) fn read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Answers a `HEAD` from here on: what it emits is dropped.
+    pub(crate) fn set_serves_nothing(&mut self) {
+        self.serves_nothing = true;
     }
 
     /// Its transaction in `store`, begun at the first store operation at
@@ -734,6 +743,7 @@ async fn bounded<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcom
 /// [`action`] in a boundary of its own.
 async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
     let read_only = ctx.take_read_only();
+    let serves_nothing = ctx.take_serves_nothing();
     let hold = ctx.own_boundary();
     let isolation = body.isolation();
     let own_store = body.store().map(str::to_string);
@@ -751,6 +761,9 @@ async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
         ctx.open_boundary(isolation, own_store.clone());
         if read_only && let Some(boundary) = ctx.boundary_mut() {
             boundary.set_read_only();
+        }
+        if serves_nothing && let Some(boundary) = ctx.boundary_mut() {
+            boundary.set_serves_nothing();
         }
         let mut outcome = gated(ctx, body).await;
         // A run that ends before replaying every recorded step no longer
@@ -952,7 +965,12 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
     let Some(boundary) = ctx.boundary_mut() else {
         return Ok(());
     };
-    let events = std::mem::take(&mut boundary.outbox);
+    let mut events = std::mem::take(&mut boundary.outbox);
+    // A `HEAD` serves nothing, so a count of what a `GET` serves counts
+    // only `GET`s (chunk Q16).
+    if boundary.serves_nothing {
+        events.clear();
+    }
     let emitted: Vec<(String, jadpo_value::Value)> = if noting {
         events
             .iter()

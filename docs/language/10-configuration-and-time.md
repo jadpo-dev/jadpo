@@ -2695,6 +2695,7 @@ translations {
         invalid_input: "Certaines informations envoyées ne sont pas valides. Vérifiez-les et réessayez."
         invalid_request: "La requête n'a pas pu être lue. Réessayez."
         method_not_allowed: "Cette adresse ne permet pas cette action."
+        precondition_failed: "Impossible d'enregistrer en toute sécurité. Rechargez et réessayez."
         rate_limited: "Trop de requêtes. Patientez un instant, puis réessayez."
         request_too_large: "Ce qui a été envoyé est trop volumineux. Envoyez moins et réessayez."
         route_not_found: "Nous n'avons pas trouvé ce que vous cherchiez."
@@ -2740,7 +2741,7 @@ key in the `jadpo: { }` group, and a failure's is its code:
 
 | Feature | On when | Its messages |
 |---|---|---|
-| Requests | an API serves routes | `invalid_request`, `invalid_input`, `route_not_found`, `method_not_allowed`, `request_too_large`, `idempotency_key_reused`, `rate_limited`, `unavailable`, `internal_fault`, `deadline_exceeded` |
+| Requests | an API serves routes | `invalid_request`, `invalid_input`, `route_not_found`, `method_not_allowed`, `request_too_large`, `precondition_failed`, `idempotency_key_reused`, `rate_limited`, `unavailable`, `internal_fault`, `deadline_exceeded` |
 | Signing in | a route needs a caller | `authentication_required`, `invalid_credentials`, `ambiguous_credentials`, `not_permitted`, `authentication_unavailable` |
 | Signing users in | an API accepts a browser session or an API token | `user_disabled` |
 | Signing services in | an API accepts a service key | `service_disabled` |
@@ -3587,7 +3588,7 @@ Locales
     left_to_right  ltr
     right_to_left  rtl
 
-11 messages: 10 need wording, 2 features
+12 messages: 11 need wording, 2 features
 
 next: jadpo check  fails until the application words them
 ```

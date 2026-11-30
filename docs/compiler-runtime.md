@@ -3014,7 +3014,20 @@ with a `StoredRule` naming its construction and rule; its statement's
 now, a column each (`Guard::rules`, listed among the refusals as `min:
 Product.stock`): the first that doesn't is that arm's refusal, and a row
 whose every rule holds is a concurrent change. The probe asks afresh, so
-the update loads no record. A rule across an entity's fields (area 5,
+the update loads no record. An entity's `RecordVersion` field (area 6, "A
+change made from an old copy"; chunk Q16) is written `1` by a create and
+`"version" + 1` by every update, transition and erasure that changes the
+record (a patch only when it supplies a field), and by each backfill and
+refit's `UPDATE` (`table::with_bump`); a migration adds one to a table
+`NOT NULL DEFAULT 1` and drops the default. `expected_version:` adds
+`"version" = $n` to the `WHERE`, and its plan's `VersionCheck`, asked when
+the write changes no row and before any `Guard`, selects the record under
+its lifecycle and policy with another version: a row is the refusal mapped
+under the version (`version: Todo.version`), and none leaves the write to
+be classified as without it. In Redis the version is read from the
+record's revision (`redis::versioned`), and a write with `expected_version:`
+compares it where it is made and is held to that revision at the commit.
+A rule across an entity's fields (area 5,
 "Rules across an entity's fields"; chunk Q14) is a `Kind::Rule` node under
 its entity with a typed body, as an object's is, lowered to a
 `CrossRule`; an arm mapping it is keyed by that node and listed among the
@@ -3084,7 +3097,10 @@ and 600 a minute per signed-in caller, fixed windows in a bounded amount
 of memory, the oldest counters dropped first; the host counts them,
 `Host::rate_limit`), routes by the route table (a fixed segment beats
 a placeholder, found in the route trie, §2.5; 404 `route_not_found`, 405 `method_not_allowed` with
-`Allow`; `HEAD` as `GET` without the body, `OPTIONS` with `Allow`),
+`Allow`; `HEAD` as `GET` without the body, keeping none of the events its
+action emits (`Ctx::set_serves_nothing`, chunk Q16), `OPTIONS` with
+`Allow`; then 412 `precondition_failed` for `If-Match` or
+`If-Unmodified-Since`, before anything runs),
 decodes each placeholder and the input with the route's codecs
 (`jadpo_value::json`: each problem as `{ field, rule }` by its path in the
 input, 422 `invalid_input`; a body that isn't JSON, 400
