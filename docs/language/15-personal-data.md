@@ -282,6 +282,60 @@ the user's data because the todo belongs to them (see
 [The person](#the-person)), so it is exported and erased with them. Mark
 only the fields whose value points at, or describes, a person.
 
+### What a package sends
+
+A provider package says, for every field it sends to its provider, whether
+the field can hold personal data, so an app sees where its people's data
+goes before it calls the package. Each field of a type an operation sends,
+however deep, carries one of three labels:
+
+- **A category**, `personal: PersonalData.contact`: the field holds
+  personal data, or may, as free text such as a message's body holds
+  whatever the app puts in it.
+- **A standard type that is personal data** whatever holds it, such as
+  `Email` or `PersonName` ([Contact details and names need no
+  mark](#contact-details-and-names-need-no-mark)), which needs no mark.
+- **`personal: none`**: the field never holds personal data, such as a
+  currency, an amount or the provider's own `id` for a product.
+
+```jadpo fragment
+// packages/tidepay/v1/types/charge_request.jadpo
+/// A charge to make.
+public type ChargeRequest = Input {
+    amount: Money {
+        personal: none
+    }
+    memo: Text {
+        personal: PersonalData.financial
+    }
+    receipt_email: Email
+}
+```
+
+- **The publishing bar refuses a field with no label**
+  (`package.personal_unlabelled`), and so does `jadpo check` in the app's
+  own integration, so it can be published unchanged. The importer adds no
+  label it would have to guess, beyond the standard types it maps by
+  name, and lists each field it leaves under "To check".
+- **An app can't send personal data into `none`.** A value that is
+  personal data, from a marked field or of a standard type that is, given
+  to a field labelled `personal: none` is `data.personal_into_unmarked`,
+  naming the field, the operation and its host. You can decline it with a
+  reason, which [the personal-data report](#where-personal-data-goes)
+  lists.
+- **A label counts in the app.** A value the package labels personal is
+  personal data in the app whether or not the app marked it.
+- **The registry shows every label** on the package's page, and the
+  release's facts list every field labelled `none` beside the marked
+  ones, for each host it reaches. A label moved from a category to `none`
+  is a change in the release's change record.
+- **An installed package published before labels** keeps working: a
+  field it left unlabelled counts as one that may hold personal data.
+
+Not built yet: `personal: none` and a label on every field a package
+sends. Until they are, a package marks only the fields that hold personal
+data.
+
 ## The person
 <!-- topic: person-entities (was the-person) -->
 
@@ -2423,6 +2477,7 @@ This is not legal advice. A privacy professional reviews the report.
 | Marked fields in logs | Built: a marked field and a standard type that is personal data, written as a keyed hash in a failure's log event and an audited entity's history, interpreted and compiled. |
 | Sensitive fields and access records | Built: `privacy.exported`, `privacy.erased` once it commits, and a `privacy.read` event for each record a read of a sensitive field reads, a search among them, interpreted and compiled. A `create` or `update` that returns the record makes none, since the code wrote what it holds; an aggregate reads no one record, so it makes none. |
 | `<Entity>.lookup(email: address)` | Built, interpreted and compiled: one record by an exact match on a unique `Email` field of an entity every tenant shares, behind the calling action's line, checked as it starts, with its `id` always given and its other fields proved against the entity's `read:`. |
+| A label on every field a package sends (`personal: none`) | Not built yet: a category, a standard personal type or `personal: none` on each sent field, and personal data refused into `none` ([What a package sends](#what-a-package-sends)). |
 | Everything else on this page | Not built yet. |
 
 ## Errors
