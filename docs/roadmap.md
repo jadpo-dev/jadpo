@@ -330,18 +330,7 @@ work below (Richard, 2026-11-08).
      replay`. Done when `jadpo test` reports which paths its tests ran
      and a replayed production request gives the same results.
 4. Tooling completeness (area 14): interactive tests, full completion.
-   - [ ] **T5 Generated CI** `opus · high`: area 14, "Generated CI" in
-     "Tools for agents", and "`jadpo new`"; its notes, "What generates a
-     project's CI". `jadpo ci` running check, `fmt --check`, every test,
-     every deployable's build and, with a registry package, `package
-     audit`, in order and stopping at the first failure, with `--json`;
-     `jadpo ci init github` and `gitlab`; `jadpo new` writing GitHub's
-     file, `--ci gitlab` and `--ci none`, and the scaffold's one hidden
-     folder said on the page. "The `jadpo` command" is at its 3,000-word
-     limit, so split it to list `ci`. Done when `jadpo ci` on the golden
-     todo runs each step in order and stops at a check error before any
-     test, and the written workflows pass `actionlint` with every action
-     pinned to a commit.
+   - [x] **T5 Generated CI**: area 14, "Generated CI" and "Building, running and CI"; its notes, "What generates a project's CI" to "Where `jadpo ci` is written".
 5. Packages and capabilities after the first build (decided 2026-10-16):
    services run by Jadpo (`runs:`, Docker or Podman hidden behind
    `jadpo services`, and `jadpo dev` starting them); the `documents`
@@ -447,17 +436,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q10 Entities and geometries in Redis**: area 5, "Entities in Redis", and its notes; area 6, "Reading and writing entities in Redis"; area 16, "How an entity is kept"; area 20, "What is built"; compiler-runtime, "Entities in Redis".
     - [x] **Q9b Record caches**: area 5, "A record cache", and its notes, "Record caches, as built"; area 9, "Caches and personal data"; area 15, "Sensitive fields"; compiler-runtime, "Record caches".
     - [x] **Q13 A map literal with entries**: area 2, "A map literal", and its notes, "A map literal as built"; area 19, "Maps" and "`LocalisedText`"; `docs/errors/type.map_literal_key.md`.
-    - [ ] **Q14 Rules across an entity's fields** `opus · high`: area 5,
-      "Rules across an entity's fields" and "A field's rules in the
-      database"; area 6, "When a write is refused" and "A one-step update
-      that refuses"; area 2, "Rules across fields"; area 15, "What erasure
-      reaches". `rule` on an entity, each write proved or mapped in
-      `conflict:` keyed `Entity.rule`, an update by `id` checking it in its
-      statement, `CHECK` constraints `<table>_<rule>_rule` through
-      migrations, the check on read, and a rule reading an erased field
-      refused. Done when the page's booking is a `check` block, and a write
-      that breaks the rule is refused by the action on both executors and
-      by PostgreSQL for a row written around Jadpo.
+    - [x] **Q14 Rules across an entity's fields**: area 5, "Rules across an entity's fields", and its notes, "Rules across an entity's fields, as built"; area 6, "When a write is refused" and "A one-step update that refuses"; area 2, "Rules across fields"; area 15, "What erasure reaches"; compiler-runtime §2.6, "The runtime".
     - [ ] **Q16 A record's version and conditional headers** `opus · high`:
       area 6, "A change made from an old copy"; area 7, "Conditional
       headers" and "A `GET` that runs an action"; area 5, "Fields and their

@@ -1492,15 +1492,18 @@ fn change_groups(
                     },
                     vec![
                         "check".into(),
-                        check
-                            .as_ref()
-                            .map_or_else(String::new, |c| format!("({})", c.column)),
+                        check.as_ref().map_or_else(String::new, |c| match &c.rule {
+                            // An entity's rule (chunk Q14).
+                            Some(rule) => format!("({})", rule.name),
+                            None => format!("({})", c.column),
+                        }),
                         check.map_or_else(
                             || n.clone(),
-                            |c| match c.rules {
+                            |c| match (&c.rule, c.rules.is_some()) {
+                                (Some(rule), _) => format!("keeps {}", rule.written),
                                 // A field's rules (chunk Q3c).
-                                Some(_) => format!("keeps {}", c.written()),
-                                None => format!("is {}", c.values.join(" or ")),
+                                (None, true) => format!("keeps {}", c.written()),
+                                (None, false) => format!("is {}", c.values.join(" or ")),
                             },
                         ),
                     ],
@@ -2085,6 +2088,27 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
                 rows,
                 find,
             } = *breaks;
+            // An entity's rule (chunk Q14): `field` is the entity, `rules`
+            // `rule `ends_after_start``.
+            if let Some(rule) = rules.strip_prefix("rule ") {
+                let records = if rows == 1 {
+                    "1 stored record".to_string()
+                } else {
+                    format!("{rows} stored records")
+                };
+                return Diagnostic::new(
+                    &rule::MIGRATION_APPLY_FAILED,
+                    format!("`{field}` holds {records} its rule {rule} refuses"),
+                )
+                .reason(format!(
+                    "`{name}` has the database hold `{field}`'s records to its rule {rule}, and {records} {}: written around Jadpo, or by a server on the build before the rule. The check holds every record written since it was added; the step that counted them was rolled back, and the rest of `{name}` waits for it. `{find}` gives their records.",
+                    if rows == 1 { "breaks it" } else { "break it" },
+                ))
+                .next_for(
+                    format!("Change each of those records so it keeps {rule}, then run `jadpo migrate apply` again"),
+                    Decider::Human,
+                );
+            }
             Diagnostic::new(
             &rule::MIGRATION_APPLY_FAILED,
             format!(

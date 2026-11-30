@@ -40,6 +40,75 @@ pub(crate) enum Written {
     Refused { at: u32, cause: Box<Failure> },
 }
 
+/// Each rule across the entity's fields `plan` checks before anything is
+/// sent (area 5, "Rules across an entity's fields"; chunk Q14), held to
+/// the record as it would be written: the first one it breaks is the
+/// refusal its arm maps, a `conflict`, or, with no arm, since the values
+/// given prove it or a data builder makes the record, a defect naming the
+/// rule and never a value.
+pub(crate) fn rules_kept(
+    ctx: &mut Ctx<'_>,
+    plan: &WritePlan,
+    inputs: &[Value],
+    site: u32,
+) -> Result<Option<Written>, Interrupt> {
+    if plan.rules.is_empty() {
+        return Ok(None);
+    }
+    let now = ctx.now();
+    for check in &plan.rules {
+        let mut fields = Vec::with_capacity(check.fields.len());
+        for value in &check.fields {
+            fields.push(rule_value(ctx, value, inputs, site, now)?);
+        }
+        if jadpo_value::across::holds(&check.rule, &fields) {
+            continue;
+        }
+        let Some(at) = check.refusal else {
+            let (entity, rule) = check.name.rsplit_once('.').unwrap_or(("", &check.name));
+            return Err(defect(
+                ctx,
+                &format!("a `{entity}` that breaks its rule `{rule}`"),
+                site,
+            ));
+        };
+        let mut cause = Failure::new("runtime refused", "RuleRefused", "rule_refused");
+        cause.kind = Some("conflict".to_string());
+        cause.status = Some(409);
+        cause
+            .internal
+            .push(("rule".to_string(), Value::text(&check.name)));
+        let cause = ctx.fail(cause, site);
+        return Ok(Some(Written::Refused { at, cause }));
+    }
+    Ok(None)
+}
+
+/// The value a field of the record a write would store takes, for a rule
+/// across the entity's fields.
+fn rule_value(
+    ctx: &mut Ctx<'_>,
+    value: &jadpo_std::write::RuleValue,
+    inputs: &[Value],
+    site: u32,
+    now: i64,
+) -> Result<Value, Interrupt> {
+    use jadpo_std::write::RuleValue;
+    Ok(match value {
+        RuleValue::Source(source) => source_value(ctx, source, inputs, site, now)?,
+        RuleValue::Constant(constant) => Value::constant(constant),
+        RuleValue::Patched {
+            supplied,
+            value,
+            otherwise,
+        } => match source_value(ctx, supplied, inputs, site, now)? {
+            Value::Bool(true) => source_value(ctx, value, inputs, site, now)?,
+            _ => rule_value(ctx, otherwise, inputs, site, now)?,
+        },
+        RuleValue::None => Value::None,
+    })
+}
+
 /// Runs `plan` with `inputs`, the values its site worked out, called from
 /// site `site` of the frame on top of `ctx`.
 pub(crate) async fn write(
@@ -422,6 +491,18 @@ pub(crate) async fn write(
             Ok(value) => fields.push((std::rc::Rc::from(name.as_str()), value)),
             Err(what) => return Err(defect(ctx, &what, site)),
         }
+    }
+    // The record given back keeps the rules across its fields, as any read
+    // of it does (chunk Q14).
+    if let Err(what) = crate::read::rules_held(
+        row,
+        &returns.columns,
+        &returns.held,
+        &returns.rules,
+        json,
+        ring,
+    ) {
+        return Err(defect(ctx, &what, site));
     }
     let written = Value::record(&returns.record.ty, fields);
     if let Some(audit) = &plan.audit {

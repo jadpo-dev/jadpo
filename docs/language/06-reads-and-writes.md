@@ -3226,10 +3226,14 @@ third, when its `when:` doesn't hold
   record: a bad `project_id` is `ProjectNotFound`.
 - **A database rule refuses it:** a unique rule, or a `restricted`
   reference blocking a delete.
+- **A rule across the entity's fields refuses it:** the record it would
+  store breaks one, such as a booking ending before it starts
+  ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 
 Map each rule a write can break in its `conflict:` block, keyed by the
 rule: `Project.name_per_owner` (a named unique rule), `User.email` (a
-unique field) or `Todo.project_id` (a reference that blocks deleting a
+unique field), `Booking.ends_after_start` (a rule across the entity's
+fields) or `Todo.project_id` (a reference that blocks deleting a
 project). The compiler knows which rules every write can break, so a
 missing mapping is a compile error, and there is no catch-all. The
 database's own error is kept as the failure's internal cause
@@ -3303,8 +3307,11 @@ action close_project(project: Project) fails ProjectHasTodos -> Unit {
 
 What a write can break follows from what it writes:
 
-- a create: every unique rule of its entity;
-- an update: the unique rules over the fields it sets;
+- a create: every unique rule of its entity, and every rule across its
+  fields that the values it gives don't prove;
+- an update: the unique rules over the fields it sets, and each rule
+  across the entity's fields over a field it writes that the values it
+  gives don't prove;
 - a delete: each `restricted` reference to the record, or to a record its
   delete cascades to.
 
@@ -4024,6 +4031,13 @@ test "a product that isn't there is not found, not out of stock" {
   `data.stored_value_unproven`, as is a rule no arm maps.
 - **An arm for a rule that can't break** is `failure.rule_cannot_break`,
   as on any construction.
+- **A rule across the entity's fields** is checked the same way when an
+  update by `id` leaves a field it reads as stored, or works one out:
+  its condition joins the `WHERE`, each field the update sets replaced
+  by its new value, and the probe asks it after the others, in the order
+  the entity names its rules, a guarded transition's `when:` first. Its arm is
+  in the write's `conflict:` block, keyed by the rule
+  ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 
 ### Which isolation level an action runs at
 
