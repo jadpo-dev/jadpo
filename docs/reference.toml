@@ -151,6 +151,7 @@ topics = [
   "time-and-calendar-additions",
   "recurrences-and-opening-hours",
   "calendar-events",
+  "calendar-files",
 ]
 
 [[group.page.section.section]]

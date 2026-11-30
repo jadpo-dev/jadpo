@@ -232,6 +232,7 @@ pub enum Op {
     GeoToWkt,
     GeoWithin,
     HashSha256,
+    IcalendarWrite,
     IntegerAbs,
     IntegerDivide,
     IntegerFromDecimal,
@@ -1726,6 +1727,22 @@ pub const OPERATIONS: &[Operation] = &[
         at_least: None,
         conditions: &[],
         rust: "hash::sha256",
+    },
+    // A calendar file (area 19, "Calendar files"): RFC 5545's
+    // `VCALENDAR` of the events, each under the identity the app keeps it
+    // by, its `UID`, and stamped with `stamp:`, its `DTSTAMP`, with a
+    // `VTIMEZONE` for each zone a timed one is in, its lines ended with
+    // CRLF and folded at 75 octets. The one fault is an event's own, an
+    // all-day event whose last day has no day after it.
+    Operation {
+        op: Op::IcalendarWrite,
+        namespace: "icalendar",
+        name: "write",
+        params: &[param("events", Kind::Map), param("stamp", INSTANT)],
+        result: BYTES_VALUE,
+        at_least: None,
+        conditions: &[],
+        rust: "icalendar::write",
     },
     // Overflow on the smallest `Int` is a defect, as it is for `-`.
     Operation {
