@@ -27,7 +27,7 @@ use crate::types::{Const, Def, Prim, Ty, TypeRef, TypeView};
 pub const FLAGS: &str = "flags";
 
 /// What a flag's block may hold.
-const OPTIONS: [&str; 4] = ["default", "owner", "expires", "client"];
+const OPTIONS: [&str; 5] = ["default", "owner", "expires", "client", "by"];
 
 /// One flag, as `flags { }` declares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +52,11 @@ pub struct Flag {
     pub expires_at: Span,
     /// `client: true`: also answered by each API's `GET /flags`.
     pub client: bool,
+    /// `by: FlagKey.tenant` (chunk B17): each read names the tenant it is
+    /// for, and its rules name tenants rather than users.
+    pub by_tenant: bool,
+    /// Where `by:`'s value is written, when it is.
+    pub by_at: Option<Span>,
 }
 
 impl Flag {
@@ -240,6 +245,7 @@ impl Reader<'_, '_> {
         let mut owner: Option<String> = None;
         let mut expires: Option<(String, i32, Span)> = None;
         let mut client = false;
+        let mut by: Option<(bool, Span)> = None;
         let mut seen: Vec<(String, Span)> = Vec::new();
         for (key, option) in tree::members(options) {
             let Some(word) = name_text(&key) else {
@@ -313,6 +319,22 @@ impl Reader<'_, '_> {
                         }
                     }
                 }
+                // What its rules are decided by (chunk B17).
+                "by" => match option.value().as_ref().and_then(flag_key) {
+                    Some(key) => by = Some((key == jadpo_std::FlagKey::Tenant, at)),
+                    None => {
+                        ok = false;
+                        self.problems.push(
+                            Diagnostic::new(
+                                &rule::FLAG_DECLARATION_INVALID,
+                                format!("`by:` on `{name}` isn't a `FlagKey`"),
+                            )
+                            .at(at, "not a `FlagKey`")
+                            .reason("`by:` says what a flag's rules are decided by: `FlagKey.user`, the default, gives named users and a share of users their values; `FlagKey.tenant` gives them to named companies and a share of companies, each read naming the company it is for.")
+                            .next("Write `by: FlagKey.tenant`, or leave `by:` out for `FlagKey.user`"),
+                        );
+                    }
+                },
                 // `client: true` puts it in each API's `GET /flags`.
                 _ => match option.value().map(|v| Const::from_expr(&v)) {
                     Some(Const::Bool(on)) => client = on,
@@ -376,6 +398,8 @@ impl Reader<'_, '_> {
             expires_day: 0,
             expires_at: span.clone(),
             client,
+            by_tenant: by.as_ref().is_some_and(|(tenant, _)| *tenant),
+            by_at: by.map(|(_, at)| at),
         };
         let default = match default {
             Some((key_span, option)) => match value_at(
@@ -442,7 +466,7 @@ impl Reader<'_, '_> {
         )
         .at(span.clone(), "unknown option")
         .reason(format!(
-            "`{flag}` can say `default:`, `owner:`, `expires:` and `client:`.{}",
+            "`{flag}` can say `default:`, `owner:`, `expires:`, `client:` and `by:`.{}",
             near.map_or_else(String::new, |near| format!(" Did you mean `{near}`?"))
         ));
         self.problems.push(match near {
@@ -573,6 +597,95 @@ pub fn read_context(written: &str, who: &str, span: Span) -> Diagnostic {
         "A flag's value is worked out for the caller while the app runs, and {who} gives the same result for the same arguments, so it can't read one; an action reads it and passes its value in as a parameter."
     ))
     .next(format!("Read `{written}` in the action that calls this, and pass its value as a parameter"))
+}
+
+/// The `FlagKey` `value` names: `FlagKey.user` or `FlagKey.tenant`.
+fn flag_key(value: &ast::Expr) -> Option<jadpo_std::FlagKey> {
+    let (first, rest) = tree::dotted(value)?;
+    let [variant] = rest.as_slice() else {
+        return None;
+    };
+    (tree::name_ref_text(&first)? == jadpo_std::FlagKey::NAME).then_some(())?;
+    jadpo_std::FlagKey::from_name(&tree::name_ref_text(variant)?)
+}
+
+/// Whether flag `name` is decided by tenant, so each read names one:
+/// `None` for no flag read cleanly.
+pub fn flag_by_tenant<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> Option<bool> {
+    *by_tenant(db, project, name)
+}
+
+#[salsa::tracked(returns(ref))]
+fn by_tenant<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> Option<bool> {
+    flags(db, project)
+        .flag(name.text(db))
+        .map(|flag| flag.by_tenant)
+}
+
+/// The type a read of a flag decided by tenant names its tenant with: the
+/// tenant's `id`, `Company.id`, when root policy names a tenant.
+pub fn tenant_id_type(db: &dyn Db, project: Project) -> Option<Ty> {
+    crate::policy::root_policy(db, project)
+        .tenant
+        .clone()
+        .map(|tenant| Ty::Field(tenant, vec!["id".to_string()]))
+}
+
+/// `flags.<name>` read with no tenant, though `name` is decided by tenant
+/// (chunk B17), at `span`: `tenant` is how the tenant's `id` is written,
+/// `Company.id`.
+pub fn tenant_missing(name: &str, tenant: Option<&str>, span: Span) -> Diagnostic {
+    let company = tenant.map_or_else(|| "tenant".to_string(), |t| format!("`{t}`"));
+    let id = tenant.map_or_else(
+        || "the tenant's `id`".to_string(),
+        |t| format!("a `{t}.id`"),
+    );
+    Diagnostic::new(
+        &rule::FLAG_TENANT_READ,
+        format!("`flags.{name}` is decided by tenant, so each read names the tenant"),
+    )
+    .at(span, "names no tenant")
+    .reason(format!(
+        "`{name}` says `by: FlagKey.tenant`, so each {company} gets its own value. A request carries no tenant of its own, so a read says which one it is for, as {id}."
+    ))
+    .next(format!(
+        "Write `flags.{name}(<{}>)`, naming the {company} this is for",
+        tenant.map_or_else(|| "tenant id".to_string(), |t| format!("{t}.id"))
+    ))
+}
+
+/// `flags.<name>(<tenant>)` though `name` is decided by user (chunk B17),
+/// the whole read at `span`.
+pub fn tenant_given(name: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        &rule::FLAG_TENANT_READ,
+        format!("`flags.{name}` is decided by user, so a read names no tenant"),
+    )
+    .at(span.clone(), "names a tenant")
+    .reason(format!(
+        "`{name}` has no `by:`, so it is `FlagKey.user`: its value is worked out for the signed-in caller, and a tenant named here would never be read."
+    ))
+    .next(format!(
+        "Read it as `flags.{name}`, or add `by: FlagKey.tenant` to `{name}` in `flags.jadpo`"
+    ))
+    .edit(span, format!("flags.{name}"))
+}
+
+/// `flags.<name>` decided by tenant, passed by a route's `run:`, at
+/// `span`: a `run:` argument passes a value as it is, so it can't name the
+/// tenant.
+pub fn tenant_in_run(name: &str, span: Span) -> Diagnostic {
+    Diagnostic::new(
+        &rule::FLAG_TENANT_READ,
+        format!("A route's `run:` can't pass `flags.{name}`, which is decided by tenant"),
+    )
+    .at(span, "names no tenant")
+    .reason(format!(
+        "`{name}` says `by: FlagKey.tenant`, so each read names the tenant it is for, and a `run:` argument passes a value without naming one."
+    ))
+    .next(format!(
+        "Read `flags.{name}(<tenant id>)` in the action the route runs, and remove it from `run:`"
+    ))
 }
 
 fn capital(text: &str) -> String {
@@ -745,6 +858,26 @@ pub fn problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .next(next),
         );
     }
+    // A flag decided by tenant needs a tenant to decide it by (chunk B17).
+    if crate::policy::root_policy(db, project).tenant.is_none() {
+        for flag in model.flags.iter().filter(|flag| flag.by_tenant) {
+            let name = &flag.name;
+            out.push(
+                Diagnostic::new(
+                    &rule::FLAG_DECLARATION_INVALID,
+                    format!("`{name}` is decided by tenant, but the app has no tenant"),
+                )
+                .at(
+                    flag.by_at.clone().unwrap_or_else(|| flag.expires_at.clone()),
+                    "no tenant to decide it by",
+                )
+                .reason("`by: FlagKey.tenant` gives each customer company its own value, so it needs the tenant root policy names with `tenant:`; this app's `policy.jadpo` names none.")
+                .next(format!(
+                    "Name the tenant with `tenant:` in root `policy {{ }}`, or remove `by:` from `{name}`"
+                )),
+            );
+        }
+    }
     out.extend(expired(db, project).iter().cloned());
     out.extend(untested(db, project).iter().cloned());
     out
@@ -886,7 +1019,7 @@ fn reach(db: &dyn Db, project: Project) -> Reach {
             }
             let path = file.path(db).clone();
             for site in &typed_body(db, project, callable).body.sites {
-                if let Node::Expr(BodyExpr::Flag { flag }) = &site.node
+                if let Node::Expr(BodyExpr::Flag { flag, .. }) = &site.node
                     && model.flag(flag.name()).is_some()
                 {
                     reads.insert(

@@ -1788,9 +1788,15 @@ pub static COMMANDS: &[Command] = &[
                 values: &[],
             },
             Flag {
+                name: "--tenants",
+                value: Some("ids"),
+                description: "Tenants, by `id`, on a flag decided by tenant",
+                values: &[],
+            },
+            Flag {
                 name: "--percent",
                 value: Some("n"),
-                description: "The share of users given it, 0 to 100",
+                description: "The share of users, or tenants, given it, 0 to 100",
                 values: &[],
             },
             Flag {
@@ -1818,6 +1824,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Compare two variants, half the users each",
                 command: "jadpo flags set banner_style --split old=50,new=50",
+            },
+            Example {
+                description: "Turn a flag decided by tenant on for one company",
+                command: "jadpo flags set new_invoices --tenants 0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d",
             },
             Example {
                 description: "Remove a flag every user has had on for a week",

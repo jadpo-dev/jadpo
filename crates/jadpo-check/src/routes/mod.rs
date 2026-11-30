@@ -3446,6 +3446,19 @@ impl Reader<'_> {
                 None
             }
             Some(Ty::Error) => None,
+            // A flag decided by tenant names its tenant in the action
+            // (chunk B17).
+            Some(_)
+                if crate::flags::flag_by_tenant(
+                    self.db,
+                    self.project,
+                    crate::lookups::Name::new(self.db, name.clone()),
+                ) == Some(true) =>
+            {
+                let span = self.span(expr);
+                self.out.push(crate::flags::tenant_in_run(&name, span));
+                None
+            }
             Some(ty) => Some((
                 Arg {
                     root: ArgRoot::Flag(name),

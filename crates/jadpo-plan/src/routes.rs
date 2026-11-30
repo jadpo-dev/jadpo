@@ -678,7 +678,12 @@ pub(crate) fn table(
             output: None,
             status: jadpo_std::SuccessStatus::Ok,
             deadline_ms: jadpo_std::http::DEFAULT_DEADLINE_MS,
-            run: Run::Flags(client.clone()),
+            // Its tenants' members are found by the plan once the table is
+            // made (chunk B17).
+            run: Run::Flags {
+                numbers: client.clone(),
+                member: None,
+            },
             settle: None,
             stream: false,
             sends: None,

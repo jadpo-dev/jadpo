@@ -282,15 +282,7 @@ work below (Richard, 2026-11-08).
    `bot_check` and `scanning` capabilities and image variants stay under
    item 5; the `telemetry:` section and custom metrics are item 13.
    - [x] **B16 What the audit trail keeps**: area 16, "Personal data in a history" to "Erasure and the records it keeps", and its notes, "What the audit trail keeps, as built"; area 15, "What erasure reaches".
-   - [ ] **B17 Flags for named tenants** `opus · high`: area 16, "A flag
-     for each tenant", "Who gets which value", "Flag rules: declaring,
-     reading, testing" and "Flag rules: changing, listing, removing"; area
-     14, "`jadpo flags`". `by: FlagKey.tenant`, reads naming the tenant
-     (`flag.tenant_read`), named tenants and a percentage of tenants,
-     `jadpo flags set --tenants`, and `GET /flags?tenant=` for a member. Done
-     when one company's users all get the flag set for it, in a route and a
-     subscriber, on both executors, and a non-member's `GET /flags` leaves
-     it out.
+   - [x] **B17 Flags for named tenants**: area 16, "A flag for each tenant", "Flag rules: declaring, reading, testing" and "Flag rules: changing, listing, removing", and its notes, "Where named tenants are kept" to "`jadpo flags list` with tenants"; area 14, "`jadpo flags`"; [`flag.tenant_read`](errors/flag.tenant_read.md).
    - [ ] **B18 Turning a rate limit off** `opus · high`: area 16, "Turning a
      limit off: `rate_limit: none`"; area 7, "The public API record" and
      "OpenAPI"; area 18, "Acceptances". `rate_limit: none` on a route or an

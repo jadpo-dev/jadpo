@@ -2250,6 +2250,15 @@ impl Walk<'_> {
         match expr {
             // A setting is the deployment's, never a record's (area 10).
             // A constant is fixed in the code (area 3).
+            // A flag's value is the operator's, whichever tenant it is read
+            // for (area 16); the tenant it names is worked out first.
+            Expr::Flag {
+                tenant: Some(tenant),
+                ..
+            } => {
+                self.eval(flow, tenant);
+                Prov::default()
+            }
             Expr::Literal(_)
             | Expr::Config { .. }
             | Expr::Flag { .. }

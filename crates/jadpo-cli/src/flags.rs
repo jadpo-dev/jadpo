@@ -9,7 +9,10 @@
 //! - `set <flag> [<value>]` changes one part of the state: everyone's
 //!   value, named users' (`--users`), one share (`--percent`) or a split
 //!   (`--split`). `reset <flag>` gives everyone the `default:` again, or
-//!   with `--users` stops naming those users. Each change is logged in
+//!   with `--users` stops naming those users. A flag decided by tenant
+//!   (chunk B17) names companies with `--tenants`, and its shares are of
+//!   tenants; `--users` on it, and `--tenants` on a flag decided by user,
+//!   are refused, since nothing would read them. Each change is logged in
 //!   `jadpo_flag_changes` with who made it, in the same statement.
 //! - `remove <flag> --keep <value>` rewrites the source, checked.
 //!
@@ -53,8 +56,11 @@ pub const SETTLED_MS: i64 = 7 * 86_400_000;
 /// ignored.
 const OPTIONS: &[(&str, &[&str])] = &[
     ("list", &["--url"]),
-    ("set", &["--url", "--users", "--percent", "--split"]),
-    ("reset", &["--url", "--users"]),
+    (
+        "set",
+        &["--url", "--users", "--tenants", "--percent", "--split"],
+    ),
+    ("reset", &["--url", "--users", "--tenants"]),
     ("remove", &["--keep"]),
 ];
 
@@ -284,8 +290,13 @@ fn described(flag: &Flag, given: Option<&Given>) -> String {
         };
     }
     let mut parts = Vec::new();
+    let (named, who) = if flag.by_tenant {
+        (&given.tenants, "tenant")
+    } else {
+        (&given.users, "user")
+    };
     let mut by_value: Vec<(String, usize)> = Vec::new();
-    for (_, value) in &given.users {
+    for (_, value) in named {
         match by_value.iter_mut().find(|(seen, _)| seen == value) {
             Some((_, count)) => *count += 1,
             None => by_value.push((value.clone(), 1)),
@@ -293,7 +304,7 @@ fn described(flag: &Flag, given: Option<&Given>) -> String {
     }
     for (value, count) in by_value {
         parts.push(format!(
-            "{value} for {count} named user{}",
+            "{value} for {count} named {who}{}",
             if count == 1 { "" } else { "s" }
         ));
     }
@@ -304,7 +315,7 @@ fn described(flag: &Flag, given: Option<&Given>) -> String {
         .map(|(value, percent)| format!("{value} for {percent}%"))
         .collect();
     if !shares.is_empty() {
-        parts.push(format!("{} of users", shares.join(", ")));
+        parts.push(format!("{} of {who}s", shares.join(", ")));
     }
     let everyone = match &given.value {
         Some(value) => value.clone(),
@@ -366,9 +377,41 @@ fn operator(call: &Call) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-/// The ids `--users` gives, each a `Uuid`, in lowercase.
-fn users(call: &Call) -> Result<Vec<String>, Reply> {
-    let Some(written) = call.value("--users") else {
+/// The ids `--users`, or on a flag decided by tenant `--tenants`, gives,
+/// each a `Uuid`, in lowercase. The other option is refused: nothing
+/// reads a named user of a flag decided by tenant, nor a named tenant of
+/// one decided by user.
+fn named(call: &Call, flag: &Flag) -> Result<Vec<String>, Reply> {
+    let (option, other, who) = if flag.by_tenant {
+        ("--tenants", "--users", "tenant")
+    } else {
+        ("--users", "--tenants", "user")
+    };
+    if call.value(other).is_some() {
+        let name = &flag.name;
+        return Err(Reply::failed(if flag.by_tenant {
+            arguments(
+                format!("`{name}` is decided by tenant, so it names no users"),
+                format!(
+                    "`{name}` says `by: FlagKey.tenant`: everyone in a company gets the value set for it, so a named user would never be read."
+                ),
+                format!(
+                    "Name the companies with `--tenants <id>,…`, as `jadpo flags set {name} --tenants <id>`"
+                ),
+            )
+        } else {
+            arguments(
+                format!("`{name}` is decided by user, so it names no tenants"),
+                format!(
+                    "`{name}` has no `by: FlagKey.tenant`: its value is worked out for each signed-in user, so a named tenant would never be read."
+                ),
+                format!(
+                    "Name the users with `--users <id>,…`, as `jadpo flags set {name} --users <id>`"
+                ),
+            )
+        }));
+    }
+    let Some(written) = call.value(option) else {
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
@@ -379,9 +422,11 @@ fn users(call: &Call) -> Result<Vec<String>, Reply> {
     {
         if !is_uuid(id) {
             return Err(Reply::failed(arguments(
-                format!("`{id}` isn't a user's id"),
-                "`--users` names users by their `id`, a `Uuid` such as `0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d`, separated by commas.".to_string(),
-                "Give each user's `id` in full".to_string(),
+                format!("`{id}` isn't a {who}'s id"),
+                format!(
+                    "`{option}` names {who}s by their `id`, a `Uuid` such as `0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d`, separated by commas."
+                ),
+                format!("Give each {who}'s `id` in full"),
             )));
         }
         let id = id.to_ascii_lowercase();
@@ -391,9 +436,9 @@ fn users(call: &Call) -> Result<Vec<String>, Reply> {
     }
     if out.is_empty() {
         return Err(Reply::failed(arguments(
-            "`--users` names no user".to_string(),
-            "`--users` names users by their `id`, separated by commas.".to_string(),
-            "Give at least one user's `id` after `--users`".to_string(),
+            format!("`{option}` names no {who}"),
+            format!("`{option}` names {who}s by their `id`, separated by commas."),
+            format!("Give at least one {who}'s `id` after `{option}`"),
         )));
     }
     Ok(out)
@@ -417,7 +462,7 @@ fn percent(written: &str, option: &str) -> Result<u8, Reply> {
         Ok(percent) if percent <= 100 => Ok(percent),
         _ => Err(Reply::failed(arguments(
             format!("`{written}` isn't a percentage"),
-            format!("`{option}` takes a whole percentage of users, from 0 to 100."),
+            format!("`{option}` takes a whole percentage, from 0 to 100."),
             format!("Give `{option}` a whole number from 0 to 100"),
         ))),
     }
@@ -446,7 +491,7 @@ fn list(call: &Call, project: &Project) -> Reply {
         Err(reply) => return reply,
     };
     let now = crate::schedules::now(call);
-    let mut table = Table::new(["flag", "everyone", "users", "shares", "changed", "state"])
+    let mut table = Table::new(["flag", "everyone", "named", "shares", "changed", "state"])
         .right(2)
         .cut(3);
     let mut ready = Vec::new();
@@ -458,7 +503,14 @@ fn list(call: &Call, project: &Project) -> Reply {
         let everyone = given
             .and_then(|given| given.value.clone())
             .unwrap_or_else(|| default.clone());
-        let users = given.map_or(0, |given| given.users.len());
+        let users = given.map_or(0, |given| {
+            if flag.by_tenant {
+                given.tenants.len()
+            } else {
+                given.users.len()
+            }
+        });
+        let who = if flag.by_tenant { "tenant" } else { "user" };
         let shares: Vec<String> = given
             .map(|given| {
                 given
@@ -488,7 +540,10 @@ fn list(call: &Call, project: &Project) -> Reply {
             if users == 0 {
                 Cell::muted("–")
             } else {
-                Cell::text(users.to_string())
+                Cell::text(format!(
+                    "{users} {who}{}",
+                    if users == 1 { "" } else { "s" }
+                ))
             },
             if shares.is_empty() {
                 Cell::muted("–")
@@ -505,7 +560,12 @@ fn list(call: &Call, project: &Project) -> Reply {
             ("flag", Json::from(flag.name.as_str())),
             ("default", Json::from(default.as_str())),
             ("everyone", Json::from(everyone.as_str())),
-            ("users", Json::from(users)),
+            ("by", Json::from(who)),
+            ("users", Json::from(if flag.by_tenant { 0 } else { users })),
+            (
+                "tenants",
+                Json::from(if flag.by_tenant { users } else { 0 }),
+            ),
             (
                 "shares",
                 Json::array(given.map_or_else(Vec::new, |given| {
@@ -574,7 +634,7 @@ fn set(call: &Call, project: &Project, flag: &Flag) -> Reply {
             format!("Run `jadpo flags set {} <value>`", flag.name),
         ));
     }
-    let users = match users(call) {
+    let users = match named(call, flag) {
         Ok(users) => users,
         Err(reply) => return reply,
     };
@@ -593,12 +653,18 @@ fn set(call: &Call, project: &Project, flag: &Flag) -> Reply {
         ));
     }
     if split.is_some() && !users.is_empty() {
+        let (option, who) = if flag.by_tenant {
+            ("--tenants", "tenants")
+        } else {
+            ("--users", "users")
+        };
         return Reply::failed(arguments(
-            "`--split` and `--users` can't both be given".to_string(),
-            "`--split` gives several values, so it can't say which one the named users get."
-                .to_string(),
+            format!("`--split` and `{option}` can't both be given"),
             format!(
-                "Name the users in a `jadpo flags set {} <value> --users …` of their own",
+                "`--split` gives several values, so it can't say which one the named {who} get."
+            ),
+            format!(
+                "Name the {who} in a `jadpo flags set {} <value> {option} …` of their own",
                 flag.name
             ),
         ));
@@ -678,13 +744,18 @@ fn set(call: &Call, project: &Project, flag: &Flag) -> Reply {
         let mut now = was.cloned().unwrap_or_default();
         if !users.is_empty() {
             let value = value.clone().unwrap_or_default();
+            let named = if flag.by_tenant {
+                &mut now.tenants
+            } else {
+                &mut now.users
+            };
             for id in &users {
-                match now.users.iter_mut().find(|(seen, _)| seen == id) {
+                match named.iter_mut().find(|(seen, _)| seen == id) {
                     Some((_, held)) => *held = value.clone(),
-                    None => now.users.push((id.clone(), value.clone())),
+                    None => named.push((id.clone(), value.clone())),
                 }
             }
-            now.users.sort();
+            named.sort();
         }
         if let Some(shares) = &shares {
             now.shares = shares.clone();
@@ -700,7 +771,7 @@ fn reset(call: &Call, project: &Project, flag: &Flag) -> Reply {
     if let Some(extra) = call.arguments.get(2) {
         return Reply::failed(arguments(
             format!("`jadpo flags reset` takes no value, not `{extra}`"),
-            "It gives everyone the flag's `default:` again, or with `--users` stops naming those users.".to_string(),
+            "It gives everyone the flag's `default:` again, or with `--users` or `--tenants` stops naming those users or tenants.".to_string(),
             format!("Run `jadpo flags reset {}`", flag.name),
         ));
     }
@@ -711,7 +782,7 @@ fn reset(call: &Call, project: &Project, flag: &Flag) -> Reply {
             format!("Run `jadpo flags set {} --percent 0`", flag.name),
         ));
     }
-    let users = match users(call) {
+    let users = match named(call, flag) {
         Ok(users) => users,
         Err(reply) => return reply,
     };
@@ -725,6 +796,7 @@ fn reset(call: &Call, project: &Project, flag: &Flag) -> Reply {
         }
         let mut now = was.cloned().unwrap_or_default();
         now.users.retain(|(id, _)| !users.contains(id));
+        now.tenants.retain(|(id, _)| !users.contains(id));
         if now == Given::default() {
             None
         } else {
@@ -803,6 +875,7 @@ fn change(
     };
     let text = match action {
         "reset" if now.is_none() => format!("Reset `{}`: everyone gets its default", flag.name),
+        "reset" if flag.by_tenant => format!("Stopped naming those tenants for `{}`", flag.name),
         "reset" => format!("Stopped naming those users for `{}`", flag.name),
         _ => format!("Set `{}`", flag.name),
     };

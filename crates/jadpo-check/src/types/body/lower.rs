@@ -1376,6 +1376,7 @@ impl Lower<'_> {
                     .names
                     .registry()
                     .key(jadpo_graph::Kind::Flag, name, None),
+                tenant: None,
             };
         }
         if let Some(name) = self.facts.settings.get(&key) {
@@ -1480,6 +1481,23 @@ impl Lower<'_> {
         if let Some(fact) = self.facts.writes.get(&key) {
             let block = self.write_block.take().or_else(|| fact.block.clone());
             return self.write(fact, call.expr(), Some(call), block);
+        }
+        // A flag read for the tenant it names (area 16; chunk B17).
+        if let Some(name) = self.facts.flags.get(&key).cloned() {
+            let tenant = call
+                .arg_list()
+                .iter()
+                .flat_map(ast::ArgList::args)
+                .next()
+                .and_then(|arg| arg.expr())
+                .map(|value| self.expr(&value));
+            return typed::Expr::Flag {
+                flag: self
+                    .names
+                    .registry()
+                    .key(jadpo_graph::Kind::Flag, &name, None),
+                tenant,
+            };
         }
         let reach = self
             .facts
@@ -1598,7 +1616,7 @@ impl Lower<'_> {
                 all: *all,
                 dimensions: *dimensions,
             },
-            Reach::Unknown => Callee::Unknown,
+            Reach::Flag(_) | Reach::Unknown => Callee::Unknown,
         };
         if let Some(head) = call.expr() {
             self.callee_names(&head, &reach, &callee);
@@ -1871,6 +1889,7 @@ impl Lower<'_> {
             | Reach::FixtureFile { .. }
             | Reach::Translation { .. }
             | Reach::Prompt(_)
+            | Reach::Flag(_)
             | Reach::Generate { .. }
             | Reach::Stream { .. }
             | Reach::Embed { .. } => {}

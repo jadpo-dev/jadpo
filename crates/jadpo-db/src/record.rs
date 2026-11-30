@@ -77,11 +77,15 @@ pub const API: Kind = Kind {
         "caller",
         "confirm",
         "fails",
+        // A `client: true` flag `GET /flags` answers (chunk B10), and the
+        // `tenant` it takes for one decided by tenant (chunk B17).
+        "flag",
         "generated",
         "idempotency",
         "input",
         "message",
         "output",
+        "query",
         "redirect",
         "sends",
         "settle",

@@ -2055,7 +2055,8 @@ removes a flag from the source
 synonym, and it takes `--json`.
 
 - `jadpo flags`, or `list`, is a table of each flag: everyone's value,
-  how many users are named, its shares, the day it last changed and its
+  how many users, or on a flag decided by tenant tenants, are named, its
+  shares, the day it last changed and its
   state: `○ default` for a flag never changed, `● rolling out` while
   callers get different values, `● true for everyone` once one value
   holds, and `✓ ready to remove` when it has held for seven days. A
@@ -2063,13 +2064,14 @@ synonym, and it takes `--json`.
   follow. It succeeds whatever it lists.
 - `set <flag> [<value>]` changes one part of the state and leaves the
   rest: with no option, everyone's value; `--users <id>,…` the named
-  users'; `--percent <n>` one share, `0` removing the shares; `--split
-  <value>=<n>,…` a share for each value. A `Bool` flag's value is
+  users', or `--tenants <id>,…` the named tenants' on a flag decided by
+  tenant; `--percent <n>` one share, of users or tenants, `0` removing
+  the shares; `--split <value>=<n>,…` a share for each value. A `Bool` flag's value is
   `true` when an option is given without one. It shows what the flag
   gave before and gives now, who made the change and that every server
   has it within ten seconds.
-- `reset <flag>` gives everyone the `default:` again; with `--users` it
-  stops naming those users.
+- `reset <flag>` gives everyone the `default:` again; with `--users` or
+  `--tenants` it stops naming those users or tenants.
 - `remove <flag> --keep <value>` rewrites the source as if the flag had
   always held that value, lists every change file by file, and checks
   the result, undoing it when it doesn't check
@@ -2088,7 +2090,9 @@ Each change writes a row of `jadpo_flag_changes` in the same statement,
 with the operator's name and the database role, as `jadpo deliveries`
 does. The database is `--url`'s, the connection's setting's, or a
 running `jadpo dev`'s; there is no `--env` flag. An unknown action,
-flag, value, user or share is `cli.flags_arguments`, with the nearest,
+flag, value, user, tenant or share, and `--tenants` on a flag decided by
+user or `--users` on one decided by tenant, is `cli.flags_arguments`,
+with the nearest,
 and a database it can't read or a flag that changed meanwhile is
 `flags.unavailable`.
 

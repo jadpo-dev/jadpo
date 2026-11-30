@@ -818,7 +818,7 @@ impl Part<'_> {
                 Some(field.clone())
             }
             // The flags it reads (area 16).
-            jadpo_graph::body::Node::Expr(jadpo_graph::body::Expr::Flag { flag }) => {
+            jadpo_graph::body::Node::Expr(jadpo_graph::body::Expr::Flag { flag, .. }) => {
                 Some(flag.clone())
             }
             _ => None,
