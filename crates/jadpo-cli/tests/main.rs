@@ -142,6 +142,7 @@ mod package_upgrades;
 mod packages;
 mod passkey_tokens;
 mod passkeys;
+mod path_ids;
 mod personal_data_export;
 mod personal_data_report;
 mod policy;
