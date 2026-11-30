@@ -435,17 +435,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q10 Entities and geometries in Redis**: area 5, "Entities in Redis", and its notes; area 6, "Reading and writing entities in Redis"; area 16, "How an entity is kept"; area 20, "What is built"; compiler-runtime, "Entities in Redis".
     - [x] **Q9b Record caches**: area 5, "A record cache", and its notes, "Record caches, as built"; area 9, "Caches and personal data"; area 15, "Sensitive fields"; compiler-runtime, "Record caches".
     - [x] **Q13 A map literal with entries**: area 2, "A map literal", and its notes, "A map literal as built"; area 19, "Maps" and "`LocalisedText`"; `docs/errors/type.map_literal_key.md`.
-    - [ ] **Q14 Rules across an entity's fields** `opus · high`: area 5,
-      "Rules across an entity's fields" and "A field's rules in the
-      database"; area 6, "When a write is refused" and "A one-step update
-      that refuses"; area 2, "Rules across fields"; area 15, "What erasure
-      reaches". `rule` on an entity, each write proved or mapped in
-      `conflict:` keyed `Entity.rule`, an update by `id` checking it in its
-      statement, `CHECK` constraints `<table>_<rule>_rule` through
-      migrations, the check on read, and a rule reading an erased field
-      refused. Done when the page's booking is a `check` block, and a write
-      that breaks the rule is refused by the action on both executors and
-      by PostgreSQL for a row written around Jadpo.
+    - [x] **Q14 Rules across an entity's fields**: area 5, "Rules across an entity's fields", and its notes, "Rules across an entity's fields, as built"; area 6, "When a write is refused" and "A one-step update that refuses"; area 2, "Rules across fields"; area 15, "What erasure reaches"; compiler-runtime §2.6, "The runtime".
     - [ ] **Q16 A record's version and conditional headers** `opus · high`:
       area 6, "A change made from an old copy"; area 7, "Conditional
       headers" and "A `GET` that runs an action"; area 5, "Fields and their

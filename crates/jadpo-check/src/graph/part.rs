@@ -164,7 +164,7 @@ impl Part<'_> {
         let item = self.items.iter().find(|item| item.index as usize == index);
         match decl {
             Decl::TypeDecl(d) => self.type_decl(d, index),
-            Decl::EntityDecl(d) => self.entity(d),
+            Decl::EntityDecl(d) => self.entity(d, index),
             Decl::FunctionDecl(_)
             | Decl::ActionDecl(_)
             | Decl::QueryDecl(_)
@@ -1015,7 +1015,7 @@ impl Part<'_> {
         self.edges(&key, EdgeKind::Uses, uses);
     }
 
-    fn entity(&mut self, decl: &ast::EntityDecl) {
+    fn entity(&mut self, decl: &ast::EntityDecl, index: usize) {
         let Some(name) = decl.name().as_ref().and_then(tree::name_text) else {
             return;
         };
@@ -1039,7 +1039,35 @@ impl Part<'_> {
             };
         }
         self.out.nodes.push(node);
-        let children = self.written_fields(&name, &key, decl.member_list());
+        let mut children = self.written_fields(&name, &key, decl.member_list());
+        // Each rule across its stored fields, with its typed body (area 5,
+        // "Rules across an entity's fields"; chunk Q14).
+        for (order, rule) in crate::types::across::rule_members(decl.member_list())
+            .into_iter()
+            .enumerate()
+        {
+            let Some(rule_name) = rule.name().as_ref().and_then(tree::name_text) else {
+                continue;
+            };
+            let rule_key = crate::graph::rule_key(self.lookup, &name, &rule_name);
+            let mut node = self.node(
+                rule_key.clone(),
+                Kind::Rule,
+                format!("{name}.{rule_name}"),
+                rule.syntax().clone(),
+            );
+            node.parent = Some(key.clone());
+            node.detail = Detail::Rule {
+                order: order as u32,
+                condition: rule
+                    .condition()
+                    .map(|c| crate::types::across::spaced(c.syntax()))
+                    .unwrap_or_default(),
+            };
+            self.out.nodes.push(node);
+            self.body(&rule_key, index as u32, Some(order as u32));
+            children.push(rule.syntax().clone());
+        }
         let uses = self
             .resolver
             .uses(decl.syntax(), &|n| children.iter().any(|child| child == n));

@@ -43,6 +43,7 @@ mod determinism;
 mod domain_names;
 mod email_partials;
 mod encrypted_fields;
+mod entity_rules;
 mod erasure;
 mod erasure_reader;
 mod erasure_stores;
