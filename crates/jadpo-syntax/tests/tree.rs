@@ -349,3 +349,36 @@ fn an_underscore_value_is_a_hole_and_a_pattern_a_wildcard() {
         ]
     );
 }
+
+#[test]
+fn a_map_literal_holds_its_entries_and_an_empty_one_is_a_list() {
+    let source = file(
+        "constant charges: Charges = [\n    Region.mainland: 395,\n    Region.islands: Pence(base * 2)\n]\n\nconstant none_yet: Charges = []\n",
+    );
+    let values: Vec<ast::Expr> = source
+        .syntax()
+        .descendants()
+        .filter(|node| node.parent().map(|p| p.kind()) == Some(SyntaxKind::CONSTANT_DECL))
+        .filter_map(ast::Expr::cast)
+        .collect();
+    let [ast::Expr::MapExpr(map), ast::Expr::ListExpr(empty)] = values.as_slice() else {
+        panic!("a map literal and an empty list: {values:#?}")
+    };
+    let entries: Vec<(String, String)> = map
+        .entries()
+        .map(|entry| {
+            (
+                entry.key().expect("a key").syntax().text().to_string(),
+                entry.value().expect("a value").syntax().text().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        entries,
+        [
+            ("Region.mainland".to_string(), "395".to_string()),
+            ("Region.islands".to_string(), "Pence(base * 2)".to_string())
+        ]
+    );
+    assert_eq!(empty.exprs().count(), 0);
+}

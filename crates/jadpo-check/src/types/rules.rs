@@ -35,6 +35,9 @@ pub enum Const {
     /// A name or a dotted name: `email`, `TextFormat.email`.
     Path(Vec<String>),
     List(Vec<Const>),
+    /// A map literal's entries, each its key and value, in the order
+    /// written (area 2, "A map literal").
+    Map(Vec<(Const, Const)>),
     /// A setting's block of settings, each its name and value: a provider
     /// package's field's `wire_parts: { amount: "amount" }` (chunk 7.2e).
     Block(Vec<(String, Const)>),
@@ -60,7 +63,12 @@ impl Const {
             Const::Str(text) => Literal::Text(text.clone()),
             Const::Bool(value) => Literal::Bool(*value),
             Const::None => Literal::None,
-            Const::Path(_) | Const::List(_) | Const::Block(_) | Const::TooLong | Const::Other => {
+            Const::Path(_)
+            | Const::List(_)
+            | Const::Map(_)
+            | Const::Block(_)
+            | Const::TooLong
+            | Const::Other => {
                 return None;
             }
         })
@@ -90,6 +98,15 @@ impl Const {
             Expr::ListExpr(list) => {
                 Const::List(list.exprs().map(|e| Const::from_expr(&e)).collect())
             }
+            Expr::MapExpr(map) => Const::Map(
+                map.entries()
+                    .map(|entry| {
+                        let part =
+                            |e: Option<Expr>| e.map_or(Const::Other, |e| Const::from_expr(&e));
+                        (part(entry.key()), part(entry.value()))
+                    })
+                    .collect(),
+            ),
             Expr::ParenExpr(paren) => paren.expr().map_or(Const::Other, |e| Const::from_expr(&e)),
             _ => Const::Other,
         }
@@ -152,6 +169,7 @@ impl Const {
             Const::None => "`none`",
             Const::Path(_) => "a name",
             Const::List(_) => "a list",
+            Const::Map(_) => "a map",
             Const::Block(_) => "a block",
             Const::TooLong => "a number",
             Const::Other => "a computed value",
@@ -680,6 +698,7 @@ pub fn check_rules(rules: &Rules, value: &Const) -> Result<(), Broken> {
             None => Ok(()),
         },
         Const::List(items) => rules.check_length(items.len() as u64, "items"),
+        Const::Map(entries) => rules.check_length(entries.len() as u64, "entries"),
         _ => Ok(()),
     }
 }

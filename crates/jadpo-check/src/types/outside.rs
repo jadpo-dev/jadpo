@@ -153,6 +153,9 @@ pub(super) fn children(node: &Node) -> Vec<SiteId> {
                 out.extend(fields.iter().map(|(_, site)| *site));
             }
             Expr::List { items } => out.extend(items.iter().copied()),
+            Expr::Map { entries } => {
+                out.extend(entries.iter().flat_map(|(key, value)| [*key, *value]))
+            }
             Expr::Binary { lhs, rhs, .. } => out.extend([*lhs, *rhs]),
             Expr::Unary { operand, .. } => out.push(*operand),
             Expr::Match { subject, arms, .. } => {

@@ -62,7 +62,7 @@ fn collect(node: &SyntaxNode, out: &mut Vec<SyntaxToken>) {
         let end = close.unwrap_or(children.len()).max(start);
         children[start..end].sort_by_key(|item| order.rank(item));
     }
-    let bracketed = matches!(node.kind(), PARAM_LIST | ARG_LIST | LIST_EXPR);
+    let bracketed = matches!(node.kind(), PARAM_LIST | ARG_LIST | LIST_EXPR | MAP_EXPR);
     for (i, child) in children.iter().enumerate() {
         match child {
             NodeOrToken::Node(inner) => collect(inner, out),
