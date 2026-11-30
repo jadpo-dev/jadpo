@@ -193,6 +193,10 @@ pub struct WritePlan {
     /// runs nothing.
     #[serde(default)]
     pub redis: Option<Box<crate::redis::RedisWrite>>,
+    /// For a write with `expected_version:` (area 6, "A change made from
+    /// an old copy"; chunk Q16): what it asks when it changed no row.
+    #[serde(default)]
+    pub version: Option<VersionCheck>,
     /// The rules across the entity's fields it checks before anything is
     /// sent (area 5, "Rules across an entity's fields"; chunk Q14): every
     /// rule of a create, and each rule over the fields a change to a loaded
@@ -246,6 +250,25 @@ pub enum RuleValue {
     },
     /// No value: an optional field the create leaves out.
     None,
+}
+
+/// What a write made from an old copy asks when it changed no row (area 6,
+/// "A change made from an old copy"; chunk Q16): whether the record is
+/// there, visible and the caller's to change, with a version other than
+/// the one the write expected. Found, the version is stale, the refusal at
+/// `refusal`; not found, the write is classified as one without it would
+/// be, so a missing record is still its not-found failure.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct VersionCheck {
+    /// `SELECT 1` of the record by `id` whose version isn't the expected
+    /// one, under its lifecycle and policy.
+    pub sql: String,
+    /// The same without policy.
+    pub unpoliced: Option<String>,
+    /// Its parameters, from the write's inputs.
+    pub params: Vec<WriteParam>,
+    /// The position in `refusals` of the arm mapping the entity's version.
+    pub refusal: u32,
 }
 
 /// A `File` field a write sets, and what the file it is given must be

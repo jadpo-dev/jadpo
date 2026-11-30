@@ -1860,9 +1860,15 @@ pub static COMMANDS: &[Command] = &[
                 values: &[],
             },
             Flag {
+                name: "--tenants",
+                value: Some("ids"),
+                description: "Tenants, by `id`, separated by commas",
+                values: &[],
+            },
+            Flag {
                 name: "--percent",
                 value: Some("n"),
-                description: "The share of users given it, 0 to 100",
+                description: "The share of users or tenants, 0 to 100",
                 values: &[],
             },
             Flag {
@@ -1890,6 +1896,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Compare two variants, half the users each",
                 command: "jadpo flags set banner_style --split old=50,new=50",
+            },
+            Example {
+                description: "Turn a flag decided by tenant on for one tenant",
+                command: "jadpo flags set beta_banner --tenants 0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d",
             },
             Example {
                 description: "Remove a flag every user has had on for a week",
@@ -2368,6 +2378,49 @@ pub static COMMANDS: &[Command] = &[
         arguments_rule: &rule::CLI_TRACE_ARGUMENTS,
         raises: &[&rule::TOOLCHAIN_PROJECT_NOT_FOUND],
         run: commands::trace,
+    },
+    Command {
+        name: "incident",
+        synonyms: &[],
+        group: "Look things up",
+        summary: "Explain a production event",
+        description: "Explains production events from log text (area 17): a file, standard input \
+                      (`-`), or, with no argument in a terminal, text given at its prompt. It finds \
+                      each `operation.failed` and `failure.rejected` event inside whatever wraps it, \
+                      keeps one a request, and puts the requests that ended at the same place \
+                      in one block. For each it names the line in the build that ran, rebuilt from the \
+                      commit the event's build stamp names and checked against its build id, with \
+                      the lines around it, then where that code is now, found by its stable \
+                      identity, or says it changed, was removed or was split. The text is read as \
+                      untrusted: nothing in it is run or followed.",
+        arguments: &[Argument {
+            name: "file",
+            description: "The log text: a file, or `-` for standard input",
+            required: false,
+            values: Values::Path,
+        }],
+        flags: &[Flag {
+            name: "--full",
+            value: None,
+            description: "List every place and request",
+            values: &[],
+        }],
+        examples: &[
+            Example {
+                description: "Explain the events saved to a file",
+                command: "jadpo incident event.json",
+            },
+            Example {
+                description: "Explain what the clipboard holds",
+                command: "pbpaste | jadpo incident -",
+            },
+        ],
+        arguments_rule: &rule::CLI_INCIDENT_ARGUMENTS,
+        raises: &[
+            &rule::CLI_INCIDENT_INVALID,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::incident,
     },
     Command {
         name: "path",

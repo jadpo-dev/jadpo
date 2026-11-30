@@ -121,7 +121,7 @@ error: `Locale.fr_fr` is supported but Jadpo's own messages aren't worded in it
   |
 5 |     supported: [Locale.en_gb, Locale.fr_fr]
   |                               ^^^^^^^^^^^^ no `translations/fr_fr.jadpo`
-  reason: Jadpo ships its own wording in `en_gb` and `en_us` and no other locale, so users and client apps working in `Locale.fr_fr` would be shown English. An application words the messages of the features it has on itself, in the `jadpo: { }` group of the root `translations/fr_fr.jadpo`. Still to word: `invalid_request`, `invalid_input`, `route_not_found`, `method_not_allowed`, `request_too_large`, `idempotency_key_reused`, `rate_limited`, `unavailable`, `internal_fault` and `deadline_exceeded`.
+  reason: Jadpo ships its own wording in `en_gb` and `en_us` and no other locale, so users and client apps working in `Locale.fr_fr` would be shown English. An application words the messages of the features it has on itself, in the `jadpo: { }` group of the root `translations/fr_fr.jadpo`. Still to word: `invalid_request`, `invalid_input`, `route_not_found`, `method_not_allowed`, `request_too_large`, `precondition_failed`, `idempotency_key_reused`, `rate_limited`, `unavailable`, `internal_fault` and `deadline_exceeded`.
   next: Run `jadpo translations builtin` to list them with their fields, then word each under `jadpo: { }` in `translations/fr_fr.jadpo` (agent)
   rule: translation.jadpo_missing
   help: https://jadpo.dev/docs/errors/translation.jadpo_missing
@@ -153,6 +153,8 @@ Requests
     That isn't something this address can do.
   request_too_large       needs fr_fr
     What was sent is too big. Send less and try again.
+  precondition_failed     needs fr_fr
+    That couldn't be saved safely. Reload and try again.
   idempotency_key_reused  needs fr_fr
     That request was already sent with different details. Start again.
   rate_limited            needs fr_fr
@@ -169,7 +171,7 @@ Locales
     left_to_right  ltr
     right_to_left  rtl
 
-11 messages: 10 need wording, 2 features
+12 messages: 11 need wording, 2 features
 
 next: jadpo check  fails until the application words them
 ```
@@ -187,6 +189,7 @@ translations {
         invalid_input: "Certaines informations envoyées ne sont pas valides. Vérifiez-les et réessayez."
         invalid_request: "La requête n'a pas pu être lue. Réessayez."
         method_not_allowed: "Cette adresse ne permet pas cette action."
+        precondition_failed: "Impossible d'enregistrer en toute sécurité. Rechargez et réessayez."
         rate_limited: "Trop de requêtes. Patientez un instant, puis réessayez."
         request_too_large: "Ce qui a été envoyé est trop volumineux. Envoyez moins et réessayez."
         route_not_found: "Nous n'avons pas trouvé ce que vous cherchiez."

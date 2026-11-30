@@ -1376,6 +1376,7 @@ impl Lower<'_> {
                     .names
                     .registry()
                     .key(jadpo_graph::Kind::Flag, name, None),
+                tenant: None,
             };
         }
         if let Some(name) = self.facts.settings.get(&key) {
@@ -1480,6 +1481,23 @@ impl Lower<'_> {
         if let Some(fact) = self.facts.writes.get(&key) {
             let block = self.write_block.take().or_else(|| fact.block.clone());
             return self.write(fact, call.expr(), Some(call), block);
+        }
+        // A flag read for the tenant it names (area 16; chunk B17).
+        if let Some(name) = self.facts.flags.get(&key).cloned() {
+            let tenant = call
+                .arg_list()
+                .iter()
+                .flat_map(ast::ArgList::args)
+                .next()
+                .and_then(|arg| arg.expr())
+                .map(|value| self.expr(&value));
+            return typed::Expr::Flag {
+                flag: self
+                    .names
+                    .registry()
+                    .key(jadpo_graph::Kind::Flag, &name, None),
+                tenant,
+            };
         }
         let reach = self
             .facts
@@ -1598,7 +1616,7 @@ impl Lower<'_> {
                 all: *all,
                 dimensions: *dimensions,
             },
-            Reach::Unknown => Callee::Unknown,
+            Reach::Flag(_) | Reach::Unknown => Callee::Unknown,
         };
         if let Some(head) = call.expr() {
             self.callee_names(&head, &reach, &callee);
@@ -1871,6 +1889,7 @@ impl Lower<'_> {
             | Reach::FixtureFile { .. }
             | Reach::Translation { .. }
             | Reach::Prompt(_)
+            | Reach::Flag(_)
             | Reach::Generate { .. }
             | Reach::Stream { .. }
             | Reach::Embed { .. } => {}
@@ -2189,6 +2208,7 @@ impl Lower<'_> {
         let mut patch_input: Option<String> = None;
         let mut when_supplied = Vec::new();
         let mut conflicts = Vec::new();
+        let mut expected_version = None;
         // The arms of each construction over stored fields `set:` gives,
         // after the `conflict:` arms (area 6, "A one-step update that
         // refuses"; chunk Q2b).
@@ -2218,6 +2238,12 @@ impl Lower<'_> {
                     }
                     self.stored_arms = outer;
                 }
+                Some("expected_version") => match member.value() {
+                    Some(value) if fact.expected_version => {
+                        expected_version = Some(self.expr(&value));
+                    }
+                    _ => self.scan(member.syntax()),
+                },
                 Some("patch") => {
                     if let Some(value) = member.value() {
                         if let Some(Ty::Named(input)) =
@@ -2303,6 +2329,10 @@ impl Lower<'_> {
                                 entity: holder,
                                 name,
                             } => transition_key(self.names.registry(), holder, name),
+                            Breach::Version {
+                                entity: holder,
+                                field,
+                            } => field_key(self.names, holder, std::slice::from_ref(field)),
                             // A rule across the entity's fields (chunk Q14).
                             Breach::Rule {
                                 entity: holder,
@@ -2375,6 +2405,7 @@ impl Lower<'_> {
             set,
             patch,
             when_supplied,
+            expected_version,
             conflicts,
             missing,
             not_found: fact
@@ -2507,6 +2538,7 @@ impl Lower<'_> {
             set,
             patch: None,
             when_supplied: Vec::new(),
+            expected_version: None,
             conflicts: Vec::new(),
             missing,
             not_found: None,

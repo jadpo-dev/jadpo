@@ -353,6 +353,10 @@ pub enum Expr {
         /// `when_supplied:`: each field of the patch's input with the
         /// fields set when the request supplied it.
         when_supplied: Vec<(Key, Vec<(Key, SiteId)>)>,
+        /// `expected_version:` (area 6, "A change made from an old copy";
+        /// chunk Q16): the version the change was made from, which the
+        /// stored one must still be for it to go ahead.
+        expected_version: Option<SiteId>,
         /// `conflict:`: the failure each rule the write can break maps to.
         conflicts: Vec<ConflictArm>,
         /// The references whose value may name a record that isn't there,
@@ -429,9 +433,12 @@ pub enum Expr {
         field: Key,
     },
     /// `flags.<name>`: a feature flag's value, worked out for the caller
-    /// once per operation (area 16, "Feature flags").
+    /// once per operation (area 16, "Feature flags"); `flags.<name>(<id>)`
+    /// on a flag decided by tenant, for the tenant `tenant` gives (chunk
+    /// B17).
     Flag {
         flag: Key,
+        tenant: Option<SiteId>,
     },
     /// A constant's value (area 3, Constants): `free_delivery_from` beside
     /// its declaration, `pricing.vat_rate` from a library. Its value was

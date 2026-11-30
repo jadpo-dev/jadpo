@@ -150,6 +150,7 @@ impl Planner<'_> {
                 update: self.record_grants(entity, Effect::Update),
                 delete: self.record_grants(entity, Effect::Delete),
             },
+            version: entity.version().map(|field| field.name.clone()),
         })
     }
 

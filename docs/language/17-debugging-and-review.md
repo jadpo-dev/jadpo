@@ -160,16 +160,26 @@ on WebAssembly alike. A fault reads:
 
 ```text
 {"event":"operation.failed","classification":"int_overflow","cause":null,
- "request_id":"req_0b1e…","build":"src_2c78570a2841d2f7",
+ "request_id":"req_0b1e…","build":"b_9a1f03c6d2e4","commit":"8d113e6…",
  "stack":[
-   "domains/ordering/actions/price_line.jadpo:4  action price_line",
-   "domains/ordering/actions/place_order.jadpo:12  action place_order",
+   "domains/ordering/actions/price_line.jadpo:6  action price_line",
+   "domains/ordering/actions/place_order.jadpo:11  action place_order",
    "domains/ordering/routes/orders.jadpo:8  route POST /orders"]}
 ```
 
+The innermost frame comes first, and the last is the route the request
+came in by. A recursion's frames are one, with how many it stands for
+(`main.jadpo:5  function down (1000 times)`), and past 40 frames the
+middle is counted rather than listed, so an event stays one line.
+
 A frame inside the runtime's own code shows as `runtime: <component>`
-rather than a generated-code path. That tells you the fault is in Jadpo,
-not in your app.
+rather than a generated-code path: `runtime: store` when a database
+refused, `runtime: provider calls` when a provider's answer couldn't be
+read, `runtime: requests` when the runtime failed before any of your code
+ran. That tells you the fault is in Jadpo, not in your app. A panic, which
+is always Jadpo's own mistake, is logged as `runtime.panicked`, its one
+frame the part of Jadpo it happened in (`runtime: http`), and never its
+message.
 
 A domain failure, an outcome your app declares such as `TodoNotFound`,
 still logs no stack. It logs only where it was raised and the path it
@@ -188,7 +198,8 @@ frames, and `jadpo incident` takes that event and tells you two things:
    deployable's build stamp, the small record of what was built
    ([Production builds](18-records-and-manifest.md#production-builds)).
    The runtime logs the stamp with every event, so the command can read
-   the old source from git.
+   the old source from git, build it again, and check that it builds to
+   the same build id.
 2. **Where that code is now**: the same declaration on your current
    branch. Jadpo finds it by its stable identity, an ID that follows a
    declaration through renames and moves
@@ -196,14 +207,46 @@ frames, and `jadpo incident` takes that event and tells you two things:
    declaration has changed, been removed or been split, the command says
    so rather than guessing.
 
+Give it the log text the event is in: a file, `-` for standard input
+(`pbpaste | jadpo incident -`), or nothing, in a terminal, to paste it at
+its prompt. It finds each `operation.failed` and `failure.rejected` event
+inside whatever wraps it, such as a timestamp or a platform's record,
+keeps one a request, and puts the requests that ended at the same place in
+one block. Here `price_line` has gained a guard for an empty order since
+the build that ran, and has been renamed `line_price`:
+
 ```text
 $ jadpo incident event.json
-int_overflow in action price_line
-  then   domains/ordering/actions/price_line.jadpo:4   (build src_2c78…, commit 8d113e6)
-  now    domains/ordering/actions/price_line.jadpo:6   (changed since: 2 commits)
-  path   POST /orders → place_order → price_line
-  next   capture it as a test: jadpo test new --from-event event.json
+✗ fault  int_overflow in action price_line
+  build     b_9a1f03c6d2e4 from 8d113e6, rebuilt and it matches
+  then      domains/ordering/actions/price_line.jadpo:6
+         5 │     var each: Points = Points(order.quantity * order.points_each)
+         6 │     return Points(each * 100)
+           │     ^^^^^^^^^^^^^^^^^^^^^^^^^ int_overflow
+         7 │ }
+  now       domains/ordering/actions/line_price.jadpo:9
+            changed in 2 commits since 8d113e6
+            renamed from `price_line`
+  path      POST /orders → place_order → price_line
+  request   req_0b1e5c
+
+→ jadpo test new --from-event event.json  captures it as a test
 ```
+
+`now` says `unchanged`, with the line where the declaration is now; or
+`changed`, following the line past the lines added and removed around
+it, and saying so when the line itself changed; or `split`, when the line
+has moved to a declaration that is new since; or `removed`, when nothing
+has the declaration's identity. A build that can't be rebuilt says why,
+and its frames are still named, since the event carries them: one made
+from a tree with uncommitted changes, which only that tree explains; one
+whose commit the repository doesn't hold, with `git fetch` to run; or one
+made by another version of Jadpo, whose build id can't be checked.
+
+The log text comes from production, so `jadpo incident` reads it as
+untrusted: nothing in it is run or followed, and only values of the form
+the runtime writes, such as a build id, a commit or a `.jadpo` file and
+line, are kept from it.
 
 ## Breakpoints and stepping
 <!-- topic: breakpoints-and-stepping -->
@@ -1014,9 +1057,9 @@ personal value in a report follows the rules for
 | `jadpo why <schedule>` | Built: it answers why a schedule didn't run ([Watching schedules](12-jobs-and-events.md#watching-schedules)). |
 | `jadpo approval` | Partly built: the report in `build/review/` in [this page's order](#reviewing-a-change), the before side built from git and its manifest kept in `build/before/<commit>/`, and the personal-data report's difference, a connection at a time. Not built yet: the rest of that difference, which comes with the rest of that report, and a package's service and a bot check, which come with those features. |
 | The request timeline and `jadpo trace` | Partly built: `jadpo dev` keeps each request's timeline, the last 500 in `build/dev/timelines.jsonl`, and each attempt at a delivery it set off in `build/dev/deliveries.jsonl`; a request that ran more than one query, or a query no index serves, is flagged on its line (`▲ 2 queries · no index`); `jadpo trace <id>` shows the route, the caller, each action, query and write with its time, rows, SQL and parameters, each provider call with what was sent and answered and where the answer came from, each step's state, the failure and where it was raised, the outcome and the events emitted, and each subscriber run with its state, from any start of a request's or trace's id; `--full` and `--json`; `jadpo test --keep-failed` keeps a failed test's trace in `build/test/traces/`, named in its report; a caught mail names the `jadpo trace` command for the request that sent it. Not built yet: an enum's variant among a statement's parameters is hashed as text is, since a statement's parameters carry no type; a step shows the states its record keeps (answered, replayed, failed, in doubt, diverged, outcome unknown), not `recorded` or `sent` while it is under way; a write refused for a changed revision shows its code, not the revisions; a subscriber's run shows its state and time, not its own queries. |
-| The other forms of `jadpo why` | Partly built: `jadpo why <request id>` (policy concealing or refusing a record, a lifecycle hiding one, a route that needs signing in, a failure the app's own code raised, the reads a cache served and the events emitted), `--query`, `<event id>`, `<delivery id>` and `<Entity> <id> --as <user>`, read from what `jadpo dev` keeps and the local database. Not built yet: a role or a field on a line under root `policy { actions: }` is said to be unread, and how a role's holder signed in, which `requires:` asks for, can't be seen; a production log event, which comes with `jadpo incident`. |
+| The other forms of `jadpo why` | Partly built: `jadpo why <request id>` (policy concealing or refusing a record, a lifecycle hiding one, a route that needs signing in, a failure the app's own code raised, the reads a cache served and the events emitted), `--query`, `<event id>`, `<delivery id>` and `<Entity> <id> --as <user>`, read from what `jadpo dev` keeps and the local database. Not built yet: a role or a field on a line under root `policy { actions: }` is said to be unread, and how a role's holder signed in, which `requires:` asks for, can't be seen; a production log event. |
 | `jadpo call` | Partly built: one query or action against the database on this machine, `--input` read as a request's body, `--as <user id>` through the principal a route builds or no caller, policy always applied, a failure answered as a route's envelope, `--rollback` rolling back at the commit, a database elsewhere or with migrations pending refused, and each call kept in the timeline for `jadpo trace` and `jadpo why`. Not built yet: the subscribers a committed call's events run aren't listed under its timeline, which keys deliveries by a request's trace. |
-| Mapped `.jadpo` stacks and `jadpo incident` | Not built yet. |
+| Mapped `.jadpo` stacks and `jadpo incident` | Partly built: every fault a request logs names its `.jadpo` frames and its route's, on native and WebAssembly, the runtime's own as `runtime: <component>`, and a panic is `runtime.panicked`, never its message; `jadpo incident`, given a file, `-` or pasted text, finds the events in log text, rebuilds each commit once into `build/incident/<commit>.json`, checks the build id, shows the line and the lines around it, and follows the declaration by its stable identity, or says it changed, was removed or was split. Not built yet: fetching the version of Jadpo a build names when it isn't this one, and decoding the event's path number on the screen, which `jadpo path` draws for a build this checkout makes. |
 | `jadpo test new --from` and `--from-event` | Built: `jadpo dev` keeps each request a route ran whole in `build/dev/requests.jsonl`, the last 500, readable by its owner alone; `jadpo test new --from <request id>` writes a route test beside the route with its clock, the caller and the records its reads gave as fixtures made through their builders, the fields a read left out filled from the local database, personal fields given generated values, its provider calls' answers as `fakes:`, and its observed status and code asserted; `--from-event <file>` writes the same from a `failure.rejected` or `operation.failed` event, without fixtures. |
 | `jadpo dev grants add` | Not built yet. |
 | The developer console, MCP (`jadpo mcp`) and the review web view | Not built yet. |

@@ -274,7 +274,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 67] = [
+pub static MESSAGES: [Message; 68] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -304,6 +304,12 @@ pub static MESSAGES: [Message; 67] = [
         Feature::Requests,
         "The request body is over the limit.",
         "What was sent is too big. Send less and try again.",
+    ),
+    failure(
+        "precondition_failed",
+        Feature::Requests,
+        "The request carried `If-Match` or `If-Unmodified-Since`, which can't hold, since the server sends no entity tags or dates.",
+        "That couldn't be saved safely. Reload and try again.",
     ),
     failure(
         "idempotency_key_reused",

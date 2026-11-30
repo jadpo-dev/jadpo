@@ -1384,6 +1384,9 @@ fn change_groups(
                     // An entity's searchable words (area 16, chunk B12).
                     if column(after, c).is_some_and(|c| c.generated.is_some()) {
                         "new search".into()
+                    } else if column(after, c).is_some_and(|c| c.version) {
+                        // A record's version (chunk Q16).
+                        "new version: each record starts at 1".into()
                     } else if converted(column(after, c).and_then(|c| c.field).as_ref()) {
                         "new type: filled from the old column".into()
                     } else {

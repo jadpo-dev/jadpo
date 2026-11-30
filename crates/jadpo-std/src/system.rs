@@ -1099,8 +1099,10 @@ pub const FILES: SystemTable = SystemTable {
 /// flag's `default:`; the named users' fixed values, a JSON object of
 /// each user's `id` to a value; and the shares of users given a value by
 /// a stable percentage, a JSON array of `[value, percent]` pairs taken in
-/// order. A value is `true` or `false`, or an enum's variant by name. A
-/// flag with no row gives everyone its `default:`.
+/// order. A value is `true` or `false`, or an enum's variant by name. On
+/// a flag decided by tenant (chunk B17), the named tenants' fixed values,
+/// a JSON object of each tenant's `id` to a value, and the shares are of
+/// tenants. A flag with no row gives everyone its `default:`.
 pub const FLAGS: SystemTable = SystemTable {
     table: "jadpo_flags",
     columns: &[
@@ -1109,6 +1111,7 @@ pub const FLAGS: SystemTable = SystemTable {
         column("users", SqlType::Json, true),
         column("shares", SqlType::Json, true),
         column("set_at", SqlType::Timestamp, false),
+        column("tenants", SqlType::Json, true),
     ],
     primary_key: &["flag"],
     unique: &[],

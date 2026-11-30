@@ -1123,6 +1123,9 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
         "docs/language/15-personal-data.md kept-record",
         "docs/language/15-personal-data.md other-stores",
         "docs/language/16-built-in-services.md audit-people",
+        // A flag decided by tenant read for an invoice's company, in a
+        // route and in a subscriber with no caller (chunk B17).
+        "docs/language/16-built-in-services.md feature-flags-tenant",
         "docs/language/21-ai.md ai-embed",
         "a key kept without key_ops",
         "an erasure",

@@ -1076,6 +1076,21 @@ impl Body<'_> {
             ));
             return Ty::Error;
         }
+        // A flag decided by tenant is read naming the tenant (chunk B17).
+        if crate::flags::flag_by_tenant(
+            self.db,
+            self.project,
+            crate::lookups::Name::new(self.db, name.clone()),
+        ) == Some(true)
+        {
+            let tenant = crate::flags::tenant_id_type(self.db, self.project).map(|ty| match ty {
+                Ty::Field(entity, _) => entity,
+                other => other.to_string(),
+            });
+            self.out
+                .push(crate::flags::tenant_missing(&name, tenant.as_deref(), span));
+            return Ty::Error;
+        }
         if rest.len() == 1 {
             self.facts.flags.insert(node_key(expr.syntax()), name);
             return ty;

@@ -104,6 +104,7 @@ mod geography;
 mod github_sign_in;
 mod hidden_records;
 mod http;
+mod incident;
 mod inspect;
 mod installing;
 mod interactive;
@@ -215,6 +216,7 @@ mod system;
 mod system_statements;
 mod system_tenants;
 mod telemetry;
+mod tenant_flags;
 mod tenant_moves;
 mod tenant_reach;
 #[path = "test.rs"]

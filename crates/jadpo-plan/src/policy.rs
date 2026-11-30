@@ -948,6 +948,64 @@ pub(crate) fn lookup_gate(
     })
 }
 
+/// Whether the caller holds a membership in the tenant whose `id` is the
+/// statement's argument 0, in any membership held in the tenant (area 16,
+/// "A flag for each tenant"; chunk B17): what `GET <prefix>/flags?tenant=`
+/// asks before it answers a tenant's flags. Any role counts, as a
+/// membership counts for the tenant's records, and a role that needs a
+/// way in the caller didn't sign in with is no membership (chunk A10).
+/// `None` without a tenant or a membership held in it.
+pub(crate) fn tenant_member(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    types: &mut crate::types::Types,
+    json: &std::cell::RefCell<Vec<jadpo_graph::TypeRef>>,
+) -> Option<jadpo_std::flags::TenantMember> {
+    let model = jadpo_check::data::data_model(db, project);
+    let lookup = jadpo_check::lookups::Lookup::new(db, project);
+    let access = jadpo_check::policy::access(db, project);
+    let planner = Planner {
+        model,
+        lookup: &lookup,
+        types,
+        access,
+        action: None,
+        json,
+        sign_in: Default::default(),
+        provider_keys: Default::default(),
+        retired: Default::default(),
+        flag_stores: Default::default(),
+        apart: Default::default(),
+    };
+    let mut statement = Statement::default();
+    let mut whos = Vec::new();
+    let mut store = None;
+    let tenant = statement.param(
+        Source::Arg {
+            index: 0,
+            path: Vec::new(),
+        },
+        jadpo_std::read::SqlType::Uuid,
+    );
+    for (at, entity) in access.root.tenant_memberships.iter().enumerate() {
+        let held = planner.access.membership(entity)?;
+        store = Some(planner.model.entity(&held.entity)?.store.clone()?);
+        let alias = format!("jadpo_m{at}");
+        whos.push(Who::Member(planner.held(
+            &mut statement,
+            held,
+            &alias,
+            Some(tenant.clone()),
+            None,
+        )?));
+    }
+    Some(jadpo_std::flags::TenantMember {
+        store: store?,
+        sql: jadpo_sql::policy::gate(&whos),
+        params: statement.into_params(),
+    })
+}
+
 /// Who may call each action listed under root `policy { actions: }` that
 /// `keeps` keeps as it starts, by action name, where its line says without
 /// a record.
