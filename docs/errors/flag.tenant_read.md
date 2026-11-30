@@ -165,16 +165,145 @@ action layout_for(company_id: Company.id) -> InvoiceLayout {
 }
 ```
 
+```jadpo check project=e-flag-tenant-read-fix-1 hidden
+type Handle = Text {
+    max_length: 40
+}
+
+type CompanyRole = Enum {
+    owner
+}
+
+entity User {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        tenant: Tenancy.shared
+    }
+}
+
+principal {
+    user: {
+        subject: User.handle
+    }
+}
+
+entity Company {
+    id: Uuid
+}
+
+entity CompanyMembership {
+    id: Uuid
+    company_id: Company.id {
+        on_delete: OnDelete.cascade
+    }
+    user_id: User.id {
+        on_delete: OnDelete.cascade
+    }
+    role: CompanyRole
+
+    membership: {
+        scope: company_id
+        member: user_id
+        role: role
+    }
+}
+
+policy {
+    tenant: Company
+}
+
+flags {
+    new_invoices: Bool {
+        default: false
+        owner: "billing"
+        expires: "2099-01-31"
+        by: FlagKey.tenant
+    }
+}
+
+type InvoiceLayout = Enum {
+    classic
+    banded
+}
+
+action layout_for(company_id: Company.id) -> InvoiceLayout {
+    if (flags.new_invoices(company_id)) {
+        return InvoiceLayout.banded
+    }
+    return InvoiceLayout.classic
+}
+
+test "a company gets the classic layout by default" {
+    assert layout_for("0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d") == InvoiceLayout.classic
+}
+
+test "a company given the new invoices gets the banded layout" {
+    flags: {
+        new_invoices: true
+    }
+    assert layout_for("0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d") == InvoiceLayout.banded
+}
+```
+
 A subscriber names it the same way, from its event, so the background
-work done for a company gets that company's value.
+work done for a company gets that company's value. A route's `run:`
+can't pass a flag decided by tenant at all, since a `run:` argument
+names no company: the action the route runs reads it.
 
-**If the flag is decided by user**, read it as `flags.new_checkout`, or,
-if it is meant to be turned on for whole companies, add `by:
+**If the flag is decided by user**, read it without a company, as
+`jadpo fix` writes it:
+
+```jadpo fragment
+action checkout_steps(shop: ShopId) -> CheckoutSteps {
+    if (flags.new_checkout) {
+        return 1
+    }
+    return 3
+}
+```
+
+```jadpo check project=e-flag-tenant-read-fix-2 hidden
+type CheckoutSteps = Int {
+    min: 1
+    max: 3
+}
+
+type ShopId = Uuid {}
+
+flags {
+    new_checkout: Bool {
+        default: false
+        owner: "payments"
+        expires: "2099-01-31"
+    }
+}
+
+action checkout_steps(shop: ShopId) -> CheckoutSteps {
+    if (flags.new_checkout) {
+        return 1
+    }
+    return 3
+}
+
+test "the three-step form is shown by default" {
+    assert checkout_steps("0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d") == 3
+}
+
+test "the new checkout takes one page" {
+    flags: {
+        new_checkout: true
+    }
+    assert checkout_steps("0192f1c4-7a3e-7c1d-9b2a-5e6f7a8b9c0d") == 1
+}
+```
+
+If it is meant to be turned on for whole companies instead, add `by:
 FlagKey.tenant` to it in `flags.jadpo`, which needs a `tenant:` in root
-policy.
-
-A route's `run:` can't pass a flag decided by tenant at all, since a
-`run:` argument names no company: the action the route runs reads it.
+policy, and name the company in every read.
 
 ## Related
 

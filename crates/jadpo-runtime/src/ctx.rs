@@ -1765,10 +1765,7 @@ impl<'p> Ctx<'p> {
     /// a flag decided by tenant gives everyone's value. Worked out once per
     /// operation for each tenant.
     pub fn flag_for(&mut self, at: u32, tenant: Option<&Value>) -> Option<Value> {
-        let tenant = match tenant {
-            Some(Value::Uuid(id)) => Some(id.to_string()),
-            _ => None,
-        };
+        let tenant = crate::flags::tenant_of(tenant);
         if let Some((_, _, value)) = self
             .flag_values
             .iter()

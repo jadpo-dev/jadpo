@@ -1790,13 +1790,13 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--tenants",
                 value: Some("ids"),
-                description: "Tenants, by `id`, on a flag decided by tenant",
+                description: "Tenants, by `id`, separated by commas",
                 values: &[],
             },
             Flag {
                 name: "--percent",
                 value: Some("n"),
-                description: "The share of users, or tenants, given it, 0 to 100",
+                description: "The share of users or tenants, 0 to 100",
                 values: &[],
             },
             Flag {

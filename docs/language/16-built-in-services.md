@@ -643,7 +643,7 @@ that company's value. `domains/billing/subscribers/print_raised.jadpo`
 runs `print_invoice`, which loads the invoice and stores the layout
 `choose_layout` gives:
 
-```jadpo check project=feature-flags-tenant file=domains/billing/subscribers/print_raised.jadpo migrate=initial
+```jadpo check project=feature-flags-tenant file=domains/billing/subscribers/print_raised.jadpo
 use billing/actions { print_invoice }
 use billing/events { InvoiceRaised }
 
@@ -657,7 +657,7 @@ subscriber print_raised {
 A test's `flags:` gives one value for every company, as it does for
 every caller. `domains/billing/actions/choose_layout.test.jadpo`:
 
-```jadpo check project=feature-flags-tenant file=domains/billing/actions/choose_layout.test.jadpo
+```jadpo check project=feature-flags-tenant file=domains/billing/actions/choose_layout.test.jadpo migrate=initial
 use billing/entities { Company, CompanyMembership, Member }
 use billing/types { CompanyRole, InvoiceLayout, InvoiceView }
 use billing/actions { RaiseInvoice, add_member, found_company, raise_invoice, register }

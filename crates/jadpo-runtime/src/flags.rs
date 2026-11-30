@@ -188,6 +188,15 @@ pub fn user_of(caller: Option<&crate::Caller>) -> Option<String> {
     }
 }
 
+/// The `id` a read names its tenant by, as the runtime holds it: what a
+/// flag decided by tenant is chosen by (chunk B17).
+pub fn tenant_of(tenant: Option<&Value>) -> Option<String> {
+    match tenant? {
+        Value::Uuid(id) => Some(id.to_string()),
+        _ => None,
+    }
+}
+
 /// The value at place `at` among `flag`'s values, as code reads it.
 pub fn value(flag: &FlagPlan, at: u32) -> Value {
     match &flag.enum_type {
@@ -348,8 +357,10 @@ impl Given {
             "users": named_json(&self.users),
             "shares": self.shares_json(),
         });
-        if !self.tenants.is_empty() {
-            json["tenants"] = named_json(&self.tenants);
+        if !self.tenants.is_empty()
+            && let Some(object) = json.as_object_mut()
+        {
+            object.insert("tenants".to_string(), named_json(&self.tenants));
         }
         json
     }
