@@ -1930,10 +1930,10 @@ pub struct RoutePlan {
     #[serde(default)]
     pub confirm: bool,
     /// The limit it, or its API, writes with `rate_limit:` (area 16, "Rate
-    /// limits"), which it counts in place of the default limits; `None`
-    /// for the defaults.
+    /// limits"), which it counts in place of the default limits, or none
+    /// at all (`rate_limit: none`); `None` for the defaults.
     #[serde(default)]
-    pub rate_limit: Option<RouteRateLimit>,
+    pub rate_limit: Option<RouteLimit>,
     /// Where it is written, for logs and `jadpo dev`.
     pub file: String,
     pub line: u32,
@@ -2029,6 +2029,26 @@ pub struct RouteRateLimit {
     /// /todos`, so it counts alone, or `api main` for the limit an API
     /// gives its routes, which they share.
     pub counted: String,
+}
+
+/// What a route counts in place of the default limits (area 16, "Rate
+/// limits"): a limit it or its API writes, or nothing at all with
+/// `rate_limit: none` ("Turning a limit off"). A request whose credential
+/// is refused still counts against its address's default allowance.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum RouteLimit {
+    Own(RouteRateLimit),
+    Off,
+}
+
+impl RouteLimit {
+    /// The limit it counts, unless it is off.
+    pub fn own(&self) -> Option<&RouteRateLimit> {
+        match self {
+            RouteLimit::Own(own) => Some(own),
+            RouteLimit::Off => None,
+        }
+    }
 }
 
 /// How much memory in-memory rate-limit counters may take before the

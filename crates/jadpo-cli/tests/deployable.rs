@@ -1468,6 +1468,11 @@ fn a_deployable_counts_a_routes_own_limit_as_dev_does() {
         let (status, head, _) = exchanged(&address, method, path, "");
         (status, head)
     });
+    // `rate_limit: none` (chunk B18): a thousand a minute, compiled.
+    super::route_limits::takes_a_thousand_as_every_host_does(|method, path| {
+        let (status, head, _) = exchanged(&address, method, path, "");
+        (status, head)
+    });
     let stopped = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()

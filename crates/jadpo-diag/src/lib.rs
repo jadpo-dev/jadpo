@@ -486,6 +486,8 @@ rules! {
         "A retention's `after:` isn't a `Duration` setting in `config.jadpo`";
     DATA_RETENTION_SINCE: "data.retention_since", area 15, Error, Agent,
         "A retention's `since:` isn't one of the record's `Instant` fields";
+    DATA_RULE_ERASED_FIELD: "data.rule_erased_field", area 15, Error, Agent,
+        "A rule across an entity's fields reads a field that erasure or retention clears, so erasing a person could break it";
     DATA_SET_GENERATED_FIELD: "data.set_generated_field", area 6, Error, Agent,
         "A write, a patch or a lifecycle sets `id` or a field the store generates";
     DATA_STORE_REQUIRED: "data.store_required", area 5, Error, Human,
@@ -497,7 +499,7 @@ rules! {
     DATA_STORED_VALUE_OUTSIDE_UPDATE: "data.stored_value_outside_update", area 6, Error, Agent,
         "A stored field, written `Entity.field`, is read anywhere but an update by `id` of that record";
     DATA_STORED_VALUE_UNPROVEN: "data.stored_value_unproven", area 6, Error, Human,
-        "An update by `id` works out a new value from a stored field, and the value could break its type's rules";
+        "An update by `id` works out a new value from a stored field, and the value could break its type's rules, or it leaves a field an entity's rule reads as stored, and the database can't check the rule";
     DATA_UNIQUE_DECIMAL_PLACES: "data.unique_decimal_places", area 5, Error, Agent,
         "A unique rule covers a field kept as JSON that holds a percentage, or another value whose places its type doesn't fix, which its JSON can write two ways";
     DATA_UNIQUE_NULLABLE_FIELD: "data.unique_nullable_field", area 5, Error, Agent,
@@ -1655,7 +1657,7 @@ rules! {
     TYPE_RULE_OUTSIDE_FIELDS: "type.rule_outside_fields", area 2, Error, Agent,
         "A `rule` reads something other than its type's own fields, such as a function of your app, a constant, a setting or the clock";
     TYPE_RULE_OUTSIDE_OBJECT: "type.rule_outside_object", area 2, Error, Agent,
-        "A `rule` is written in a type other than an `Object`, an `Input` or an `Output`, such as one built on `Int`";
+        "A `rule` is written in a type other than an `Object`, an `Input` or an `Output`, or outside an entity, such as in a type built on `Int`";
     TYPE_SECRET_EXPOSED: "type.secret_exposed", area 19, Error, Agent,
         "A secret value, such as a password or an API key, is sent, stored, logged or read as text";
     TYPE_SETTING_VALUE: "type.setting_value", area 2, Error, Agent,

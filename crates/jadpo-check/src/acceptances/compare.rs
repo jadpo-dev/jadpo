@@ -481,10 +481,50 @@ fn fact<'e>(entry: &'e Entry, word: &str) -> Option<&'e str> {
         .find_map(|member| member.line.strip_prefix(&format!("{word} ")))
 }
 
+/// Each route, or API `api` itself, whose rate limits are off in `after`
+/// (`rate_limit none`) and weren't in `before`: a caller may now send as
+/// many requests as they like (area 16, "Turning a limit off"). A route or
+/// an API new in `after` counts too, since it would otherwise have the
+/// default limits; putting a limit back needs no one.
+pub fn rate_limits(api: &str, path: &str, before: &str, after: &str, out: &mut Vec<Need>) {
+    let off = |entry: &Entry| {
+        entry
+            .members
+            .iter()
+            .any(|member| member.line == crate::routes::record::RATE_LIMIT_NONE)
+    };
+    let before = entries(before, &format::API);
+    let was = by_heading(&before);
+    for entry in entries(after, &format::API) {
+        if !off(&entry) || was.get(entry.heading.as_str()).is_some_and(|was| off(was)) {
+            continue;
+        }
+        let subject = if is_route(&entry.heading) {
+            route_subject(api, &entry.heading)
+        } else if entry.heading == format!("api {api}") {
+            api.to_string()
+        } else {
+            continue;
+        };
+        need(
+            out,
+            Family::Api,
+            path,
+            Some(&entry.heading),
+            subject,
+            RATE_LIMIT_REMOVED,
+        );
+    }
+}
+
+/// The change turning a rate limit off is accepted as.
+pub const RATE_LIMIT_REMOVED: &str = "PolicyChange.rate_limit_removed";
+
 /// What a change to API `api`'s record needs: a route removed or made
 /// public, a required input field added, a rule tightened, an output field
 /// removed or retyped, a failure code changed (areas 7 and 9).
 pub fn api(api: &str, path: &str, before: &str, after: Option<&str>, out: &mut Vec<Need>) {
+    rate_limits(api, path, before, after.unwrap_or(""), out);
     let before = entries(before, &format::API);
     let after = after
         .map(|text| entries(text, &format::API))
@@ -1620,6 +1660,33 @@ failure todo_locked
             pairs(&[("\"main POST /todos\"", "PolicyChange.confirmation_removed")])
         );
         assert_eq!(api_needs(TODOS, &confirmed), Vec::<(String, String)>::new());
+    }
+
+    /// A route, or an API, whose rate limits are turned off needs a
+    /// person, a new route among them; putting a limit back needs no one
+    /// (area 16, "Turning a limit off").
+    #[test]
+    fn turning_a_rate_limit_off_is_a_policy_change() {
+        let off = TODOS.replace(
+            "POST /todos\n    input",
+            "POST /todos\n    rate_limit none\n    input",
+        );
+        assert_eq!(
+            api_needs(TODOS, &off),
+            pairs(&[("\"main POST /todos\"", "PolicyChange.rate_limit_removed")])
+        );
+        assert_eq!(api_needs(&off, TODOS), Vec::<(String, String)>::new());
+        let added = format!("{TODOS}\nPOST /restocks\n    rate_limit none\n    status 202\n");
+        assert_eq!(
+            api_needs(TODOS, &added),
+            pairs(&[("\"main POST /restocks\"", "PolicyChange.rate_limit_removed")])
+        );
+        let api_off = format!("\napi main\n    rate_limit none\n{TODOS}");
+        assert_eq!(
+            api_needs(TODOS, &api_off),
+            pairs(&[("main", "PolicyChange.rate_limit_removed")])
+        );
+        assert_eq!(api_needs(&api_off, TODOS), Vec::<(String, String)>::new());
     }
 
     #[test]

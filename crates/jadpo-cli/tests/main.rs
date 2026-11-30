@@ -72,6 +72,7 @@ mod domain;
 mod driver_factory;
 mod emails;
 mod encrypted_fields;
+mod entity_rules;
 mod erasure;
 mod erasure_not_possible;
 mod erasure_providers;

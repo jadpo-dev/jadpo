@@ -33,8 +33,8 @@ use jadpo_graph::{Key, Kind, TypeRef};
 use jadpo_std::read::MissingValue;
 use jadpo_std::read::{Field, Record, SqlType};
 use jadpo_std::write::{
-    FileCheck, Guard, Raises, Refusal, Returned, RowCheck, WriteOp, WriteParam, WritePlan,
-    WriteSource,
+    FileCheck, Guard, Raises, Refusal, Returned, RowCheck, RuleValue, WriteOp, WriteParam,
+    WritePlan, WriteSource,
 };
 
 use jadpo_sql::Bind;
@@ -512,6 +512,24 @@ struct RedisSite<'b> {
     not_found: bool,
 }
 
+/// How an update gives a field its value, for the rules across the
+/// entity's fields (chunk Q14): what a probe asks again in its own
+/// numbering.
+#[derive(Clone, Debug)]
+enum How {
+    /// A transition's fixed value.
+    Fixed(jadpo_sql::Value),
+    /// A value worked out from stored fields, at this site.
+    Stored(SiteId),
+    /// The input at this position.
+    Input(u32),
+    /// `value` when the patch supplied it, the stored value otherwise.
+    Patched {
+        supplied: WriteSource,
+        value: WriteSource,
+    },
+}
+
 /// One write's statement as it is built.
 #[derive(Default)]
 struct Writing {
@@ -657,6 +675,14 @@ impl Planner<'_> {
         let mut written_refs: Vec<(String, MissingValue)> = Vec::new();
         // An update's or a delete's row, by where its `id` comes from.
         let mut row: Option<RowCheck> = None;
+        // The rules across its fields it checks before its statement, each
+        // field's value as the record will be written (chunk Q14).
+        let mut record_checks: Vec<(String, Vec<RuleValue>)> = Vec::new();
+        // Those it checks in its statement instead, each with its SQL in the
+        // probe's numbering, asked when the write changes no row.
+        let mut statement_rules: Vec<(String, String)> = Vec::new();
+        // Whether a transition's `when:` is asked among those rules.
+        let mut probe_when = false;
         let sql = match op {
             WriteOp::Create => {
                 let given: Vec<(String, u32)> = set
@@ -727,6 +753,31 @@ impl Planner<'_> {
                         values.push(value);
                     }
                     new.push((field.name.clone(), first));
+                }
+                // Every rule across its fields, held to the values it
+                // writes before anything is sent (chunk Q14).
+                if !entity_model.rules.is_empty() {
+                    let mut values = Vec::new();
+                    for field in &entity_model.fields {
+                        let given = given.iter().find(|(name, _)| *name == field.name);
+                        values.push(match given {
+                            Some((_, input)) => RuleValue::Source(WriteSource::Input(*input)),
+                            // No rule reads the `id` a create makes.
+                            None if field.name == "id" => RuleValue::None,
+                            None if field.generated.is_some() => {
+                                RuleValue::Source(WriteSource::Now)
+                            }
+                            None => match lifecycle.and_then(|l| {
+                                l.initial.iter().find(|(name, _)| *name == field.name)
+                            }) {
+                                Some((_, value)) => self.fixed_value(entity_model, field, value)?,
+                                None => RuleValue::None,
+                            },
+                        });
+                    }
+                    for rule in &entity_model.rules {
+                        record_checks.push((rule.name.clone(), values.clone()));
+                    }
                 }
                 // The new record's grants hold of its values, in the
                 // same statement (area 9).
@@ -806,11 +857,15 @@ impl Planner<'_> {
                 // What each field's own `policy:` adds for the fields the
                 // write changes (area 9, "Field restrictions").
                 let mut narrowed: Vec<String> = Vec::new();
+                // How each field it changes gets its value, for the rules
+                // across its fields (chunk Q14).
+                let mut hows: Vec<(String, How)> = Vec::new();
                 if let Some(transition) = transition {
                     // A transition sets its fields to their fixed values,
                     // and every field generated on change to the clock.
                     for (name, value) in &transition.set {
                         let field = field(entity_model, name)?;
+                        hows.push((name.clone(), How::Fixed(value.clone())));
                         let value = jadpo_sql::value(&mut writing, value, &field.column())?;
                         assignments.push(text::equal(&field.column, &value));
                         changed.push((name.clone(), value.clone()));
@@ -850,6 +905,7 @@ impl Planner<'_> {
                         let ty = column_type(field)?.param();
                         let validator = self.types.validator_id(&TypeRef::Field(key.clone()));
                         let parts = if *by_id && stored_in(body, *value) {
+                            hows.push((field_name.clone(), How::Stored(*value)));
                             // A value kept in several columns is worked
                             // out column by column, and one kept whole as
                             // its JSON copied (chunk Q2).
@@ -874,6 +930,7 @@ impl Planner<'_> {
                             }
                         } else {
                             let input = writing.input(*value, Some(validator));
+                            hows.push((field_name.clone(), How::Input(input)));
                             if field.reference.is_some() {
                                 written_refs.push((
                                     field_name.clone(),
@@ -951,6 +1008,19 @@ impl Planner<'_> {
                             for (column, value) in &parts {
                                 assignments.push(text::set_when(column, &supplied, value));
                             }
+                            hows.push((
+                                name.clone(),
+                                How::Patched {
+                                    supplied: WriteSource::Supplied {
+                                        input,
+                                        field: name.clone(),
+                                    },
+                                    value: WriteSource::Field {
+                                        input,
+                                        field: name.clone(),
+                                    },
+                                },
+                            ));
                             changed.push((
                                 name.clone(),
                                 supplied_value(table, &first_column, &supplied, &first),
@@ -978,6 +1048,10 @@ impl Planner<'_> {
                         }
                         for (supplied_key, fields) in when_supplied {
                             let supplied_name = self.types.field_name(supplied_key).to_string();
+                            let supplied_source = WriteSource::Supplied {
+                                input,
+                                field: supplied_name.clone(),
+                            };
                             let supplied = writing.param(
                                 WriteSource::Supplied {
                                     input,
@@ -1018,6 +1092,13 @@ impl Planner<'_> {
                                 for (column, value) in &parts {
                                     assignments.push(text::set_when(column, &supplied, value));
                                 }
+                                hows.push((
+                                    field_name.clone(),
+                                    How::Patched {
+                                        supplied: supplied_source.clone(),
+                                        value: WriteSource::Input(at),
+                                    },
+                                ));
                                 changed.push((
                                     field_name.clone(),
                                     supplied_value(table, &first_column, &supplied, &first),
@@ -1207,7 +1288,89 @@ impl Planner<'_> {
                 if *by_id && *op == WriteOp::Update {
                     checked = self.rule_checks(body, conflicts, entity_model)?;
                 }
-                if !checked.is_empty() {
+                // Each rule across the entity's fields over a field it
+                // changes (area 5, "Rules across an entity's fields"; chunk
+                // Q14): checked before the statement when every field the
+                // rule reads is known, the loaded record's or the values
+                // given; otherwise, by `id` leaving a field as stored or
+                // working one out, or in a transition, in the statement's
+                // `WHERE`, each rule an arm maps.
+                let mapped: Vec<String> = conflicts
+                    .iter()
+                    .filter(|arm| arm.rule.kind() == Some(Kind::Rule))
+                    .map(|arm| {
+                        let name = self.types.name(&arm.rule);
+                        name.rsplit('.').next().unwrap_or_default().to_string()
+                    })
+                    .collect();
+                let mut in_statement: Vec<&jadpo_check::data::entity_rules::RuleModel> = Vec::new();
+                if *op == WriteOp::Update || transition.is_some() {
+                    let how_of = |name: &str| {
+                        hows.iter()
+                            .rev()
+                            .find(|(n, _)| n == name)
+                            .map(|(_, how)| how)
+                    };
+                    for rule in &entity_model.rules {
+                        if !rule.reads.iter().any(|f| how_of(f).is_some()) {
+                            continue;
+                        }
+                        let left = rule.reads.iter().any(|f| match how_of(f) {
+                            Some(How::Input(_)) => false,
+                            Some(How::Patched { .. }) | None => *by_id,
+                            Some(How::Fixed(_) | How::Stored(_)) => true,
+                        });
+                        if transition.is_some() || left {
+                            if mapped.contains(&rule.name) {
+                                in_statement.push(rule);
+                            }
+                            continue;
+                        }
+                        let kept = |name: &str| {
+                            if *by_id {
+                                RuleValue::None
+                            } else {
+                                RuleValue::Source(WriteSource::Field {
+                                    input: record,
+                                    field: name.to_string(),
+                                })
+                            }
+                        };
+                        let values = entity_model
+                            .fields
+                            .iter()
+                            .map(|field| match how_of(&field.name) {
+                                Some(How::Input(input)) => {
+                                    RuleValue::Source(WriteSource::Input(*input))
+                                }
+                                Some(How::Patched { supplied, value }) => RuleValue::Patched {
+                                    supplied: supplied.clone(),
+                                    value: value.clone(),
+                                    otherwise: Box::new(kept(&field.name)),
+                                },
+                                _ => kept(&field.name),
+                            })
+                            .collect();
+                        record_checks.push((rule.name.clone(), values));
+                    }
+                }
+                for rule in &in_statement {
+                    let changed_value = |field: &jadpo_check::data::FieldModel| {
+                        Some(match changed.iter().rev().find(|(n, _)| *n == field.name) {
+                            Some((_, value)) => value.clone(),
+                            None => text::column(&field.column),
+                        })
+                    };
+                    let mut changed_value = changed_value;
+                    if let Some(holds) = jadpo_check::data::entity_rules::rule_sql(
+                        entity_model,
+                        &rule.condition,
+                        &mut changed_value,
+                    ) {
+                        conditions.push(holds);
+                    }
+                }
+                if !checked.is_empty() || !in_statement.is_empty() {
                     for check in &checked {
                         let holds = self.rule_holds(body, check, entity_model, &mut writing)?;
                         conditions.push(holds);
@@ -1220,6 +1383,40 @@ impl Planner<'_> {
                     for check in &checked {
                         holds.push(self.rule_holds(body, check, entity_model, &mut asking)?);
                     }
+                    // A guarded transition's `when:` is asked first among
+                    // them, as its own guard asks it.
+                    if !in_statement.is_empty()
+                        && let Some(transition) = transition
+                        && transition.guarded
+                        && let Some(when) = &transition.when
+                    {
+                        holds.push(jadpo_sql::condition(
+                            &mut asking,
+                            entity_model,
+                            when,
+                            false,
+                        )?);
+                        guard = None;
+                        probe_when = true;
+                    }
+                    for rule in &in_statement {
+                        let mut value = |field: &jadpo_check::data::FieldModel| match hows
+                            .iter()
+                            .rev()
+                            .find(|(n, _)| *n == field.name)
+                        {
+                            Some((_, how)) => {
+                                self.new_value(body, entity_model, field, how, &mut asking)
+                            }
+                            None => Some(text::column(&field.column)),
+                        };
+                        holds.push(jadpo_check::data::entity_rules::rule_sql(
+                            entity_model,
+                            &rule.condition,
+                            &mut value,
+                        )?);
+                        statement_rules.push((rule.name.clone(), String::new()));
+                    }
                     let mut bare = text::select_values(table, &holds);
                     text::where_clause(&mut bare, &asked, "");
                     let asked_policy =
@@ -1227,12 +1424,17 @@ impl Planner<'_> {
                     // A field the caller may not change refuses the write
                     // before a rule can, as a transition's guard asks.
                     let mut fields = Vec::new();
-                    for (key, _) in set {
-                        let name = self.types.field_name(key).to_string();
+                    let mut names: Vec<String> = Vec::new();
+                    for (name, _) in &hows {
+                        if !names.contains(name) {
+                            names.push(name.clone());
+                        }
+                    }
+                    for name in &names {
                         if let Some(who) = self.field_policy(
                             &mut asking,
                             entity_model,
-                            &name,
+                            name,
                             Effect::Update,
                             &Row::Table,
                         )? {
@@ -1361,6 +1563,38 @@ impl Planner<'_> {
                 raises: Raises::Arm(check.arm),
             });
         }
+        // Then a transition's `when:` and the rules across the entity's
+        // fields its statement checks, in the probe's order (chunk Q14).
+        let rule_refusal = |name: &str| {
+            let constraint =
+                jadpo_check::data::entity_rules::rule_check_name(&entity_model.table, name);
+            refusals
+                .iter()
+                .position(|refusal| refusal.constraint == constraint)
+                .map(|at| at as u32)
+        };
+        if probe_when {
+            rules_at.push(guarded_at?);
+        }
+        for (name, _) in &statement_rules {
+            rules_at.push(rule_refusal(name)?);
+        }
+        let record_rules = if record_checks.is_empty() {
+            Vec::new()
+        } else {
+            let across = self.types.across(&TypeRef::Node(entity.clone()));
+            let mut out = Vec::new();
+            for (name, fields) in record_checks {
+                let rule = across.iter().find(|rule| rule.name == name)?.clone();
+                out.push(jadpo_std::write::KeptRule {
+                    name: format!("{}.{name}", entity_model.name),
+                    rule,
+                    fields,
+                    refusal: rule_refusal(&name),
+                });
+            }
+            out
+        };
         for (field_name, value) in written_refs {
             let Some(field) = field(entity_model, &field_name) else {
                 continue;
@@ -1458,6 +1692,7 @@ impl Planner<'_> {
                 erased: Vec::new(),
                 signs_out,
                 redis: None,
+                rules: record_rules,
             },
             inputs: writing.inputs,
         })
@@ -1583,6 +1818,99 @@ impl Planner<'_> {
                 raises: Raises::Arm(at as u32),
             });
         }
+        // Each rule across its fields, checked before anything is kept,
+        // from the values the write gives (chunk Q14); an update by `id`
+        // that leaves a field a rule reads as stored is refused while
+        // compiling, since Redis runs no statement that could check it.
+        let mut rules = Vec::new();
+        if site.op != WriteOp::Delete && !entity.rules.is_empty() {
+            for (at, arm) in site.conflicts.iter().enumerate() {
+                if arm.rule.kind() == Some(Kind::Rule)
+                    && let Some(constraint) = self.constraint(&arm.rule)
+                {
+                    refusals.push(Refusal {
+                        constraint,
+                        raises: Raises::Arm(at as u32),
+                    });
+                }
+            }
+            let across = self
+                .types
+                .across(&TypeRef::Node(self.types.named(&entity.name)?));
+            let kept = |name: &str| match (site.op, target) {
+                (WriteOp::Update, Some(input)) if !site.by_id => {
+                    RuleValue::Source(WriteSource::Field {
+                        input,
+                        field: name.to_string(),
+                    })
+                }
+                _ => RuleValue::None,
+            };
+            let value = |name: &str| -> Option<RuleValue> {
+                Some(match set.iter().rev().find(|(n, _)| n == name) {
+                    None => kept(name),
+                    Some((_, Kept::Input(input))) => RuleValue::Source(WriteSource::Input(*input)),
+                    Some((_, Kept::NewId)) => RuleValue::None,
+                    Some((_, Kept::Now)) => RuleValue::Source(WriteSource::Now),
+                    Some((_, Kept::Patched { input, field })) => RuleValue::Patched {
+                        supplied: WriteSource::Supplied {
+                            input: *input,
+                            field: field.clone(),
+                        },
+                        value: WriteSource::Field {
+                            input: *input,
+                            field: field.clone(),
+                        },
+                        otherwise: Box::new(kept(name)),
+                    },
+                    Some((
+                        _,
+                        Kept::WhenSupplied {
+                            input,
+                            fields,
+                            value,
+                        },
+                    )) => match (fields.as_slice(), value.as_ref()) {
+                        ([supplied], Kept::Input(at)) => RuleValue::Patched {
+                            supplied: WriteSource::Supplied {
+                                input: *input,
+                                field: supplied.clone(),
+                            },
+                            value: WriteSource::Input(*at),
+                            otherwise: Box::new(kept(name)),
+                        },
+                        _ => return None,
+                    },
+                    Some(_) => return None,
+                })
+            };
+            for rule in &entity.rules {
+                let writes = site.op == WriteOp::Create
+                    || rule.reads.iter().any(|f| set.iter().any(|(n, _)| n == f));
+                if !writes {
+                    continue;
+                }
+                let Some(fields) = entity
+                    .fields
+                    .iter()
+                    .map(|field| value(&field.name))
+                    .collect::<Option<Vec<RuleValue>>>()
+                else {
+                    continue;
+                };
+                let constraint =
+                    jadpo_check::data::entity_rules::rule_check_name(&entity.table, &rule.name);
+                rules.push(jadpo_std::write::KeptRule {
+                    name: format!("{}.{}", entity.name, rule.name),
+                    rule: across.iter().find(|r| r.name == rule.name)?.clone(),
+                    fields,
+                    refusal: refusals
+                        .iter()
+                        .position(|refusal| refusal.constraint == constraint)
+                        .map(|at| at as u32),
+                });
+            }
+        }
         let missing = if site.not_found {
             Some(self.not_found(
                 entity,
@@ -1596,6 +1924,7 @@ impl Planner<'_> {
         };
         Some(WriteSitePlan {
             plan: WritePlan {
+                rules,
                 store: redis_entity.store.clone(),
                 op: site.op,
                 sql: String::new(),
@@ -1757,6 +2086,7 @@ impl Planner<'_> {
                 erased,
                 signs_out: false,
                 redis: None,
+                rules: Vec::new(),
             },
             inputs: writing.inputs,
         })
@@ -1810,6 +2140,79 @@ impl Planner<'_> {
                     return None;
                 };
                 self.stored_sql(body, *inner, entity, ty, writing)?
+            }
+            _ => return None,
+        })
+    }
+
+    /// The SQL of the value `how` gives `field`, bound in `writing`: what a
+    /// probe works out again of a write's new record (chunk Q14).
+    fn new_value(
+        &mut self,
+        body: &Body,
+        entity: &EntityModel,
+        field: &jadpo_check::data::FieldModel,
+        how: &How,
+        writing: &mut Writing,
+    ) -> Option<String> {
+        let first = |parts: Vec<(String, String)>| parts.first().map(|(_, sql)| sql.clone());
+        match how {
+            How::Fixed(value) => jadpo_sql::value(writing, value, &field.column()),
+            How::Stored(site) => {
+                let ty = column_type(field)?.param();
+                self.stored_sql(body, *site, entity, ty, writing)
+            }
+            How::Input(input) => first(field_columns(
+                writing,
+                entity,
+                field,
+                &WriteSource::Input(*input),
+                None,
+                None,
+            )?),
+            How::Patched { supplied, value } => {
+                let supplied = writing.param(supplied.clone(), SqlType::Bool);
+                let value = first(field_columns(writing, entity, field, value, None, None)?)?;
+                Some(supplied_value(
+                    &entity.table,
+                    &field.column,
+                    &supplied,
+                    &value,
+                ))
+            }
+        }
+    }
+
+    /// A lifecycle's `initial:` value for `field`, as a rule across the
+    /// entity's fields reads it before a create (chunk Q14).
+    fn fixed_value(
+        &self,
+        entity: &EntityModel,
+        field: &jadpo_check::data::FieldModel,
+        value: &jadpo_sql::Value,
+    ) -> Option<RuleValue> {
+        use jadpo_std::Constant;
+        Some(match value {
+            jadpo_sql::Value::Now => RuleValue::Source(WriteSource::Now),
+            jadpo_sql::Value::Literal(literal) => {
+                let key = self
+                    .types
+                    .graph()
+                    .named(Kind::Field, &format!("{}.{}", entity.name, field.name))
+                    .map(|id| self.types.graph().node(id).key.clone())?;
+                RuleValue::Constant(self.types.literal(literal, &TypeRef::Field(key))?)
+            }
+            jadpo_sql::Value::Variant { ty, variant } => {
+                let shape = self
+                    .types
+                    .shape_plan(&self.types.variant_named(ty, variant))?;
+                let plan = shape.variant?;
+                RuleValue::Constant(Constant::Variant {
+                    ty: ty.clone(),
+                    ordinal: plan.ordinal,
+                    name: plan.name,
+                    fields: Vec::new(),
+                })
             }
             _ => return None,
         })
@@ -2117,6 +2520,12 @@ impl Planner<'_> {
             }
             Kind::UniqueRule => Some(unique_constraint(entity, part)),
             Kind::Reference => Some(foreign_key(entity, field(entity, part)?)),
+            // A rule across the entity's fields (chunk Q14): its check's
+            // name, which also maps the database's own refusal.
+            Kind::Rule => Some(jadpo_check::data::entity_rules::rule_check_name(
+                &entity.table,
+                part,
+            )),
             _ => None,
         }
     }
@@ -2161,6 +2570,7 @@ impl Planner<'_> {
         }
         Some(Returned {
             columns,
+            rules: self.read_checks(&held),
             held,
             record: Record {
                 ty: entity.name.clone(),

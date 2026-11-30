@@ -1012,6 +1012,15 @@ fn records<'a>(
         }
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
+            rules_held(
+                row,
+                &select.columns,
+                &select.held,
+                &select.rules,
+                env.json,
+                env.ring,
+            )
+            .map_err(Problem::Defect)?;
             out.push(record(&select.record, row, select, &found, env)?);
         }
         Ok(out)
@@ -1567,6 +1576,37 @@ pub fn stored_value(
     let value = opened_value(row, columns, at, json, ring)?;
     held_to(&value, held.get(at as usize).and_then(Option::as_ref), json)?;
     Ok(value)
+}
+
+/// Whether `row`, read from the store, keeps each rule across an entity's
+/// fields `checks` holds it to (area 5, "Rules across an entity's
+/// fields"; chunk Q14): Jadpo writes no record that breaks one, so a row
+/// that does was written around it, and reading it is a defect naming the
+/// rule, never a value.
+pub fn rules_held(
+    row: &[SqlValue],
+    columns: &[Column],
+    held: &[Option<FieldRules>],
+    checks: &[jadpo_std::read::ReadCheck],
+    json: JsonCodecs<'_>,
+    ring: Option<&jadpo_value::crypto::KeyRing>,
+) -> Result<(), String> {
+    for check in checks {
+        let mut fields = Vec::with_capacity(check.columns.len());
+        for column in &check.columns {
+            fields.push(match column {
+                Some(at) => stored_value(row, columns, held, *at, json, ring)?,
+                None => Value::None,
+            });
+        }
+        if !jadpo_value::across::holds(&check.rule, &fields) {
+            return Err(format!(
+                "a stored `{}` that breaks its rule `{}`",
+                check.entity, check.rule.name
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Whether `value`, read from the store, keeps every rule of the field

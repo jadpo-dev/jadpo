@@ -273,6 +273,14 @@ pub fn callable_key(
             let name = rule.name().as_ref().and_then(tree::name_text)?;
             Some(rule_key(symbols, &host, &name))
         }
+        (Decl::EntityDecl(entity), Some(index)) => {
+            let host = entity.name().as_ref().and_then(tree::name_text)?;
+            let rule = crate::types::across::rule_members(entity.member_list())
+                .into_iter()
+                .nth(index as usize)?;
+            let name = rule.name().as_ref().and_then(tree::name_text)?;
+            Some(rule_key(symbols, &host, &name))
+        }
         (Decl::TestDecl(test), None) => {
             let name = test.string_token()?.text().trim_matches('"').to_string();
             Some(test_key(symbols.registry(), path, &name))

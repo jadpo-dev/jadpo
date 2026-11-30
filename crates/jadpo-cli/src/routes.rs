@@ -369,12 +369,16 @@ pub fn routes(call: &Call) -> Reply {
     Reply::screen(screen, Json::object([("routes", Json::array(data))]))
 }
 
-/// `limit`, for `--json`, as OpenAPI's `x-jadpo-rate-limit` writes it.
+/// `limit`, for `--json`, as OpenAPI's `x-jadpo-rate-limit` writes it:
+/// `"none"` for a route whose limits are off.
 fn limit_json(shown: &Shown) -> Json {
+    let Some(own) = shown.limit else {
+        return Json::from(limit::NONE);
+    };
     let mut fields = vec![
-        ("requests", Json::from(shown.limit.limit.requests as usize)),
-        ("within", Json::from(limit::within(shown.limit.limit))),
-        ("by", Json::from(shown.limit.by.name())),
+        ("requests", Json::from(own.limit.requests as usize)),
+        ("within", Json::from(limit::within(own.limit))),
+        ("by", Json::from(own.by.name())),
     ];
     if !shown.also.is_empty() {
         let also = shown.also.iter().map(|also| {

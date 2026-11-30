@@ -2,12 +2,14 @@
 //! "Rate limits"; chunk G4), read: how many requests, over how long, and
 //! what they are counted by. A route's or an API's own limit stands in for
 //! the default limits, on its route or on the API's routes that write none.
+//! `rate_limit: none` turns them off ("Turning a limit off"; chunk B18),
+//! which needs a person's acceptance, `PolicyChange.rate_limit_removed`.
 
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_std::http::{
     ADDRESS_LIMIT, Authentication, CALLER_LIMIT, LONGEST_LIMIT_WINDOW_MS, MagicLinkStep,
-    PRIVACY_CHECK_RESEND_AFTER_MS, PRIVACY_CHECKS_PER_HOUR, PrivacyStep, RateLimit, RouteRateLimit,
-    SHORTEST_LIMIT_WINDOW_MS,
+    PRIVACY_CHECK_RESEND_AFTER_MS, PRIVACY_CHECKS_PER_HOUR, PrivacyStep, RateLimit, RouteLimit,
+    RouteRateLimit, SHORTEST_LIMIT_WINDOW_MS,
 };
 use jadpo_std::{Dur, RateLimitKey};
 use jadpo_syntax::ast::{self, AstNode};
@@ -19,7 +21,10 @@ use crate::tree::{self, name_text, node_span};
 /// What a `rate_limit:` holds.
 const ITEMS: [&str; 3] = ["requests", "within", "by"];
 
-const REASON: &str = "A rate limit says how many requests (`requests:`, a whole number of at least 1) over how long (`within:`, whole seconds from `1s` to `24h`), and what it counts them by (`by:`, `RateLimitKey.caller`, the default, or `RateLimitKey.ip`). A longer allowance is a plan's limit, which is the application's data.";
+const REASON: &str = "A rate limit says how many requests (`requests:`, a whole number of at least 1) over how long (`within:`, whole seconds from `1s` to `24h`), and what it counts them by (`by:`, `RateLimitKey.caller`, the default, or `RateLimitKey.ip`). A longer allowance is a plan's limit, which is the application's data. `rate_limit: none` turns the limits off, with a person's acceptance.";
+
+/// The word `rate_limit:` turns the limits off with.
+pub const NONE: &str = "none";
 
 /// A limit as `rate_limit:` writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -28,9 +33,48 @@ pub struct Limit {
     pub by: RateLimitKey,
 }
 
-/// The limit `member` writes and where its `within:` is, or `None` with
+/// What a `rate_limit:` says: a limit, or none at all (`rate_limit:
+/// none`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Written {
+    Limit(Limit),
+    Off,
+}
+
+impl Written {
+    /// The limit it writes, unless it turns the limits off.
+    pub fn limit(self) -> Option<Limit> {
+        match self {
+            Written::Limit(limit) => Some(limit),
+            Written::Off => None,
+        }
+    }
+}
+
+/// What `member` writes, and where a limit's `within:` is, or `None` with
 /// the problems it has in `out`.
-pub fn read(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) -> Option<(Limit, Span)> {
+pub fn read(
+    path: &str,
+    member: &ast::Member,
+    out: &mut Vec<Diagnostic>,
+) -> Option<(Written, Option<Span>)> {
+    if member.block().is_none()
+        && member
+            .value()
+            .is_some_and(|value| tree::written(value.syntax()) == NONE)
+    {
+        return Some((Written::Off, None));
+    }
+    let (limit, within) = read_limit(path, member, out)?;
+    Some((Written::Limit(limit), Some(within)))
+}
+
+/// The limit `member`'s block writes and where its `within:` is.
+fn read_limit(
+    path: &str,
+    member: &ast::Member,
+    out: &mut Vec<Diagnostic>,
+) -> Option<(Limit, Span)> {
     let at = |syntax: &jadpo_syntax::SyntaxNode| node_span(path, syntax);
     let Some(block) = member.block() else {
         out.push(
@@ -41,7 +85,7 @@ pub fn read(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) -> Opti
                     .map_or_else(|| at(member.syntax()), |value| at(value.syntax())),
                 "not a block",
             )
-            .next("Write `rate_limit: { requests: 100 within: 1m }`"),
+            .next("Write `rate_limit: { requests: 100 within: 1m }`, or `rate_limit: none` to turn the limits off"),
         );
         return None;
     };
@@ -190,21 +234,24 @@ fn invalid(message: impl Into<String>, at: Span, label: &str) -> Diagnostic {
         .reason(REASON)
 }
 
-/// The limit `route` counts in place of the defaults: its own, counted
-/// alone, or else the one its API gives its routes, which they share.
-pub fn limit_of(apis: &Apis, group: &GroupModel, route: &RouteModel) -> Option<RouteRateLimit> {
-    if let Some(own) = route.rate_limit {
-        return Some(RouteRateLimit {
+/// What `route` counts in place of the defaults: its own limit, counted
+/// alone, or else the one its API gives its routes, which they share; or
+/// nothing, where the one that applies is `rate_limit: none`.
+pub fn limit_of(apis: &Apis, group: &GroupModel, route: &RouteModel) -> Option<RouteLimit> {
+    let (written, counted) = match route.rate_limit {
+        Some(own) => (own, route.key.as_str().to_string()),
+        None => (
+            apis.get(&group.api)?.rate_limit?,
+            format!("api {}", group.api),
+        ),
+    };
+    Some(match written {
+        Written::Off => RouteLimit::Off,
+        Written::Limit(own) => RouteLimit::Own(RouteRateLimit {
             limit: own.limit,
             by: own.by,
-            counted: route.key.as_str().to_string(),
-        });
-    }
-    let own = apis.get(&group.api)?.rate_limit?;
-    Some(RouteRateLimit {
-        limit: own.limit,
-        by: own.by,
-        counted: format!("api {}", group.api),
+            counted,
+        }),
     })
 }
 
@@ -218,33 +265,38 @@ pub struct Also {
     pub counts: Option<&'static str>,
 }
 
-/// What a route is limited to, as OpenAPI and `jadpo routes` say it.
+/// What a route is limited to, as OpenAPI and `jadpo routes` say it:
+/// `None` for `rate_limit: none`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Shown {
-    pub limit: Limit,
+    pub limit: Option<Limit>,
     pub also: Vec<Also>,
 }
 
 impl From<Limit> for Shown {
     fn from(limit: Limit) -> Shown {
         Shown {
-            limit,
+            limit: Some(limit),
             also: Vec::new(),
         }
     }
 }
 
-/// What `route` is limited to, its own limit or the default one, for
-/// OpenAPI and `jadpo routes`.
+/// What `route` is limited to, its own limit or the default one, or none,
+/// for OpenAPI and `jadpo routes`.
 pub fn shown(apis: &Apis, group: &GroupModel, route: &RouteModel) -> Shown {
-    if let Some(own) = limit_of(apis, group, route) {
-        return Limit {
+    match limit_of(apis, group, route) {
+        Some(RouteLimit::Own(own)) => Limit {
             limit: own.limit,
             by: own.by,
         }
-        .into();
+        .into(),
+        Some(RouteLimit::Off) => Shown {
+            limit: None,
+            also: Vec::new(),
+        },
+        None => defaults(route.authentication).into(),
     }
-    defaults(route.authentication).into()
 }
 
 /// The default limit of a route that `authentication` lets in: its
@@ -267,7 +319,7 @@ pub fn defaults(authentication: Authentication) -> Limit {
 /// beside them.
 pub fn generated(authentication: Authentication, also: Vec<Also>) -> Shown {
     Shown {
-        limit: defaults(authentication),
+        limit: Some(defaults(authentication)),
         also,
     }
 }
@@ -319,13 +371,17 @@ pub fn privacy(step: PrivacyStep) -> Shown {
 }
 
 /// `requests` over `within`, by what: `5/1h ip`, as `jadpo routes` shows a
-/// limit, and each of its other limits after it.
+/// limit, and each of its other limits after it; `none` for a route whose
+/// limits are off.
 pub fn words(shown: &Shown) -> String {
+    let Some(limit) = shown.limit else {
+        return NONE.to_string();
+    };
     let mut out = format!(
         "{}/{} {}",
-        shown.limit.limit.requests,
-        within(shown.limit.limit),
-        shown.limit.by.name()
+        limit.limit.requests,
+        within(limit.limit),
+        limit.by.name()
     );
     for also in &shown.also {
         let counts = also

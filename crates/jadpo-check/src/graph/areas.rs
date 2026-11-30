@@ -736,7 +736,9 @@ pub fn service_nodes(db: &dyn Db, project: Project) -> Part {
         let groups = crate::routes::groups(db, project);
         let mut made = BTreeSet::new();
         for (group, route) in groups.routes() {
-            let Some(own) = crate::routes::limit_of(apis, group, route) else {
+            let Some(jadpo_std::http::RouteLimit::Own(own)) =
+                crate::routes::limit_of(apis, group, route)
+            else {
                 continue;
             };
             let name = own.counted.strip_prefix("route ").unwrap_or(&own.counted);
