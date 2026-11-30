@@ -708,6 +708,7 @@ missing = "a webhook's request's path, path coverage, production path counts and
 topics = [
   "monitoring-thresholds",
   "telemetry",
+  "manifest-protocol",
   "path-ids",
 ]
 details = [

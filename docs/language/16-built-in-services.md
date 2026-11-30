@@ -2496,7 +2496,73 @@ Jadpo's own calls don't send a `traceparent` yet, so a trace continues
 from a caller that sends one, not yet from one Jadpo app's call to
 another.
 
-### The manifest protocol
+### Custom metrics
+
+You declare your own metrics in a domain's `monitoring.jadpo`
+([Project layout](01-project-layout-and-modules.md#project-layout)) and
+record them in that domain's actions:
+
+```jadpo check project=telemetry file=domains/billing/monitoring.jadpo
+/// Checkouts that completed, by subscription level.
+metric checkouts_completed = Counter {
+    by: [subscription_level]
+}
+```
+
+```jadpo check project=telemetry file=domains/billing/types/subscription_level.jadpo hidden
+/// What an account pays for.
+type SubscriptionLevel = Enum {
+    free
+    paid
+}
+```
+
+```jadpo check project=telemetry file=domains/billing/actions/complete_checkout.jadpo
+use billing/types { SubscriptionLevel }
+
+/// Completes a checkout at `subscription_level`.
+action complete_checkout(subscription_level: SubscriptionLevel) {
+    telemetry.checkouts_completed.add(1, subscription_level: subscription_level)
+    telemetry.note(subscription_level: subscription_level)
+}
+```
+
+A metric is one of three kinds:
+
+- a `Counter`, a count that only rises, recorded with `add` and an `Int`;
+- a `Measure`, a distribution such as a duration or an amount, recorded
+  with `record` and an `Int`, a `Decimal` or a `Duration`, in
+  milliseconds;
+- a `Gauge`, a value at a moment, recorded with `set` and an `Int` or a
+  `Decimal`.
+
+A metric's labels, its `by:`, may only be enums and `Bool`, so the
+number of series stays bounded, and each is given at every record. A
+metric is sent under its domain's name and its own,
+`billing.checkouts_completed`, with its `///` line as its description.
+
+`telemetry.note(name: value)` adds an attribute to the current trace,
+for a fact no span carries. It takes text, numbers, `Bool` and enums. A
+personal field given as a label or an attribute, or a value of a type
+that is personal data whatever holds it, such as an `Email`, is a
+compile error
+([`telemetry.personal_data`](../errors/telemetry.personal_data.md)).
+There are no custom spans, because every action and query is already
+one. A declaration that doesn't read is
+[`telemetry.metric_invalid`](../errors/telemetry.metric_invalid.md), and
+a call that doesn't match it
+[`telemetry.record_invalid`](../errors/telemetry.record_invalid.md).
+
+### In development
+
+`jadpo dev` exports nothing unless you give it `--export-telemetry`. It
+keeps every trace, metric and log on your machine, whatever `detail:`
+sends, and you read them with `jadpo traces`, `jadpo metrics` and `jadpo
+logs`
+([Traces, metrics and logs in development](17-debugging-and-review.md#traces-metrics-and-logs-in-development)).
+
+## The manifest protocol
+<!-- topic: manifest-protocol -->
 
 A monitoring product shows a request's spans by the names in your source
 when it holds the manifest of the build that sent them. The manifest
@@ -2830,71 +2896,6 @@ a record, a company's editor, sees nothing and isn't listed: telemetry
 carries no record or tenant, so it would see every company's requests.
 How a reader signs in to the product, and which role they hold there,
 is the product's: the manifest carries no one's membership.
-
-### Custom metrics
-
-You declare your own metrics in a domain's `monitoring.jadpo`
-([Project layout](01-project-layout-and-modules.md#project-layout)) and
-record them in that domain's actions:
-
-```jadpo check project=telemetry file=domains/billing/monitoring.jadpo
-/// Checkouts that completed, by subscription level.
-metric checkouts_completed = Counter {
-    by: [subscription_level]
-}
-```
-
-```jadpo check project=telemetry file=domains/billing/types/subscription_level.jadpo hidden
-/// What an account pays for.
-type SubscriptionLevel = Enum {
-    free
-    paid
-}
-```
-
-```jadpo check project=telemetry file=domains/billing/actions/complete_checkout.jadpo
-use billing/types { SubscriptionLevel }
-
-/// Completes a checkout at `subscription_level`.
-action complete_checkout(subscription_level: SubscriptionLevel) {
-    telemetry.checkouts_completed.add(1, subscription_level: subscription_level)
-    telemetry.note(subscription_level: subscription_level)
-}
-```
-
-A metric is one of three kinds:
-
-- a `Counter`, a count that only rises, recorded with `add` and an `Int`;
-- a `Measure`, a distribution such as a duration or an amount, recorded
-  with `record` and an `Int`, a `Decimal` or a `Duration`, in
-  milliseconds;
-- a `Gauge`, a value at a moment, recorded with `set` and an `Int` or a
-  `Decimal`.
-
-A metric's labels, its `by:`, may only be enums and `Bool`, so the
-number of series stays bounded, and each is given at every record. A
-metric is sent under its domain's name and its own,
-`billing.checkouts_completed`, with its `///` line as its description.
-
-`telemetry.note(name: value)` adds an attribute to the current trace,
-for a fact no span carries. It takes text, numbers, `Bool` and enums. A
-personal field given as a label or an attribute, or a value of a type
-that is personal data whatever holds it, such as an `Email`, is a
-compile error
-([`telemetry.personal_data`](../errors/telemetry.personal_data.md)).
-There are no custom spans, because every action and query is already
-one. A declaration that doesn't read is
-[`telemetry.metric_invalid`](../errors/telemetry.metric_invalid.md), and
-a call that doesn't match it
-[`telemetry.record_invalid`](../errors/telemetry.record_invalid.md).
-
-### In development
-
-`jadpo dev` exports nothing unless you give it `--export-telemetry`. It
-keeps every trace, metric and log on your machine, whatever `detail:`
-sends, and you read them with `jadpo traces`, `jadpo metrics` and `jadpo
-logs`
-([Traces, metrics and logs in development](17-debugging-and-review.md#traces-metrics-and-logs-in-development)).
 
 ## Path IDs
 <!-- topic: path-ids -->
