@@ -22,11 +22,15 @@
 //!   ([`crate::Host::defer`]: `waitUntil` on Workers); and under `jadpo
 //!   dev`, to the files it keeps on the machine ([`Keep`]), whether or not
 //!   anything is sent.
+//! - **While the collector can't be reached** ([`unsent`], chunk O6):
+//!   each payload it didn't answer is kept, within a bound, oldest dropped
+//!   first and counted, and sent again once it answers.
 
 pub mod incoming;
 pub mod otlp;
+pub mod unsent;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -586,7 +590,11 @@ pub struct Telemetry {
     resource: Resource,
     state: RefCell<State>,
     /// How many sends failed since the host's log last said so.
-    failed: Rc<std::cell::Cell<u32>>,
+    failed: Rc<Cell<u32>>,
+    /// What waits for the collector (chunk O6): the host's, or in memory.
+    unsent: Rc<dyn unsent::Unsent>,
+    /// When this program tries the collector again.
+    retry: Rc<Cell<unsent::Retry>>,
 }
 
 impl std::fmt::Debug for Telemetry {
@@ -608,7 +616,16 @@ impl Telemetry {
             resource,
             state: RefCell::default(),
             failed: Rc::default(),
+            unsent: Rc::new(unsent::InMemory::default()),
+            retry: Rc::default(),
         }
+    }
+
+    /// Keeps what the collector couldn't be sent in `unsent`: the native
+    /// host's folder, shared by its workers (chunk O6).
+    pub fn keeping_unsent(mut self, unsent: Rc<dyn unsent::Unsent>) -> Telemetry {
+        self.unsent = unsent;
+        self
     }
 
     /// Sends as `sending` says.
@@ -707,12 +724,14 @@ impl Telemetry {
         self.send(host, payloads);
     }
 
-    /// Sends the logs kept since the last send, when there are any: what
-    /// a tick does, so a quiet server's logs still go.
+    /// Sends the logs kept since the last send, when there are any, and
+    /// what waits for the collector: what a tick does, so a quiet server's
+    /// logs still go, and what it kept while the collector was down.
     pub fn flush(&self, host: &dyn Host) {
         self.said_failures(host);
         let logs = self.take_logs();
         if logs.is_empty() {
+            self.send(host, Vec::new());
             return;
         }
         let payload = otlp::logs(&self.resource, &logs, None);
@@ -737,6 +756,10 @@ impl Telemetry {
         if let Some(sending) = &self.sending {
             fields.insert("endpoint".into(), Json::from(origin(&sending.endpoint)));
         }
+        // What waits to be sent again, and what was dropped and isn't yet
+        // counted at the collector (chunk O6).
+        fields.insert("waiting".into(), Json::from(self.unsent.waiting()));
+        fields.insert("dropped".into(), Json::from(self.unsent.dropped().total()));
         host.log("telemetry.send_failed", fields);
     }
 
@@ -757,25 +780,32 @@ impl Telemetry {
         otlp::logs_from(&logs, sending.plan.send.logs)
     }
 
-    /// Hands each payload to the host's way out, after the response.
+    /// Hands the payloads to the host's way out, after the response, as
+    /// one piece of deferred work: sent at once while nothing waits, kept
+    /// while something does or the collector can't be reached, and then
+    /// what waits sent, oldest first (chunk O6).
     fn send(&self, host: &dyn Host, payloads: Vec<(Signal, Json)>) {
         let Some(sending) = &self.sending else {
             return;
         };
-        for (signal, payload) in payloads {
-            let url = format!("{}{}", sending.endpoint, signal.path());
-            let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
-            headers.extend(sending.headers.iter().cloned());
-            let body = payload.to_string().into_bytes();
-            let transport = Rc::clone(&sending.transport);
-            let failed = Rc::clone(&self.failed);
-            host.defer(Box::pin(async move {
-                let sent = transport.post(&url, &headers, body, SEND_TIMEOUT_MS).await;
-                if !matches!(sent, Ok(status) if (200..300).contains(&status)) {
-                    failed.set(failed.get().saturating_add(1));
-                }
-            }));
+        let sender = Sender {
+            endpoint: sending.endpoint.clone(),
+            headers: sending.headers.clone(),
+            transport: Rc::clone(&sending.transport),
+            unsent: Rc::clone(&self.unsent),
+            retry: Rc::clone(&self.retry),
+            failed: Rc::clone(&self.failed),
+            resource: self.resource.clone(),
+            now_ms: host.now_ms(),
+        };
+        let fresh: Vec<(Signal, Vec<u8>)> = payloads
+            .into_iter()
+            .map(|(signal, payload)| (signal, payload.to_string().into_bytes()))
+            .collect();
+        if fresh.is_empty() && sender.unsent.waiting() == 0 {
+            return;
         }
+        host.defer(Box::pin(sender.deliver(fresh)));
     }
 
     /// Whether `invocation`'s whole trace goes: it failed, faulted,
@@ -812,6 +842,127 @@ impl Telemetry {
             return true;
         }
         false
+    }
+}
+
+/// One send's way to the collector, and what it keeps when that is
+/// down (chunk O6).
+struct Sender {
+    endpoint: String,
+    headers: Vec<(String, String)>,
+    transport: Rc<dyn Transport>,
+    unsent: Rc<dyn unsent::Unsent>,
+    retry: Rc<Cell<unsent::Retry>>,
+    failed: Rc<Cell<u32>>,
+    resource: Resource,
+    /// When the payloads were made: `None` on a host without a clock,
+    /// which never waits to try again.
+    now_ms: Option<i64>,
+}
+
+impl Sender {
+    /// `fresh`, sent, or kept when they can't be; then what waits, oldest
+    /// first, at most [`unsent::MOST_A_SEND`] of it; then, once the
+    /// collector has taken something, how many were dropped.
+    async fn deliver(self, fresh: Vec<(Signal, Vec<u8>)>) {
+        let resting = self.now_ms.is_some_and(|now| self.retry.get().waiting(now));
+        let mut reached = false;
+        if resting || self.unsent.waiting() > 0 {
+            for (signal, body) in fresh {
+                self.unsent.keep(signal, body);
+            }
+        } else {
+            let mut fresh = fresh.into_iter();
+            let mut down = None;
+            for (signal, body) in fresh.by_ref() {
+                match self.post(signal, &body).await {
+                    unsent::Delivery::Sent => reached = true,
+                    unsent::Delivery::Refused => self.failure(),
+                    unsent::Delivery::Unreachable => {
+                        down = Some((signal, body));
+                        break;
+                    }
+                }
+            }
+            // The collector couldn't be reached: this payload and the rest
+            // wait, behind what already does.
+            if let Some((signal, body)) = down {
+                self.failure();
+                self.unreachable();
+                self.unsent.keep(signal, body);
+                for (signal, body) in fresh {
+                    self.unsent.keep(signal, body);
+                }
+                return;
+            }
+        }
+        if resting {
+            return;
+        }
+        if self.unsent.waiting() > 0
+            && let Some(_claim) = self.unsent.claim()
+        {
+            for kept in self.unsent.oldest(unsent::MOST_A_SEND) {
+                match self.post(kept.signal, &kept.body).await {
+                    unsent::Delivery::Sent => {
+                        reached = true;
+                        self.unsent.remove(&kept.id);
+                    }
+                    unsent::Delivery::Refused => {
+                        self.failure();
+                        self.unsent.remove(&kept.id);
+                    }
+                    unsent::Delivery::Unreachable => {
+                        self.failure();
+                        self.unreachable();
+                        return;
+                    }
+                }
+            }
+        }
+        if reached {
+            let mut retry = self.retry.get();
+            retry.reached();
+            self.retry.set(retry);
+            self.report_dropped().await;
+        }
+    }
+
+    /// Tells the collector how many payloads were dropped since it was
+    /// last told, in a metrics payload of its own, so the count is never
+    /// itself dropped: counted off once the collector takes it.
+    async fn report_dropped(&self) {
+        let dropped = self.unsent.dropped();
+        if dropped.is_empty() {
+            return;
+        }
+        let now = self.now_ms.unwrap_or_default();
+        let payload = otlp::dropped(&self.resource, dropped, now, now);
+        let body = payload.to_string().into_bytes();
+        if self.post(Signal::Metrics, &body).await == unsent::Delivery::Sent {
+            self.unsent.reported(dropped);
+        }
+    }
+
+    async fn post(&self, signal: Signal, body: &[u8]) -> unsent::Delivery {
+        let url = format!("{}{}", self.endpoint, signal.path());
+        let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
+        headers.extend(self.headers.iter().cloned());
+        let answer = self
+            .transport
+            .post(&url, &headers, body.to_vec(), SEND_TIMEOUT_MS)
+            .await;
+        unsent::Delivery::of(&answer)
+    }
+
+    fn failure(&self) {
+        self.failed.set(self.failed.get().saturating_add(1));
+    }
+
+    fn unreachable(&self) {
+        let mut retry = self.retry.get();
+        retry.unreachable(self.now_ms.unwrap_or_default());
+        self.retry.set(retry);
     }
 }
 

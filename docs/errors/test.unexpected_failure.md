@@ -55,6 +55,8 @@ FAIL  the top priority can still be raised
   kind: FailureKind.invalid_value
   path: test "the top priority can still be raised" -> action raise_priority
 
+  what ran: action raise_priority  failed priority_too_high
+  clock: 2000-01-01T00:00:00Z
   rule: test.unexpected_failure
   rerun: jadpo test priorities.test.jadpo:2 --seed 1
 

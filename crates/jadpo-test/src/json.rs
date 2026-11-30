@@ -322,10 +322,79 @@ fn test(order: usize, result: &TestResult, repeat: Option<(usize, &FaultInfo)>) 
                     "trace",
                     failure.trace.as_deref().map_or(Json::Null, Json::from),
                 ),
+                ("ran", ran(&failure.what_ran.steps)),
+                (
+                    "clock",
+                    failure.what_ran.clock.as_ref().map_or(Json::Null, |clock| {
+                        Json::object([
+                            ("at", Json::from(&clock.at)),
+                            ("from", clock.from.as_ref().map_or(Json::Null, Json::from)),
+                        ])
+                    }),
+                ),
+                (
+                    "fakes",
+                    Json::from(
+                        failure
+                            .what_ran
+                            .fakes
+                            .iter()
+                            .map(|fake| {
+                                Json::object([
+                                    ("operation", Json::from(&fake.operation)),
+                                    ("scripted", Json::from(fake.scripted)),
+                                    ("called", Json::from(fake.called)),
+                                ])
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
+                ),
             ]),
         ));
     }
     Json::Object(entries)
+}
+
+/// What ran, a line each (chunk W3).
+fn ran(steps: &[crate::what_ran::Step]) -> Json {
+    let text = |value: &Option<String>| value.as_ref().map_or(Json::Null, Json::from);
+    Json::from(
+        steps
+            .iter()
+            .map(|step| {
+                Json::object([
+                    ("depth", Json::from(step.depth)),
+                    ("kind", Json::from(&step.kind)),
+                    ("name", Json::from(&step.name)),
+                    ("place", text(&step.place)),
+                    (
+                        "rows",
+                        step.rows.map_or(Json::Null, |rows| Json::from(rows as i64)),
+                    ),
+                    ("ended", Json::from(&step.ended)),
+                    ("code", text(&step.code)),
+                    (
+                        "emitted",
+                        Json::from(
+                            step.emitted
+                                .iter()
+                                .map(|(event, count)| {
+                                    Json::object([
+                                        ("event", Json::from(event)),
+                                        ("count", Json::from(*count)),
+                                    ])
+                                })
+                                .collect::<Vec<_>>(),
+                        ),
+                    ),
+                    ("event", text(&step.event)),
+                    ("attempt", step.attempt.map_or(Json::Null, Json::from)),
+                    ("retryAt", text(&step.retry_at)),
+                    ("times", Json::from(step.times)),
+                ])
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn pairs(fields: &[(String, String)]) -> Json {
@@ -636,6 +705,18 @@ pub fn schema() -> Json {
                 (
                     "trace",
                     "The id of the test's trace kept with --keep-failed, which jadpo trace <id> shows; null otherwise",
+                ),
+                (
+                    "ran",
+                    "What ran, the test's trace in short, a line each in the order they ran: depth (0 for a step of the test or a delivery between its steps), kind (action, fixture, query, write, call, or then for a delivery), name, place (file:line), rows (a query's or a write's), ended (value, failed, fault or open; a delivery's succeeded, retrying, failed, diverged, outcome_unknown or given_back), code (a failure's code or a fault's kind), emitted (each event type it emitted, as event and count), event (a delivery's), attempt and retryAt (a delivery's to be tried again, or failed for good) and times (how many times it ran in a row, the same each time)",
+                ),
+                (
+                    "clock",
+                    "The test's clock when it failed: at, and from, when it started, once clock.advance moved it on; null for a pure test",
+                ),
+                (
+                    "fakes",
+                    "Each operation or prompt the test's fakes: scripts, but the one a test.fake_exhausted or test.fake_unused names: operation, scripted (how many answers) and called (how many calls took one or more)",
                 ),
             ]),
         ),

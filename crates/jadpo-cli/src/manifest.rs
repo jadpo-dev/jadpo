@@ -38,7 +38,7 @@ use std::path::PathBuf;
 
 use jadpo_check::deployables::{Deployable, Deployables};
 use jadpo_diag::{Decider, Diagnostic, nearest, rule};
-use jadpo_graph::manifest::{Build, build_manifest};
+use jadpo_graph::manifest::{Build, Role, build_manifest};
 use jadpo_runtime::config::Variables;
 use jadpo_term::{Block, Fact, Json, Outcome, Row, RowState, Screen};
 
@@ -203,6 +203,15 @@ fn send(call: &Call) -> Reply {
     let mut sent = Vec::new();
     for (deployable, program) in &programs {
         let reached = jadpo_check::deployables::reached(db, project, deployable);
+        // Each role and what it sees, from the app's own policy (chunk O4).
+        let roles: Vec<Role> =
+            jadpo_check::policy::sight::sights(db, project, deployable, &reached.callables)
+                .into_iter()
+                .map(|sight| Role {
+                    role: sight.role,
+                    sees: sight.sees,
+                })
+                .collect();
         let body = build_manifest(
             graph,
             &Build {
@@ -212,6 +221,7 @@ fn send(call: &Call) -> Reply {
                 compiler: VERSION,
             },
             &reached.callables,
+            &roles,
         )
         .to_text();
         let refused = |why: String| {

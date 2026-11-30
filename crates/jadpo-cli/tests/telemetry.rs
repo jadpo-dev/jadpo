@@ -88,10 +88,14 @@ pub(crate) struct Received {
 }
 
 /// A collector double on this machine: it answers every `POST` 200 and
-/// keeps what it was sent.
+/// keeps what it was sent, or, while it is down, closes each connection
+/// without reading or answering it, as a collector that can't be reached.
 pub(crate) struct Collector {
     pub address: String,
     received: Arc<Mutex<Vec<Received>>>,
+    down: Arc<std::sync::atomic::AtomicBool>,
+    /// How many connections it closed while down.
+    refused: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Collector {
@@ -100,14 +104,38 @@ impl Collector {
         let address = format!("http://{}", listener.local_addr().expect("an address"));
         let received = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&received);
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let refused = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (is_down, counted) = (Arc::clone(&down), Arc::clone(&refused));
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
+                if is_down.load(std::sync::atomic::Ordering::SeqCst) {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                    continue;
+                }
                 let kept = Arc::clone(&kept);
-                std::thread::spawn(move || answer(stream, &kept));
+                let (down, closed) = (Arc::clone(&is_down), Arc::clone(&counted));
+                std::thread::spawn(move || answer(stream, &kept, &down, &closed));
             }
         });
-        Collector { address, received }
+        Collector {
+            address,
+            received,
+            down,
+            refused,
+        }
+    }
+
+    /// Takes it down, or brings it back.
+    pub(crate) fn set_down(&self, down: bool) {
+        self.down.store(down, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// How many connections it closed while down.
+    pub(crate) fn refused(&self) -> usize {
+        self.refused.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub(crate) fn received(&self) -> Vec<Received> {
@@ -135,8 +163,15 @@ impl Collector {
     }
 }
 
-/// Reads each request on `stream`, keeping it, and answers 200.
-fn answer(stream: TcpStream, kept: &Mutex<Vec<Received>>) {
+/// Reads each request on `stream`, keeping it, and answers 200; once the
+/// collector is `down`, closes it instead, so a connection the client
+/// keeps open isn't answered either.
+fn answer(
+    stream: TcpStream,
+    kept: &Mutex<Vec<Received>>,
+    down: &std::sync::atomic::AtomicBool,
+    closed: &std::sync::atomic::AtomicUsize,
+) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let mut writer = stream.try_clone().expect("a stream");
     let mut reader = BufReader::new(stream);
@@ -167,6 +202,10 @@ fn answer(stream: TcpStream, kept: &Mutex<Vec<Received>>) {
             .unwrap_or(0);
         let mut body = vec![0; length];
         if reader.read_exact(&mut body).is_err() {
+            return;
+        }
+        if down.load(std::sync::atomic::Ordering::SeqCst) {
+            closed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             return;
         }
         kept.lock().expect("kept").push(Received {
@@ -399,6 +438,165 @@ pub(crate) fn reaches_the_collector(
     );
 }
 
+/// While the collector can't be reached (area 16, "When the collector
+/// can't be reached"; chunk O6): requests sent through `send` are
+/// answered as ever, and what their telemetry was is kept; once the
+/// collector is back, the next requests send what was kept, oldest first,
+/// with no value from the app's data in any of it. The collector closes
+/// every connection while it is down, so nothing is read or answered.
+/// Refusals are sent, since a failed request's whole trace always goes,
+/// each named by the `X-Request-Id` it came with. Natively what is kept is
+/// on disk below `buffer`, each payload a file the app's user alone may
+/// read.
+pub(crate) fn outlasts_an_outage(
+    collector: &Collector,
+    buffer: Option<&Path>,
+    send: impl Fn(&str, &str, &[(&str, &str)], &str) -> u16,
+) {
+    collector.set_down(true);
+    let begun = Instant::now();
+    let greeted = send(
+        "POST",
+        "/greeting",
+        &[],
+        &format!("{{\"name\": \"{NAME}\"}}"),
+    );
+    assert_eq!(
+        greeted, 200,
+        "a request is answered while telemetry is down"
+    );
+    for _ in 0..3 {
+        let refused = send(
+            "POST",
+            "/greeting",
+            &[("X-Request-Id", "kept-while-down")],
+            "{\"name\": \"Nemo\"}",
+        );
+        assert_eq!(
+            refused, 422,
+            "a request is answered while telemetry is down"
+        );
+    }
+    // Answered without waiting for the collector, which a send gives ten
+    // seconds.
+    assert!(
+        begun.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        begun.elapsed()
+    );
+    // The collector was tried, and closed the connection.
+    let until = Instant::now() + Duration::from_secs(30);
+    while collector.refused() == 0 {
+        assert!(Instant::now() < until, "the collector was never tried");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let before = collector.received().len();
+    assert!(
+        !collector.received()[..before]
+            .iter()
+            .any(|one| one.body.contains("kept-while-down")),
+        "sent while the collector was down"
+    );
+    if let Some(buffer) = buffer {
+        let until = Instant::now() + Duration::from_secs(30);
+        let kept = loop {
+            let kept = kept_files(buffer);
+            if kept
+                .iter()
+                .any(|(_, text)| text.contains("kept-while-down"))
+            {
+                break kept;
+            }
+            assert!(
+                Instant::now() < until,
+                "the refusals' traces weren't kept below {}: {:?}",
+                buffer.display(),
+                kept.iter().map(|(path, _)| path).collect::<Vec<_>>()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        for (path, text) in &kept {
+            assert!(!text.contains(NAME), "{} holds a value", path.display());
+            assert!(!text.contains("Nemo"), "{} holds a value", path.display());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(path).expect("kept").permissions().mode();
+                assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+            }
+        }
+    }
+    collector.set_down(false);
+    // Once the program's wait is over, a request sends what was kept.
+    let arrived = |received: &[Received]| {
+        received[before..]
+            .iter()
+            .any(|one| one.path == "/v1/traces" && one.body.contains("kept-while-down"))
+    };
+    let until = Instant::now() + Duration::from_secs(60);
+    while !arrived(&collector.received()) {
+        assert!(
+            Instant::now() < until,
+            "what was kept never arrived: {:#?}",
+            collector
+                .received()
+                .iter()
+                .map(|one| one.path.as_str())
+                .collect::<Vec<_>>()
+        );
+        let after = send(
+            "POST",
+            "/greeting",
+            &[("X-Request-Id", "sent-after")],
+            "{\"name\": \"Nemo\"}",
+        );
+        // Refused, or past the route's rate limit, which a long wait
+        // reaches.
+        assert!(matches!(after, 422 | 429), "{after}");
+        std::thread::sleep(Duration::from_millis(1_000));
+    }
+    let received = collector.received();
+    for one in &received[before..] {
+        assert!(!one.body.contains(NAME), "a value was sent: {}", one.body);
+        assert!(!one.body.contains("Nemo"), "a value was sent: {}", one.body);
+    }
+    // What was kept came before what was sent once the collector was back.
+    let first_kept = received[before..]
+        .iter()
+        .position(|one| one.body.contains("kept-while-down"))
+        .expect("kept");
+    let first_after = received[before..]
+        .iter()
+        .position(|one| one.body.contains("sent-after"));
+    assert!(
+        first_after.is_none_or(|after| first_kept < after),
+        "{:#?}",
+        received.iter().map(|one| &one.path).collect::<Vec<_>>()
+    );
+}
+
+/// Each payload kept below `folder`, however deep, and what it says.
+fn kept_files(folder: &Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut out = Vec::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if path.is_dir() {
+                folders.push(path);
+            } else if !name.starts_with('.') {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                out.push((path, text));
+            }
+        }
+    }
+    out
+}
+
 /// `jadpo dev --export-telemetry`, interpreted, sends to the collector
 /// what a deployable sends, and keeps it on the machine, where `jadpo
 /// traces`, `metrics` and `logs` read it.
@@ -450,6 +648,31 @@ fn jadpo_dev_sends_spans_metrics_and_logs_and_keeps_them() {
                 .expect("kept");
         assert!(!text.contains(NAME), "{kept} kept a value");
     }
+    drop(dev);
+}
+
+/// `jadpo dev --export-telemetry`, interpreted, keeps what its collector
+/// can't be sent in `build/dev/telemetry/unsent/`, answering every request
+/// meanwhile, and sends it once the collector is back (chunk O6).
+#[test]
+fn jadpo_dev_keeps_what_the_collector_cant_be_sent() {
+    let collector = Collector::start();
+    let dir = tempdir::Dir::new("telemetry-dev-outage");
+    project_at(dir.path(), APPLICATION);
+    std::fs::write(
+        dir.path().join(".env.local"),
+        format!("COLLECTOR={}\n", collector.address),
+    )
+    .expect("written");
+    let env = Environment::empty().with_cwd(dir.path());
+    let records = run(&["records".to_string(), "update".to_string()], &env);
+    assert_eq!(records.code, 0, "{}{}", records.stdout, records.stderr);
+    let dev = Dev::start_exporting(dir.path());
+    outlasts_an_outage(
+        &collector,
+        Some(&dir.path().join("build/dev/telemetry/unsent")),
+        |method, path, headers, body| dev.send(method, path, headers, body).status,
+    );
     drop(dev);
 }
 
