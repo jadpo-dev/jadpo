@@ -121,17 +121,30 @@ pub struct Build<'a> {
     pub compiler: &'a str,
 }
 
+/// One role held across the whole application and what its holders may
+/// see, as the manifest protocol sends it (area 16, "Who may read the
+/// telemetry"; chunk O4): `desk.StaffRole.admin`, and the keys of the
+/// actions, queries and routes it sees, sorted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Role {
+    pub role: String,
+    pub sees: Vec<String>,
+}
+
 /// The manifest a monitoring product decodes one build's telemetry
 /// against (area 16, "The manifest protocol"): the build's stamp and each
 /// node the deployable reaches that has a place in the source, in key
 /// order, with its key (what `jadpo.identity` carries), kind, name, domain,
 /// file and lines (what `jadpo.source` points into). Nothing else: no
 /// description, digest or edge, so a product holds no more of the app than
-/// decoding needs, and every part of it is decided by the build id.
+/// decoding needs, and every part of it is decided by the build id. With
+/// `roles`, the app's roles held across the whole application and what
+/// each sees (chunk O4): an addition, so `protocol` stays 1.
 pub fn build_manifest(
     graph: &Graph,
     build: &Build<'_>,
     reached: &std::collections::BTreeSet<Key>,
+    roles: &[Role],
 ) -> Value {
     let mut nodes: Vec<&Node> = reached
         .iter()
@@ -168,6 +181,30 @@ pub fn build_manifest(
                 .collect(),
         ),
     );
+    if !roles.is_empty() {
+        out.set(
+            "roles",
+            Value::Array(
+                roles
+                    .iter()
+                    .map(|role| {
+                        let mut entry = Value::object();
+                        entry.set("role", role.role.as_str());
+                        entry.set(
+                            "sees",
+                            Value::Array(
+                                role.sees
+                                    .iter()
+                                    .map(|key| Value::from(key.as_str()))
+                                    .collect(),
+                            ),
+                        );
+                        entry
+                    })
+                    .collect(),
+            ),
+        );
+    }
     out
 }
 

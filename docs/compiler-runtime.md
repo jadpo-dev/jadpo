@@ -932,11 +932,11 @@ a copy `jadpo_test::database::TestDatabases` makes, through
 
 **Outside, access and services** (areas 8, 10, 11 and 12). A package's
 declarations are its files' parts: a `package` node for its index, keyed
-by the name its declarations are written through (`package SwiftCouriers`,
+by the name its declarations are written through (`package SwiftSenders`,
 `package Postcodes.v2` while two versions are held), with its version
 folder, whether it is a library or provider and whether it is installed;
 a `resource` and an `operation` for each of a provider's resources and
-operations (`operation SwiftCouriers.pickups.create`, under its resource,
+operations (`operation SwiftSenders.pickups.create`, under its resource,
 with its method, path, input and output, `raises` edges to its failures);
 and a `capability_mapping` for each `provide <capability>`, which its
 package `provides` and which `calls` each operation a `call:` in it names.
@@ -954,7 +954,7 @@ its own (`graph::areas`): `outside_nodes`, a `connection` for each entry of
 `uses` edges to its package and the settings it reads), a `host` for each
 row of the network report (one list, `connections::hosts`, so the report
 and the graph never disagree), keyed by its connection and, where a
-setting chooses one, the environment (`host couriers.live`), so a changed
+setting chooses one, the environment (`host senders.live`), so a changed
 address reads as a change, not a new host, and a `lock_entry` for each line
 of `jadpo.lock` under its package; `access_nodes`, a `principal` for each
 kind of caller (using its entity and subject field), an
@@ -2296,6 +2296,29 @@ erasure a step, and then the check every test that erases runs
 (`export_after_erasure`). It runs on a database as an action test does,
 once, with no crash runs.
 
+**What a failed test reports** (area 13, "What a failed test reports";
+chunk W3). `test_run::once` hands back `Ran::what_ran`
+(`test_run::WhatRan`): the run's spans, taken from its `Ctx`; each event
+`Ctx::emitted` holds with the span it was emitted in, the innermost open
+when its step committed (`Ctx::emitted_in`); each delivery
+`test_steps::after_step` attempted between the steps
+(`test_steps::Attempted`: its event and subscriber as written, the spans
+its run began, how it ended and, for one to be tried again, its attempt and
+when, read back from `jadpo_deliveries`); and the clock at the start and at
+the end. `jadpo_test::what_ran::tell` makes the report's lines from it on a
+failed test, whichever executor ran it: each span a line, nested by its
+parents, a read or write named from its site's source as `jadpo trace`
+names one, and each delivery a `then` line with its subscriber's spans
+under it; a run of the same line with nothing under it is told once, with
+how many times. `screen.rs` shows them as `what ran`, `clock` and `fakes`
+before `data`, `trace`, `rule` and `rerun`, the last 20 lines of what ran
+without `--full`; `--json` has them as `ran`, `clock` and `fakes`. A
+record keeps each delivery and the clock (`record::Entry::Delivery` and
+`Entry::Clock`), so the differential run, the workerd comparison's
+included, holds every executor to what the report is made from, and
+`compiled::compare` also holds each test that failed both ways to the same
+`what ran`.
+
 **Differential test.** Every test runs interpreted and compiled, as Gleam
 runs one
 [language test project](https://raw.githubusercontent.com/gleam-lang/gleam/main/test/language/Makefile)
@@ -3117,6 +3140,18 @@ trace` reads. Every delivery attempt reaches the call log
 (`DeliveryAttempt`, with its event, trace and time), which `jadpo dev`
 keeps for the timeline of the request whose trace it carries.
 
+**`jadpo why`** (area 17; chunk E0b) reads those documents, the compiler's
+view of the project and the local database, in the CLI alone. The
+timeline keeps three more things for it: whether the failure that ended
+an invocation was concealed by policy (its `concealed_by` field), each
+event's outbox id from the outbox insert's parameters, and what a cache
+did for each display read (`Ctx::cache_seen`, out of line, called where
+`caches::read` and a record cache decide), which a test's record also
+keeps as a `cache` line, so the differential holds both executors to
+it. `Ctx::set_caller` keeps the caller as they sign in, since a request's
+caller is cleared before its timeline is handed on. A delivery attempt
+carries its outbox id and its failure's code.
+
 **Telemetry** (area 16, "Telemetry"; chunk O1). `jadpo_runtime::
 telemetry` sends what an invocation did over OTLP as JSON, built
 entirely from what the runtime already keeps: a span's parent is the
@@ -3144,6 +3179,26 @@ duration a threshold names is a histogram bucket (`RuntimePlan::
 buckets`). A start with nowhere to send fails
 (`deployable::start`).
 
+**When the collector can't be reached** (area 16, "When the collector
+can't be reached"; chunk O6). `Telemetry::answered` and `flush` hand
+one `Sender` to the host's deferred work: it sends what is new while
+nothing waits, and keeps it in the program's `telemetry::unsent::Unsent`
+while something does or the collector can't be reached
+(`Delivery::of`: no answer, 429, 502, 503 or 504), then sends what
+waits, oldest first, `MOST_A_SEND` at a time, holding the buffer's
+`claim` so one sender at a time takes it. `Retry`, one a program thread,
+waits 1 s doubling to 60 s between tries. What was dropped is kept as
+counts (`Dropped`) and posted as `otlp::dropped`, a metrics payload of
+its own, once the collector has taken something, counted off when it is
+taken. Workers keep the default, `InMemory` (4 MiB); a native
+deployable makes one `jadpo_host_native::unsent::OnDisk` as it starts
+(`telemetry_unsent`), shared by every worker as `Arc`, in the folder
+`unsent::folder` names below `JADPO_TELEMETRY_BUFFER`, each change made
+holding the folder's `.lock` and each sender holding `.sending`
+(`File::lock`), so processes sharing it never take one payload twice;
+`jadpo dev --export-telemetry` makes one in `build/dev/telemetry/
+unsent/`.
+
 **Trace context from outside** (area 16, "Trace context and request IDs
 from outside"; chunk O2). `telemetry::incoming` reads what a request
 brings, each header one line within 256 bytes in its own format or not
@@ -3164,7 +3219,13 @@ of its own.
 **The manifest protocol** (area 16, "The manifest protocol"; chunk O3).
 `jadpo_graph::manifest::build_manifest` is the build manifest's view for
 one deployable, the nodes `Reached::callables` holds that have a place,
-without descriptions, digests or edges. `jadpo manifest send` makes each
+without descriptions, digests or edges, and `roles` (chunk O4):
+`jadpo_check::policy::sight::sights` takes each role held across the
+whole application and asks of each action and query reached, and each
+route served, what route checking asks (`reach::reached`, `line_gate`,
+`query_gate`), counting a grant only when it names the role,
+`Access.authenticated` or `Access.public` and the effect isn't on a
+tenant's records. `jadpo manifest send` makes each
 deployable's program as `jadpo build` does (`stamp::program`) for its
 build id, reads the endpoint and credential with `telemetry::
 destination_by_variable`, which reads only those two settings, and
@@ -4957,7 +5018,10 @@ beside a test Worker's crate, `jadpo-test-worker`, a `cdylib` whose
 runtime's on; only `jadpo-test` turns it on, and no deployable), builds
 it for `wasm32-unknown-unknown` in the dev profile without debug
 information (`jadpo_codegen::cargo::build_module`), offline, in a
-workspace kept under `target/jadpo-compiled/workerd/`, binds it with
+workspace kept under `target/jadpo-compiled/workerd/`, linked with a
+deployable's stack by the same build script
+(`jadpo_codegen::deployable::stack_script`, writing
+`jadpo_std::compiled::WASM_STACK_BYTES`), binds it with
 `jadpo_codegen::workers::bind`, and serves it under the pinned workerd
 with a shim of its own, its outbound network `local` alone. Every test
 that runs a Worker finds workerd through one installer,
@@ -4983,8 +5047,11 @@ timer or clock, as a test's host has none.
 It answers `Answered`: the record's lines, the rows its stores held when
 it used one (`test_run::rows`, over the same connections), how the run
 ended, whether a delivery between its steps failed for good, the fakes'
-use, the steps it reached, what its keyed calls did and a generated
-route test's answers. The runner judges that as it judges a run of its
+use, the steps it reached, what its keyed calls did, a generated
+route test's answers, and the most of the module's stack in use as a
+callable was entered (`jadpo_runtime::deepest_stack`, the low-water mark
+of the address `Ctx::enter` already reads to refuse a callable with under
+`WASM_STACK_RESERVE` left, reset as each run starts). The runner judges that as it judges a run of its
 own (`outcome::Ending`, `fake_rule`, and `generated::judge` for a route's
 generated test), crashes a test the project writes again at each step it
 reached (`run::crash_runs`), each run on a fresh copy, and builds the record
@@ -5000,11 +5067,36 @@ step of the `wasm32` group, whose job builds for wasm32 already): area 7's
 delivered before the next line, and its fixtures, and 4 generated), a
 write after an outside call (1 and 3 generated), teaching example 27's
 guest house (5, a passkey registered and signed in with, lost, and
-replaced after a magic link, and 7 generated) and a person no test erases
+replaced after a magic link, and 7 generated), the golden todo (a route
+test of the harness's own, a todo added, edited, read and listed by its
+owner, and 18 generated) and a person no test erases
 (the test generated for them), every test passing with the interpreter's
 records, statements, events and rows among them. Nearly
 all of the step's time is building and binding the module, which is kept
-warm between runs. *Rejected:* the release profile,
+warm between runs.
+
+*The test Worker's stack* (decided by Richard, who accepted Claude's
+recommendation, 2026-11-28). The test Worker runs on the stack a
+deployable is linked with, from the one constant, so a test runs what
+production runs: on WebAssembly's default megabyte, less the reserve, a
+route had 768 KiB, the guest house's first sign-in reached it, and chunk
+after chunk boxed its own futures to fit. Growth is caught instead by a
+headroom check in the same step: each project's deepest use across its
+runs (`Compared::stack`) must stay within half of `WASM_STACK_BYTES`,
+4 MiB. Measured on 2026-11-28 in the dev profile, whose frames are larger
+than a release build's: the guest house's first sign-in 767 KiB, the
+golden todo's adding and editing 715 KiB, every other project between
+524 and 712 KiB. Half leaves today's heaviest route five times its use
+before the check fails, and when it does, the other half is still there
+for what a route test doesn't reach: a recursion to `MAX_DEPTH` through
+the route's functions, which takes a few megabytes of large frames, and
+the reserve. The boxed futures stay, since each keeps a request's frame
+small in production too. *Rejected:* keeping the default stack as the
+check, which tested a limit no deployable has and made every frame that
+grew a test failure in a chunk that didn't cause it; a second literal
+for the test Worker's stack, which could drift from the deployable's.
+
+*Rejected:* the release profile,
 which would build every runtime crate optimised for tests that run in
 seconds unoptimised; one target folder with
 the native harness, whose builds would then wait on each other's lock;

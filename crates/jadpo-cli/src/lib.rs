@@ -97,5 +97,6 @@ mod type_page;
 mod type_reference;
 pub mod verifier;
 pub mod watch;
+mod why;
 
 pub use run::{Output, Session, run, spinner};

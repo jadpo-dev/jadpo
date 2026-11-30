@@ -1,0 +1,14 @@
+use planning/entities { Todo }
+use planning/types { TodoView }
+use planning/failures { TodoNotFound }
+use planning/queries { find_todo }
+use planning/events { ReminderDue }
+
+/// Asks to be reminded of a todo.
+action remind(todo_id: Todo.id) fails TodoNotFound -> TodoView {
+    var todo: TodoView = attempt find_todo(todo_id)
+    emit ReminderDue {
+        todo_id: todo.id
+    }
+    return todo
+}

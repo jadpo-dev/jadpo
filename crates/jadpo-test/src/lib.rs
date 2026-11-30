@@ -55,6 +55,7 @@ mod run;
 mod screen;
 mod select;
 pub mod watch;
+pub mod what_ran;
 pub mod workerd;
 pub mod workerd_install;
 
@@ -997,6 +998,7 @@ mod a_person_tests {
                 rerun: String::new(),
                 kept: Vec::new(),
                 trace: None,
+                what_ran: crate::what_ran::WhatRan::default(),
             })),
             record: None,
         }

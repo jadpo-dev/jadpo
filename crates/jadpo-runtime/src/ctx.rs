@@ -296,6 +296,9 @@ pub struct Ctx<'p> {
     /// identity key, in the order they committed: what `assert emitted`
     /// reads (area 13, "Events and query cost").
     emitted: Vec<(String, Value)>,
+    /// The span each of `emitted` was emitted in, the innermost open when
+    /// its step committed: what a failed test's report tells (chunk W3).
+    emitted_in: Vec<Option<u32>>,
     /// What background work carries while it runs.
     background: Background,
     /// What it reaches outside itself, through its host.
@@ -423,6 +426,7 @@ impl<'p> Ctx<'p> {
             signed_in: Vec::new(),
             erased: Vec::new(),
             emitted: Vec::new(),
+            emitted_in: Vec::new(),
             started: None,
             background: Background::default(),
             capabilities,
@@ -771,7 +775,9 @@ impl<'p> Ctx<'p> {
     #[inline(never)]
     pub fn timeline(&self) -> Option<Box<crate::timeline::Timeline>> {
         let watch = self.capabilities.timeline()?;
-        watch.set_caller(self.caller.as_ref().map(|caller| caller.key.clone()));
+        if let Some(caller) = &self.caller {
+            watch.set_caller(Some(caller.key.clone()));
+        }
         Some(Box::new(watch.taken()))
     }
 
@@ -781,6 +787,38 @@ impl<'p> Ctx<'p> {
     pub(crate) fn timeline_raised(&self, failure: &crate::Failure) {
         if let Some(watch) = self.capabilities.timeline() {
             watch.raised(failure);
+        }
+    }
+
+    /// Keeps what a cache did for a route's display read (area 6, "Where a
+    /// read comes from"; chunk E0b): in the timeline, when one is kept, for
+    /// `jadpo why --query`, and in a test's record, so the executors are
+    /// held to the same. Out of line, so a cache's read keeps no room for
+    /// it on the stack.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn cache_seen(
+        &self,
+        cache: &jadpo_std::caches::RouteCache,
+        revision: Option<i64>,
+        how: crate::timeline::CacheHow,
+    ) {
+        let key = cache
+            .key
+            .rsplit_once(' ')
+            .map_or(cache.key.as_str(), |(key, _)| key);
+        #[cfg(feature = "testing")]
+        if let Some(record) = self.host().record() {
+            record.push(crate::record::Entry::Cache(format!("{key} {}", how.word())));
+        }
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.cached(crate::timeline::Cached {
+                key: key.to_string(),
+                store: cache.store.clone(),
+                keep_ms: cache.keep_ms,
+                revision,
+                how,
+            });
         }
     }
 
@@ -1064,9 +1102,22 @@ impl<'p> Ctx<'p> {
     /// policy compiled into each statement applies to it (area 9). Whoever
     /// signed in, or no one, it is never the system.
     pub fn set_caller(&mut self, caller: Option<Caller>) {
+        if caller.is_some() && self.capabilities.watching() {
+            self.timeline_caller(caller.as_ref());
+        }
         self.caller = caller;
         self.background.set_system(None);
         self.unpoliced = false;
+    }
+
+    /// Keeps who signed in in the timeline as they do, since the request's
+    /// caller is cleared before its timeline is handed on (chunk E0b).
+    #[cold]
+    #[inline(never)]
+    fn timeline_caller(&self, caller: Option<&Caller>) {
+        if let (Some(watch), Some(caller)) = (self.capabilities.timeline(), caller) {
+            watch.set_caller(Some(caller.key.clone()));
+        }
     }
 
     /// Runs what follows with no caller and without policy: a call a test,
@@ -1675,7 +1726,16 @@ impl<'p> Ctx<'p> {
 
     /// Keeps, in a test, the events a step that committed kept.
     pub(crate) fn note_emitted(&mut self, emitted: Vec<(String, Value)>) {
+        let span = self.spans.innermost();
+        self.emitted_in
+            .extend(std::iter::repeat_n(span, emitted.len()));
         self.emitted.extend(emitted);
+    }
+
+    /// The span each event [`Ctx::emitted`] holds was emitted in, by its
+    /// place in [`Ctx::spans`], in the same order (chunk W3).
+    pub fn emitted_in(&self) -> &[Option<u32>] {
+        &self.emitted_in
     }
 
     /// In a test, every event its committed steps kept so far, by its
@@ -1934,12 +1994,45 @@ impl<'p> Ctx<'p> {
 fn stack_low() -> bool {
     let here = 0u8;
     let at = std::ptr::addr_of!(here) as usize;
+    DEEPEST_AT.fetch_min(at, std::sync::atomic::Ordering::Relaxed);
     at < crate::WASM_STACK_RESERVE
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn stack_low() -> bool {
     false
+}
+
+/// The least address of the module's own stack a callable has been
+/// entered at since [`reset_deepest_stack`]: what [`stack_low`] read.
+#[cfg(target_arch = "wasm32")]
+static DEEPEST_AT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// How much of a WebAssembly module's own stack, in bytes, was in use at
+/// the deepest a callable was entered since [`reset_deepest_stack`], as
+/// [`Ctx::enter`] measures what is left: [`crate::WASM_STACK_BYTES`] less
+/// that. A test Worker answers it with each run, so a test can hold the
+/// routes it runs to a share of the stack (docs/compiler-runtime.md §2.6,
+/// "Route tests on workerd"). Natively, and before any callable, it is 0.
+#[cfg(target_arch = "wasm32")]
+pub fn deepest_stack() -> usize {
+    match DEEPEST_AT.load(std::sync::atomic::Ordering::Relaxed) {
+        usize::MAX => 0,
+        at => crate::WASM_STACK_BYTES.saturating_sub(at),
+    }
+}
+
+/// How much of a WebAssembly module's own stack was in use at the deepest
+/// a callable was entered: natively, where there is none, 0.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn deepest_stack() -> usize {
+    0
+}
+
+/// Starts [`deepest_stack`]'s measure again.
+pub fn reset_deepest_stack() {
+    #[cfg(target_arch = "wasm32")]
+    DEEPEST_AT.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
 }
 
 #[cfg(test)]
