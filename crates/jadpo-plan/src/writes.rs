@@ -33,8 +33,8 @@ use jadpo_graph::{Key, Kind, TypeRef};
 use jadpo_std::read::MissingValue;
 use jadpo_std::read::{Field, Record, SqlType};
 use jadpo_std::write::{
-    FileCheck, Guard, Raises, Refusal, Returned, RowCheck, RuleValue, VersionCheck, WriteOp,
-    WriteParam, WritePlan, WriteSource,
+    FileCheck, Guard, HeldApart, Raises, Refusal, Returned, RowCheck, RuleValue, VersionCheck,
+    WriteOp, WriteParam, WritePlan, WriteSource,
 };
 
 use jadpo_sql::Bind;
@@ -655,6 +655,15 @@ impl Planner<'_> {
         let store = entity_model.store.clone()?;
         let table = entity_model.table.as_str();
         let lifecycle = entity_model.lifecycle.as_ref();
+        // The fields a cache keeps this entity's entries apart by, whose
+        // values the statement gives back, before and after (area 5, "What
+        // a change clears"; chunk Q15).
+        let apart: Vec<String> = self
+            .apart
+            .get(&entity_model.name)
+            .cloned()
+            .unwrap_or_default();
+        let record_columns = returning(entity_model);
         // The lifecycle transition it runs, as the lifecycle declares it.
         let transition = match transition {
             Some(key) => {
@@ -1571,15 +1580,30 @@ impl Planner<'_> {
                     version,
                     sql: text::row_version(table),
                 });
+                // An update reads the values it replaces in its own
+                // statement, locking the row as it reads it, and gives them
+                // back after the record (chunk Q15); a delete gives back
+                // what it removed below.
+                let updates = transition.is_some() || *op == WriteOp::Update;
+                let befores: Vec<String> = if updates {
+                    apart.iter().map(|column| text::before(column)).collect()
+                } else {
+                    Vec::new()
+                };
                 let write = |conditions: &[String]| {
-                    let mut sql = match op {
-                        _ if transition.is_some() => text::update(table, &assignments),
-                        WriteOp::Update => text::update(table, &assignments),
-                        _ => text::delete(table),
+                    let mut sql = if updates {
+                        text::update(table, &assignments)
+                    } else {
+                        text::delete(table)
                     };
+                    if !befores.is_empty() {
+                        text::from_before(&mut sql, table, &apart, &id);
+                    }
                     text::where_clause(&mut sql, conditions, "");
                     if *op == WriteOp::Update {
-                        text::returning(&mut sql, &returning(entity_model));
+                        text::returning_also(&mut sql, &record_columns, &befores);
+                    } else if !befores.is_empty() {
+                        text::returning_also(&mut sql, &apart, &befores);
                     }
                     sql
                 };
@@ -1606,10 +1630,20 @@ impl Planner<'_> {
         // record, and with it whatever its `active:` still decides.
         let mut signs_out = false;
         let (sql, unpoliced) = if *op == WriteOp::Delete && transition.is_none() {
+            // What it removed of the fields a cache keeps entries apart by,
+            // after each `id` it gives back (chunk Q15).
             let wrap = |sql: &str| {
                 let mut returning_ids = sql.to_string();
-                text::returning(&mut returning_ids, &["id"]);
-                crate::purge::signing_out(model, entity_model, &returning_ids, &self.sign_in)
+                let mut given = vec!["id".to_string()];
+                given.extend(apart.iter().cloned());
+                text::returning(&mut returning_ids, &given);
+                crate::purge::signing_out(
+                    model,
+                    entity_model,
+                    &returning_ids,
+                    &self.sign_in,
+                    &apart,
+                )
             };
             match wrap(&sql) {
                 Some(wrapped) => {
@@ -1620,11 +1654,42 @@ impl Planner<'_> {
                     };
                     (wrapped, plain)
                 }
-                None => (sql, unpoliced),
+                None if apart.is_empty() => (sql, unpoliced),
+                None => {
+                    let gave = |mut sql: String| {
+                        text::returning(&mut sql, &apart);
+                        sql
+                    };
+                    (gave(sql), unpoliced.map(gave))
+                }
             }
         } else {
             (sql, unpoliced)
         };
+        // Where its row holds each value a cache keeps entries apart by.
+        let held_apart: Vec<HeldApart> = apart
+            .iter()
+            .enumerate()
+            .map(|(i, column)| {
+                let (i, k) = (i as u32, apart.len() as u32);
+                let after = record_columns
+                    .iter()
+                    .position(|held| held == column)
+                    .map(|at| at as u32);
+                let (before, after) = match op {
+                    WriteOp::Create => (None, after),
+                    WriteOp::Update => (Some(record_columns.len() as u32 + i), after),
+                    WriteOp::Delete if transition.is_some() => (Some(k + i), Some(i)),
+                    WriteOp::Delete if signs_out => (Some(1 + i), None),
+                    WriteOp::Delete => (Some(i), None),
+                };
+                HeldApart {
+                    field: column.clone(),
+                    before,
+                    after,
+                }
+            })
+            .collect();
         // What each refusal raises: an arm's failure, a missing record's
         // not-found failure, or a record deleted since it was loaded.
         let mut refusals: Vec<Refusal> = Vec::new();
@@ -1773,6 +1838,8 @@ impl Planner<'_> {
         Some(WriteSitePlan {
             plan: WritePlan {
                 clears: Vec::new(),
+                entity: entity_model.name.clone(),
+                apart: held_apart,
                 store,
                 op: *op,
                 sql,
@@ -2068,6 +2135,8 @@ impl Planner<'_> {
         Some(WriteSitePlan {
             plan: WritePlan {
                 rules,
+                entity: entity.name.clone(),
+                apart: Vec::new(),
                 store: redis_entity.store.clone(),
                 op: site.op,
                 sql: String::new(),
@@ -2212,6 +2281,8 @@ impl Planner<'_> {
         Some(WriteSitePlan {
             plan: WritePlan {
                 clears: Vec::new(),
+                entity: person.name.clone(),
+                apart: Vec::new(),
                 store,
                 op: WriteOp::Delete,
                 sql,
@@ -2944,6 +3015,7 @@ pub(crate) fn plans(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
+        apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
     };
     let mut out = Vec::new();
@@ -2993,6 +3065,7 @@ pub(crate) fn erasure_tests(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
+        apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
     };
     persons

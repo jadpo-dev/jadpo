@@ -6173,15 +6173,22 @@ own ([A Redis store on Workers](#a-redis-store-on-workers)).
 Each entry is one key, `jadpo:cache:entry:` and 32 hex digits of a hash of
 the query, the caller and the arguments, expiring with its `keep:`. A
 record cache's copy is one too, hashed from its entity and the record's
-`id` alone, since one copy serves every caller, and listed under its
-entity only. Each
-entity has a generation, `jadpo:cache:generation:<Entity>`, and a set of
-the entries that read it, `jadpo:cache:entries:<Entity>`, kept a day and a
-minute after its latest entry. A read is one `MGET` of the generations and
-the entry. Keeping an entry is one transaction (`SET` with `PX`, and
-`SADD` and `PEXPIRE` for each entity), with the generations read again in
-the same write. A clear is one transaction of `INCR`, `SMEMBERS` and `DEL`
-for each entity, then a `DEL` of the entries the sets named. A cache that
+`id` alone, since one copy serves every caller. Each tag has a
+generation, `jadpo:cache:generation:<tag>`, and a set of the entries
+listed under it, `jadpo:cache:entries:<tag>`, kept a day and a minute
+after its latest entry. A tag is an entity, `Product`, for the entries
+that read it whole; and, for the entries kept apart by values
+([What a change clears](05-data.md#what-a-change-clears)), a value's,
+`Product:category_id=` and 32 hex digits of a hash of the value, the
+entity's whole, `Product:*`, and the fields', `Product:category_id`,
+which moves with the entity's own on each change that knows its values.
+
+A read is one `MGET` of the generations and the entry, and one more of
+the tenants' generations for an entry kept apart by tenant. Keeping an
+entry is one transaction (`SET` with `PX`, and `SADD` and `PEXPIRE` for
+each tag it is listed under), with the generations read again in the
+same write. A clear is one transaction of `INCR`, `SMEMBERS` and `DEL`
+for each tag, then a `DEL` of the entries the sets named. A cache that
 doesn't answer within a second, refuses or breaks is left alone for 10
 seconds, its reads going to the database, and logged once as
 `caches.fallback`, never with a key. Two apps sharing a database share
