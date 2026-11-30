@@ -3226,10 +3226,14 @@ third, when its `when:` doesn't hold
   record: a bad `project_id` is `ProjectNotFound`.
 - **A database rule refuses it:** a unique rule, or a `restricted`
   reference blocking a delete.
+- **A rule across the entity's fields refuses it:** the record it would
+  store breaks one, such as a booking ending before it starts
+  ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 
 Map each rule a write can break in its `conflict:` block, keyed by the
 rule: `Project.name_per_owner` (a named unique rule), `User.email` (a
-unique field) or `Todo.project_id` (a reference that blocks deleting a
+unique field), `Booking.ends_after_start` (a rule across the entity's
+fields) or `Todo.project_id` (a reference that blocks deleting a
 project). The compiler knows which rules every write can break, so a
 missing mapping is a compile error, and there is no catch-all. The
 database's own error is kept as the failure's internal cause
@@ -3303,8 +3307,11 @@ action close_project(project: Project) fails ProjectHasTodos -> Unit {
 
 What a write can break follows from what it writes:
 
-- a create: every unique rule of its entity;
-- an update: the unique rules over the fields it sets;
+- a create: every unique rule of its entity, and every rule across its
+  fields that the values it gives don't prove;
+- an update: the unique rules over the fields it sets, and each rule
+  across the entity's fields over a field it writes that the values it
+  gives don't prove;
 - a delete: each `restricted` reference to the record, or to a record its
   delete cascades to.
 
@@ -3602,6 +3609,151 @@ test "the second rename from one read_copy answers 409" {
   `If-Match` ([Conditional headers](07-http.md#conditional-headers)), so
   the version is a field like any other, in OpenAPI, the API record and a
   route test.
+- **A stale version beside a broken rule.** A rule across the entity's
+  fields that the change's own values break
+  ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields))
+  is refused before anything is sent, whatever version the copy was
+  made from, since the change is wrong from any copy. A rule checked in
+  the statement, against fields the change leaves as stored, comes after
+  the version: those stored values may be the ones someone else saved,
+  so the client reads the record again first.
+
+```jadpo check project=old-copy-rules file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/types/moment.jadpo hidden
+/// A moment a booking starts or ends.
+type Moment = Instant {}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/failures/booking_backwards.jadpo hidden
+/// The booking would end before it starts.
+type BookingBackwards = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/failures/booking_changed.jadpo hidden
+/// Someone changed the booking since this copy was read.
+type BookingChanged = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/entities/booking.jadpo hidden migrate=initial
+use stays/types { Moment }
+
+/// A room booked from one moment to another.
+entity Booking {
+    id: Uuid
+    starts: Moment
+    ends: Moment
+    version: RecordVersion
+
+    rule ends_after_start: ends > starts
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/actions/rebook.jadpo hidden
+use stays/entities { Booking, BookingNotFound }
+use stays/types { Moment }
+use stays/failures { BookingBackwards, BookingChanged }
+
+/// Moves a booking to new times, from the copy at `version`.
+action rebook(
+    booking_id: Booking.id,
+    starts: Moment,
+    ends: Moment,
+    version: Booking.version
+) fails BookingNotFound, BookingBackwards, BookingChanged -> Booking {
+    return attempt Booking.update(booking_id) {
+        expected_version: version
+        set: {
+            starts: starts
+            ends: ends
+        }
+        conflict: {
+            Booking.ends_after_start: BookingBackwards
+            Booking.version: BookingChanged
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/actions/move_end.jadpo hidden
+use stays/entities { Booking, BookingNotFound }
+use stays/types { Moment }
+use stays/failures { BookingBackwards, BookingChanged }
+
+/// Moves a booking's end, leaving its start as it is stored.
+action move_end(
+    booking_id: Booking.id,
+    ends: Moment,
+    version: Booking.version
+) fails BookingNotFound, BookingBackwards, BookingChanged -> Booking {
+    return attempt Booking.update(booking_id) {
+        expected_version: version
+        set: {
+            ends: ends
+        }
+        conflict: {
+            Booking.ends_after_start: BookingBackwards
+            Booking.version: BookingChanged
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-rules file=domains/stays/actions/rebook.test.jadpo hidden
+use stays/entities { Booking }
+use stays/failures { BookingBackwards, BookingChanged }
+use stays/actions { move_end }
+
+test "a rule the change's own times break comes before a stale version" {
+    var opened: Booking = make.Booking {
+        starts: "2026-03-02T09:00:00Z"
+        ends: "2026-03-02T10:00:00Z"
+    }
+    var rebooked: Booking = attempt move_end(opened.id, "2026-03-02T11:00:00Z", opened.version)
+    assert rebooked.version == 2
+    assert rebook(
+        opened.id,
+        "2026-03-02T12:00:00Z",
+        "2026-03-02T08:00:00Z",
+        opened.version
+    ) fails BookingBackwards
+    assert rebook(
+        opened.id,
+        "2026-03-02T12:00:00Z",
+        "2026-03-02T13:00:00Z",
+        opened.version
+    ) fails BookingChanged
+}
+
+test "a rule checked against the stored start comes after a stale version" {
+    var opened: Booking = make.Booking {
+        starts: "2026-03-02T09:00:00Z"
+        ends: "2026-03-02T10:00:00Z"
+    }
+    var rebooked: Booking = attempt rebook(
+        opened.id,
+        "2026-03-02T09:30:00Z",
+        "2026-03-02T10:00:00Z",
+        opened.version
+    )
+    assert rebooked.version == 2
+    assert move_end(opened.id, "2026-03-02T09:15:00Z", opened.version) fails BookingChanged
+    assert move_end(opened.id, "2026-03-02T09:15:00Z", rebooked.version) fails BookingBackwards
+}
+```
+
 - **In Redis it is the record's revision**, which Jadpo keeps on every
   record there ([Reading and writing entities in Redis](#reading-and-writing-entities-in-redis)):
   it moves on once each time an action that changed the record commits,
@@ -4366,6 +4518,13 @@ test "a product that isn't there is not found, not out of stock" {
   `data.stored_value_unproven`, as is a rule no arm maps.
 - **An arm for a rule that can't break** is `failure.rule_cannot_break`,
   as on any construction.
+- **A rule across the entity's fields** is checked the same way when an
+  update by `id` leaves a field it reads as stored, or works one out:
+  its condition joins the `WHERE`, each field the update sets replaced
+  by its new value, and the probe asks it after the others, in the order
+  the entity names its rules, a guarded transition's `when:` first. Its arm is
+  in the write's `conflict:` block, keyed by the rule
+  ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 
 ### Which isolation level an action runs at
 

@@ -710,6 +710,7 @@ commit holds it, it goes: from then on it is compared.
 | `PolicyChange.sign_in_loosened` | A commit holds it |
 | An entity shared by every tenant | `PolicyChange.shared_entity_added` | A commit holds it |
 | An own source in `packages:` | `PolicyChange.own_source_added` | A commit holds it |
+| A route or an API whose rate limits are off | `PolicyChange.rate_limit_removed` | A commit holds it |
 | A third party's package from git | `PackageChange.git_source` | A commit holds it |
 | A connection reaching a host someone else runs: not the app's own database or cache, which every app has | `NetworkChange.host_added` | A commit holds it |
 
@@ -873,6 +874,7 @@ Each change the compiler reports, and the subject it names:
 | `ApiChange.event_removed` | `planning.TodoCompleted` | An event is gone from its domain's event record |
 | `PolicyChange.route_public` | `"main GET /books"` | A route that needed a signed-in caller is open to anyone |
 | `PolicyChange.confirmation_removed` | `"main POST /payouts/{payout_id: Uuid}/send"` | A route that needed the person's passkey no longer asks for it ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey)) |
+| `PolicyChange.rate_limit_removed` | `"main POST /restocks"`, or `main` | A route's entry in the API record says `rate_limit none` where it didn't, or an API's `api main` entry does; a new route or API that says it too ([Turning a limit off](16-built-in-services.md#turning-a-limit-off-rate_limit-none)) |
 | `PolicyChange.widened` | `library.Book.read`, `library.Book.cost.read`, `lending.borrow` | A caller is added to an entity's or a field's grant, or to a listed action's or query's line; or a field's own list now follows its record's |
 | `PolicyChange.restriction_removed` | `library.Book.cost` | A field's own row, its `server_only`, or its `generated` or `immutable` is gone, from a field that is still there |
 | `PolicyChange.tenancy_loosened` | `library.Book`, or `tenant` | An entity that belonged to the tenant is shared by every tenant, or the app's tenant is gone |
@@ -1088,7 +1090,7 @@ Every command takes `--json`, and `jadpo help --json` describes them all
 | Upgrade a package | `jadpo package update <name> --plan`, then without `--plan` | Fix compile errors, then as above |
 | Explain a production event | `jadpo incident <event>` | `jadpo test new --from-event` |
 
-Not built yet: `jadpo incident` and `jadpo test new --from-event`.
+Not built yet: `jadpo incident`.
 
 ## Examples: an API change, a package upgrade and an incident
 <!-- topic: records-worked-examples (was three-journeys) -->
@@ -1205,7 +1207,7 @@ that the path number can't be decoded.
 | Build stamp | Built for native and Workers deployables: `jadpo build` writes the build id (`b_` and twelve hex digits of a SHA-256 over the deployable's program digest, the compiler, the target and `jadpo.lock`), the commit, whether the tree was modified, the compiler, the deployable and the target into the binary or module as a constant, and every event it logs carries them ([A native deployable](14-tooling.md#a-native-deployable), [A Workers deployable](14-tooling.md#a-workers-deployable)). `jadpo check` writes the manifest's `source` (`commit`, left out when git doesn't track the project, and `modified`) and `deployables`, each deployable's target, build id and the disk stores that keep it on one server (`one_server`), which digests a declared deployable's declaration too, so two deployables of one app never share one ([Declared deployables](14-tooling.md#declared-deployables)); a project with errors has none. |
 | Approval | Built: `jadpo approval` builds the before side, keeps its manifest and writes [the report](17-debugging-and-review.md#reviewing-a-change) to `build/review/`. |
 | `jadpo inspect` | Built: the manifest from the graph `jadpo check` builds, or one node and its fields ([Tools](14-tooling.md#jadpo-inspect)). |
-| Package upgrade plans, `jadpo incident` and `jadpo test new --from-event` | Not built yet. |
+| Package upgrade plans and `jadpo incident` | Not built yet. |
 | `jadpo package outdated` | Not built yet: every installed package's newer releases and advisories, listed ([Which packages have a newer release](#which-packages-have-a-newer-release-jadpo-package-outdated)). |
 
 ## Errors

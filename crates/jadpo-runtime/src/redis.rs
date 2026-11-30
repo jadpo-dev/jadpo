@@ -1906,6 +1906,7 @@ mod tests {
             erased: Vec::new(),
             signs_out: false,
             clears: Vec::new(),
+            rules: Vec::new(),
             redis: Some(Box::new(RedisWrite {
                 entity: counter(),
                 target: Some(0),
@@ -1943,6 +1944,7 @@ mod tests {
                 includes: Vec::new(),
                 versions: None,
                 sensitive: None,
+                rules: Vec::new(),
             },
             page: None,
             missing: None,

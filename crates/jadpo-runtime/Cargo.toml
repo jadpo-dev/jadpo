@@ -22,6 +22,9 @@ blake3.workspace = true
 # Unpacks a gzip file a file helper reads given `max_unpacked_size:`
 # (chunk 6.4b3); pure Rust, so it builds for wasm32.
 miniz_oxide.workspace = true
+# Decodes the legacy encoding a file helper's `encoding:` declares (chunk
+# L2b); pure Rust, so it builds for wasm32.
+encoding_rs.workspace = true
 # The passkey ceremonies (area 8, "Passkeys"; `webauthn`): a device's CBOR
 # read with `serde_cbor_2`, the reader `webauthn-rs` reads it with, pure
 # Rust, so every host checks an answer alike; the signatures are

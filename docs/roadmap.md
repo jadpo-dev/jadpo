@@ -291,41 +291,15 @@ work below (Richard, 2026-11-08).
      when one company's users all get the flag set for it, in a route and a
      subscriber, on both executors, and a non-member's `GET /flags` leaves
      it out.
-   - [ ] **B18 Turning a rate limit off** `opus · high`: area 16, "Turning a
-     limit off: `rate_limit: none`"; area 7, "The public API record" and
-     "OpenAPI"; area 18, "Acceptances". `rate_limit: none` on a route or an
-     API, `PolicyChange.rate_limit_removed`, `rate_limit none` in the
-     record, `x-jadpo-rate-limit` and `jadpo routes`, a refused credential
-     still counted and generated routes kept. Done when a route with it
-     takes a thousand requests a minute natively and on workerd, and
-     `jadpo check` fails until its acceptance is there.
+   - [x] **B18 Turning a rate limit off**: area 16, "Turning a limit off: `rate_limit: none`", and its notes, "Turning a rate limit off, as built"; area 7, "The `x-jadpo` fields" and "Breaking changes"; area 18, "Acceptances" and "What a first record holds".
 3. Debugging and review (area 17): `why` for anything but a schedule,
    `jadpo trace` and the timelines (the trace `--keep-failed` keeps, each
    step's state, an email's link to its trace), `test new --from` and
    `--from-event`, `call`, mapped `.jadpo` stacks and `jadpo incident`.
    - [x] **E0 The request timeline and `jadpo trace`**: area 17, "The request timeline in `jadpo dev`" and its "What is built", and its notes, "How the request timeline is kept and read"; area 13, "Keeping a failed test's database: `--keep-failed`"; area 16, "The inbox page".
    - [x] **E0b The other forms of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` reads its answers"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
-   - [ ] **E0c `test new --from` and `--from-event`** `opus · high` after
-     E0b: area 17, "Capturing a failing request as a test", "What the
-     captured test holds" and "From a production event"; area 13, "Shared
-     test data: fixtures". `jadpo dev`'s timeline keeping the full request
-     for this alone, in `build/dev/`; a route test written beside the
-     route, replaying it, the records it read as fixtures through the
-     entities' generated operations, personal fields replaced with
-     generated values, provider calls as `fakes:`, asserting what was
-     observed; `--from-event <file>` writing the same without fixtures.
-     Done when the page's captured test is written from a recorded
-     request and fails until its assertion is changed, and no personal
-     value reaches the test file.
-   - [ ] **E0d `jadpo call`** `opus · high` after E0c: area 17, "Running a
-     query or action: `jadpo call`", "Policy always applies" and "Writes,
-     on your machine only". One query or action against the local
-     database, `--input` JSON in and JSON out, `--as <user id>` through
-     the generated principal, no caller otherwise, `--rollback`, refused
-     against an environment marked production, each call recorded in the
-     timeline so `jadpo trace` shows it. Done when the page's two examples
-     run, a refused grant answers as through a route, and `--rollback`
-     leaves the database as it was.
+   - [x] **E0c `test new --from` and `--from-event`**: area 17, "Capturing a failing request as a test" and its "What is built", and its notes, "How a captured test is written"; `cli.test_arguments`.
+   - [x] **E0d `jadpo call`**: area 17, "Running a query or action: `jadpo call`", "Policy always applies" and "Writes, on your machine only", and its notes, "How `jadpo call` runs"; area 14, "`jadpo call`".
    - [ ] **E0e Mapped `.jadpo` stacks and `jadpo incident`** `opus · high`
      after E0d: area 17, "Errors point at the `.jadpo` line" and
      "Production incidents after the code has changed"; area 18,
@@ -348,18 +322,7 @@ work below (Richard, 2026-11-08).
      replay`. Done when `jadpo test` reports which paths its tests ran
      and a replayed production request gives the same results.
 4. Tooling completeness (area 14): interactive tests, full completion.
-   - [ ] **T5 Generated CI** `opus · high`: area 14, "Generated CI" in
-     "Tools for agents", and "`jadpo new`"; its notes, "What generates a
-     project's CI". `jadpo ci` running check, `fmt --check`, every test,
-     every deployable's build and, with a registry package, `package
-     audit`, in order and stopping at the first failure, with `--json`;
-     `jadpo ci init github` and `gitlab`; `jadpo new` writing GitHub's
-     file, `--ci gitlab` and `--ci none`, and the scaffold's one hidden
-     folder said on the page. "The `jadpo` command" is at its 3,000-word
-     limit, so split it to list `ci`. Done when `jadpo ci` on the golden
-     todo runs each step in order and stops at a check error before any
-     test, and the written workflows pass `actionlint` with every action
-     pinned to a commit.
+   - [x] **T5 Generated CI**: area 14, "Generated CI" and "Building, running and CI"; its notes, "What generates a project's CI" to "Where `jadpo ci` is written".
 5. Packages and capabilities after the first build (decided 2026-10-16):
    services run by Jadpo (`runs:`, Docker or Podman hidden behind
    `jadpo services`, and `jadpo dev` starting them); the `documents`
@@ -465,17 +428,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q10 Entities and geometries in Redis**: area 5, "Entities in Redis", and its notes; area 6, "Reading and writing entities in Redis"; area 16, "How an entity is kept"; area 20, "What is built"; compiler-runtime, "Entities in Redis".
     - [x] **Q9b Record caches**: area 5, "A record cache", and its notes, "Record caches, as built"; area 9, "Caches and personal data"; area 15, "Sensitive fields"; compiler-runtime, "Record caches".
     - [x] **Q13 A map literal with entries**: area 2, "A map literal", and its notes, "A map literal as built"; area 19, "Maps" and "`LocalisedText`"; `docs/errors/type.map_literal_key.md`.
-    - [ ] **Q14 Rules across an entity's fields** `opus · high`: area 5,
-      "Rules across an entity's fields" and "A field's rules in the
-      database"; area 6, "When a write is refused" and "A one-step update
-      that refuses"; area 2, "Rules across fields"; area 15, "What erasure
-      reaches". `rule` on an entity, each write proved or mapped in
-      `conflict:` keyed `Entity.rule`, an update by `id` checking it in its
-      statement, `CHECK` constraints `<table>_<rule>_rule` through
-      migrations, the check on read, and a rule reading an erased field
-      refused. Done when the page's booking is a `check` block, and a write
-      that breaks the rule is refused by the action on both executors and
-      by PostgreSQL for a row written around Jadpo.
+    - [x] **Q14 Rules across an entity's fields**: area 5, "Rules across an entity's fields", and its notes, "Rules across an entity's fields, as built"; area 6, "When a write is refused" and "A one-step update that refuses"; area 2, "Rules across fields"; area 15, "What erasure reaches"; compiler-runtime §2.6, "The runtime".
     - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
     - [ ] **Q15 Clearing only the cache entries a change affects** `opus ·
       xhigh`: area 5, "What a change clears" and its notes; area 16, "How a
@@ -533,15 +486,22 @@ work below (Richard, 2026-11-08).
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
     - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".
-    - [ ] **L2 When an application needs it** `opus · high`: area 19, "`json_lines`",
-      "Storing an event", "Age ratings", "Sizes" and "Barcodes, amounts and
-      ratings"; area 11, "Webhooks that need a reply", "How a package provides a
-      capability" and "Queues"; area 21, "A package filling `ai`"; area 16, "`jadpo
-      email check-domain`" and "The score's checks". Legacy encodings; a calendar
-      file's writer; more age-rating bodies, size systems and symbologies; an
-      XML byte format; two kinds of mail through two connections; Kafka as a
-      built-in driver; Gemini's envelope; a provider's own DNS records; the
-      unsubscribe check, with bulk mail.
+    - [x] **L2a Age ratings, sizes and symbologies**: area 19, "Age ratings", "Sizes" and "Barcodes, amounts and ratings", and its notes' decisions "More age-rating bodies", "More size systems" and "More symbologies".
+    - [x] **L2b Legacy encodings in the file readers**: area 19, "A file in a legacy encoding", and its notes' decision "Legacy encodings in the file readers"; area 12, "Encodings"; compiler-runtime, "Legacy encodings".
+    - [ ] **L2c A calendar file's writer** `opus · high`: area 19, "Calendar
+      events" and "Storing an event". RFC 5545's line folding and carriage
+      returns, and `UID` and `DTSTAMP` from the app's own identity and times.
+    - [ ] **L2d An XML byte format** `opus · high`: area 11, "Webhooks that
+      need a reply". Twilio's TwiML replies.
+    - [ ] **L2e Two kinds of mail, and bulk mail** `opus · high`: area 11,
+      "How a package provides a capability"; area 16, "The score's checks".
+      Two kinds of mail through two connections; the unsubscribe check, with
+      bulk mail.
+    - [ ] **L2f A provider's own DNS records** `opus · high`: area 16, "`jadpo
+      email check-domain`".
+    - [ ] **L2g Kafka as a built-in driver** `opus · high`: area 11, "Queues".
+    - [ ] **L2h Gemini's envelope** `opus · high`: area 21, "A package filling
+      `ai`".
     - [x] **L3 Language questions the pages leave open**: each decision is written on its area page and as a row of its notes' Decisions: area 2, "A map literal"; area 5, "Rules across an entity's fields", "Totals the runtime keeps" and "What a change clears"; area 6, "A change made from an old copy"; area 7, "Conditional headers" and the notes' "A `GET` that counts what it serves"; area 4's notes, "A stream failing after its headers"; area 14, "Generated CI"; area 16, "A flag for each tenant", "Turning a limit off" and "What isn't built in"; area 11, "What package code may do" and "Names and publishers"; area 18, "Which packages have a newer release"; area 15, "What a package sends".
 
 ## How we work

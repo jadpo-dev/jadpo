@@ -710,6 +710,99 @@ pub struct Plan {
     /// Each outside call's number in the runtime plan's calls, by its
     /// callable's number and its site's (chunk 8.1f).
     call_numbers: HashMap<(u32, u32), u32>,
+    /// Each query and action `jadpo call` can run, in a plan built for it
+    /// ([`Plan::for_calls`]).
+    call_targets: Vec<CallTarget>,
+}
+
+/// A query or action `jadpo call` can run (area 17; chunk E0d): what it
+/// is, and each parameter's and its result's number in the plan's JSON
+/// table, whose codecs read its `--input` and write what it gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallTarget {
+    /// `action complete_todo`.
+    pub key: Key,
+    /// What `jadpo call` names it by: `complete_todo`.
+    pub name: String,
+    /// The domain that declares it, which names it where two share a
+    /// name: `planning.complete_todo`.
+    pub domain: Option<String>,
+    pub kind: CallKind,
+    /// Each parameter by name, with its type's number; `None` for the one
+    /// whose type is a `Principal`, which is the caller, never input.
+    pub params: Vec<(String, Option<u32>)>,
+    /// The result's type's number.
+    pub result: u32,
+}
+
+/// What `jadpo call` runs: an action by its callable's number, or a query
+/// by its place in [`Plan::queries`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallKind {
+    Action(u32),
+    Query(u32),
+}
+
+/// Each action and query in `graph` with a plan, its parameters' and
+/// result's types numbered in `json_types` (chunk E0d).
+fn call_targets(
+    graph: &jadpo_graph::Graph,
+    callables: &[CallablePlan],
+    queries: &[QueryPlan],
+    by_key: &HashMap<Key, u32>,
+    json_types: &mut Vec<TypeRef>,
+) -> Vec<CallTarget> {
+    let mut number = |ty: &TypeRef| -> u32 {
+        let at = match json_types.iter().position(|known| known == ty) {
+            Some(at) => at,
+            None => {
+                json_types.push(ty.clone());
+                json_types.len() - 1
+            }
+        };
+        u32::try_from(at).unwrap_or(u32::MAX)
+    };
+    let mut out = Vec::new();
+    for node in graph.nodes() {
+        let Some(signature) = node.signature() else {
+            continue;
+        };
+        let (kind, caller) = match node.kind {
+            Kind::Action => {
+                let Some(&callable) = by_key.get(&node.key) else {
+                    continue;
+                };
+                let caller = callables.get(callable as usize).and_then(|c| c.caller);
+                (CallKind::Action(callable), caller)
+            }
+            Kind::Query => {
+                let Some(at) = queries.iter().position(|query| query.key == node.key) else {
+                    continue;
+                };
+                (CallKind::Query(at as u32), queries[at].caller)
+            }
+            _ => continue,
+        };
+        let params = signature
+            .params
+            .iter()
+            .enumerate()
+            .map(|(at, (name, ty))| {
+                let held = (caller != Some(at as u32)).then(|| number(ty));
+                (name.clone(), held)
+            })
+            .collect();
+        out.push(CallTarget {
+            key: node.key.clone(),
+            name: node.name.clone(),
+            domain: node.domain.clone(),
+            kind,
+            params,
+            result: number(&signature.result),
+        });
+    }
+    out.sort_by(|a, b| a.key.as_str().cmp(b.key.as_str()));
+    out
 }
 
 /// A structured field the latest migration checks, rewrites or fills as
@@ -767,14 +860,24 @@ impl Plan {
     /// The plan of `project`, which checked without errors: a project with
     /// errors has bodies with nothing to run where the errors are.
     pub fn build(db: &dyn Db, project: Project) -> Plan {
-        Plan::build_with(db, project, false, None)
+        Plan::build_with(db, project, false, false, None)
     }
 
     /// The plan of `project` with the latest migration's backfills that
     /// `jadpo migrate apply` works out in Jadpo (chunk 5.6b2), each a
     /// callable of its own.
     pub fn with_backfills(db: &dyn Db, project: Project) -> Plan {
-        Plan::build_with(db, project, true, None)
+        Plan::build_with(db, project, true, false, None)
+    }
+
+    /// The plan of `project` as [`Plan::with_backfills`] builds it, with
+    /// what `jadpo call` reads and writes each query's and action's
+    /// values with (area 17, "Running a query or action: `jadpo call`";
+    /// chunk E0d): a codec in the JSON table for each parameter and
+    /// result ([`Plan::call_targets`]). Only that command asks for it, so
+    /// no other plan carries them.
+    pub fn for_calls(db: &dyn Db, project: Project) -> Plan {
+        Plan::build_with(db, project, true, true, None)
     }
 
     /// The plan of `project`, or with `pruning` only what a deployable
@@ -784,6 +887,7 @@ impl Plan {
         db: &dyn Db,
         project: Project,
         with_backfills: bool,
+        with_calls: bool,
         pruning: Option<&deployable::Pruning<'_>>,
     ) -> Plan {
         let graph = Arc::clone(jadpo_check::graph::graph(db, project));
@@ -1563,6 +1667,7 @@ impl Plan {
                         columns: row_columns(db, project, ty),
                         items_at: site.items_at.clone(),
                         max_unpacked: site.max_unpacked,
+                        encoding: site.encoding,
                     }),
                     run_stores.get(&site.starter).cloned().flatten()?,
                 ),
@@ -1746,6 +1851,13 @@ impl Plan {
             &numbering,
             parts,
         );
+        // What `jadpo call` reads each query's and action's arguments and
+        // writes its result with (chunk E0d), in a plan built for it.
+        let call_targets = if with_calls {
+            call_targets(&graph, &callables, &queries, &by_key, &mut json_types)
+        } else {
+            Vec::new()
+        };
         let mut json = routes::json_table(db, project, &mut types, &json_types);
         json.events = events;
         let mut routes =
@@ -1893,7 +2005,7 @@ impl Plan {
             let counted: Vec<jadpo_std::http::RateLimit> = routes
                 .routes
                 .iter()
-                .filter_map(|route| route.rate_limit.as_ref().map(|own| own.limit))
+                .filter_map(|route| route.rate_limit.as_ref()?.own().map(|own| own.limit))
                 .chain(jadpo_std::http::COUNTED_LIMITS)
                 .collect();
             store
@@ -2156,6 +2268,7 @@ impl Plan {
             steps_key,
             build,
             call_numbers,
+            call_targets,
         }
     }
 
@@ -2511,6 +2624,12 @@ impl Plan {
     /// The locales the application supports, when it declares them.
     pub fn locales(&self) -> Option<&jadpo_std::LocalePlan> {
         self.runtime.locales.as_ref()
+    }
+
+    /// Each query and action `jadpo call` can run, by key, in a plan
+    /// built for it ([`Plan::for_calls`]); none in any other.
+    pub fn call_targets(&self) -> &[CallTarget] {
+        &self.call_targets
     }
 
     /// The codecs `json.read` and `json.write` run with (area 19).

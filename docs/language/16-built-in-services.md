@@ -575,17 +575,24 @@ routes Restocks {
   it: `"main POST /restocks": PolicyChange.rate_limit_removed`, or `main:
   PolicyChange.rate_limit_removed` for an API
   ([Acceptances](18-records-and-manifest.md#acceptances)). The API record
-  writes `rate_limit none` under the route, so the change is seen in
-  review, and putting a limit back needs none.
+  writes `rate_limit none` under the route, or under the API's own `api
+  main` entry for an API, so the change is seen in review, and putting a
+  limit back needs none. A new route or API that says it needs the
+  acceptance too, since without it it would have the default limits; in a
+  first commit, with nothing to compare, it is a notice
+  ([What a first record holds](18-records-and-manifest.md#what-a-first-record-holds)).
 - **What stays.** A request whose credential is refused still counts
-  against its address, so turning a limit off never makes guessing a
-  credential cheaper. The routes Jadpo answers itself keep their own
-  limits, and none of theirs can be turned off.
-- **What it shows.** OpenAPI's `x-jadpo-rate-limit` and `jadpo routes` say
-  `none`.
+  against its address's default allowance, so turning a limit off never
+  makes guessing a credential cheaper. A route's own limit still stands in
+  an API whose limits are off. The routes Jadpo answers itself, a route's
+  `…/confirmation` among them, keep their own limits, and none of theirs
+  can be turned off.
+- **What it shows.** OpenAPI's `x-jadpo-rate-limit` is `"none"` in place
+  of the limit, and `jadpo routes` says `none` (`"rate_limit": "none"`
+  with `--json`).
 
-Not built yet: `rate_limit: none`. Until it is, a high `requests:` is the
-nearest, and needs no acceptance.
+`none` is the whole value: anything else that isn't a block is
+[`route.rate_limit_invalid`](../errors/route.rate_limit_invalid.md).
 
 ### Who is counted: `by:`
 
@@ -7052,7 +7059,7 @@ The errors this page describes are built with the feature they belong to.
 | The privacy emails | Built: the address check, export ready, erasure confirmed and erasure completed, each at the five levels ([Every built-in email](#every-built-in-email)), interpreted and compiled. |
 | Mail packages | Built: a mail package as the connection, partials and `email.sent` ([Mail packages, partials and `email.sent`](#mail-packages-partials-and-emailsent)). |
 | The dev inbox and the health score | Partly built: the dev inbox, `jadpo email`, the health score, `email.health_problem` and `jadpo email check-domain` ([The dev inbox and the health score](#the-dev-inbox-and-the-health-score)), with SpamAssassin's rules in the score ([SpamAssassin in the health score](#spamassassin-in-the-health-score)). Not built yet: the inbox page as part of the developer console, with a trace page of its own to link each mail to; until then each mail names its `jadpo trace` command. |
-| Rate limits | Partly built: default rate limits with routes, a route's and an API's own `rate_limit:`, and their store: a Redis connection, natively and on Workers ([The Redis driver](#the-redis-driver)), or on Workers Cloudflare's rate-limiting binding ([Rate limits on Workers](#rate-limits-on-workers)). Not built: turning a limit off, `rate_limit: none` with its acceptance ([Turning a limit off](#turning-a-limit-off-rate_limit-none)); `requests:` and `within:` can only loosen it. The binding's windows, the Wrangler entries and what its documentation says of locations and accuracy aren't yet checked against the real edge. |
+| Rate limits | Partly built: default rate limits with routes, a route's and an API's own `rate_limit:`, and their store: a Redis connection, natively and on Workers ([The Redis driver](#the-redis-driver)), or on Workers Cloudflare's rate-limiting binding ([Rate limits on Workers](#rate-limits-on-workers)); and turning a limit off, `rate_limit: none` on a route or an API with its acceptance, `PolicyChange.rate_limit_removed`, natively and on Workers ([Turning a limit off](#turning-a-limit-off-rate_limit-none)). The binding's windows, the Wrangler entries and what its documentation says of locations and accuracy aren't yet checked against the real edge. |
 | Caches | Built: a query's `cache:` and an entity's record cache in a Redis connection, natively and on Workers, or in `Driver.memory` natively, with `connection.memory_cache` ([Cache drivers and what a cache may hold](#cache-drivers-and-what-a-cache-may-hold), [How a cache is kept](#how-a-cache-is-kept)). |
 | Outside calls | Built: the one place in the runtime every capability's calls go through, with a delivery that hands its event to a capability, parked as `outcome_unknown` when a send without a key may have acted ([How every outside call is made safe](#how-every-outside-call-is-made-safe)). |
 | Files | Partly built. Built: the `files` capability's first part, its calls made the same way: `Driver.disk` and [`Driver.s3`](#the-s3-driver) connections, `File` fields, `store.put`, `store.read` with its whole-read cap and its two errors, the disk driver `jadpo dev` keeps files with and the in-memory store a test's are in, which the file helpers' reads walk ([Data formats](19-standard-library.md#data-formats-json-csv-tsv-and-json-lines); [File fields, `put`, `read` and the disk driver](#file-fields-put-read-and-the-disk-driver)); every write of a `File` field holding the file to the field's `store:`, `types:` and `max_size:` ([What a write checks](#what-a-write-checks)); the pieces the file helpers' writes put, joined into one file or dropped by the store ([How an export writes its file](#how-an-export-writes-its-file)); and a gzip file unpacked as the file helpers read it, up to `max_unpacked_size:` ([Reading gzip](#reading-gzip)). A native deployable's disk driver keeps each store at its `path:`, made the app's user's alone as it starts, a root other users can write to not built, and a write below `free_space_floor:` answering `storage_full`, in `jadpo dev` too; `jadpo check` refuses a `path:` that is relative or inside the project ([`connection.disk_path_invalid`](../errors/connection.disk_path_invalid.md)); and the manifest lists the disk stores that keep a deployable on one server ([The disk driver](#the-disk-driver)). A file's bytes are deleted once no record holds it, after the change commits, through the generated subscriber `files <store>`, and a day after a `put` when no record ever held them, a person's erasure and retention included, a `File` inside a structured field held as a `File` field's is ([Deleting and erasing](#deleting-and-erasing)). The floor is a monitoring threshold ([Monitoring](#monitoring)). A `File` an `Output` or a person's export reaches goes out as a signed link valid for five minutes, served from the disk with single ranges, `If-Range` and an ETag from the file's hash ([Downloading](#downloading)). A client's file reaches a store through a [slot](#uploading), single or [in parts](#large-uploads-go-in-parts): `Entity.field_upload()`, the disk driver's upload address, and a `FileUpload` attached by an ordinary create or update. A test keeps a fixture file in its in-memory store with `fixture_file`, and tells the store to fail every call or every write ([Files](13-testing.md#files)). `jadpo files` lists a store's files on either driver, or `jadpo dev`'s copy, shows, gets and puts one, and copies every file and the erasure log from one store into another, a disk store's folder among them ([`jadpo files`](14-tooling.md#jadpo-files)). A `File` an operation's `input:` or a webhook's `reply:` holds is sent as its bytes ([What a `File` holds](#what-a-file-holds)), and fields in entities of two databases may name one store of files, each counting its own records' holders ([Deleting and erasing](#deleting-and-erasing)). Not built yet: image variants and scanning when an app needs them, the application's `scanning:` being `toolchain.not_built_yet` where it is written. |

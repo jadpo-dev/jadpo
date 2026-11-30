@@ -923,10 +923,42 @@ fn set_rules_checks(latest: &Schema, out: &mut Schema) {
                         values,
                         geography: false,
                         rules: Some(bounds),
+                        rule: None,
                     },
                 ));
             }
             table.checks.extend(checks);
+            set_rule_checks(was, table);
+        }
+    }
+}
+
+/// Sets the checks holding an entity's rules across its fields on
+/// `table`, from `was`, its latest snapshot (area 5, "Rules across an
+/// entity's fields"; chunk Q14), as a field's rules are set: a new table's
+/// hold what the source asks; a rule added to a table the build before
+/// wrote waits for the next migration, since a server still on that build
+/// may write a record that breaks it; one that waited is made; and a rule
+/// that changes holds what either build allows, both conditions joined
+/// with `OR`, until the next migration carries the new one alone.
+fn set_rule_checks(was: Option<&Table>, table: &mut Table) {
+    for (name, check) in table.checks.iter_mut() {
+        let Some(rule) = check.rule.as_mut() else {
+            continue;
+        };
+        let Some(was) = was else {
+            continue;
+        };
+        let now = rule.conditions.first().cloned().unwrap_or_default();
+        match was.checks.get(name).and_then(|check| check.rule.as_ref()) {
+            None => rule.waiting = true,
+            Some(old) => {
+                if let Some(before) = old.conditions.first()
+                    && *before != now
+                {
+                    rule.conditions = vec![now, before.clone()];
+                }
+            }
         }
     }
 }
@@ -1484,6 +1516,31 @@ pub fn migration_sql(
                     // added `NOT VALID`, holding every row written from
                     // then on, and proved in a step of its own.
                     match new.checks.get(name) {
+                        // An entity's rule on a table with rows (chunk
+                        // Q14), added and proved as a field's rules are.
+                        Some(Check {
+                            rule: Some(rule), ..
+                        }) if old.is_some() => {
+                            let condition = rule.condition();
+                            plan.constraints.push(Statement {
+                                sql: table::add_condition_not_valid(table, name, &condition),
+                                does: "add check",
+                            });
+                            plan.proofs.push(Statement {
+                                sql: format!(
+                                    "{}{}: rule `{}`\n{}",
+                                    jadpo_std::migration::BREAKS_MARKER,
+                                    entity_of(Some(new)),
+                                    rule.name,
+                                    table::count_breaking(table, &condition)
+                                ),
+                                does: "count stored records its rule refuses",
+                            });
+                            plan.proofs.push(Statement {
+                                sql: table::validate_constraint(table, name),
+                                does: "check every stored record keeps its rule",
+                            });
+                        }
                         Some(check) if check.rules.is_some() && old.is_some() => {
                             let condition = rules_condition(check, new);
                             plan.constraints.push(Statement {
@@ -2298,6 +2355,9 @@ fn rules_condition(check: &Check, def: &Table) -> String {
 
 fn add_check(table: &str, name: &str, def: &Table) -> Statement {
     let sql = match def.checks.get(name) {
+        Some(Check {
+            rule: Some(rule), ..
+        }) => table::add_condition(table, name, &rule.condition()),
         Some(check) if check.rules.is_some() => {
             table::add_condition(table, name, &rules_condition(check, def))
         }

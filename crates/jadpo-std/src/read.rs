@@ -690,6 +690,24 @@ pub struct Select {
     /// record (area 15, "Access records").
     #[serde(default)]
     pub sensitive: Option<SensitiveRead>,
+    /// Each rule across an entity's fields every field of which it reads
+    /// (area 5, "Rules across an entity's fields"; chunk Q14): a stored
+    /// record that breaks one, written around Jadpo, is a defect when it
+    /// is read, naming the rule and never a value.
+    #[serde(default)]
+    pub rules: Vec<ReadCheck>,
+}
+
+/// A rule across an entity's fields a read holds each row to.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct ReadCheck {
+    /// The entity, as the defect names it.
+    pub entity: String,
+    pub rule: crate::across::CrossRule,
+    /// The column of the statement holding each of the entity's fields,
+    /// in the order it declares them; `None` for a field the rule doesn't
+    /// read.
+    pub columns: Vec<Option<u32>>,
 }
 
 /// What an access record says of each record a read of a sensitive field

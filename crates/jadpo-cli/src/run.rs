@@ -126,6 +126,15 @@ pub enum Reply {
     /// What a pipe is given and nothing else, a new key's text (`jadpo config
     /// generate`): no document ever wraps it, so `--json` is refused.
     Pipe(String),
+    /// A document on stdout exactly as given, what follows it on stderr,
+    /// and the data for `--json` (`jadpo call`, area 17): fails, with no
+    /// diagnostic, when what it answered is a failure.
+    Answered {
+        stdout: String,
+        stderr: Screen,
+        data: Json,
+        failed: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -437,6 +446,28 @@ pub(crate) fn finish(
                 session: None,
             };
         }
+        Reply::Answered {
+            stdout,
+            stderr,
+            data,
+            failed,
+        } => {
+            let code = u8::from(failed);
+            if json {
+                return Output {
+                    stdout: document(name, Some(data), &[], &(), asked),
+                    stderr: String::new(),
+                    code,
+                    session: None,
+                };
+            }
+            return Output {
+                stdout,
+                stderr: stderr.render(&Style::detect(env, false, choice, Stream::Stderr)),
+                code,
+                session: None,
+            };
+        }
         Reply::Done { text, data } => (Some(data), None, Some(text)),
         Reply::Failed(diagnostic) => (None, Some(*diagnostic), None),
         Reply::Report {
@@ -513,6 +544,8 @@ pub fn spinner(args: &[String], env: &Environment) -> jadpo_term::Spinner {
     let doing = match (command, action.as_deref()) {
         (Some("test"), _) => "Running tests",
         (Some("check"), _) => "Checking",
+        // Each step in turn, which says its own words (chunk T5).
+        (Some("ci"), None) => "Running CI",
         // Checking, then building the before side once per commit (chunk V2).
         (Some("approval"), _) => "Checking",
         // Checking, writing the Rust, then cargo (chunk 8.1o).

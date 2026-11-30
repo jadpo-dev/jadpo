@@ -1,0 +1,19 @@
+use accounts/entities { User }
+use planning/types { TodoTitle }
+
+/// A todo, which only its owner sees.
+entity Todo {
+    id: Uuid
+    owner_id: User.id {
+        on_delete: OnDelete.cascade
+    }
+    title: TodoTitle
+    done: Bool
+    notify: Email?
+
+    policy: {
+        read: [owner_id]
+        create: [owner_id]
+        update: [owner_id]
+    }
+}

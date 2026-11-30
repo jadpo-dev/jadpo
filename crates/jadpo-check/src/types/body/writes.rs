@@ -99,6 +99,10 @@ pub(crate) enum Breach {
     /// `Todo.version` (area 6, "A change made from an old copy"; chunk
     /// Q16).
     Version { entity: String, field: String },
+    /// A rule across the entity's fields the values a write gives don't
+    /// prove: `Booking.ends_after_start` (area 5, "Rules across an
+    /// entity's fields"; chunk Q14).
+    Rule { entity: String, name: String },
 }
 
 impl Breach {
@@ -109,6 +113,7 @@ impl Breach {
             Breach::Reference { entity, field } => format!("{entity}.{field}"),
             Breach::Transition { entity, name } => format!("{entity}.{name}"),
             Breach::Version { entity, field } => format!("{entity}.{field}"),
+            Breach::Rule { entity, name } => format!("{entity}.{name}"),
         }
     }
 
@@ -119,6 +124,7 @@ impl Breach {
             | Breach::Reference { entity, .. }
             | Breach::Transition { entity, .. }
             | Breach::Version { entity, .. } => entity,
+            Breach::Rule { entity, .. } => entity,
         }
     }
 }
@@ -727,6 +733,29 @@ impl Body<'_> {
             .get("expected_version")
             .and_then(|member| self.expected_version(entity, member, &rules, &written));
         let mut breakable = breakable(entity, op, &rules, &sets.fields, transition.as_deref());
+        // Each rule across the entity's fields the write can break (area 5,
+        // "Rules across an entity's fields"; chunk Q14).
+        let given_set: BTreeMap<String, Expr> = members
+            .get("set")
+            .map(|set| {
+                tree::members(set.block())
+                    .into_iter()
+                    .filter_map(|(name, member)| Some((tree::name_text(&name)?, member.value()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (rule_breaches, proved) = self.rule_breaches(
+            entity,
+            op,
+            &rules,
+            &sets.fields,
+            &given_set,
+            by_id,
+            transition.as_deref(),
+            &head_span,
+            &written,
+        );
+        breakable.extend(rule_breaches);
         if let Some(field) = expected.clone() {
             breakable.push(Breach::Version {
                 entity: entity.to_string(),
@@ -742,6 +771,7 @@ impl Body<'_> {
             &rules,
             &head_span,
             &written,
+            &proved,
         );
         // A mapping already reported leaves what the write fails with
         // unknown, so nothing reports a knock-on of it (an `attempt` that
@@ -2566,6 +2596,114 @@ impl Body<'_> {
         Some(field)
     }
 
+    // --- rules across an entity's fields ------------------------------------
+
+    /// The rules across `entity`'s fields a write can break (area 5, "Rules
+    /// across an entity's fields"; chunk Q14): a create, every rule; an
+    /// update, a patch or a transition, each rule over a field it writes.
+    /// A rule the values `set:` gives prove, as a construction's are
+    /// proved, takes no arm: those come back second. A change by `id` that
+    /// leaves a field the rule reads as it is, or works one out from what
+    /// is stored, and a transition, check the rule in their statement,
+    /// which needs the rule's exact SQL form; one without it is
+    /// `data.stored_value_unproven`, its next step loading the record.
+    #[allow(clippy::too_many_arguments)]
+    fn rule_breaches(
+        &mut self,
+        entity: &str,
+        op: WriteOp,
+        rules: &WriteRules,
+        sets: &BTreeSet<String>,
+        given: &BTreeMap<String, Expr>,
+        by_id: bool,
+        transition: Option<&str>,
+        head_span: &Span,
+        written: &str,
+    ) -> (Vec<Breach>, Vec<String>) {
+        let mut out = Vec::new();
+        let mut proved = Vec::new();
+        if op == WriteOp::Delete && transition.is_none() {
+            return (out, proved);
+        }
+        for rule in &rules.rules {
+            let writes = op == WriteOp::Create || rule.reads.iter().any(|f| sets.contains(f));
+            if !writes {
+                continue;
+            }
+            // A transition's values are its lifecycle's, which no proof
+            // reads.
+            let empty = BTreeMap::new();
+            let values = if transition.is_some() { &empty } else { given };
+            if let super::across::Truth::Holds(_) = self.truth(&rule.condition, values, entity) {
+                proved.push(rule.name.clone());
+                continue;
+            }
+            out.push(Breach::Rule {
+                entity: entity.to_string(),
+                name: rule.name.clone(),
+            });
+            let left: Vec<&String> = rule
+                .reads
+                .iter()
+                .filter(|field| {
+                    given
+                        .get(*field)
+                        .is_none_or(|value| self.reads_stored(value, entity))
+                })
+                .collect();
+            let in_statement =
+                op == WriteOp::Update && transition.is_none() && by_id && !left.is_empty();
+            let transitioned = transition.is_some();
+            if (in_statement || transitioned) && !rule.sql {
+                let fields: Vec<String> = left.iter().map(|f| format!("`{f}`")).collect();
+                let shown = format!("{entity}.{}", rule.name);
+                let (message, next) = if transitioned {
+                    (
+                        format!(
+                            "`{written}` could store a record that breaks `{shown}`, which the database can't check"
+                        ),
+                        format!(
+                            "Write `{shown}` as comparisons of fields that can't be `none`, which the database checks as Jadpo does, or remove it"
+                        ),
+                    )
+                } else {
+                    (
+                        format!(
+                            "`{written}` by `id` leaves {} as stored, and the database can't check `{shown}`",
+                            crate::and_list(&fields)
+                        ),
+                        format!(
+                            "Load the record and update it, `{entity}.update(<record>)`, so the rule is checked before the statement, or give {} in `set:`",
+                            crate::and_list(&fields)
+                        ),
+                    )
+                };
+                self.out.push(
+                    Diagnostic::new(&rule::DATA_STORED_VALUE_UNPROVEN, message)
+                        .at(head_span.clone(), "checked by the database")
+                        .reason(format!(
+                            "A change the database works out from the stored record checks `{shown}` in its statement, against the values stored, and its condition has no SQL form PostgreSQL works out as Jadpo does: it reads a field that may be `none`, one kept as JSON or sealed, or uses a `match`, a call, or an ordering of text."
+                        ))
+                        .next(next),
+                );
+            }
+        }
+        (out, proved)
+    }
+
+    /// Whether `value`, set on a field of `entity`, reads what is stored:
+    /// `Entity.field`, worked out by the database (area 6, "Counters and
+    /// other one-step updates").
+    fn reads_stored(&self, value: &Expr, entity: &str) -> bool {
+        value
+            .syntax()
+            .descendants()
+            .filter_map(ast::FieldExpr::cast)
+            .any(|field| {
+                matches!(field.expr(), Some(Expr::NameRef(name)) if tree::name_ref_text(&name).as_deref() == Some(entity))
+            })
+    }
+
     // --- conflicts ----------------------------------------------------------
 
     /// `conflict: { Rule: Failure }`: each rule the write can break mapped
@@ -2580,6 +2718,7 @@ impl Body<'_> {
         rules: &WriteRules,
         head_span: &Span,
         written: &str,
+        proved: &[String],
     ) -> Vec<(ast::Member, Breach, String)> {
         let mut out: Vec<(ast::Member, Breach, String)> = Vec::new();
         let mut first: BTreeMap<Breach, Span> = BTreeMap::new();
@@ -2658,7 +2797,7 @@ impl Body<'_> {
         // for one it can: it says so, and the rule isn't reported again.
         let rejected = unknown || !unbreakable.is_empty();
         for (arm, rule) in &unbreakable {
-            self.conflict_cannot_break(arm, rule, entity, op, written, unmapped.first());
+            self.conflict_cannot_break(arm, rule, entity, op, written, unmapped.first(), proved);
         }
         // A test's write is refused whole (`semantic.not_callable`), so
         // what it would map is no step towards the fix.
@@ -2680,6 +2819,9 @@ impl Body<'_> {
             let version = breakable
                 .iter()
                 .find(|rule| matches!(rule, Breach::Version { .. }) && !first.contains_key(rule));
+            let across = breakable
+                .iter()
+                .find(|rule| matches!(rule, Breach::Rule { .. }) && !first.contains_key(rule));
             let why = match (transition, op) {
                 _ if version.is_some() && unmapped.len() == 1 => format!(
                     "`{written}` is refused when the stored version isn't the one `expected_version:` gives, as when someone else changed the record since it was read"
@@ -2688,6 +2830,7 @@ impl Body<'_> {
                     "`{}` is refused when its `when:` doesn't hold for the record, which is still there and visible",
                     rule.written()
                 ),
+                (None, _) if across.is_some() => "A write is refused when the record it would store breaks a rule across its fields, which nothing it gives proves".to_string(),
                 (None, WriteOp::Delete) => "A delete is refused while a `restricted` reference points at the record, or at one its delete cascades to".to_string(),
                 _ => "A write is refused when it would give two records the same values a unique rule covers".to_string(),
             };
@@ -2733,6 +2876,12 @@ impl Body<'_> {
                 field: name.to_string(),
             });
         }
+        if rules.rule(name).is_some() {
+            return Some(Breach::Rule {
+                entity: holder.to_string(),
+                name: name.to_string(),
+            });
+        }
         rules.reference(name).map(|_| Breach::Reference {
             entity: holder.to_string(),
             field: name.to_string(),
@@ -2748,8 +2897,13 @@ impl Body<'_> {
         rules: &WriteRules,
     ) {
         let mut known: Vec<String> = breakable.iter().map(Breach::written).collect();
-        for rule in &rules.unique {
-            let written = format!("{entity}.{}", rule.name);
+        for name in rules
+            .unique
+            .iter()
+            .map(|rule| &rule.name)
+            .chain(rules.rules.iter().map(|rule| &rule.name))
+        {
+            let written = format!("{entity}.{name}");
             if !known.contains(&written) {
                 known.push(written);
             }
@@ -2770,7 +2924,7 @@ impl Body<'_> {
         )
         .at(arm.key_span.clone(), "not a rule")
         .reason(format!(
-            "A `conflict:` arm is keyed by the rule the store refuses, written `Entity.name`: a field with `unique: true`, a rule named in `unique:`, a `restricted` reference that refuses a delete, or a lifecycle transition whose `when:` can refuse it. {rules_line}{}",
+            "A `conflict:` arm is keyed by the rule the store refuses, written `Entity.name`: a field with `unique: true`, a rule named in `unique:`, a rule across the entity's fields, a `restricted` reference that refuses a delete, or a lifecycle transition whose `when:` can refuse it. {rules_line}{}",
             did_you_mean(near.as_deref())
         ));
         self.out.push(match near {
@@ -2781,6 +2935,7 @@ impl Body<'_> {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn conflict_cannot_break(
         &mut self,
         arm: &Arm,
@@ -2789,6 +2944,7 @@ impl Body<'_> {
         op: WriteOp,
         written: &str,
         meant: Option<&String>,
+        proved: &[String],
     ) {
         let reason = match (rule, op) {
             (Breach::Version { entity: holder, .. }, _) if holder != entity => format!(
@@ -2800,6 +2956,21 @@ impl Body<'_> {
             }
             (Breach::Version { .. }, _) => format!(
                 "`{written}` gives no `expected_version:`, so it changes the record whatever version it holds, and a stale copy can't refuse it."
+            ),
+            (Breach::Rule { entity: holder, .. }, _) if holder != entity => {
+                format!("`{written}` writes `{entity}`, so it can break only `{entity}`'s rules.")
+            }
+            (Breach::Rule { .. }, WriteOp::Delete) => {
+                "A delete removes a record, so it never breaks a rule across its fields."
+                    .to_string()
+            }
+            (Breach::Rule { name, .. }, _) if proved.contains(name) => format!(
+                "The values `{written}` gives prove `{}`, so it never refuses the write.",
+                rule.written()
+            ),
+            (Breach::Rule { .. }, _) => format!(
+                "`{written}` writes none of the fields `{}` reads, so it can't break it.",
+                rule.written()
             ),
             (
                 Breach::Transition {

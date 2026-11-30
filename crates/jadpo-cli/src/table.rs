@@ -214,6 +214,40 @@ pub const MIGRATE_ACTIONS: &[Value] = &[
     },
 ];
 
+/// What `jadpo ci` does besides running every step (area 14).
+pub const CI_ACTIONS: &[Value] = &[Value {
+    name: "init",
+    description: "Write the file a CI service runs `jadpo ci` from",
+}];
+
+/// The CI services `jadpo ci init` and `jadpo new --ci` write for.
+pub const CI_HOSTS: &[Value] = &[
+    Value {
+        name: "github",
+        description: "GitHub Actions: .github/workflows/jadpo.yml",
+    },
+    Value {
+        name: "gitlab",
+        description: "GitLab CI: .gitlab-ci.yml",
+    },
+];
+
+/// What `jadpo new --ci` takes: a host, or none.
+pub const NEW_CI: &[Value] = &[
+    Value {
+        name: "github",
+        description: "GitHub Actions: .github/workflows/jadpo.yml, the default",
+    },
+    Value {
+        name: "gitlab",
+        description: "GitLab CI: .gitlab-ci.yml",
+    },
+    Value {
+        name: "none",
+        description: "No CI file",
+    },
+];
+
 /// What `jadpo api` does (areas 7 and 18).
 pub const API_ACTIONS: &[Value] = &[Value {
     name: "update",
@@ -325,7 +359,12 @@ pub static COMMANDS: &[Command] = &[
                       through its connection to the provider's sandbox, the connection's settings read \
                       as jadpo dev reads them, and each of the app's own integrations' conformance \
                       suites through --live; it fails when no case sends an unconfirmed operation \
-                      written from the provider's documentation, and never calls a live API.",
+                      written from the provider's documentation, and never calls a live API. \
+                      jadpo test new --from <request id> writes a route test beside the route that \
+                      replays a request jadpo dev kept: its clock, the records it read as fixtures \
+                      made through their entities' builders, personal fields given generated values, \
+                      its provider calls' answers as fakes: and assertions of what was observed; \
+                      --from-event <file> writes the same from a production event, without fixtures.",
         arguments: &[Argument {
             name: "path",
             description: "A test file, <file>:<line>, or a folder",
@@ -381,11 +420,33 @@ pub static COMMANDS: &[Command] = &[
                 description: "Keep a failed test's database to inspect",
                 values: &[],
             },
+            Flag {
+                name: "--from",
+                value: Some("request id"),
+                description: "With new: replay a request jadpo dev kept",
+                values: &[],
+            },
+            Flag {
+                name: "--from-event",
+                value: Some("file"),
+                description: "With new: replay a logged event's request",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "With new: the database to read records from",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
                 description: "Run every test in the project you are in",
                 command: "jadpo test",
+            },
+            Example {
+                description: "Write a route test that replays a request jadpo dev answered, to reproduce a bug",
+                command: "jadpo test new --from req_0b1e",
             },
             Example {
                 description: "Run the test at line 12 of a file, in the order seed 48213 gives",
@@ -588,6 +649,58 @@ pub static COMMANDS: &[Command] = &[
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
         ],
         run: commands::build,
+    },
+    Command {
+        name: "ci",
+        synonyms: &[],
+        group: "Build and check",
+        summary: "Run what a change must pass",
+        description: "Run, in order and each with CI set, `jadpo check`, `jadpo fmt --check`, every \
+                      test, every deployable's build and, when the app has a package from the \
+                      registry, `jadpo package audit`, stopping at the first that fails. The screen \
+                      is the failing step's findings, as that command shows them, then each step \
+                      and its state; `--json` holds each step's result. `init github` writes \
+                      .github/workflows/jadpo.yml and `init gitlab` .gitlab-ci.yml, which install \
+                      jadpo, keep its cache, check out the whole history and run `jadpo ci` on every \
+                      push and pull or merge request, with read access to the repository and no \
+                      secrets. The file is the project's once written: one already there is left as \
+                      it is.",
+        arguments: &[
+            Argument {
+                name: "action",
+                description: "init, to write a CI service's file; every step when left out",
+                required: false,
+                values: Values::Fixed(CI_ACTIONS),
+            },
+            Argument {
+                name: "host",
+                description: "The CI service whose file init writes",
+                required: false,
+                values: Values::Fixed(CI_HOSTS),
+            },
+        ],
+        flags: &[],
+        examples: &[
+            Example {
+                description: "Run everything CI runs, here",
+                command: "jadpo ci",
+            },
+            Example {
+                description: "Write the workflow GitHub runs it from",
+                command: "jadpo ci init github",
+            },
+            Example {
+                description: "Write the file GitLab runs it from",
+                command: "jadpo ci init gitlab",
+            },
+        ],
+        arguments_rule: &rule::CLI_CI_ARGUMENTS,
+        raises: &[
+            &rule::TOOLCHAIN_CI_FILE_EXISTS,
+            &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::ci,
     },
     Command {
         name: "fmt",
@@ -794,6 +907,71 @@ pub static COMMANDS: &[Command] = &[
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
         ],
         run: commands::seed,
+    },
+    Command {
+        name: "call",
+        synonyms: &[],
+        group: "Data",
+        summary: "Run one query or action on your machine",
+        description: "Runs one query or action against the database on this machine (area 17), \
+                      its arguments from --input, one JSON object of the parameters by name, and \
+                      prints what it answers as JSON: the value, or the failure's envelope as a \
+                      route would send it. --as <user id> signs in as that user through the same \
+                      principal a route builds; without it the caller isn't signed in. Policy \
+                      always applies, so what works here works through a route. --rollback runs \
+                      an action and rolls it back, leaving the database as it was. The database \
+                      is found as `jadpo seed` finds it and must be on this machine: one anywhere \
+                      else may be production, and is refused before anything runs. Every call is \
+                      kept in `jadpo dev`'s timelines, so `jadpo trace` and `jadpo why` read it.",
+        arguments: &[Argument {
+            name: "name",
+            description: "The query or action, with its domain when two share a name",
+            required: true,
+            values: Values::Fixed(&[]),
+        }],
+        flags: &[
+            Flag {
+                name: "--as",
+                value: Some("user-id"),
+                description: "Sign in as this user, by their id",
+                values: &[],
+            },
+            Flag {
+                name: "--input",
+                value: Some("json"),
+                description: "The arguments, one JSON object",
+                values: &[],
+            },
+            Flag {
+                name: "--rollback",
+                value: None,
+                description: "Roll back what an action writes",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "The database to run against, on this machine",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Run a query as a user",
+                command: "jadpo call list_entries --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7",
+            },
+            Example {
+                description: "Try an action and roll it back",
+                command: "jadpo call close_entry --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7 --input '{\"entry_id\":\"0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8df1\"}' --rollback",
+            },
+        ],
+        arguments_rule: &rule::CLI_CALL_ARGUMENTS,
+        raises: &[
+            &rule::CALL_PRODUCTION_REFUSED,
+            &rule::CALL_UNAVAILABLE,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::call,
     },
     Command {
         name: "sql",
@@ -2915,14 +3093,21 @@ pub static COMMANDS: &[Command] = &[
                       written. Beside them: an AGENTS.md saying what Jadpo is and where its docs \
                       are, a .gitignore keeping build/ out of git, and a .gitattributes keeping \
                       record diffs readable. A folder that holds anything is refused, and nothing \
-                      in it is changed.",
+                      in it is changed. It writes GitHub's workflow running `jadpo ci`, \
+                      .github/workflows/jadpo.yml, its one hidden folder; `--ci gitlab` writes \
+                      .gitlab-ci.yml instead, and `--ci none` neither.",
         arguments: &[Argument {
             name: "name",
             description: "The project's folder, made if it doesn't exist",
             required: true,
             values: Values::Path,
         }],
-        flags: &[],
+        flags: &[Flag {
+            name: "--ci",
+            value: Some("<host>"),
+            description: "The CI file to write: github, gitlab or none",
+            values: NEW_CI,
+        }],
         examples: &[
             Example {
                 description: "Start a project in a new folder",
@@ -2931,6 +3116,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Start one in the empty folder you're in",
                 command: "jadpo new .",
+            },
+            Example {
+                description: "Start one that GitLab runs `jadpo ci` for",
+                command: "jadpo new my-app --ci gitlab",
             },
         ],
         arguments_rule: &rule::CLI_NEW_ARGUMENTS,

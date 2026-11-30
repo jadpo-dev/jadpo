@@ -119,10 +119,13 @@ impl Order {
                 if let Some(position) = position {
                     1 + position
                 } else {
-                    let is_field = matches!(item.kind(), MEMBER | BARE_MEMBER | ELISION)
-                        && !name
-                            .as_deref()
-                            .is_some_and(|name| ENTITY_OTHER.contains(&name));
+                    // A rule across its fields stays among them, as
+                    // written (area 5, "Rules across an entity's fields").
+                    let is_field =
+                        matches!(item.kind(), MEMBER | BARE_MEMBER | ELISION | RULE_MEMBER)
+                            && !name
+                                .as_deref()
+                                .is_some_and(|name| ENTITY_OTHER.contains(&name));
                     if is_field { 0 } else { 1 + placed.len() }
                 }
             }

@@ -18,6 +18,7 @@
 pub mod audit;
 pub mod backfill;
 mod columns;
+pub mod entity_rules;
 pub mod held;
 
 pub use columns::system_table;
@@ -358,6 +359,9 @@ pub struct EntityModel {
     /// Whether its policy can be held to a cached copy is
     /// [`crate::caches::record_cache`]'s to say.
     pub records_cache: Option<crate::caches::QueryCache>,
+    /// Its rules across its stored fields, in the order written (area 5,
+    /// "Rules across an entity's fields"; chunk Q14).
+    pub rules: Vec<entity_rules::RuleModel>,
 }
 
 /// One field of an entity.
@@ -1046,6 +1050,7 @@ impl Reader<'_> {
             redis: false,
             expires_after_ms: None,
             records_cache: None,
+            rules: Vec::new(),
         };
         let mut store: Option<(String, Span)> = None;
         let mut expiry: Option<(ast::Member, Span)> = None;
@@ -1181,6 +1186,18 @@ impl Reader<'_> {
                 },
             }
         }
+        // Its rules across its stored fields (area 5, "Rules across an
+        // entity's fields"; chunk Q14), each reported where it is written.
+        let field_names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
+        entity.rules = items
+            .iter()
+            .filter_map(|item| match item {
+                MemberItem::RuleMember(rule) => {
+                    entity_rules::RuleModel::read(path, rule, &field_names)
+                }
+                _ => None,
+            })
+            .collect();
         // The identity (area 5, "Entities and the `id`").
         match entity.fields.iter().position(|f| f.name == "id") {
             None => self.out.push(
@@ -4497,6 +4514,7 @@ fn table_of(
                         values,
                         geography: false,
                         rules: None,
+                        rule: None,
                     },
                 );
             }
@@ -4520,6 +4538,7 @@ fn table_of(
                             .collect(),
                         geography: true,
                         rules: None,
+                        rule: None,
                     },
                 );
             }
@@ -4620,6 +4639,30 @@ fn table_of(
                 );
             }
         }
+    }
+    // Each rule across its fields with an exact SQL form (area 5, "Rules
+    // across an entity's fields"; chunk Q14).
+    for rule in &entity.rules {
+        let Some(condition) = entity_rules::rule_sql(entity, &rule.condition, &mut |field| {
+            Some(jadpo_sql::statement::column(&field.column))
+        }) else {
+            continue;
+        };
+        out.checks.insert(
+            entity_rules::rule_check_name(table, &rule.name),
+            physical::Check {
+                column: String::new(),
+                values: Vec::new(),
+                geography: false,
+                rules: None,
+                rule: Some(physical::RuleHeld {
+                    name: rule.name.clone(),
+                    written: rule.written.clone(),
+                    conditions: vec![condition],
+                    waiting: false,
+                }),
+            },
+        );
     }
     for rule in &entity.unique {
         out.unique.insert(
@@ -4867,6 +4910,22 @@ pub struct WriteRules {
     /// change made from an old copy"; chunk Q16): `expected_version:`
     /// compares with it, and a stale one is mapped under it.
     pub version: Option<String>,
+    /// Its rules across its stored fields (area 5, "Rules across an
+    /// entity's fields"; chunk Q14), in the order written.
+    pub rules: Vec<EntityRule>,
+}
+
+/// A rule across an entity's fields, as a write that can break it reads
+/// it (chunk Q14).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EntityRule {
+    pub name: String,
+    pub condition: crate::types::across::Cond,
+    /// The fields it reads.
+    pub reads: Vec<String>,
+    /// Whether its condition has an exact SQL form, which an update by
+    /// `id` checks in its statement.
+    pub sql: bool,
 }
 
 /// What one transition writes (area 5, "Lifecycle").
@@ -4889,6 +4948,11 @@ impl WriteRules {
     /// The transition called `name`.
     pub fn transition(&self, name: &str) -> Option<&TransitionRule> {
         self.transitions.iter().find(|t| t.name == name)
+    }
+
+    /// The rule across its fields called `name` (chunk Q14).
+    pub fn rule(&self, name: &str) -> Option<&EntityRule> {
+        self.rules.iter().find(|rule| rule.name == name)
     }
 
     /// The entity the reference field `field` points at.
@@ -4916,6 +4980,16 @@ pub fn write_rules<'db>(
         person: found.person,
         audited: found.audit.is_some(),
         redis: found.redis,
+        rules: found
+            .rules
+            .iter()
+            .map(|rule| EntityRule {
+                name: rule.name.clone(),
+                condition: rule.condition.clone(),
+                reads: rule.reads.clone(),
+                sql: !found.redis && entity_rules::has_sql_form(found, rule),
+            })
+            .collect(),
         ..WriteRules::default()
     };
     for field in &found.fields {

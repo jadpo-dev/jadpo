@@ -26,3 +26,21 @@ text ESRB E10+
 json "ESRB E10+"
 stored scheme 'ESRB'
 stored rating 'E10+'
+
+example USK 12
+text USK 12
+json "USK 12"
+stored scheme 'USK'
+stored rating '12'
+
+example ACB MA 15+
+text ACB MA 15+
+json "ACB MA 15+"
+stored scheme 'ACB'
+stored rating 'MA 15+'
+
+example US-TV TV-14
+text US-TV TV-14
+json "US-TV TV-14"
+stored scheme 'US-TV'
+stored rating 'TV-14'

@@ -3023,7 +3023,29 @@ under the version (`version: Todo.version`), and none leaves the write to
 be classified as without it. In Redis the version is read from the
 record's revision (`redis::versioned`), and a write with `expected_version:`
 compares it where it is made and is held to that revision at the commit.
-`jadpo_runtime::purge(host, plan, now, batches)` is purge's
+A rule across an entity's fields (area 5,
+"Rules across an entity's fields"; chunk Q14) is a `Kind::Rule` node under
+its entity with a typed body, as an object's is, lowered to a
+`CrossRule`; an arm mapping it is keyed by that node and listed among the
+refusals by its check's name, `<table>_<rule>_rule`. A create, a change
+to a loaded record and a change by `id` giving every field the rule
+reads carry a `KeptRule` (`WritePlan::rules`): each field's value as
+the record would be written, from the write's inputs, the loaded record,
+the clock or a lifecycle's `initial:`, run by
+`jadpo_runtime::write::rules_kept` before the statement on both
+executors. Any other change by `id`, and a transition, hold the rule's
+exact SQL form (`jadpo_check::data::entity_rules::rule_sql`, each field
+the write sets replaced by its new value) in the `WHERE`, and the `Guard`
+selects it after a one-step update's rules and a guarded transition's
+`when:`, rebuilt in the probe's own numbering (`How`). Each read holding
+every field a rule reads carries a `ReadCheck` (`Select::rules`,
+`Returned::rules`), run by `jadpo_runtime::read::rules_held` on each row.
+The source schema holds each rule with an exact SQL form as a `Check`
+whose `RuleHeld` keeps its conditions; `set_rule_checks` makes a new
+table's at once, records one added to a table with rows `waiting` until
+the next migration, and joins a changed rule's old and new conditions
+with `OR` until the next migration, which `Schema::same_but_deferred`
+counts as no drift. `jadpo_runtime::purge(host, plan, now, batches)` is purge's
 entry point, outside every action: batch after batch, each its own transaction, one
 `DELETE ... WHERE "id" IN (SELECT ... LIMIT 500 FOR UPDATE SKIP LOCKED)
 RETURNING "id"` of hidden records whose `since:` field is older than `now`
@@ -3965,8 +3987,12 @@ turn on, is the double they count in, in-process or on a port, and the
 run's real server when it has one (`JADPO_TEST_REDIS_URL`, as CI's
 jobs set). A route's or an
 API's own `rate_limit:` reaches the runtime on its `RoutePlan`
-(`RouteRateLimit`, its count's key starting with the route's key or `api
-<name>`), counted in place of the defaults through the same capability. A
+(`RouteLimit::Own` of a `RouteRateLimit`, its count's key starting with
+the route's key or `api <name>`), counted in place of the defaults through
+the same capability; `rate_limit: none` is `RouteLimit::Off`, which counts
+nothing but a credential the route refuses, against the address's default
+(chunk B18). The API record's `rate_limit none` is what
+`acceptances::compare::rate_limits` compares, a new route or API included. A
 route the runtime answers has no `rate_limit:`: `limit::generated`,
 `limit::magic_link` and `limit::privacy` say what it is limited to, for
 OpenAPI and `jadpo routes`, and a magic link's or an address check's
@@ -6332,6 +6358,19 @@ holds. `jadpo_batch_runs.estimated_total` is written by `ADVANCE` (a
 `NULL` keeps the last): a query's run's from `read::count`, its first
 page's statement under `count(*)` with its limit `NULL`, behind a
 savepoint; a file's from its items over how far into its text they end.
+
+**Legacy encodings** (area 19, "A file in a legacy encoding"; chunk
+L2b). A reader's `encoding:` is `READ_PARAMS`' last, a `TextEncoding`
+saved with the run right after the file, its place `FileRows::encoding`
+and its type in the run's shape. `batches::file::open` reads it from the
+saved values and `rows::read_in` takes it when the file has no
+byte-order mark; `rows::Encoding::Legacy` decodes a character at a time
+through encoding_rs's decoder for the WHATWG encoding `rows::whatwg`
+names, a byte at a time and without replacement, so a character a window
+cuts waits for the next window and a byte the index doesn't map is
+`RowFault::NotText`. Big5's four two-code-point sequences are
+`Next::Two`, which the CSV reader and the JSON walker read as two
+characters. Both executors reach it the same way, through the plan.
 `batches.status` gives it, and the items done once finished. `jadpo
 batches` reads the same rows through `batches::operator` (its list, a
 run by its id's last digits, a page of problems), works the estimated

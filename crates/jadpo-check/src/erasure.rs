@@ -579,6 +579,7 @@ pub fn erasure_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagno
             &subject,
         ));
         out.extend(removal_problems(db, project, entity, &read.spans));
+        out.extend(erased_rule_problems(entity, erasures, &marked));
         // Each marked field reported once, however many references
         // anonymise the record.
         let mut cleared: BTreeSet<String> = BTreeSet::new();
@@ -660,6 +661,105 @@ pub fn erasure_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagno
                 }
             }
         }
+    }
+    out
+}
+
+/// The fields of `entity` erasure or retention clears: a field with a
+/// `retention:` of its own, a reference erasure clears on a record it
+/// keeps, each marked field of a record it anonymises, and each marked
+/// field a person's own record kept field by field loses.
+fn erased_fields(
+    entity: &EntityModel,
+    erasures: &Erasures,
+    marked: &dyn Fn(&str) -> bool,
+) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let own = entity.person
+        && entity
+            .fields
+            .iter()
+            .any(|field| field.reference.is_none() && field.erase == Some(Outcome::Retained));
+    for field in &entity.fields {
+        if field.retention.is_some() {
+            out.insert(field.name.clone());
+        }
+        if own
+            && field.reference.is_none()
+            && field.erase != Some(Outcome::Retained)
+            && marked(&field.name)
+        {
+            out.insert(field.name.clone());
+        }
+        let Some(reference) = &field.reference else {
+            continue;
+        };
+        if erasures.deleting(&reference.target).is_none() {
+            continue;
+        }
+        match outcome(field) {
+            Some(Outcome::Anonymised) => {
+                out.insert(field.name.clone());
+                if !entity.person {
+                    out.extend(
+                        entity
+                            .fields
+                            .iter()
+                            .filter(|other| marked(&other.name))
+                            .map(|other| other.name.clone()),
+                    );
+                }
+            }
+            Some(Outcome::Retained) => {
+                out.insert(field.name.clone());
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `data.rule_erased_field` for each rule across `entity`'s fields that
+/// reads a field erasure or retention clears (area 5, "Rules across an
+/// entity's fields"; chunk Q14): erasing a person must always succeed, so
+/// no rule may be broken by it.
+fn erased_rule_problems(
+    entity: &EntityModel,
+    erasures: &Erasures,
+    marked: &dyn Fn(&str) -> bool,
+) -> Vec<Diagnostic> {
+    if entity.rules.is_empty() {
+        return Vec::new();
+    }
+    let cleared = erased_fields(entity, erasures, marked);
+    let mut out = Vec::new();
+    for rule in &entity.rules {
+        let Some(field) = rule.reads.iter().find(|field| cleared.contains(*field)) else {
+            continue;
+        };
+        let name = &entity.name;
+        let by = if entity
+            .fields
+            .iter()
+            .any(|f| f.name == *field && f.retention.is_some())
+        {
+            "its `retention:` clears it once its time is up"
+        } else {
+            "erasing a person clears it on the records erasure keeps"
+        };
+        out.push(
+            Diagnostic::new(
+                &rule::DATA_RULE_ERASED_FIELD,
+                format!("The rule `{name}.{}` reads `{field}`, which erasure or retention clears", rule.name),
+            )
+            .at(rule.span.clone(), format!("reads `{field}`"))
+            .reason(format!(
+                "`{name}.{field}` is cleared without any write of yours, since {by}, and that must always succeed, so no rule may be broken by it: a rule across an entity's fields reads only fields erasure and retention leave as they are."
+            ))
+            .next(format!(
+                "Check `{field}` where it is written, in the `Input` the write takes, rather than in a rule on `{name}`"
+            )),
+        );
     }
     out
 }

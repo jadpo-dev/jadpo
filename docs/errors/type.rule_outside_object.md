@@ -1,15 +1,16 @@
 # `type.rule_outside_object`
 
-A `rule` is written in a type other than an `Object`, an `Input` or an `Output`, such as one built on `Int`.
+A `rule` is written in a type other than an `Object`, an `Input` or an `Output`, or outside an entity, such as in a type built on `Int`.
 
 ## Why Jadpo refuses it
 
 A rule relates the fields of one object, so it belongs in the block of an
 `Object`, an `Input` or an `Output`, and is checked whenever a value of it
-is made. A type built on one value has no fields to relate, and limits its
-value with constraints such as `max:`. An entity's records are made by
-writes, which have their own conditions. Events, failures, messages and
-enums have no rules either.
+is made, or in an entity's, where every write keeps it
+([Rules across an entity's fields](../language/05-data.md#rules-across-an-entitys-fields)).
+A type built on one value has no fields to relate, and limits its value
+with constraints such as `max:`. Events, failures, messages and enums have
+no rules either.
 
 ## What it looks like
 
@@ -23,12 +24,12 @@ type Nights = Int {
 ```
 
 ```text output
-error: Only an `Object`, `Input` or `Output` names rules across its fields
+error: Only an `Object`, `Input`, `Output` or entity names rules across its fields
  --> main.jadpo:3:5
   |
 3 |     rule short_stay: Nights <= 14
   |     ^^^^^^^^^^^^^^^ in a type built on `Int`
-  reason: `Nights`, built on `Int`, can't hold a rule: a rule relates the fields of one object, so it is written in the block of an `Object`, `Input` or `Output`, and checked whenever a value of it is made.
+  reason: `Nights`, built on `Int`, can't hold a rule: a rule relates the fields of one object, so it is written in the block of an `Object`, `Input` or `Output`, and checked whenever a value of it is made, or in an entity's, and kept by every write.
   next: Move the rule into the object type whose fields it reads, or remove it (agent)
   rule: type.rule_outside_object
   help: https://jadpo.dev/docs/errors/type.rule_outside_object

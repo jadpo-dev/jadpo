@@ -1368,6 +1368,7 @@ mod tests {
                 includes: Vec::new(),
                 versions: None,
                 sensitive: None,
+                rules: Vec::new(),
             },
             page: None,
             missing: None,

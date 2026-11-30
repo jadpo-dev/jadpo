@@ -8482,7 +8482,7 @@ problems) is described with batches; the operations are here.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
-| `csv.read(file, as:, each:, finished:, key:, max_unpacked_size:)` | `BatchRun`: each row of a stored `File` decoded as an `Input` of `as:` and handed to `each:`; `finished:` receives an `ImportSummary`; a gzip file unpacked up to `max_unpacked_size:` | Never as a call: a row that can't be decoded, or whose action fails, is a `RowProblem` and the rest carry on; a file-level fault (a missing required column, an unterminated quote named by the line where it opened, an encoding the format doesn't declare, text that isn't text) stops the run | none |
+| `csv.read(file, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | `BatchRun`: each row of a stored `File` decoded as an `Input` of `as:` and handed to `each:`; `finished:` receives an `ImportSummary`; a gzip file unpacked up to `max_unpacked_size:`; a file with no byte-order mark read in the `TextEncoding` `encoding:` gives, else UTF-8 | Never as a call: a row that can't be decoded, or whose action fails, is a `RowProblem` and the rest carry on; a file-level fault (a missing required column, an unterminated quote named by the line where it opened, bytes that aren't text in the file's encoding) stops the run | none |
 | `csv.write(store, name:, format:, from:, each:, finished:, key:)` | `BatchRun`: each item of `from:` turned into an `Output` row by `each:` and written to `name:` in `store`; `format:` a `CsvFormat`, required; `finished:` receives an `ExportSummary` | Never as a call: an item whose action fails is a `RowProblem` | none |
 
 - **Rows are typed both ways.** A row read is an `Input`, and a row
@@ -8505,8 +8505,9 @@ problems) is described with batches; the operations are here.
   like a formula. `CsvFormat.standard` writes CRLF only. A write without
   `format:` is a compile error.
 - **Encodings.** Reading takes UTF-8 (a byte-order mark removed), UTF-16
-  with a mark, and legacy encodings the format declares, never guessing.
-  Writing is UTF-8. gzip (`.csv.gz`) is read only with
+  with a mark, and the legacy encoding `encoding:` declares
+  ([A file in a legacy encoding](#a-file-in-a-legacy-encoding)), never
+  guessing. Writing is UTF-8. gzip (`.csv.gz`) is read only with
   `max_unpacked_size:`, and no archives are opened.
   `max_unpacked_size:` is a size written as a `File` field's `max_size:`
   is (`200mb`), and every reader takes it. A file that isn't gzip is
@@ -8868,11 +8869,257 @@ rye,3.80
 oat,2.95
 ```
 
+#### A file in a legacy encoding
+
+A CSV file says nothing of its encoding, so reading never guesses one.
+A file with no byte-order mark is UTF-8, unless the reader is told
+otherwise by `encoding:`, a `TextEncoding` saved with the run as a
+writer's `format:` is, so it may come from a record:
+
+| `TextEncoding` | What writes it |
+|---|---|
+| `windows_1252` | Excel on Windows in the Americas and Western Europe; a file labelled ISO-8859-1, Latin-1 or ASCII is read as this |
+| `windows_1250`, `windows_1251`, `windows_1253`, `windows_1254`, `windows_1255`, `windows_1256`, `windows_1257`, `windows_1258`, `windows_874` | Excel on Windows in Central Europe, and for Cyrillic, Greek, Turkish, Hebrew, Arabic, Baltic, Vietnamese and Thai |
+| `iso_8859_15` | Unix systems in Western Europe, with the euro sign |
+| `macintosh` | Excel for Mac before 2016 |
+| `shift_jis`, `euc_jp` | Excel on Windows in Japan; Japanese Unix systems |
+| `euc_kr` | Excel on Windows in Korea |
+| `gb18030` | Excel on Windows in mainland China, GBK among it |
+| `big5` | Excel on Windows in Taiwan and Hong Kong |
+
+- **Each is the WHATWG Encoding Standard's encoding of that name,**
+  decoded by its index, as browsers decode it, so what a byte means is
+  the standard's, not a platform's.
+- **A byte the encoding doesn't have stops the run,** named by its line
+  and the encoding ("line 3 of its file isn't windows-1253 text"), with
+  the rows before it done. Nothing is replaced with `�`.
+- **A byte-order mark wins.** A file that starts with UTF-8's or
+  UTF-16's mark is read in that encoding whatever `encoding:` says, as
+  the standard's decode has it, so a supplier who moves to UTF-8 is
+  still read rightly.
+- **Every reader takes it:** `csv.read`, `tsv.read`, `json_lines.read`
+  and `json.read`'s file form.
+
+A bakery's suppliers send product sheets from older systems, and each
+sheet is kept with the encoding its supplier's system writes:
+
+```jadpo check project=csv-legacy file=app.jadpo hidden
+application {
+    connections: {
+        sheets: {
+            driver: Driver.disk
+            path: "/var/lib/bakery/sheets"
+        }
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/types/product_name.jadpo hidden
+/// A product's name, as a supplier's sheet gives it.
+type ProductName = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/types/supply_row.jadpo hidden
+use bakery/types { ProductName }
+
+/// One row of a supplier's product sheet.
+type SupplyRow = Input {
+    name: ProductName {
+        column: "Product"
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/failures/sheet_not_kept.jadpo hidden
+/// The sheets store had no room for a sheet.
+type SheetNotKept = Failure {
+    kind: FailureKind.unavailable
+    message: "There was no room to keep the sheet."
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/failures/not_base64.jadpo hidden
+/// A sheet sent as Base64 isn't.
+type NotBase64 = Failure {
+    kind: FailureKind.invalid_value
+    message: "The sheet isn't Base64."
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/types/sheet_base64.jadpo hidden
+/// A supplier's sheet as its system sends it, its bytes in Base64.
+type SheetBase64 = Text {
+    min_length: 1
+    max_length: 7000000
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/entities/product.jadpo hidden
+use bakery/types { ProductName }
+
+/// A product the bakery buys in.
+entity Product {
+    id: Uuid
+    name: ProductName
+
+    policy: {
+        create: [Access.system]
+        read: [Access.public, Access.system]
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/entities/product_sheet.jadpo
+/// A supplier's product sheet, and the encoding its system writes.
+entity ProductSheet {
+    id: Uuid
+    sheet: File {
+        store: sheets
+        max_size: 5mb
+        types: [FileType.csv]
+    }
+    exported_in: TextEncoding
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public, Access.system]
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/actions/add_product.jadpo hidden
+use bakery/entities { Product }
+use bakery/types { SupplyRow }
+
+/// Adds the product one row of a sheet names.
+action add_product(sheet_row: SupplyRow) -> Product {
+    return Product.create {
+        set: {
+            name: sheet_row.name
+        }
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/actions/keep_sheet.jadpo hidden
+use app { sheets }
+use bakery/entities { ProductSheet }
+use bakery/types { SheetBase64 }
+use bakery/failures { NotBase64, SheetNotKept }
+
+/// Keeps a sheet a supplier's system sent, as it was sent, with its
+/// encoding.
+action keep_sheet(
+    sent: SheetBase64,
+    exported_in: TextEncoding
+) fails NotBase64, SheetNotKept -> ProductSheet {
+    var sheet_bytes: Bytes = attempt encoding.from_base64(sent) {
+        malformed: NotBase64
+    }
+    var sheet: File = attempt sheets.put(sheet_bytes, FileType.csv) {
+        storage_full: SheetNotKept
+    }
+    return ProductSheet.create {
+        set: {
+            sheet: sheet
+            exported_in: exported_in
+        }
+    }
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/actions/products_progress.jadpo hidden
+/// How a run reading a sheet's products is going.
+action products_progress(product_run: BatchRun) -> BatchProgress {
+    return batches.status(product_run)
+}
+```
+
+```jadpo check project=csv-legacy file=domains/bakery/queries/products_by_name.jadpo hidden
+use bakery/entities { Product }
+
+/// The first products, by name.
+query products_by_name() -> List<Product> {
+    from: Product
+    order: [Product.name asc]
+    limit: 50
+}
+```
+
+`domains/bakery/actions/read_products.jadpo` reads a kept sheet in the
+encoding it was kept with:
+
+```jadpo check project=csv-legacy file=domains/bakery/actions/read_products.jadpo migrate=initial
+use bakery/entities { ProductSheet, ProductSheetNotFound }
+use bakery/types { SupplyRow }
+use bakery/actions { add_product }
+
+/// Starts adding the products a kept sheet lists, once.
+action read_products(sheet_id: ProductSheet.id) fails ProductSheetNotFound -> BatchRun {
+    var product_sheet: ProductSheet = attempt ProductSheet.get(sheet_id)
+    return csv.read(
+        product_sheet.sheet,
+        as: SupplyRow,
+        each: sheet_row -> add_product(sheet_row),
+        key: product_sheet.id,
+        encoding: product_sheet.exported_in
+    )
+}
+```
+
+Each test sends a sheet as the bytes its supplier's system wrote, in
+Base64. The first is `Crème brûlée` and `Pain d'épices` in
+windows-1252, where `e8` is `è`, `fb` `û` and `e9` `é`. The second's
+third line holds `aa`, which windows-1253 has no character at, so its
+run stops after its first product. The third starts with UTF-8's mark:
+
+```jadpo check project=csv-legacy file=domains/bakery/actions/read_products.test.jadpo
+use bakery/entities { ProductSheet }
+use bakery/actions { keep_sheet, products_progress }
+use bakery/queries { products_by_name }
+
+test "a sheet in windows-1252 is read as the text it holds" {
+    var sheet: ProductSheet = attempt keep_sheet(
+        "UHJvZHVjdA0KQ3LobWUgYnL7bOllDQpQYWluIGQn6XBpY2VzDQo=",
+        TextEncoding.windows_1252
+    )
+    var product_run: BatchRun = attempt read_products(sheet.id)
+    assert products_progress(product_run).state == BatchState.finished
+    assert list.map(products_by_name(), product -> product.name) == [
+        "Crème brûlée",
+        "Pain d'épices"
+    ]
+}
+
+test "a byte its encoding doesn't have stops the run" {
+    var sheet: ProductSheet = attempt keep_sheet(
+        "UHJvZHVjdA0KzPDh6uvh4tzyDQqqDQo=",
+        TextEncoding.windows_1253
+    )
+    var product_run: BatchRun = attempt read_products(sheet.id)
+    assert products_progress(product_run).state == BatchState.failed
+    assert list.map(products_by_name(), product -> product.name) == ["Μπακλαβάς"]
+}
+
+test "a byte-order mark wins over the encoding kept" {
+    var sheet: ProductSheet = attempt keep_sheet(
+        "77u/UHJvZHVjdA0Kw4ljaGF1ZGUNCg==",
+        TextEncoding.windows_1252
+    )
+    var product_run: BatchRun = attempt read_products(sheet.id)
+    assert products_progress(product_run).state == BatchState.finished
+    assert list.map(products_by_name(), product -> product.name) == ["Échaude"]
+}
+```
+
 ### `tsv`
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
-| `tsv.read(file, as:, each:, finished:, key:, max_unpacked_size:)` | As `csv.read`, with a tab between cells | As `csv.read` | none |
+| `tsv.read(file, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | As `csv.read`, with a tab between cells | As `csv.read` | none |
 | `tsv.write(store, name:, format:, from:, each:, finished:, key:)` | As `csv.write`, with a tab between cells | As `csv.write` | none |
 
 TSV is CSV with a tab between cells, so every rule under `csv` applies.
@@ -8881,7 +9128,7 @@ TSV is CSV with a tab between cells, so every rule under `csv` applies.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
-| `json_lines.read(file, as:, each:, finished:, key:, max_unpacked_size:)` | `BatchRun`: each line of a stored `File` decoded as one JSON value, an `Input` of `as:`, and handed to `each:`; `finished:` receives an `ImportSummary` | As `csv.read`: a line that can't be decoded is a `RowProblem`; text that isn't text stops the run | none |
+| `json_lines.read(file, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | `BatchRun`: each line of a stored `File` decoded as one JSON value, an `Input` of `as:`, and handed to `each:`; `finished:` receives an `ImportSummary` | As `csv.read`: a line that can't be decoded is a `RowProblem`; text that isn't text stops the run | none |
 | `json_lines.write(store, name:, from:, each:, finished:, key:)` | `BatchRun`: each item of `from:` turned into an `Output` by `each:` and written as one line; `finished:` receives an `ExportSummary` | As `csv.write` | none |
 
 A JSON Lines row may hold lists and objects, which is why a CSV row that
@@ -9148,9 +9395,6 @@ three tries ([Time limits and retries](11-integrations.md#time-limits-and-retrie
 so the run waits, and asks for it again, with the same cursor, when the
 tick carries it on.
 
-> Not built yet: reading legacy encodings. They come when an application
-> needs one.
->
 > The readers run as part of a `batches.each` run
 > ([How a file's run is kept](12-jobs-and-events.md#how-a-files-run-is-kept)),
 > and the writers as an export's run does
@@ -9168,7 +9412,7 @@ read and write a large JSON list, a row at a time, as a batch.
 |---|---|---|---|
 | `json.read(text, as: T)` | `T`, decoded and checked against every rule of `T`; `text` is a value built on `Text`, or on `Bytes` in UTF-8 | `malformed` (not JSON, or an object naming a member twice), `mismatch` (a field missing, unknown or breaking a rule) | none |
 | `json.write(value)` | `Text`, compact; fields in declared order, sets and map keys in canonical order, so the same value always gives the same text | | none |
-| `json.read(file, items_at:, as:, each:, finished:, key:, max_unpacked_size:)` | `BatchRun` over a large JSON list in a stored `File`, `items_at:` naming where the list sits in the document, or left out when the document is the list; each item an `Input` of `as:`, handed to `each:` | As `csv.read` | none |
+| `json.read(file, items_at:, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | `BatchRun` over a large JSON list in a stored `File`, `items_at:` naming where the list sits in the document, or left out when the document is the list; each item an `Input` of `as:`, handed to `each:` | As `csv.read` | none |
 | `json.write(store, name:, from:, each:, finished:, key:)` | `BatchRun` writing a large JSON list, each item of `from:` turned into an `Output` by `each:` | As `csv.write` | none |
 
 An order a supplier's system sends as JSON is read as the bakery's type
@@ -9514,9 +9758,9 @@ time, as `csv.read` does. How its run goes is in
 
 - **The file form is the one given `each:`.** A `json.read` call with
   `each:`, or with anything else only the file form takes (`items_at:`,
-  `finished:`, `key:`, `max_unpacked_size:`), is the file form, whose
-  first argument is a stored `File`. Given only text and `as:`, it reads
-  one document in memory, as above.
+  `finished:`, `key:`, `max_unpacked_size:`, `encoding:`), is the file
+  form, whose first argument is a stored `File`. Given only text and
+  `as:`, it reads one document in memory, as above.
 - **`items_at:` says where the list sits,** as text written out in the
   call. It names the members that lead from the document's top object to
   its list, between dots, as a problem's path names fields
@@ -9987,6 +10231,13 @@ test "a rating is one of its body's categories" {
     assert given_rating.scheme == ContentRatingScheme.bbfc
     assert film_rating("BBFC PG-13") fails NotARating
     assert film_rating("12A") fails NotARating
+    var australian_rating: ContentRating = attempt film_rating("ACB MA 15+")
+    assert australian_rating.scheme == ContentRatingScheme.acb
+    assert australian_rating.rating == "MA 15+"
+    var series_rating: ContentRating = attempt film_rating("US-TV TV-14")
+    assert series_rating.scheme == ContentRatingScheme.us_tv
+    assert film_rating("ACB MA15+") fails NotARating
+    assert film_rating("USK 15") fails NotARating
 }
 
 test "a timecode is shown in SMPTE's notation, a cue as WebVTT writes it" {
@@ -10118,18 +10369,26 @@ fails by the rule it breaks.
 
 A `ContentRating` is a `scheme` and a `rating`, one of that body's
 categories as it writes them, its rule `rating_of_scheme`. It is written
-`BBFC 12A` or `PEGI 16`, the body's code read ignoring case. It is sent
-as that text and stored as a column each.
+`BBFC 12A` or `PEGI 16`, the body's code read ignoring case and the
+category as the body writes it. It is sent as that text and stored as a
+column each.
 
 The bodies are a standard enum, `ContentRatingScheme`:
 
 - BBFC: U, PG, 12A, 12, 15, 18, R18;
 - the MPA, the MPAA's name since 2019: G, PG, PG-13, R, NC-17;
 - PEGI: 3, 7, 12, 16, 18;
-- ESRB: E, E10+, T, M, AO, RP.
+- ESRB: E, E10+, T, M, AO, RP;
+- the USK, Germany's for games: 0, 6, 12, 16, 18;
+- the ACB, Australia's Classification Board, for films and games: G, PG,
+  M, MA 15+, R 18+, X 18+ (films only), RC, its ages written after a
+  space, `ACB MA 15+`;
+- US television's Parental Guidelines, coded `US-TV`: TV-Y, TV-Y7, TV-G,
+  TV-PG, TV-14, TV-MA, without their content descriptors, so
+  `TV-Y7-FV` is refused.
 
-Other bodies, such as USK, the ACB and US television's, come with a
-later release.
+Other bodies, such as Germany's FSK for films and Japan's CERO, come with
+a later release.
 
 ## Web and software
 <!-- topic: web-and-software -->
@@ -12409,6 +12668,23 @@ test "the other records are read and shown by their standards" {
         data: "4006381333931"
     }
     assert text.format(scanned, locale: Locale.en_gb) == "4006381333931"
+    var boarding_pass: Barcode = Barcode.pdf417 {
+        data: "M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100"
+    }
+    assert text.format(
+        boarding_pass,
+        locale: Locale.en_gb
+    ) == "M1DESMARAIS/LUC       EABC123 YULFRAAC 0834 326J001A0025 100"
+    var tokyo_shoe: ShoeSize = ShoeSize {
+        system: ShoeSizeSystem.jp
+        size: "26.5"
+    }
+    assert text.from(tokyo_shoe) == "JP 26.5"
+    var paris_size: ClothingSize = ClothingSize {
+        system: ClothingSizeSystem.fr
+        size: "38"
+    }
+    assert text.from(paris_size) == "FR 38"
     var applies_in: Jurisdiction = Jurisdiction.subdivision {
         subdivision: CountrySubdivision.gb_eng
     }
@@ -12633,8 +12909,14 @@ used.
 ### Sizes
 
 **The size systems** are the UK's, continental Europe's and the US's,
-written `UK`, `EU` and `US`. Mondopoint (ISO 9407) and other national
-systems come with a later release.
+written `UK`, `EU` and `US`, for clothes and shoes alike. Clothes also
+have France's, Italy's, Japan's and Australia's, `FR`, `IT`, `JP` and
+`AU`: France and Italy number the same garment differently from the rest
+of the continent, so a label gives each beside `EU`. Shoes also have
+Japan's, `JP`, the foot's length in centimetres in steps of 5 mm (JIS S
+5037), `JP 26.5`; Australia sizes shoes in the UK's and the US's systems.
+Mondopoint (ISO 9407), a length in millimetres, `270`, which no other
+system's sizes reach, and China's sizes come with a later release.
 
 A size is the label in its system, not a measurement. A clothing size is
 a number of up to three digits, the US's `00`, or `XXS` to `5XL`. A shoe
@@ -12651,10 +12933,20 @@ data hold it. Each size is written as the label writes it, `UK 10` or
   GS1 check digit;
 - `code128`, 1 to 80 printable ASCII characters;
 - `qr_code`, 1 to 2,953 characters of ISO 8859-1 in byte mode, as many as
-  a version 40 symbol holds.
+  a version 40 symbol holds;
+- `code39`, 1 to 80 of Code 39's 43 characters: digits, capital letters,
+  the space and `-.$/+%`, without the `*` that starts and stops a symbol;
+- `data_matrix`, 1 to 1,556 characters of ISO 8859-1, as many as a
+  144 × 144 symbol holds;
+- `pdf417`, 1 to 1,108 printable ASCII characters, as many as a symbol
+  holds in byte compaction, as a boarding pass or a driving licence
+  carries them;
+- `aztec`, 1 to 1,914 characters of ISO 8859-1, as many as a 32-layer
+  symbol holds.
 
-It is sent tagged and shown as its data. Other symbologies come with a
-later release.
+It is sent tagged and shown as its data. EAN-8, UPC-E and ITF-14, each
+a GTIN of a length with no standard type of its own, come with a later
+release.
 
 **`UnitQuantity`** is a choice of a count, `each` (UN/ECE Recommendation
 20's `EA`), or an amount by `mass`, `volume`, `length` or `area`, the
@@ -13142,7 +13434,6 @@ what Jadpo took from each, is in the
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Not built yet: the migration checks those values and refuses while one is stored |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Not built yet: its migration asks for the `backfill:` any column changing type takes |
 | A backfill of a new required amount of money | Not built yet: `toolchain.not_built_yet` names it |
-| Legacy encodings in the file readers | Not built yet: waits on an application that needs one |
 | `jadpo replay`, and a calendar file's writer | Not built yet: `jadpo replay` waits on [Debugging](17-debugging-and-review.md), a calendar file's writer on an application that needs one |
 | What [Personal data](15-personal-data.md) does with each standard type's personal data category | Partly built: a field of such a type is hashed in logs and histories, and its reads are recorded when its category is sensitive ([What is built: Personal data](15-personal-data.md#what-is-built)). Not built yet: keeping it out of caches, which wait on the Redis driver |
 | The rest of geospatial and AI | Partly built: [What is built: Geospatial](20-geospatial.md#what-is-built) and [What is built: AI](21-ai.md#what-is-built) say which parts |

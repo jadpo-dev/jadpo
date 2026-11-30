@@ -91,6 +91,33 @@ fn literals_are_checked_by_their_standards() {
         ["type.invalid_literal"],
         "the MPA's, not the BBFC's"
     );
+    // The bodies chunk L2a adds: Germany's USK, Australia's Classification
+    // Board, writing its legally restricted ages with a space, and US
+    // television's Parental Guidelines.
+    let rated_by = |scheme: &str, rating: &str| {
+        rules(&format!(
+            "function rated() -> ContentRating {{\n    return ContentRating {{\n        scheme: ContentRatingScheme.{scheme}\n        rating: \"{rating}\"\n    }}\n}}\n"
+        ))
+    };
+    assert_eq!(rated_by("usk", "12"), NONE);
+    assert_eq!(rated_by("acb", "MA 15+"), NONE);
+    assert_eq!(rated_by("acb", "X 18+"), NONE);
+    assert_eq!(rated_by("us_tv", "TV-14"), NONE);
+    assert_eq!(
+        rated_by("usk", "15"),
+        ["type.invalid_literal"],
+        "the USK has no 15"
+    );
+    assert_eq!(
+        rated_by("acb", "MA15+"),
+        ["type.invalid_literal"],
+        "the ACB writes MA 15+ with its space"
+    );
+    assert_eq!(
+        rated_by("us_tv", "TV-Y7-FV"),
+        ["type.invalid_literal"],
+        "FV is a content descriptor, not a rating"
+    );
     let timecode = |minutes: i64, frames: i64, numerator: i64, drop: bool| {
         rules(&format!(
             "function cut() -> Timecode {{\n    return Timecode {{\n        hours: 1\n        minutes: {minutes}\n        seconds: 0\n        frames: {frames}\n        rate: FrameRate {{\n            numerator: {numerator}\n            denominator: 1001\n        }}\n        drop_frame: {drop}\n    }}\n}}\n"

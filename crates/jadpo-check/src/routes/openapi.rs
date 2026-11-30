@@ -602,11 +602,15 @@ fn published_events(
 /// document, under the API's own default authentication.
 /// `x-jadpo-rate-limit`: what a route is limited to (area 7, "The
 /// `x-jadpo` fields").
+/// A route whose limits are off (`rate_limit: none`, area 16) says `"none"`.
 fn limit_extension(shown: &super::limit::Shown) -> Value {
+    let Some(limit) = shown.limit else {
+        return Value::from(super::limit::NONE);
+    };
     let mut out = Value::object();
-    out.set("requests", i64::from(shown.limit.limit.requests));
-    out.set("within", super::limit::within(shown.limit.limit));
-    out.set("by", shown.limit.by.name());
+    out.set("requests", i64::from(limit.limit.requests));
+    out.set("within", super::limit::within(limit.limit));
+    out.set("by", limit.by.name());
     if !shown.also.is_empty() {
         let also = shown
             .also

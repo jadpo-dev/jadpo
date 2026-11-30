@@ -61,12 +61,14 @@ Build and check
   test          Run tests
   dev           Run the app and reload on every save
   build         Build the app to deploy
+  ci            Run what a change must pass   init
   fmt           Format source files
   package       Show, check, import and install packages
 
 Data
   migrate       Write and apply migrations    new, apply, status
   seed          Fill the development database from a seed
+  call          Run one query or action on your machine
   sql           Show the SQL a query or action sends
 
 Look things up
@@ -157,12 +159,14 @@ Build and check
   test          Run tests
   dev           Run the app and reload on every save
   build         Build the app to deploy
+  ci            Run what a change must pass   init
   fmt           Format source files
   package       Show, check, import and install packages
 
 Data
   migrate       Write and apply migrations    new · apply · status
   seed          Fill the development database from a seed
+  call          Run one query or action on your machine
   sql           Show the SQL a query or action sends
 
 Look things up
@@ -358,10 +362,12 @@ fn help_json_is_the_whole_command_reference() {
             "test",
             "dev",
             "build",
+            "ci",
             "fmt",
             "package",
             "migrate",
             "seed",
+            "call",
             "sql",
             "routes",
             "explain",
@@ -509,6 +515,9 @@ fn help_json_is_the_whole_command_reference() {
             ("--affected", &serde_json::Value::Null),
             ("--interactive", &serde_json::Value::Null),
             ("--keep-failed", &serde_json::Value::Null),
+            ("--from", &serde_json::json!("request id")),
+            ("--from-event", &serde_json::json!("file")),
+            ("--url", &serde_json::json!("url")),
         ]
     );
 }
@@ -848,10 +857,12 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "test\tRun tests",
             "dev\tRun the app and reload on every save",
             "build\tBuild the app to deploy",
+            "ci\tRun what a change must pass",
             "fmt\tFormat source files",
             "package\tShow, check, import and install packages",
             "migrate\tWrite and apply migrations",
             "seed\tFill the development database from a seed",
+            "call\tRun one query or action on your machine",
             "sql\tShow the SQL a query or action sends",
             "routes\tList every route",
             "explain\tPrint a digest of the app",
@@ -942,6 +953,8 @@ fn tab_completes_argument_values() {
         complete(&["help", "c"]),
         [
             "check\tCheck the project for errors",
+            "ci\tRun what a change must pass",
+            "call\tRun one query or action on your machine",
             "calls\tShow provider calls in dev",
             "config\tCheck and set local settings",
             "completions\tTurn on Tab completion"

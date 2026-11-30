@@ -2314,6 +2314,11 @@ impl Lower<'_> {
                                 entity: holder,
                                 field,
                             } => field_key(self.names, holder, std::slice::from_ref(field)),
+                            // A rule across the entity's fields (chunk Q14).
+                            Breach::Rule {
+                                entity: holder,
+                                name,
+                            } => crate::graph::rule_key(self.names, holder, name),
                         };
                         if let Some(key) = arm.member_key() {
                             let names: Vec<ast::Name> = key.names().collect();

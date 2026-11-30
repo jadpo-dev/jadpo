@@ -7,8 +7,12 @@
 //! - **Encodings.** UTF-8, a byte-order mark removed, and UTF-16 with a
 //!   mark, little- or big-endian ([`opening`]); never guessed. A gzip file
 //!   is said to be one, since it is read only with `max_unpacked_size:`
-//!   (roadmap 6.4b2). Bytes that aren't text in the file's encoding, a
-//!   NUL among them, stop the run, named by their line.
+//!   (roadmap 6.4b2). A file with no mark is in the legacy encoding the
+//!   helper's `encoding:` declares, when it declares one (chunk L2b),
+//!   decoded by the WHATWG Encoding Standard's index for it through
+//!   encoding_rs, never replacing what it can't map. Bytes that aren't
+//!   text in the file's encoding, a NUL among them, stop the run, named by
+//!   their line.
 //! - **CSV and TSV** ([`records`] with a delimiter): RFC 4180's records,
 //!   cells in double quotes holding the delimiter, line breaks and `""`
 //!   for a quote; a line break is LF, CRLF or a lone CR, kept as written
@@ -28,24 +32,66 @@
 //! A record is whole only once what ends it has been read: the last in
 //! a window that the file goes on past waits for the next window.
 
+use jadpo_std::TextEncoding;
+
 pub mod gzip;
 pub mod json;
 
-/// A file's text encoding, from the mark it starts with.
+/// A file's text encoding, from the mark it starts with, or, with none,
+/// the one its helper's `encoding:` declares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
     Utf8,
     Utf16Le,
     Utf16Be,
+    /// A legacy encoding `encoding:` declares (chunk L2b).
+    Legacy(TextEncoding),
 }
 
 impl Encoding {
-    /// As a fault names it.
+    /// As a fault names it: a legacy encoding by the WHATWG Encoding
+    /// Standard's name for it.
     pub fn name(self) -> &'static str {
         match self {
             Encoding::Utf8 => "UTF-8",
             Encoding::Utf16Le | Encoding::Utf16Be => "UTF-16",
+            Encoding::Legacy(declared) => whatwg(declared).name(),
         }
+    }
+}
+
+/// The WHATWG Encoding Standard's encoding a `TextEncoding` names, as
+/// encoding_rs holds it.
+pub fn whatwg(declared: TextEncoding) -> &'static encoding_rs::Encoding {
+    match declared {
+        TextEncoding::Windows1252 => encoding_rs::WINDOWS_1252,
+        TextEncoding::Windows1250 => encoding_rs::WINDOWS_1250,
+        TextEncoding::Windows1251 => encoding_rs::WINDOWS_1251,
+        TextEncoding::Windows1253 => encoding_rs::WINDOWS_1253,
+        TextEncoding::Windows1254 => encoding_rs::WINDOWS_1254,
+        TextEncoding::Windows1255 => encoding_rs::WINDOWS_1255,
+        TextEncoding::Windows1256 => encoding_rs::WINDOWS_1256,
+        TextEncoding::Windows1257 => encoding_rs::WINDOWS_1257,
+        TextEncoding::Windows1258 => encoding_rs::WINDOWS_1258,
+        TextEncoding::Windows874 => encoding_rs::WINDOWS_874,
+        TextEncoding::Iso885915 => encoding_rs::ISO_8859_15,
+        TextEncoding::Macintosh => encoding_rs::MACINTOSH,
+        TextEncoding::ShiftJis => encoding_rs::SHIFT_JIS,
+        TextEncoding::EucJp => encoding_rs::EUC_JP,
+        TextEncoding::EucKr => encoding_rs::EUC_KR,
+        TextEncoding::Gb18030 => encoding_rs::GB18030,
+        TextEncoding::Big5 => encoding_rs::BIG5,
+    }
+}
+
+/// The encoding a file is read in: its mark's, from [`opening`] (`start`
+/// past the mark), or, with no mark, the one `declared`, else UTF-8. A
+/// mark wins over what is declared, as the WHATWG Encoding Standard's
+/// decode has a byte-order mark win over a label.
+pub fn read_in(marked: Encoding, start: u64, declared: Option<TextEncoding>) -> Encoding {
+    match (start, declared) {
+        (0, Some(declared)) => Encoding::Legacy(declared),
+        _ => marked,
     }
 }
 
@@ -160,6 +206,10 @@ impl RowFault {
 /// One character decoded, with its bytes.
 enum Next {
     Char(char, usize),
+    /// Two characters one sequence of bytes decodes to: Big5's four
+    /// Hong Kong letters with a combining mark (chunk L2b). Neither is
+    /// ever a delimiter, quote or line break.
+    Two(char, char, usize),
     /// The window ends inside it.
     Partial,
     Invalid,
@@ -230,11 +280,55 @@ fn next(bytes: &[u8], at: usize, encoding: Encoding) -> Next {
                 }
             }
         }
+        Encoding::Legacy(declared) => legacy(rest, whatwg(declared)),
     };
     match decoded {
         // A NUL is no text's.
-        Next::Char('\0', _) => Next::Invalid,
+        Next::Char('\0', _) | Next::Two('\0', _, _) | Next::Two(_, '\0', _) => Next::Invalid,
         other => other,
+    }
+}
+
+/// The most bytes one character takes in a legacy encoding: gb18030's
+/// four.
+const LEGACY_WIDEST: usize = 4;
+
+/// One character of `rest` in `encoding`, a byte at a time through a
+/// decoder that never replaces: what it can't map is invalid, and a
+/// sequence the window cuts waits for the next. Every encoding
+/// [`whatwg`] gives is stateless, so a character decodes alone.
+fn legacy(rest: &[u8], encoding: &'static encoding_rs::Encoding) -> Next {
+    let mut decoder = encoding.new_decoder_without_bom_handling();
+    // Two characters at most, of four UTF-8 bytes each.
+    let mut out = [0u8; 8];
+    for width in 1..=rest.len().min(LEGACY_WIDEST) {
+        let Some(byte) = rest.get(width - 1..width) else {
+            return Next::Partial;
+        };
+        let (result, _, written) =
+            decoder.decode_to_utf8_without_replacement(byte, &mut out, false);
+        match result {
+            encoding_rs::DecoderResult::InputEmpty if written == 0 => continue,
+            encoding_rs::DecoderResult::InputEmpty => {
+                let text = out
+                    .get(..written)
+                    .and_then(|held| std::str::from_utf8(held).ok());
+                let mut chars = text.into_iter().flat_map(str::chars);
+                return match (chars.next(), chars.next(), chars.next()) {
+                    (Some(c), None, _) => Next::Char(c, width),
+                    (Some(c), Some(d), None) => Next::Two(c, d, width),
+                    _ => Next::Invalid,
+                };
+            }
+            encoding_rs::DecoderResult::Malformed(..) | encoding_rs::DecoderResult::OutputFull => {
+                return Next::Invalid;
+            }
+        }
+    }
+    if rest.len() < LEGACY_WIDEST {
+        Next::Partial
+    } else {
+        Next::Invalid
     }
 }
 
@@ -315,6 +409,13 @@ fn record(
     loop {
         let (c, width) = match next(bytes, at, encoding) {
             Next::Char(c, width) => (c, width),
+            // Neither is a delimiter, a quote or a line break.
+            Next::Two(c, d, width) => {
+                cell.push(c);
+                cell.push(d);
+                at += width;
+                continue;
+            }
             Next::Invalid => return not_text(on),
             Next::Partial if ends => return not_text(on),
             Next::Partial => return Read::More,
@@ -524,5 +625,124 @@ mod tests {
         );
         assert!(lines[1].blank);
         assert_eq!(lines[2].line, 3);
+    }
+
+    fn legacy(declared: TextEncoding, text: &[u8], ends: bool) -> (Vec<Record>, Stop) {
+        records(text, 0, 1, Encoding::Legacy(declared), Some(b','), ends, 10)
+    }
+
+    /// A declared legacy encoding is decoded by the WHATWG Encoding
+    /// Standard's index for it (chunk L2b): windows-1252's euro sign and
+    /// accents, Shift_JIS's two-byte kanji, gb18030's four-byte form and
+    /// Big5's letter with its combining mark, each as the standard's
+    /// index-*.txt and its decoders' steps give them.
+    #[test]
+    fn a_declared_legacy_encoding_is_read_by_the_standards_index() {
+        let (read, stop) = legacy(
+            TextEncoding::Windows1252,
+            b"Product,Price\r\nCr\xe8me br\xfbl\xe9e,\x803.50\r\n\"\x93Pain\x94, frais\",2\r\n",
+            true,
+        );
+        assert_eq!(stop, Stop::End);
+        assert_eq!(
+            cells(&read),
+            [
+                vec!["Product", "Price"],
+                vec!["Crème brûlée", "€3.50"],
+                vec!["“Pain”, frais", "2"],
+            ]
+        );
+        // A byte offset a run resumes from is the file's, one byte a
+        // character.
+        assert_eq!(read[1].next, 15 + 20);
+        // 0x81 is windows-1252's U+0081 in the standard's index.
+        assert_eq!(
+            cells(&legacy(TextEncoding::Windows1252, b"a\x81", true).0),
+            [vec!["a\u{81}"]]
+        );
+        let (read, _) = legacy(TextEncoding::ShiftJis, b"\x93\xfa\x96\x7b,\xb1\n", true);
+        assert_eq!(cells(&read), [vec!["日本", "ｱ"]]);
+        let (read, _) = legacy(TextEncoding::Gb18030, b"\x81\x30\x84\x36,\xa2\xe3\n", true);
+        assert_eq!(cells(&read), [vec!["¥", "€"]]);
+        let (read, _) = legacy(TextEncoding::Big5, b"\x88\x62\"x\",\"\x88\x62\"\n", true);
+        assert_eq!(cells(&read), [vec!["Ê\u{304}\"x\"", "Ê\u{304}"]]);
+        assert_eq!(Encoding::Legacy(TextEncoding::ShiftJis).name(), "Shift_JIS");
+    }
+
+    /// A character a window cuts waits for the next window; one the file
+    /// cuts, a byte the encoding doesn't map, a lead byte whose trail
+    /// isn't one, and a NUL aren't text, named by their line and the
+    /// encoding's name (chunk L2b).
+    #[test]
+    fn bytes_a_declared_encoding_doesnt_map_stop_the_run() {
+        let text = b"a,\x93\xfa\n\x96\x7b,b\n";
+        let (all, _) = legacy(TextEncoding::ShiftJis, text, true);
+        for cut in 0..text.len() {
+            let (read, stop) = legacy(TextEncoding::ShiftJis, &text[..cut], false);
+            assert_eq!(stop, Stop::More, "{cut}");
+            assert_eq!(cells(&read), cells(&all[..read.len()]), "{cut}");
+        }
+        let not_text = |line: u64, declared: TextEncoding| {
+            Stop::Fault(RowFault::NotText {
+                line,
+                encoding: Encoding::Legacy(declared),
+            })
+        };
+        assert_eq!(
+            legacy(TextEncoding::ShiftJis, b"a\n\x93", true).1,
+            not_text(2, TextEncoding::ShiftJis)
+        );
+        // 0xAA has no code point in windows-1253's index.
+        assert_eq!(
+            legacy(TextEncoding::Windows1253, b"a\nb\n\xaa\n", true).1,
+            not_text(3, TextEncoding::Windows1253)
+        );
+        // Shift_JIS's 0xA0 is no character, and 0x82 needs a trail byte,
+        // which a comma isn't.
+        assert_eq!(
+            legacy(TextEncoding::ShiftJis, b"\xa0", true).1,
+            not_text(1, TextEncoding::ShiftJis)
+        );
+        assert_eq!(
+            legacy(TextEncoding::ShiftJis, b"\x82,", true).1,
+            not_text(1, TextEncoding::ShiftJis)
+        );
+        assert_eq!(
+            legacy(TextEncoding::Windows1252, b"a\0", true).1,
+            not_text(1, TextEncoding::Windows1252)
+        );
+        assert_eq!(
+            RowFault::NotText {
+                line: 3,
+                encoding: Encoding::Legacy(TextEncoding::Windows1253)
+            }
+            .why(),
+            "line 3 of its file isn't windows-1253 text"
+        );
+    }
+
+    /// With no byte-order mark a file is in the encoding declared; a mark,
+    /// UTF-8's or UTF-16's, wins over it, as the standard's decode has it.
+    #[test]
+    fn a_byte_order_mark_wins_over_the_declared_encoding() {
+        let declared = Some(TextEncoding::Windows1252);
+        let Opening::Text { encoding, start } = opening(b"a,b") else {
+            panic!("text");
+        };
+        assert_eq!(
+            read_in(encoding, start, declared),
+            Encoding::Legacy(TextEncoding::Windows1252)
+        );
+        assert_eq!(read_in(encoding, start, None), Encoding::Utf8);
+        for (first, marked) in [
+            (&b"\xef\xbb\xbfa"[..], Encoding::Utf8),
+            (&b"\xff\xfea\0"[..], Encoding::Utf16Le),
+            (&b"\xfe\xff\0a"[..], Encoding::Utf16Be),
+        ] {
+            let Opening::Text { encoding, start } = opening(first) else {
+                panic!("text");
+            };
+            assert_eq!(read_in(encoding, start, declared), marked);
+        }
     }
 }

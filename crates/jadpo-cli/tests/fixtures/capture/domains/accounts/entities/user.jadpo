@@ -1,0 +1,27 @@
+/// What someone is called.
+public type DisplayName = Text {
+    max_length: 80
+}
+
+/// Someone who signs in.
+public entity User {
+    id: Uuid
+    subject: Text {
+        unique: true
+    }
+    active: Bool
+    email: Email {
+        unique: true
+    }
+    decline data.personal_unread: "Read by the profile screen, which this fixture leaves out"
+    display_name: DisplayName {
+        personal: PersonalData.identifying
+    }
+
+    person: true
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+    }
+}

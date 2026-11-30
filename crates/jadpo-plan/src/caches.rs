@@ -243,6 +243,7 @@ impl Planner<'_> {
                 permitted: None,
                 params: statement.into_params(),
                 columns: columns.kinds,
+                rules: self.read_checks(&held),
                 held,
                 record: Record {
                     ty: entity.name.clone(),

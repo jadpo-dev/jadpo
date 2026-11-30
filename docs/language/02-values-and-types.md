@@ -407,7 +407,7 @@ that covers the feature.
 | Translation | `PluralCount`, `TextDirection`, `TranslationReview` | `PluralCount` is a whole number that picks a message's plural form, used directly as a `Message` field; `TextDirection` is a locale's direction, `.left_to_right` or `.right_to_left`, which `locale.direction(value)` gives; `TranslationReview` is `.none` or `.required`, the `review:` of `translations:` in `application { }` ([What the compiler checks of translations](10-configuration-and-time.md#what-the-compiler-checks-of-translations)). |
 | Data | `RecordVersion` | A record's version, a whole number from 1 that Jadpo keeps on an entity declaring a field of it and moves on with every change; an `Output` sends it as a JSON number and an `Input` field typed `Todo.version` takes it back ([A change made from an old copy](06-reads-and-writes.md#a-change-made-from-an-old-copy)). |
 | Files | `File`, `FileUpload`, `UploadSlot`, `FileContents` | A stored file (its key, name, size and type) as an entity field; the token of a finished upload in an `Input`; the signed address, or addresses for each part, an upload goes to; and what `store.read` returns, a file's bytes for passing on to a provider, which the format helpers do not accept ([Files](16-built-in-services.md#files)). |
-| Batches | `BatchRun`, `BatchProgress`, `RowProblem`, `ImportSummary`, `ExportSummary`, `CsvFormat` | A batch run, as the batch helpers return it and as an entity field can store it; its progress from `batches.status`; one bad row or failed item, without its value; what `finished:` receives after reading (or `batches.each`) and after writing, the latter holding the stored `File`; and who a CSV is written for, `CsvFormat.spreadsheet` or `.standard` ([Batches](12-jobs-and-events.md#batches)). |
+| Batches | `BatchRun`, `BatchProgress`, `RowProblem`, `ImportSummary`, `ExportSummary`, `CsvFormat`, `TextEncoding` | A batch run, as the batch helpers return it and as an entity field can store it; its progress from `batches.status`; one bad row or failed item, without its value; what `finished:` receives after reading (or `batches.each`) and after writing, the latter holding the stored `File`; who a CSV is written for, `CsvFormat.spreadsheet` or `.standard`; and the legacy encoding a file a reader reads is in, such as `TextEncoding.windows_1252` ([Batches](12-jobs-and-events.md#batches), [A file in a legacy encoding](19-standard-library.md#a-file-in-a-legacy-encoding)). |
 | Services | `SearchText`, `OAuthGrant`, `AnyObject` | What people type into a search box, 1 to 200 characters with no line breaks, tabs or other control characters, which a query's `matches` reads as words, quoted phrases and `-word` ([Search](16-built-in-services.md#search)); a connection's credential held for each owner record, `OAuthGrant { owner: ... }`, written only in a connection's `credential:` and never readable by code ([OAuth grants](11-integrations.md#oauth-grants)); and, only as a field of a provider package's object type an operation's `input:` takes, any of the app's own object types, sent in its JSON form (Postmark's template variables, Stripe's metadata; [Types](11-integrations.md#types)), anywhere else being [`type.any_object_outside_input`](../errors/type.any_object_outside_input.md). |
 | Bases | `Object`, `Enum`, `Input`, `Output` | Used only after `=` in a `type` declaration. Other features add bases the same way: `Failure` ([Failures](04-failures.md)), `Event` ([Declaring an event](12-jobs-and-events.md#declaring-an-event)), `EmailMessage` ([Email](16-built-in-services.md#email)), `Document`, a template rendered to HTML or PDF ([Documents](16-built-in-services.md#documents)), and `Message`, a translated message whose fields are its placeholders ([Translations as messages](10-configuration-and-time.md#translations-as-messages)). |
 | Decoding | `DecodeProblem` | `field: Text`, a field's path with list positions as numbers, and `rule: Text`; never the value. It is what a failure mapped from `json.read`'s `mismatch` receives in its `problem` field, and only the runtime builds one. |
@@ -1466,7 +1466,9 @@ A field's rules say what one value may be. A rule across fields says how
 the values of one object relate: a booking ends after it starts, a
 discount is below the price. An `Object`, `Input` or `Output` names each
 such rule in its block, and the rule is checked whenever a value of the
-type is made.
+type is made. An entity names rules across its stored fields the same
+way, and every write keeps them
+([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 
 ```jadpo check project=across-fields file=types.jadpo hidden
 type Moment = Instant {}
@@ -1538,7 +1540,8 @@ test "a booking that ends before it starts is refused" {
 - **A query's result type has none** (`query.result_rule`,
   [Reads and writes](06-reads-and-writes.md)). A read has no `attempt` to
   map a broken rule, so the type is refused rather than each row checked as
-  it is read.
+  it is read. An entity's own rules are kept by every write, so a stored
+  record that breaks one is a defect when it is read.
 - **An object literal can break one.** Building a type with rules is a
   construction, mapped as `Type(value)` is
   ([Construction failures by rule](#construction-failures-by-rule)). Each

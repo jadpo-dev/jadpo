@@ -45,6 +45,7 @@ pub(crate) fn redis_read(
             includes: Vec::new(),
             versions: None,
             sensitive: None,
+            rules: Vec::new(),
         },
         page,
         missing,

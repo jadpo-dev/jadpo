@@ -81,8 +81,8 @@ use std::collections::BTreeMap;
 
 pub use jadpo_std::http::BODY_LIMIT;
 use jadpo_std::http::{
-    ADDRESS_LIMIT, ArgRoot, CALLER_LIMIT, Codec, CodecId, RateLimit, RoutePlan, RouteRateLimit,
-    RouteTable, Run, Segment,
+    ADDRESS_LIMIT, ArgRoot, CALLER_LIMIT, Codec, CodecId, RateLimit, RouteLimit, RoutePlan,
+    RouteRateLimit, RouteTable, Run, Segment,
 };
 use jadpo_std::types::FailurePlan;
 use jadpo_std::{HttpMethod, Idempotency, RateLimitKey};
@@ -700,11 +700,13 @@ async fn respond(
     // in, or against its address if it isn't; every other request against
     // its address, here. A route with a limit of its own (`rate_limit:`,
     // area 16) counts that in place of the defaults; one by address counts
-    // whatever credential comes, before anything is read.
+    // whatever credential comes, before anything is read. One with none
+    // (`rate_limit: none`) counts nothing here, though a credential it
+    // refuses still counts against its address.
     let deferred = identity::carries_credential(app.table, request);
     let own = own_limit(app, &found);
     let limited = match own {
-        Some(own) if !deferred || own.by == RateLimitKey::Ip => {
+        Some(RouteLimit::Own(own)) if !deferred || own.by == RateLimitKey::Ip => {
             own_by_address(ctx, own, request_id).await
         }
         None if !deferred => by_address(ctx, request_id).await,
@@ -738,8 +740,8 @@ async fn by_address(ctx: &Ctx<'_>, request_id: &str) -> Option<Response> {
 
 /// The limit the found route writes with `rate_limit:`, its own or its
 /// API's (area 16, "Rate limits"), which it counts in place of the
-/// defaults.
-fn own_limit<'a>(app: &App<'a>, found: &Found) -> Option<&'a RouteRateLimit> {
+/// defaults, or its `rate_limit: none`.
+fn own_limit<'a>(app: &App<'a>, found: &Found) -> Option<&'a RouteLimit> {
     let Found::Route {
         route: Some(number),
         ..
@@ -1271,7 +1273,7 @@ async fn run_route(
         if identity::carries_credential(app.table, request) {
             let limited = match &route.rate_limit {
                 None => by_address(ctx, request_id).await,
-                Some(own) if own.by == RateLimitKey::Caller => {
+                Some(RouteLimit::Own(own)) if own.by == RateLimitKey::Caller => {
                     own_by_address(ctx, own, request_id).await
                 }
                 Some(_) => None,
@@ -1291,7 +1293,7 @@ async fn run_route(
     if let Some(caller) = &caller {
         let limited = match &route.rate_limit {
             None => counted(ctx, &caller.key, CALLER_LIMIT, request_id).await,
-            Some(own) if own.by == RateLimitKey::Caller => {
+            Some(RouteLimit::Own(own)) if own.by == RateLimitKey::Caller => {
                 let key = format!("{} {}", own.counted, caller.key);
                 counted(ctx, &key, own.limit, request_id).await
             }
@@ -1574,6 +1576,10 @@ async fn run_with_caller(
         Read::Problems(problems) => return invalid_input(request_id, &problems),
         Read::Values { params, input } => (params, input),
     };
+    // What `jadpo test new --from` replays it with (chunk E0c).
+    if ctx.watching() {
+        ctx.timeline_route(&params, input.as_ref());
+    }
     let mut deadline = deadline;
     // A person's confirmation with their passkey, before anything runs
     // (area 8, "Confirm one request with a passkey"); taken as given for

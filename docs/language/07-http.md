@@ -2011,7 +2011,7 @@ package, with no corrections or recordings
 | Field | On | Holds |
 |---|---|---|
 | `x-jadpo-changes` | Every operation | Whether the operation changes something: `true` for a route of any other method, `false` for a `GET`, whatever it runs, and for the runtime's own reads |
-| `x-jadpo-rate-limit` | Every operation | What it is limited to, its own limit, its API's or the default: `requests`, `within` and `by`, as `rate_limit:` writes them ([Rate limits](16-built-in-services.md#rate-limits)). A generated route's other limits are in `also`, each with its own `requests`, `within` and `by: "email"` (one per email address), and `counts: "wrong_codes"` when what it counts isn't requests |
+| `x-jadpo-rate-limit` | Every operation | What it is limited to, its own limit, its API's or the default: `requests`, `within` and `by`, as `rate_limit:` writes them ([Rate limits](16-built-in-services.md#rate-limits)), or the string `"none"` for a route whose limits are off ([Turning a limit off](16-built-in-services.md#turning-a-limit-off-rate_limit-none)). A generated route's other limits are in `also`, each with its own `requests`, `within` and `by: "email"` (one per email address), and `counts: "wrong_codes"` when what it counts isn't requests |
 | `x-jadpo-confirm` | A route with `confirm:` | What the signed-in person presents before it runs, `passkey` ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey)); the operation lists the `X-Jadpo-Confirmation` header and the 403 `confirmation_required` |
 | `x-jadpo-idempotency` | Every operation that reads an `Idempotency-Key` | Whether it takes `Idempotency-Key`, and whether the API requires it: `header`, `required` (the API's `idempotency:`), `keeps` (`response`: a repeat gets the first answer; `request`: a repeat waits for the first but runs again; `nothing`: running it again changes nothing, or no store keeps it), `window` (`1d`), `max_length` (255), and the codes a key's repeat answers with, `in_use` (`conflict`) and `reused` (`idempotency_key_reused`) |
 | `x-jadpo-sends` | The media type of a route with `sends:` | The `output` and the `field` its body is ([Sending raw bytes](#sending-raw-bytes)) |
@@ -2248,6 +2248,9 @@ test "a todo that isn't there is not found" {
   browser_session`). A route for one kind of caller says which
   (`caller user`). So switching an API from bearer tokens to cookies is a
   diff of the record.
+- **Rate limits turned off.** A route whose limits are off says
+  `rate_limit none`, and an API whose routes' limits are off says it in
+  its `api main` entry, so turning one off is a diff a person accepts.
 - **A fixed order.** Everything is sorted: routes by path, then method;
   types, fields and variants by name; failures by code. Reordering the
   source changes nothing.
@@ -2288,7 +2291,11 @@ route that now sends another media type, or starts or stops sending raw bytes,
 is `"main GET /deeds/{deed_ref: Text}": ApiChange.media_type_changed`
 ([Sending raw bytes](#sending-raw-bytes)).
 A route made open to anyone is `PolicyChange.route_public`
-([Protecting policy](09-policy.md#protecting-policy)).
+([Protecting policy](09-policy.md#protecting-policy)), and a route whose
+rate limits are turned off, whose entry says `rate_limit none`, is
+`"main POST /restocks": PolicyChange.rate_limit_removed`, or `main:
+PolicyChange.rate_limit_removed` where the `api main` entry says it
+([Turning a limit off](16-built-in-services.md#turning-a-limit-off-rate_limit-none)).
 
 `acceptances/` and `api/` are owned in CODEOWNERS, the file a code host
 reads to know who must approve changes to a path, so the host's review

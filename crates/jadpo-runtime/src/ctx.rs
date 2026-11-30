@@ -261,6 +261,9 @@ pub struct Ctx<'p> {
     /// Whether the statements it runs leave their policy out: only for a
     /// call a test, fixture or seed makes without a caller (area 9).
     unpoliced: bool,
+    /// Whether an action in a boundary of its own rolls back where it
+    /// would commit: `jadpo call --rollback` (area 17; chunk E0d).
+    rolls_back: bool,
     /// When the request being answered runs out of time, on the host's
     /// monotonic clock (area 7, "Time limits").
     deadline: Option<u64>,
@@ -422,6 +425,7 @@ impl<'p> Ctx<'p> {
             sign_in_cookie: None,
             sign_in_refused: None,
             unpoliced: false,
+            rolls_back: false,
             deadline: None,
             inline: 0,
             settings: Vec::new(),
@@ -829,6 +833,40 @@ impl<'p> Ctx<'p> {
         }
     }
 
+    /// Keeps a route's values as it read them, for `jadpo test new
+    /// --from` (chunk E0c).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_route(
+        &self,
+        params: &[Option<jadpo_value::Value>],
+        input: Option<&jadpo_value::Value>,
+    ) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.route_read(self.now(), params, input);
+        }
+    }
+
+    /// Keeps each record a read gave, for `jadpo test new --from` (chunk
+    /// E0c).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_records(&self, plan: &jadpo_std::read::ReadPlan, value: &Value) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.records_read(plan, value);
+        }
+    }
+
+    /// Keeps what a provider call answered, for `jadpo test new --from`
+    /// (chunk E0c).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_called(&self, operation: String, answer: Result<Value, String>) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.called(operation, answer);
+        }
+    }
+
     /// Keeps a provider's request ID on the call span `begun` started
     /// (chunk O2).
     pub(crate) fn span_request_id(&mut self, begun: crate::spans::Begun, id: String) {
@@ -1186,6 +1224,22 @@ impl<'p> Ctx<'p> {
     /// Takes the work left for after the response.
     pub fn take_deferred(&mut self) -> Vec<Deferred> {
         self.background.take_deferred()
+    }
+
+    /// Rolls back every action this invocation runs in a boundary of its
+    /// own where it would commit, so nothing it writes is kept and nothing
+    /// it emits is delivered: what `jadpo call --rollback` runs an action
+    /// in (area 17, "Writes, on your machine only"; chunk E0d). The action
+    /// runs as it always does up to its commit, its outbox written in its
+    /// transaction, so the timeline shows what it would have kept.
+    pub fn roll_back_actions(&mut self) {
+        self.rolls_back = true;
+    }
+
+    /// Whether actions roll back where they would commit
+    /// ([`Ctx::roll_back_actions`]).
+    pub(crate) fn rolls_back(&self) -> bool {
+        self.rolls_back
     }
 
     /// Whether statements leave their policy out ([`Ctx::set_unpoliced`]).

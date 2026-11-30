@@ -32,3 +32,27 @@ text UK 3XL
 json "UK 3XL"
 stored system 'UK'
 stored size '3XL'
+
+example FR 38
+text FR 38
+json "FR 38"
+stored system 'FR'
+stored size '38'
+
+example IT 42
+text IT 42
+json "IT 42"
+stored system 'IT'
+stored size '42'
+
+example JP 9
+text JP 9
+json "JP 9"
+stored system 'JP'
+stored size '9'
+
+example AU 12
+text AU 12
+json "AU 12"
+stored system 'AU'
+stored size '12'

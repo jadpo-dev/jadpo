@@ -825,6 +825,15 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             corpus_project(&crate::why::files(), "compiled-why").expect("it checks"),
         ),
         (
+            "a refused grant through a route, as jadpo call answers it".into(),
+            corpus_project(&crate::call::files(), "compiled-call").expect("it checks"),
+        ),
+        (
+            "a captured test replaying a request jadpo dev kept".into(),
+            corpus_project(&crate::captured_tests::files(), "compiled-captured-test")
+                .expect("it checks"),
+        ),
+        (
             "a kept record".into(),
             corpus_project(&crate::erasure::kept_files(), "compiled-kept-record")
                 .expect("it checks"),

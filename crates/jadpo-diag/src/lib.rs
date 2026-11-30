@@ -140,6 +140,10 @@ rules! {
         "An API in `apis:` has a setting an API doesn't take";
     BATCHES_UNAVAILABLE: "batches.unavailable", area 14, Error, Human,
         "The app's batch runs couldn't be read or cancelled in their database, because it can't be reached or has no table for them yet";
+    CALL_PRODUCTION_REFUSED: "call.production_refused", area 14, Error, Human,
+        "A query or action was run with `jadpo call` against a database that isn't on this machine, which may be production";
+    CALL_UNAVAILABLE: "call.unavailable", area 14, Error, Human,
+        "The database `jadpo call` runs against couldn't be reached or has migrations not yet applied, so nothing was run";
     CLI_ACCEPTANCE_ARGUMENTS: "cli.acceptance_arguments", area 14, Error, Agent,
         "A `jadpo acceptance` command names no action, one it doesn't have, or no purpose for `new`";
     CLI_AI_ARGUMENTS: "cli.ai_arguments", area 14, Error, Agent,
@@ -152,10 +156,14 @@ rules! {
         "A `jadpo batches` command names an action it doesn't have, no id or an id no batch run has, or a state or page it doesn't list";
     CLI_BUILD_ARGUMENTS: "cli.build_arguments", area 14, Error, Agent,
         "A `jadpo build` command names a deployable the app doesn't have, or more than one";
+    CLI_CALL_ARGUMENTS: "cli.call_arguments", area 14, Error, Agent,
+        "A `jadpo call` command names no query or action, one the project doesn't declare, input that isn't a JSON object, or a user `--as` can't sign in as";
     CLI_CALLS_ARGUMENTS: "cli.calls_arguments", area 14, Error, Agent,
         "A `jadpo calls` command names an action it doesn't have, a call the log doesn't hold, or an answer without its operation";
     CLI_CHECK_ARGUMENTS: "cli.check_arguments", area 14, Error, Agent,
         "A `jadpo check` command names a path that isn't there or isn't a `.jadpo` file, or a `--before` git doesn't know";
+    CLI_CI_ARGUMENTS: "cli.ci_arguments", area 14, Error, Agent,
+        "A `jadpo ci` command names an action other than `init`, or `init` names no host or one it doesn't write for";
     CLI_COMPLETIONS_ARGUMENTS: "cli.completions_arguments", area 14, Error, Agent,
         "A `jadpo completions` command names no shell, or one Jadpo writes no completions for";
     CLI_CONFIG_ARGUMENTS: "cli.config_arguments", area 14, Error, Agent,
@@ -209,7 +217,7 @@ rules! {
     CLI_MIGRATE_ARGUMENTS: "cli.migrate_arguments", area 14, Error, Agent,
         "A `jadpo migrate` command names no action, one it doesn't have, a purpose for an action that takes none, or a `--drop` of what isn't retired";
     CLI_NEW_ARGUMENTS: "cli.new_arguments", area 14, Error, Agent,
-        "A `jadpo new` command names no project, or more than one";
+        "A `jadpo new` command names no project, more than one, or a `--ci` host it doesn't write for";
     CLI_PACKAGE_ARGUMENTS: "cli.package_arguments", area 14, Error, Agent,
         "A `jadpo package` command names no action, one it doesn't have, or a package the project doesn't hold";
     CLI_PACKAGE_NOT_OPENAPI: "cli.package_not_openapi", area 14, Error, Agent,
@@ -482,6 +490,8 @@ rules! {
         "A retention's `after:` isn't a `Duration` setting in `config.jadpo`";
     DATA_RETENTION_SINCE: "data.retention_since", area 15, Error, Agent,
         "A retention's `since:` isn't one of the record's `Instant` fields";
+    DATA_RULE_ERASED_FIELD: "data.rule_erased_field", area 15, Error, Agent,
+        "A rule across an entity's fields reads a field that erasure or retention clears, so erasing a person could break it";
     DATA_SET_GENERATED_FIELD: "data.set_generated_field", area 6, Error, Agent,
         "A write, a patch or a lifecycle sets `id` or a field the store generates";
     DATA_STORE_REQUIRED: "data.store_required", area 5, Error, Human,
@@ -493,7 +503,7 @@ rules! {
     DATA_STORED_VALUE_OUTSIDE_UPDATE: "data.stored_value_outside_update", area 6, Error, Agent,
         "A stored field, written `Entity.field`, is read anywhere but an update by `id` of that record";
     DATA_STORED_VALUE_UNPROVEN: "data.stored_value_unproven", area 6, Error, Human,
-        "An update by `id` works out a new value from a stored field, and the value could break its type's rules";
+        "An update by `id` works out a new value from a stored field, and the value could break its type's rules, or it leaves a field an entity's rule reads as stored, and the database can't check the rule";
     DATA_UNIQUE_DECIMAL_PLACES: "data.unique_decimal_places", area 5, Error, Agent,
         "A unique rule covers a field kept as JSON that holds a percentage, or another value whose places its type doesn't fix, which its JSON can write two ways";
     DATA_UNIQUE_NULLABLE_FIELD: "data.unique_nullable_field", area 5, Error, Agent,
@@ -1368,6 +1378,8 @@ rules! {
         "A file Jadpo writes for you, such as a record, couldn't be written, usually because it or its folder is read-only";
     TOOLCHAIN_BUILD_FAILED: "toolchain.build_failed", area 14, Error, Human,
         "The Rust `jadpo build` wrote for a deployable didn't compile, because the machine lacks something the build runs, such as a C compiler, or because of a mistake in Jadpo";
+    TOOLCHAIN_CI_FILE_EXISTS: "toolchain.ci_file_exists", area 14, Error, Human,
+        "You ran `jadpo ci init` in a project that already has the CI file it writes";
     TOOLCHAIN_EMPTY_PROJECT: "toolchain.empty_project", area 1, Error, Agent,
         "The project declares nothing";
     TOOLCHAIN_FETCH_FAILED: "toolchain.fetch_failed", area 14, Error, Human,
@@ -1649,7 +1661,7 @@ rules! {
     TYPE_RULE_OUTSIDE_FIELDS: "type.rule_outside_fields", area 2, Error, Agent,
         "A `rule` reads something other than its type's own fields, such as a function of your app, a constant, a setting or the clock";
     TYPE_RULE_OUTSIDE_OBJECT: "type.rule_outside_object", area 2, Error, Agent,
-        "A `rule` is written in a type other than an `Object`, an `Input` or an `Output`, such as one built on `Int`";
+        "A `rule` is written in a type other than an `Object`, an `Input` or an `Output`, or outside an entity, such as in a type built on `Int`";
     TYPE_SECRET_EXPOSED: "type.secret_exposed", area 19, Error, Agent,
         "A secret value, such as a password or an API key, is sent, stored, logged or read as text";
     TYPE_SETTING_VALUE: "type.setting_value", area 2, Error, Agent,

@@ -1,0 +1,46 @@
+# Runs `jadpo ci` on every push and merge request: the checks, tests and
+# builds a change must pass, in the order the project's Jadpo release
+# gives them, so a release that adds a step needs no change here.
+# `jadpo ci init gitlab` wrote it, and it is yours to change: add a job
+# that deploys beside this one.
+
+# A merge request's pipeline, or a branch's when it has none open.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+jadpo:
+  image: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+  # A PostgreSQL server for `jadpo test`, which it gives each test a
+  # database of. It holds nothing and lives as long as the job.
+  services:
+    - name: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+      alias: postgres
+  variables:
+    # The whole history, so `jadpo check` finds the commit it compares
+    # the change with.
+    GIT_DEPTH: "0"
+    POSTGRES_HOST_AUTH_METHOD: trust
+    JADPO_TEST_DATABASE_URL: postgres://postgres@postgres:5432/postgres
+    # Jadpo's cache folder: its releases, the Rust toolchain and the
+    # crates a build compiles, fetched once.
+    XDG_CACHE_HOME: $CI_PROJECT_DIR/.cache
+  cache:
+    key: jadpo
+    paths:
+      - .cache/jadpo
+  timeout: 1h
+  before_script:
+    # What a build links with, and what the installer fetches with.
+    - apt-get update
+    - apt-get install -y --no-install-recommends ca-certificates curl gcc git libc6-dev
+    - git fetch --no-tags origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
+    - git remote set-head origin "$CI_DEFAULT_BRANCH"
+    # Its launcher runs the release the project names.
+    - curl --proto '=https' --tlsv1.2 -LsSf https://github.com/jadpo-dev/jadpo/releases/download/v{release}/jadpo-cli-installer.sh | sh
+    - export PATH="$HOME/.cargo/bin:$PATH"
+  script:
+    - jadpo ci

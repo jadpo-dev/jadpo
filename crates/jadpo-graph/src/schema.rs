@@ -261,6 +261,42 @@ pub struct Check {
     /// migration and the one after it allow, so neither writes a value it
     /// refuses. `None` for a fixed currency's check and a geometry's.
     pub rules: Option<Bounds>,
+    /// For the check holding a rule across an entity's fields (area 5,
+    /// "Rules across an entity's fields"; chunk Q14), `column` being empty.
+    pub rule: Option<RuleHeld>,
+}
+
+/// A rule across an entity's fields as a check holds it (chunk Q14).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RuleHeld {
+    /// The rule, `ends_after_start`.
+    pub name: String,
+    /// The rule as written, `ends > starts`.
+    pub written: String,
+    /// Its condition's SQL in each build whose writes the check allows,
+    /// joined with `OR`: the build after the migration's, and, while a
+    /// server may still run it, the build before's, when it differs.
+    pub conditions: Vec<String>,
+    /// A rule added to an entity whose table the build before wrote: no
+    /// check is made yet, since a server still on that build may write a
+    /// record that breaks it, and the next migration made after it adds
+    /// the check, as it adds a refit's narrower one (area 5, "A field's
+    /// rules in the database").
+    pub waiting: bool,
+}
+
+impl RuleHeld {
+    /// The condition the check holds.
+    pub fn condition(&self) -> String {
+        match self.conditions.as_slice() {
+            [one] => one.clone(),
+            many => many
+                .iter()
+                .map(|c| format!("({c})"))
+                .collect::<Vec<_>>()
+                .join(" OR "),
+        }
+    }
 }
 
 /// A number's bounds and a text's or bytes' lengths, as a check holds
@@ -452,12 +488,53 @@ impl Schema {
                     for index in table.indexes.values_mut() {
                         index.reason.clear();
                     }
-                    table.checks.retain(|_, check| check.rules.is_none());
+                    table
+                        .checks
+                        .retain(|_, check| check.rules.is_none() && check.rule.is_none());
                 }
             }
             out
         }
-        deferred(self) == deferred(other)
+        deferred(self) == deferred(other) && self.rules_wait_for(other)
+    }
+
+    /// Whether every check holding an entity's rule in `self`, the next
+    /// snapshot, is one `latest` asks for already, or waits for the next
+    /// migration written for another change (chunk Q14): one added to a
+    /// table that has rows waits, as does one made once it has waited, and
+    /// one whose build before also allowed what it did. A rule changed
+    /// from what the database holds, or gone from it, is a change of its
+    /// own, so neither build has a write refused.
+    fn rules_wait_for(&self, latest: &Schema) -> bool {
+        let rule_checks = |schema: &Schema| -> BTreeMap<(String, String, String), RuleHeld> {
+            let mut out = BTreeMap::new();
+            for (store_name, store) in &schema.stores {
+                for (table_name, table) in &store.tables {
+                    for (name, check) in &table.checks {
+                        if let Some(rule) = &check.rule {
+                            out.insert(
+                                (store_name.clone(), table_name.clone(), name.clone()),
+                                rule.clone(),
+                            );
+                        }
+                    }
+                }
+            }
+            out
+        };
+        let next = rule_checks(self);
+        let was = rule_checks(latest);
+        for (key, old) in &was {
+            match next.get(key) {
+                _ if old.waiting => {}
+                None => return false,
+                Some(new) if new.waiting => return false,
+                Some(new) if new.conditions.first() != old.conditions.first() => return false,
+                Some(_) => {}
+            }
+        }
+        next.iter()
+            .all(|(key, new)| new.waiting || was.contains_key(key))
     }
 
     /// The snapshot document, in canonical JSON.
@@ -649,6 +726,17 @@ impl Table {
                 }
                 entry.set("rules", held);
             }
+            // Written only for an entity's rule (chunk Q14).
+            if let Some(rule) = &check.rule {
+                let mut held = Value::object();
+                held.set("name", &rule.name);
+                held.set("written", &rule.written);
+                held.set("conditions", strings(&rule.conditions));
+                if rule.waiting {
+                    held.set("waiting", true);
+                }
+                entry.set("rule", held);
+            }
             checks.set(name, entry);
         }
         value.set_some("checks", checks);
@@ -785,6 +873,15 @@ impl Table {
                             max_length: count("max_length"),
                         }
                     }),
+                    rule: match entry.get("rule") {
+                        Some(held) => Some(RuleHeld {
+                            name: text_of(held, "name")?,
+                            written: text_of(held, "written")?,
+                            conditions: list_of(held, "conditions")?,
+                            waiting: matches!(held.get("waiting"), Some(Value::Bool(true))),
+                        }),
+                        None => None,
+                    },
                 },
             );
         }
@@ -1015,7 +1112,16 @@ fn table_changes(store: &str, table: &str, was: &Table, now: &Table, out: &mut V
             out.push(at(if added { add_index } else { drop_index }, name));
         },
     );
-    keyed(&was.checks, &now.checks, |name, added| {
+    // A rule's check that waits for the next migration is in no
+    // database yet (chunk Q14).
+    let made = |checks: &BTreeMap<String, Check>| -> BTreeMap<String, Check> {
+        checks
+            .iter()
+            .filter(|(_, check)| !check.rule.as_ref().is_some_and(|rule| rule.waiting))
+            .map(|(name, check)| (name.clone(), check.clone()))
+            .collect()
+    };
+    keyed(&made(&was.checks), &made(&now.checks), |name, added| {
         out.push(at(if added { add_check } else { drop_check }, name));
     });
 }
@@ -1311,6 +1417,21 @@ impl Change {
                     "removed"
                 };
                 match check {
+                    // An entity's rule (chunk Q14).
+                    Some(Check {
+                        rule: Some(rule), ..
+                    }) => format!(
+                        "{verb} check that `{}` keeps its rule `{}`",
+                        self::table(after, store, table)
+                            .or_else(|| self::table(before, store, table))
+                            .map_or_else(
+                                || table.clone(),
+                                |t| match &t.holds {
+                                    Holds::Entity(entity) | Holds::System(entity) => entity.clone(),
+                                }
+                            ),
+                        rule.name
+                    ),
                     // A field's rules (chunk Q3c).
                     Some(check) if check.rules.is_some() => format!(
                         "{verb} check that `{}` keeps {}",

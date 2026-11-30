@@ -629,29 +629,65 @@ test "completing a todo twice answers a conflict" {
 }
 ```
 
+The command writes the test beside the route, and says what it wrote:
+
+```text
+$ jadpo test new --from req_0b1e
+✓ Wrote domains/planning/routes/todos.test.jadpo
+    test      "POST /todos/{todo_id}/complete answers 409 todo_mutation_conflict"
+    replays   req_0b1e  POST /todos/{todo_id}/complete 409 todo_mutation_conflict
+    fixtures  domains/planning/fixtures/captured_user_1.jadpo
+              domains/planning/fixtures/captured_todo_1.jadpo
+    personal  generated in place of User.display_name, User.email
+
+→ jadpo test domains/planning/routes/todos.test.jadpo:5  runs it; change its assertion to what should happen, watch it fail, then fix the code
+```
+
+Its sentence names the route and what it answered, for you to reword;
+its `clock:` is the time the request came in.
+
 ### What the captured test holds
 
 - **Fixtures** go in the domain's `fixtures/` folder and create records
-  through the entity's generated operations
+  through the entity's generated operations, each fixture one record made
+  by its entity's [builder](13-testing.md#data-builders) with the fields
+  the request read, and the fields it didn't from the local database
   ([Shared test data: fixtures](13-testing.md#shared-test-data-fixtures)).
-- **Personal data** is never copied. Fields marked `personal:` are replaced
-  with generated values, so a captured test never commits real personal
-  data ([Marking personal fields](15-personal-data.md#marking-personal-fields)).
+  A record that refers to another the request read takes that one's
+  fixture's result, so the todo stays its owner's. The user the request
+  ran as is one of them, made as a `Principal.user` the request is sent
+  `as:`.
+- **Personal data** is never copied. Fields marked `personal:`, and those
+  of a type that is personal data without a mark, are replaced with
+  generated values, so a captured test never commits real personal data
+  ([Marking personal fields](15-personal-data.md#marking-personal-fields)).
+  A fixture leaves them to its builder; the request's input is given a
+  made-up value of the field's type. A `Password` is never kept at all.
 - **Calls to providers** become `fakes:` that give the answers the request
   received.
+
+`jadpo dev` keeps what this needs whole, beside each request's timeline,
+in `build/dev/requests.jsonl`: the last 500 requests, readable by their
+owner alone, never logged and never sent anywhere.
 
 ### From a production event
 
 `--from-event <file>` does the same from a production event. It uses only
 what the event recorded, so it can't write the fixtures; you fill those in
-yourself.
+yourself. The file holds the event's line from the log, or the lines
+around it: the first `failure.rejected` or `operation.failed` event that
+names a route is the one replayed. The test sends that route a request
+with the identifiers the failure logged and made-up values for the rest,
+and asserts the status and code the event recorded.
 
 ## Running a query or action: `jadpo call`
 <!-- topic: running-a-query-or-action-jadpo-call -->
 
-Not built yet. Where Rails has an interactive `rails console`, Jadpo has a
-one-shot command. `jadpo call` runs one query or action against your local database
-as a caller you name, with JSON in and out, so your agent can script it.
+Where Rails has an interactive `rails console`, Jadpo has a one-shot
+command. `jadpo call` runs one query or action against your local
+database as a caller you name, with JSON in and out, so your agent can
+script it. `--input` holds the arguments, one JSON object of the
+parameters by name, read as a request's body is.
 
 ```text
 $ jadpo call todos_for_owner --as 0192…a7 --input '{"owner_id":"0192…a7"}'
@@ -667,18 +703,47 @@ rolled back
 `--as <user id>` signs in as that user, through the same principal, the
 record of who is calling, that a route would build
 ([The principal](08-identity.md#the-principal)). Without `--as`, the
-caller is someone who isn't signed in. Nothing switches policy off, so
+caller is someone who isn't signed in. A parameter whose type is a
+`Principal` is the caller, never input. Nothing switches policy off, so
 what works here also works through a route.
+
+What it answers is one JSON document on standard output: the value, or
+the failure's envelope exactly as a route would send it, its code,
+message, request id and client fields. A grant that refuses the caller
+answers as it does through a route:
+
+```text
+$ jadpo call complete_todo --as 0192…b0 --input '{"todo_id":"0192…f1"}'
+{"error":{"code":"todo_not_found","message":"Todo not found.","request_id":"req_7f3a9c1e2b4d6f80","details":{"todo_id":"0192…f1"}}}
+✗ failed  `complete_todo` answered 404 todo_not_found
+  request   req_7f3a9c1e2b4d6f80
+
+→ jadpo why req_7f3a9c1e2b4d6f80  says why
+```
+
+Everything after the document goes to standard error, so standard
+output stays the document a script reads; `--json` gives one document
+with the request id, the status and what it answered. Input that isn't
+the parameters' types answers 422 `invalid_input`, naming each field and
+the rule it broke, never the value. A secret, such as a `Password`, is
+never printed.
 
 ### Writes, on your machine only
 
 An action may write. `--rollback` runs it inside a transaction and then
-rolls the transaction back, like Rails' `--sandbox`. As with
-[seeds](05-data.md#seeds), `jadpo call` refuses to run against any
-environment marked production.
+rolls the transaction back, like Rails' `--sandbox`: the action runs up
+to its commit, its events written in its transaction, and rolls back
+there, so nothing it wrote is kept and nothing it emitted is delivered.
+As with [seeds](05-data.md#seeds), `jadpo call` refuses to run against
+any environment marked production: every database it would reach must
+be on this machine, and one that isn't is refused before anything runs
+(`call.production_refused`). No flag skips this. A database with
+migrations not yet applied is refused too (`call.unavailable`), since a
+call changes nothing it wasn't asked to.
 
-Every call is recorded in the timeline, so `jadpo trace` and `jadpo why`
-work on it.
+Every call is recorded in the timeline, under a request id of its own,
+so `jadpo trace` and `jadpo why` work on it. What a committed action
+emits is delivered before the command ends.
 
 ## The developer console and MCP
 <!-- topic: the-developer-console-and-mcp -->
@@ -950,7 +1015,9 @@ personal value in a report follows the rules for
 | `jadpo approval` | Partly built: the report in `build/review/` in [this page's order](#reviewing-a-change), the before side built from git and its manifest kept in `build/before/<commit>/`, and the personal-data report's difference, a connection at a time. Not built yet: the rest of that difference, which comes with the rest of that report, and a package's service and a bot check, which come with those features. |
 | The request timeline and `jadpo trace` | Partly built: `jadpo dev` keeps each request's timeline, the last 500 in `build/dev/timelines.jsonl`, and each attempt at a delivery it set off in `build/dev/deliveries.jsonl`; a request that ran more than one query, or a query no index serves, is flagged on its line (`▲ 2 queries · no index`); `jadpo trace <id>` shows the route, the caller, each action, query and write with its time, rows, SQL and parameters, each provider call with what was sent and answered and where the answer came from, each step's state, the failure and where it was raised, the outcome and the events emitted, and each subscriber run with its state, from any start of a request's or trace's id; `--full` and `--json`; `jadpo test --keep-failed` keeps a failed test's trace in `build/test/traces/`, named in its report; a caught mail names the `jadpo trace` command for the request that sent it. Not built yet: an enum's variant among a statement's parameters is hashed as text is, since a statement's parameters carry no type; a step shows the states its record keeps (answered, replayed, failed, in doubt, diverged, outcome unknown), not `recorded` or `sent` while it is under way; a write refused for a changed revision shows its code, not the revisions; a subscriber's run shows its state and time, not its own queries. |
 | The other forms of `jadpo why` | Partly built: `jadpo why <request id>` (policy concealing or refusing a record, a lifecycle hiding one, a route that needs signing in, a failure the app's own code raised, the reads a cache served and the events emitted), `--query`, `<event id>`, `<delivery id>` and `<Entity> <id> --as <user>`, read from what `jadpo dev` keeps and the local database. Not built yet: a role or a field on a line under root `policy { actions: }` is said to be unread, and how a role's holder signed in, which `requires:` asks for, can't be seen; a production log event, which comes with `jadpo incident`. |
-| Mapped `.jadpo` stacks, `jadpo incident`, `test new --from` and `call` | Not built yet. |
+| `jadpo call` | Partly built: one query or action against the database on this machine, `--input` read as a request's body, `--as <user id>` through the principal a route builds or no caller, policy always applied, a failure answered as a route's envelope, `--rollback` rolling back at the commit, a database elsewhere or with migrations pending refused, and each call kept in the timeline for `jadpo trace` and `jadpo why`. Not built yet: the subscribers a committed call's events run aren't listed under its timeline, which keys deliveries by a request's trace. |
+| Mapped `.jadpo` stacks and `jadpo incident` | Not built yet. |
+| `jadpo test new --from` and `--from-event` | Built: `jadpo dev` keeps each request a route ran whole in `build/dev/requests.jsonl`, the last 500, readable by its owner alone; `jadpo test new --from <request id>` writes a route test beside the route with its clock, the caller and the records its reads gave as fixtures made through their builders, the fields a read left out filled from the local database, personal fields given generated values, its provider calls' answers as `fakes:`, and its observed status and code asserted; `--from-event <file>` writes the same from a `failure.rejected` or `operation.failed` event, without fixtures. |
 | `jadpo dev grants add` | Not built yet. |
 | The developer console, MCP (`jadpo mcp`) and the review web view | Not built yet. |
 | `jadpo traces`, `metrics` and `logs` | Partly built: what `jadpo dev` keeps of each request's telemetry, filtered and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). Not built yet: `jadpo metrics --path`, which comes with metrics for each path. |

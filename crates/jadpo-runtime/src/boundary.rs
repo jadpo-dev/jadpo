@@ -784,6 +784,14 @@ async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
         // writes nothing in a database, so its transaction, if any, only
         // read.
         let mut redis_down = false;
+        // `jadpo call --rollback` (chunk E0d): nothing is kept, in Redis or
+        // the database, and nothing it emitted is delivered.
+        if ctx.rolls_back() {
+            if let Some(transaction) = boundary.transaction {
+                let _ = transaction.rollback().await;
+            }
+            return outcome;
+        }
         if succeeded && !boundary.concurrent_change {
             let pending = std::mem::take(&mut boundary.redis);
             match crate::redis::commit_all(ctx, pending, body.json()).await {
