@@ -38,7 +38,7 @@ use crate::crashes::{Boundary, Reached};
 use crate::fakes::{ProviderFake, Usage};
 use crate::files::MemoryFiles;
 use crate::record::{Entry, Record};
-use crate::test_steps::Undelivered;
+use crate::test_steps::{Attempted, Undelivered};
 use crate::{
     Clock, Ctx, Database, Env, Executor, Fault, FaultKind, Host, LocalFuture, Outcome, Places,
     Plan, SqlValue,
@@ -198,6 +198,25 @@ pub struct Ran {
     /// Its timeline as a document ([`crate::timeline::document`]), when
     /// [`Once::timeline`] asked for one.
     pub timeline: Option<Box<serde_json::Value>>,
+    /// What it ran, which a failed test's report tells (chunk W3).
+    pub what_ran: Box<WhatRan>,
+}
+
+/// What one run of a test ran, as its report's `what ran` and `clock`
+/// tell it (area 13, "What a failed test reports"; chunk W3): its spans,
+/// the span each event it kept was emitted in, each delivery between its
+/// steps, and its clock at its start and at its end.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WhatRan {
+    pub spans: crate::spans::Spans,
+    /// Each event its committed steps kept, by its type's identity key,
+    /// with the span it was emitted in.
+    pub emitted: Vec<(Option<u32>, String)>,
+    pub attempts: Vec<Attempted>,
+    /// Its clock, in milliseconds since 1970, when it started and when it
+    /// ended.
+    pub started_ms: i64,
+    pub clock_ms: i64,
 }
 
 /// Runs one test on `executor` over `host`, which holds its stores, as
@@ -250,6 +269,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     // Q10).
     let faked = faked.with_records(plan.redis_connections());
     let mut ctx = Ctx::of(executor, &faked, env(plan, once.key, once.callable));
+    let started_ms = ctx.now();
     // A contract run's connections keep the settings the environment
     // gave them, whatever the test's own `config:` says (chunk K4c).
     let mut settings = plan.test_settings(once.callable);
@@ -295,11 +315,29 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         for paths in crate::record::paths(&ctx.paths_taken(), executor.places()) {
             record.push(paths);
         }
+        keep_request_paths(record, &ctx);
+        for attempted in ctx.attempts() {
+            record.push(Entry::Delivery {
+                event: attempted.event.clone(),
+                subscriber: attempted.subscriber.clone(),
+                state: attempted.state.to_string(),
+                retry: attempted.next_ms.map(|next| {
+                    format!(
+                        "attempt {} again at {}",
+                        attempted.attempt.unwrap_or(1),
+                        jadpo_std::format_instant(next)
+                    )
+                }),
+            });
+        }
+        record.push(Entry::Clock(jadpo_std::format_instant(ctx.now())));
     }
     let mut usage = fake.usage();
     usage.extend(ai.usage());
     let timeline = kept_timeline(&ctx, executor.places());
+    let what_ran = what_ran(&mut ctx, started_ms);
     Ran {
+        what_ran,
         timeline,
         outcome,
         undelivered: ctx.undelivered().cloned(),
@@ -309,6 +347,38 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         effects: fake.effects(),
         answers,
     }
+}
+
+/// Keeps the path of each request the test made in its record (chunk
+/// E1): out of line, so a test's run keeps no room for it on its stack.
+#[inline(never)]
+fn keep_request_paths(record: &crate::record::Record, ctx: &Ctx<'_>) {
+    for (route, id) in ctx.request_paths() {
+        record.push(Entry::RequestPath {
+            route: route.clone(),
+            path: id.path.clone(),
+            key: id.key.clone(),
+        });
+    }
+}
+
+/// What `ctx`, a test's run that started at `started_ms`, ran, taking its
+/// spans: out of line and boxed, so a test's run keeps no room for it on
+/// its stack.
+#[inline(never)]
+fn what_ran(ctx: &mut Ctx<'_>, started_ms: i64) -> Box<WhatRan> {
+    Box::new(WhatRan {
+        emitted: ctx
+            .emitted_in()
+            .iter()
+            .copied()
+            .zip(ctx.emitted().iter().map(|(key, _)| key.clone()))
+            .collect(),
+        attempts: ctx.attempts().to_vec(),
+        started_ms,
+        clock_ms: ctx.now(),
+        spans: ctx.take_spans(),
+    })
 }
 
 /// The timeline `ctx` kept, as a document: out of line, so a test's run
@@ -829,6 +899,7 @@ pub fn stalled(places: &Places, record: Option<&Record>) -> Ran {
         effects: Vec::new(),
         answers: Vec::new(),
         timeline: None,
+        what_ran: Box::default(),
     }
 }
 

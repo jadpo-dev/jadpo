@@ -642,6 +642,16 @@ impl Shown<'_> {
             line.push(text(place));
             out.push(line);
         }
+        // The path it took (area 16, "Path IDs"; chunk E1), which `jadpo
+        // path dev <path>` draws.
+        if let Some(path) = document["pathId"].as_str() {
+            let mut line = label(2, "path", None);
+            line.push(text(path));
+            if let Some(key) = document["pathKey"].as_str() {
+                line.push(muted(format!(" · {key}")));
+            }
+            out.push(line);
+        }
         let spans = spans(document);
         let mut calls = self.calls.iter();
         let steps = document["steps"].as_array().cloned().unwrap_or_default();

@@ -2212,6 +2212,49 @@ pub static COMMANDS: &[Command] = &[
         run: commands::trace,
     },
     Command {
+        name: "path",
+        synonyms: &[],
+        group: "Look things up",
+        summary: "Draw the way a request went",
+        description: "Draws the way one request went through the app from its path alone \
+                      (area 16, \"Path IDs\"): the route, each action and function it ran, \
+                      each choice and the line it took, the ways each loop's turns took, the \
+                      queries and writes on the way, and where each returned or stopped. A \
+                      request's telemetry carries its build as `jadpo.build` and its path as \
+                      `jadpo.path`, and its failure's and fault's events `path`; `dev` is the \
+                      build `jadpo dev` runs. It reads the path against that build's manifest, \
+                      as the manifest protocol gives a monitoring product, so it draws what the \
+                      product would; a build this source doesn't make can't be drawn.",
+        arguments: &[
+            Argument {
+                name: "build",
+                description: "The build the request ran: `dev`, or a build id",
+                required: true,
+                values: Values::Fixed(&[]),
+            },
+            Argument {
+                name: "path",
+                description: "The path the request carries, as `jadpo.path`",
+                required: true,
+                values: Values::Fixed(&[]),
+            },
+        ],
+        flags: &[],
+        examples: &[
+            Example {
+                description: "Draw a path `jadpo dev` recorded",
+                command: "jadpo path dev 37",
+            },
+            Example {
+                description: "Draw a path a deployed build recorded",
+                command: "jadpo path b_9a1f03c6d2e4 4177",
+            },
+        ],
+        arguments_rule: &rule::CLI_PATH_ARGUMENTS,
+        raises: &[&rule::TOOLCHAIN_PROJECT_NOT_FOUND],
+        run: commands::path,
+    },
+    Command {
         name: "traces",
         synonyms: &[],
         group: "Look things up",
@@ -2224,7 +2267,7 @@ pub static COMMANDS: &[Command] = &[
                       trace, whatever `telemetry: { detail: }` sends, the last 500 in build/dev/, \
                       which is never committed.",
         arguments: &[],
-        flags: TELEMETRY_FLAGS,
+        flags: TRACES_FLAGS,
         examples: &[
             Example {
                 description: "See the requests the app answered",
@@ -3276,6 +3319,12 @@ const REQUEST_FLAG: Flag = Flag {
     description: "Only the request whose id starts so",
     values: &[],
 };
+const PATH_FLAG: Flag = Flag {
+    name: "--path",
+    value: Some("path"),
+    description: "Only requests that took this path or key",
+    values: &[],
+};
 const FOLLOW_FLAG: Flag = Flag {
     name: "--follow",
     value: None,
@@ -3293,6 +3342,19 @@ const TELEMETRY_FLAGS: &[Flag] = &[
     FOLLOW_FLAG,
 ];
 
+/// `jadpo traces`' flags: the shared filters and the path a request took,
+/// which its root span carries and a metric doesn't (chunk E1).
+const TRACES_FLAGS: &[Flag] = &[
+    ROUTE_FLAG,
+    ACTION_FLAG,
+    DOMAIN_FLAG,
+    FAILURE_FLAG,
+    SLOWER_FLAG,
+    REQUEST_FLAG,
+    PATH_FLAG,
+    FOLLOW_FLAG,
+];
+
 /// `jadpo logs`' flags: the shared filters and the lowest level listed.
 const LOG_FLAGS: &[Flag] = &[
     ROUTE_FLAG,
@@ -3301,6 +3363,7 @@ const LOG_FLAGS: &[Flag] = &[
     FAILURE_FLAG,
     SLOWER_FLAG,
     REQUEST_FLAG,
+    PATH_FLAG,
     FOLLOW_FLAG,
     Flag {
         name: "--level",

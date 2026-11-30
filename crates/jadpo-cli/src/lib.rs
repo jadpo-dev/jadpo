@@ -68,6 +68,7 @@ mod package_recipe;
 mod package_record;
 mod package_release;
 mod package_search;
+mod path;
 mod privacy;
 mod provider_review;
 mod query_report;

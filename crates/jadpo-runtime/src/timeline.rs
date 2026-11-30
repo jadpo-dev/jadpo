@@ -174,6 +174,8 @@ pub struct Timeline {
     /// Who it ran as: `user 0192…`, `service …`.
     pub caller: Option<String>,
     pub raised: Option<Raised>,
+    /// The path the request took (area 16, "Path IDs"; chunk E1).
+    pub path: Option<crate::path_ids::PathId>,
     /// What replaying it needs, for `jadpo test new --from` (chunk E0c).
     pub captured: Captured,
 }
@@ -721,5 +723,7 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
             "place": place(raised.at),
             "concealed": raised.concealed,
         })),
+        "pathId": timeline.path.as_ref().map(|id| id.path.clone()),
+        "pathKey": timeline.path.as_ref().map(|id| id.key.clone()),
     })
 }

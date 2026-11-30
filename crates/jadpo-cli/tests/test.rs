@@ -268,6 +268,8 @@ FAIL  a mid size is too big
   expected: failure `TooBig`
   actual: returned 3
 
+  what ran: action check_size
+  clock: 2000-01-01T00:00:00Z
   rule: test.assertion_failed
   rerun: jadpo test sizes.test.jadpo:3 --seed 1
 
@@ -294,6 +296,8 @@ FAIL  one is too big
   internal: { given: 1 }
   path: test \"one is too big\" -> action check_size
 
+  what ran: action check_size  failed too_small
+  clock: 2000-01-01T00:00:00Z
   rule: test.assertion_failed
   rerun: jadpo test sizes.test.jadpo:2 --seed 1
 
@@ -320,6 +324,8 @@ FAIL  a big size is kept
   kind: FailureKind.rejected
   path: test \"a big size is kept\" -> action check_size
 
+  what ran: action check_size  failed too_big
+  clock: 2000-01-01T00:00:00Z
   rule: test.unexpected_failure
   rerun: jadpo test sizes.test.jadpo:2 --seed 1
 
@@ -407,7 +413,14 @@ fn paths_are_never_cut_and_long_paths_wrap() {
             .contains("  at\n  domains/stock/actions/reserve_every_cake_on_the_shelf.jadpo:6:9\n"),
         "{narrow}"
     );
-    assert!(!narrow.contains('…'), "{narrow}");
+    // Only a value is cut: here the trace's line, which is no path.
+    let cut: Vec<&str> = narrow.lines().filter(|line| line.contains('…')).collect();
+    assert_eq!(cut.len(), 1, "{narrow}");
+    assert!(
+        cut[0].starts_with("  what ran  action reserve_"),
+        "{narrow}"
+    );
+    assert_eq!(cut[0].matches('…').count(), 1, "{narrow}");
     let wide = strip_ansi(&jadpo_in(terminal(), &root, &["test", "--seed", "1"]).stdout);
     assert!(
         wide.contains(

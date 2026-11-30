@@ -300,13 +300,16 @@ work below (Richard, 2026-11-08).
      the line then and now by stable identity, or saying it changed, was
      removed or split. Done when the page's fault event and incident
      screen come out of a compiled deployable on both targets.
-   - [ ] **E1 Path IDs, coverage and replay** `opus · xhigh` after item 3's
-     trace: area 16, "`path`" and "Setting and changing them"; area 17,
-     "Replaying a production request". `path` and `path_key` on requests,
-     `jadpo path`, path coverage in `jadpo test`, production counts and
-     query cost in review, metrics for each flag value's path, and
-     `jadpo replay`. Done when a request's number draws its route on both
-     executors and a replay gives the same results.
+   - [x] **E1 Path IDs on requests and `jadpo path`**: area 16, "Path IDs" and "The manifest protocol", and its notes, "How a request's path is written" to "`jadpo path`"; area 14, "`jadpo path`"; compiler-runtime §2.6, "Request paths".
+   - [ ] **E1b Path coverage, production evidence and replay**
+     `opus · xhigh` after E1, split from it (2026-11-29) once requests
+     carried path IDs: area 16, "Setting and changing them"; area 17,
+     "Coverage by path", "Production in review", "Replaying a production
+     request" and "Query cost of a change". Path coverage in `jadpo
+     test`, production path counts and query cost in review, metrics for
+     each flag value's path, a webhook's request's path, and `jadpo
+     replay`. Done when `jadpo test` reports which paths its tests ran
+     and a replayed production request gives the same results.
 4. Tooling completeness (area 14): interactive tests, full completion.
    - [ ] **T5 Generated CI** `opus · high` after L3: area 14, "Tools for
      agents". Generated CI belongs here, once a page says what generates it
@@ -402,9 +405,7 @@ work below (Richard, 2026-11-08).
     - [x] **W1 Data builders and `assert emitted`**: area 13, "Data builders", "Events and query cost" and its notes; compiler-runtime §2.5, "Data builders and `assert emitted`".
     - [x] **W2 Generated tests**: area 13, "Tests generated for each route" and its notes; compiler-runtime §2.5, "Generated tests".
     - [x] **W2b The generated erasure test**: area 13, "Tests generated for each route" and its notes; area 15, "Export"; compiler-runtime §2.5, "The generated erasure test", and §2.6, "Route tests on workerd".
-    - [ ] **W3 What a failed test reports** `opus · high` after item 3's trace:
-      area 13, "What a failed test reports". The trace, fakes, kept database and
-      clock in the report.
+    - [x] **W3 What a failed test reports**: area 13, "What a failed test reports" and its notes; compiler-runtime §2.5, "What a failed test reports".
 12. Sign-in and scopes (areas 8, 9 and 19), added by the audit of
     2026-11-08.
     - [x] **N1 GitHub sign-in**: area 8, "GitHub" and its notes; compiler-runtime, "Sign-in providers".
@@ -424,22 +425,13 @@ work below (Richard, 2026-11-08).
     - [x] **O1 The `telemetry:` section**: area 16, "Telemetry", "Custom metrics" and its notes; area 17, "Traces, metrics and logs in development"; area 14, "`jadpo traces`, `jadpo metrics` and `jadpo logs`"; compiler-runtime §2.6, "Telemetry".
     - [x] **O2 Trace context and outside request IDs**: area 16, "Trace context and request IDs from outside" and its notes; area 11, "How the API is reached: `provider.jadpo`" and "How webhooks are received"; area 7, "How failures reach the client"; compiler-runtime §2.6, "Trace context from outside".
     - [x] **O3 The build manifest as an open protocol**: area 16, "The manifest protocol" and its notes; area 14, "`jadpo manifest`"; area 18, "Production builds"; compiler-runtime §2.6, "The manifest protocol".
-    - [ ] **O4 Who may read an app's telemetry** **needs a maintainer**:
-      area 9; area 18, "The manifest". A service showing telemetry to
-      readers with different permissions needs the app's roles and what
-      each may see. Recommended: the manifest carries them, read from the
-      app's own policy, so there is no second permission system.
+    - [x] **O4 Who may read an app's telemetry**: area 16, "Who may read the telemetry" and its notes, "Roles in the manifest protocol"; area 9, "The permissions report", and its notes, "What a role sees, as built"; area 18, "Production builds", and its notes; compiler-runtime §2.6, "The manifest protocol".
     - [ ] **O5 What a backup service reads** **needs a maintainer**: area
       15, "What erasure doesn't rewrite"; area 19, "Encrypted fields". The
       erasure log's replay on restore is designed; how a service outside
       the app reads the log, and holds the keys a restore needs apart from
       the backups, isn't.
-    - [ ] **O6 When the collector can't be reached** **needs a
-      maintainer**: area 16, "Telemetry". The pages don't say what an app
-      does when its endpoint is down, which an installation running
-      without the internet depends on. Recommended: a bounded buffer on
-      disk natively and in memory on Workers, oldest dropped first, and
-      what was dropped counted in a metric.
+    - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
     - [ ] **L1 Lists that need a licence** **needs a maintainer**: area 19,

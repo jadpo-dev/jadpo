@@ -1031,8 +1031,10 @@ events already show `.jadpo` frames
 - **A monitoring product is given it.** `jadpo manifest send`, run as you
   deploy, gives the product your telemetry goes to the part of each
   build's manifest that decodes it, through [the manifest
-  protocol](16-built-in-services.md#the-manifest-protocol). Nothing else
-  is uploaded.
+  protocol](16-built-in-services.md#the-manifest-protocol), with the
+  roles that may read it and what each sees, worked out from the grants
+  ([Who may read the telemetry](16-built-in-services.md#who-may-read-the-telemetry)).
+  Nothing else is uploaded.
 - **No endpoint.** The deployed app reveals nothing about its structure.
   This also works for a worker with no HTTP surface.
 - **Native and Wasm alike.** Nothing depends on debug information or

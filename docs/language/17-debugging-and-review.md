@@ -305,6 +305,7 @@ req_0b1f  GET /todos/board                       200   9 ms   2 queries
 $ jadpo trace req_0b1e
 POST /todos/0192…/done  409 todo_already_done  6 ms  as user 0192…a7
   route     domains/planning/routes/todos.jadpo:33
+  path      61 · pk_2f6c0e9b41a7d358
   action    complete_todo             6 ms  domains/planning/actions/complete_todo.jadpo:7
     query   find_todo                 5 ms  1 row
             SELECT … FROM "todo" WHERE "id" = $1
@@ -313,11 +314,13 @@ POST /todos/0192…/done  409 todo_already_done  6 ms  as user 0192…a7
   wrote nothing; no events emitted
 ```
 
-The line gives the route, the caller, and each action, query and write
-nested as it ran, with its time, its rows and each statement it sent, its
-parameters under it. A write that committed and the events it emitted
-end it, with a `then` line for each subscriber the events ran and how it
-went (`then  read_added  succeeded  20 ms  on TodoAdded`). Statements and
+The line gives the route, the caller, the path the request took
+([Path IDs](16-built-in-services.md#path-ids)), which `jadpo path dev`
+draws, and each action, query and write nested as it ran, with its
+time, its rows and each statement it sent, its parameters under it. A
+write that committed and the events it emitted end it, with a `then`
+line for each subscriber the events ran and how it went
+(`then  read_added  succeeded  20 ms  on TodoAdded`). Statements and
 values are cut to fit the screen: `--full` shows them whole, and
 `--json` gives the timeline's document. In a terminal, `2 queries` on the
 request's line is `▲ 2 queries` in the warning colour, and the failure
@@ -543,7 +546,10 @@ the call log:
 
 Each command takes the same filters, which choose requests: by route
 (`--route "POST /todos"`), action, domain, failure, slowness
-(`--slower-than 200ms`) and request id. Metrics and logs are those of the
+(`--slower-than 200ms`) and request id; `jadpo traces` and `jadpo logs`
+also by the path a request took, `--path` with its number or its key
+([Path IDs](16-built-in-services.md#path-ids)), which a metric doesn't
+carry. Metrics and logs are those of the
 requests chosen, and `jadpo logs --level warn` lists only the levels at
 or above. `--follow` keeps printing as new entries arrive, and `--json`
 gives the output as data. Here a greeter has answered three visitors and
@@ -589,10 +595,7 @@ nothing kept yet, each says `No traces yet` and points at `jadpo dev`;
 with filters that match nothing, `No traces match` and the filters. A
 filter it can't read is
 [`cli.traces_arguments`](../errors/cli.traces_arguments.md), and so on for the
-other two.
-`--path` comes with path IDs on requests
-([Path IDs](16-built-in-services.md#path-ids)), and the developer console
-will show the same data.
+other two. The developer console will show the same data.
 
 ## Capturing a failing request as a test
 <!-- topic: capturing-a-failing-request-as-a-test -->
@@ -985,5 +988,5 @@ personal value in a report follows the rules for
 | `jadpo test new --from` and `--from-event` | Built: `jadpo dev` keeps each request a route ran whole in `build/dev/requests.jsonl`, the last 500, readable by its owner alone; `jadpo test new --from <request id>` writes a route test beside the route with its clock, the caller and the records its reads gave as fixtures made through their builders, the fields a read left out filled from the local database, personal fields given generated values, its provider calls' answers as `fakes:`, and its observed status and code asserted; `--from-event <file>` writes the same from a `failure.rejected` or `operation.failed` event, without fixtures. |
 | `jadpo dev grants add` | Not built yet. |
 | The developer console, MCP (`jadpo mcp`) and the review web view | Not built yet. |
-| `jadpo traces`, `metrics` and `logs` | Partly built: what `jadpo dev` keeps of each request's telemetry, filtered and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). Not built yet: `--path`, which comes with path IDs on requests. |
+| `jadpo traces`, `metrics` and `logs` | Partly built: what `jadpo dev` keeps of each request's telemetry, filtered and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). Not built yet: `jadpo metrics --path`, which comes with metrics for each path. |
 | `jadpo watch`; path coverage, production counts in review, `jadpo replay` and query cost | Not built yet. |

@@ -2300,8 +2300,8 @@ threshold's per-request limit, or its path is new to this process.
 within `every:`, so there is always a normal request to compare a bad
 one with. Every other request sends its metrics alone. The values in the
 example are what you get by default, as [Monitoring](#monitoring)
-describes. Until requests carry path IDs ([Path IDs](#path-ids)), a
-request's path is its route.
+describes. A request's path is its `path_key` ([Path IDs](#path-ids)),
+and one no route took is counted by its method.
 
 ### The standard variables
 
@@ -2328,9 +2328,11 @@ naming the variable to set.
   (`jadpo.query.duration`), provider calls and their durations
   (`jadpo.provider.calls`), failures by code (`jadpo.failures`) and
   rate-limit refusals (`jadpo.rate_limit.refusals`), each duration
-  histogram with a bucket at every threshold's duration. They are sent
-  with delta temporality, one request's worth at a time, which a
-  collector adds up.
+  histogram with a bucket at every threshold's duration, and the
+  payloads dropped while the collector couldn't be reached
+  (`jadpo.telemetry.dropped`, [below](#when-the-collector-cant-be-reached)).
+  They are sent with delta temporality, one request's worth at a time,
+  which a collector adds up.
 - **No values from your app's data,** unless you add them deliberately.
   Spans carry names, identifiers and failure codes, never field values,
   and a log event's fields follow the log's rules
@@ -2344,9 +2346,48 @@ naming the variable to set.
   against the build's manifest, which a deploy gives it through [the
   manifest protocol](#the-manifest-protocol).
 
-Health checks send nothing, and a payload the collector refuses or
-doesn't answer is counted in the host's log as `telemetry.send_failed`,
-never sent twice.
+Health checks send nothing. A payload the collector refuses is counted
+in the host's log as `telemetry.send_failed` and never sent again.
+
+### When the collector can't be reached
+
+Telemetry never holds up a request, or fails one: it is sent after the
+response, and while the collector can't be reached what would have been
+sent waits. That is what an installation running without the internet,
+or through a collector's restart, depends on.
+
+- **What waits.** A payload the collector doesn't answer, or answers
+  `429`, `502`, `503` or `504`, as OTLP says to try again after, is kept
+  exactly as it would have been sent, with its signal and nothing else.
+  So it holds nothing the telemetry rules above wouldn't send, and never
+  the credential, which is added as each payload goes.
+- **When it is tried again.** After one second, doubling to a minute
+  while the collector still can't be reached. Meanwhile each new payload
+  waits behind the others without a try. Once the wait is over, the next
+  request or tick sends what waits, oldest first, 20 payloads a send,
+  with what is new behind it.
+- **Where it waits.** A native deployable keeps it on disk, one file a
+  payload, readable by the app's user only, in a folder of its own for
+  each deployable and destination below the folder
+  `JADPO_TELEMETRY_BUFFER` names, or else `jadpo-telemetry` in the
+  system's temporary folder. Every worker, and every process of that
+  deployable sending to the same endpoint with the same credential,
+  shares it, and a process that starts sends what one before it left. A
+  folder it can't make, or one other users can write to, isn't used: the
+  deployable logs `telemetry.unsent_in_memory` with why as it starts and
+  keeps its payloads in memory. A Worker keeps them in its isolate's
+  memory, and `jadpo dev --export-telemetry` on disk in
+  `build/dev/telemetry/unsent/`.
+- **How much.** At most 64 MiB on disk, and 4 MiB in memory. Past that
+  the oldest is dropped first, and a payload larger than the whole bound
+  is dropped itself.
+- **What was dropped is counted.** `jadpo.telemetry.dropped`, a counter of
+  payloads by `jadpo.signal` (`traces`, `metrics` or `logs`), goes in a
+  metrics payload of its own once the collector takes something again,
+  and is counted off only once it is taken, so the count itself is never
+  dropped. The host's log says so meanwhile: `telemetry.send_failed`
+  gives how many sends failed, how many payloads wait and how many were
+  dropped, with the endpoint's origin and never a header.
 
 ### Trace context and request IDs from outside
 
@@ -2455,98 +2496,6 @@ Jadpo's own calls don't send a `traceparent` yet, so a trace continues
 from a caller that sends one, not yet from one Jadpo app's call to
 another.
 
-### The manifest protocol
-
-A monitoring product shows a request's spans by the names in your source
-when it holds the manifest of the build that sent them. The manifest
-protocol is how every product is given it, in one published form, so
-that every product decodes `jadpo.build`, `jadpo.identity` and
-`jadpo.source` the same way. A vendor still needs nothing but an
-endpoint and a header: the product serves the protocol below the
-telemetry endpoint, and reads the same credential.
-
-Run `jadpo manifest send` as you deploy
-([`jadpo manifest`](14-tooling.md#jadpo-manifest)). It sends each
-deployable's manifest, reading the endpoint and credential as the
-deployed app does. The deployed app itself carries no manifest and
-serves nothing about its structure
-([Production builds](18-records-and-manifest.md#production-builds)).
-
-| Request | Answers |
-|---|---|
-| `PUT jadpo/v1/builds/{build}` | `201` with `{ "build": "b_9a1f03c6d2e4" }` when the product didn't hold the build, `200` when it did. The body is the build's manifest |
-| `GET jadpo/v1/builds/{build}` | `200` with the build's manifest, as it was first sent |
-
-Each path is added to the endpoint as `/v1/traces` is, so with the
-endpoint `https://api.honeycomb.io` a build is sent to
-`https://api.honeycomb.io/jadpo/v1/builds/b_9a1f03c6d2e4`. The body is
-JSON, and so is every answer. A product keeps the first manifest it is
-sent for a build and never replaces it, so sending again is safe and
-can't change how an old build's telemetry reads. A failure has the body
-`{ "error": { "code": "…", "message": "…" } }`:
-
-- `401 unauthorised`: the credential is missing or wrong;
-- `404 build_not_found`: no manifest is held for that build;
-- `413 too_large`: a manifest over 16 MiB;
-- `422 manifest_invalid`: the body isn't this protocol's manifest, or it
-  names another build than its path.
-
-A manifest holds only what decoding needs. It has the build's id,
-deployable, target and compiler, and a node for each declaration the
-deployable reaches that has a place in your source:
-
-```json
-{
-  "build": "b_9a1f03c6d2e4",
-  "compiler": "X.Y.Z",
-  "deployable": "api",
-  "nodes": [
-    {
-      "domain": "planning",
-      "file": "domains/planning/actions/complete_todo.jadpo",
-      "id": "action complete_todo",
-      "kind": "action",
-      "lines": [4, 22],
-      "name": "complete_todo"
-    }
-  ],
-  "protocol": 1,
-  "target": "wasm"
-}
-```
-
-Each node is the build manifest's node of the same key
-([What a node holds](18-records-and-manifest.md#what-a-node-holds))
-without its description, digest or edges. The JSON is canonical:
-members sorted, nodes in key order, no timestamps. So everything in it
-is decided by the build id. `protocol` changes only when a member is
-removed or changes meaning, as the build manifest's `format` does, and a
-product leaves alone a member it doesn't know.
-
-The attributes decode like this:
-
-- **`jadpo.build`**, on every payload's resource, is the build whose
-  manifest is at `builds/{build}`.
-- **`jadpo.identity`**, on each action's and query's span, is a node's
-  `id`. It stays the same across builds while the declaration keeps its
-  name, and a rename keeps it too
-  ([Stable identity](18-records-and-manifest.md#stable-identity)).
-- **`jadpo.source`** is `file:line`, a line of `file` in that build. The
-  node it falls in is the node of that `file` whose `lines` hold it, the
-  narrowest when several do.
-- **`jadpo.path`**, once requests carry it ([Path IDs](#path-ids)), will
-  decode against the control flow the manifest gains then. That is an
-  addition, so `protocol` stays 1.
-
-`jadpo manifest protocol <endpoint>` is the protocol's conformance test.
-A monitoring product runs it in its own CI against its own endpoint,
-needing only `jadpo` at the release it targets. It sends a sample build
-whose id no build has, `b_000000000000`, and checks every answer above:
-the first manifest is kept, one naming another build and one that isn't
-a manifest are refused, and an unknown build isn't found. With
-`OTEL_EXPORTER_OTLP_HEADERS` set, it sends that credential, and a request
-without it must be refused.
-
 ### Custom metrics
 
 You declare your own metrics in a domain's `monitoring.jadpo`
@@ -2612,50 +2561,523 @@ sends, and you read them with `jadpo traces`, `jadpo metrics` and `jadpo
 logs`
 ([Traces, metrics and logs in development](17-debugging-and-review.md#traces-metrics-and-logs-in-development)).
 
+## The manifest protocol
+<!-- topic: manifest-protocol -->
+
+A monitoring product shows a request's spans by the names in your source
+when it holds the manifest of the build that sent them. The manifest
+protocol is how every product is given it, in one published form, so
+that every product decodes `jadpo.build`, `jadpo.identity` and
+`jadpo.source` the same way. A vendor still needs nothing but an
+endpoint and a header: the product serves the protocol below the
+telemetry endpoint, and reads the same credential.
+
+Run `jadpo manifest send` as you deploy
+([`jadpo manifest`](14-tooling.md#jadpo-manifest)). It sends each
+deployable's manifest, reading the endpoint and credential as the
+deployed app does. The deployed app itself carries no manifest and
+serves nothing about its structure
+([Production builds](18-records-and-manifest.md#production-builds)).
+
+| Request | Answers |
+|---|---|
+| `PUT jadpo/v1/builds/{build}` | `201` with `{ "build": "b_9a1f03c6d2e4" }` when the product didn't hold the build, `200` when it did. The body is the build's manifest |
+| `GET jadpo/v1/builds/{build}` | `200` with the build's manifest, as it was first sent |
+
+Each path is added to the endpoint as `/v1/traces` is, so with the
+endpoint `https://api.honeycomb.io` a build is sent to
+`https://api.honeycomb.io/jadpo/v1/builds/b_9a1f03c6d2e4`. The body is
+JSON, and so is every answer. A product keeps the first manifest it is
+sent for a build and never replaces it, so sending again is safe and
+can't change how an old build's telemetry reads. A failure has the body
+`{ "error": { "code": "…", "message": "…" } }`:
+
+- `401 unauthorised`: the credential is missing or wrong;
+- `404 build_not_found`: no manifest is held for that build;
+- `413 too_large`: a manifest over 16 MiB;
+- `422 manifest_invalid`: the body isn't this protocol's manifest, or it
+  names another build than its path.
+
+A manifest holds only what decoding needs. It has the build's id,
+deployable, target and compiler, and a node for each declaration the
+deployable reaches that has a place in your source:
+
+```json
+{
+  "build": "b_9a1f03c6d2e4",
+  "compiler": "X.Y.Z",
+  "deployable": "api",
+  "nodes": [
+    {
+      "domain": "planning",
+      "file": "domains/planning/actions/complete_todo.jadpo",
+      "id": "action complete_todo",
+      "kind": "action",
+      "lines": [4, 22],
+      "name": "complete_todo"
+    }
+  ],
+  "protocol": 1,
+  "target": "wasm"
+}
+```
+
+Each node is the build manifest's node of the same key
+([What a node holds](18-records-and-manifest.md#what-a-node-holds))
+without its description, digest or edges. An app with roles held across
+the whole application also has `roles`, what each may see
+([Who may read the telemetry](#who-may-read-the-telemetry)). The JSON is canonical:
+members sorted, nodes in key order, no timestamps. So everything in it
+is decided by the build id. `protocol` changes only when a member is
+removed or changes meaning, as the build manifest's `format` does, and a
+product leaves alone a member it doesn't know.
+
+The attributes decode like this:
+
+- **`jadpo.build`**, on every payload's resource, is the build whose
+  manifest is at `builds/{build}`.
+- **`jadpo.identity`**, on each action's and query's span, is a node's
+  `id`. It stays the same across builds while the declaration keeps its
+  name, and a rename keeps it too
+  ([Stable identity](18-records-and-manifest.md#stable-identity)).
+- **`jadpo.source`** is `file:line`, a line of `file` in that build. The
+  node it falls in is the node of that `file` whose `lines` hold it, the
+  narrowest when several do.
+- **`jadpo.path`**, on a request's root span, is a path through the
+  build ([Path IDs](#path-ids)), read against the manifest's `routes`
+  and its callables' `flow`, below. `jadpo.path_key` needs no decoding:
+  requests that went the same way through the same code share it, in
+  any build.
+
+A manifest also holds the control flow `jadpo.path` is read against, an
+addition, so `protocol` stays 1: `routes`, the build's route table in
+order, each with its `id`, `file`, `line` and the action it `runs`, and
+on each callable's node its `flow`. Here is `welcome_guest`'s, from the
+lobby above ([Path IDs](#path-ids)):
+
+```json
+{
+  "blocks": [
+    [
+      {
+        "arms": [{ "add": 1, "block": 2, "branch": 0, "condition": 1, "line": 14 }],
+        "else": { "block": 3, "branch": 1, "line": 14 },
+        "if": 14
+      },
+      { "kind": "function", "line": 18, "names": "function lobby.salutation_for", "site": 9 },
+      { "line": 17, "return": 7 }
+    ],
+    [],
+    [{ "kind": "reject", "line": 15, "names": "type lobby.NoGuest", "site": 6 }],
+    []
+  ],
+  "calls": [[9, "function lobby.salutation_for"]],
+  "identity": "41b3b106ac39f9cd",
+  "sites": 12,
+  "ways": 2
+}
+```
+
+A path is a number in mixed radix: its first digit is its remainder by
+the first radix, and the quotient holds the rest, read the same way. In
+order, the digits are the route's place in `routes` (its radix is how
+many routes there are), whether its action ran (2), then its action's
+frame. A frame's digits are how it ended (`sites` + 2: 0 ran to its end
+or returned, 1 plus the site it stopped at, `sites` + 1 its entry); the
+way through its body (`ways`, unless that is 0), then, for each of its
+`cuts`, whether that segment was reached (2) and its way (the cut's
+ways); for each of its `turns`, the set of ways its turns took as bits
+(2 to the region's ways) when it has at most 63 ways, or else its first
+turn's way plus one, or 0 (its ways plus one); for each of its `calls`,
+whether it ran (2); and then each call that ran, in that order, as a
+frame of its callee, but for a call to a callable already above it,
+which has none. `blocks` holds the body's steps in the order they run,
+block 0 the body's, each step naming the blocks it holds by number, to
+draw the way. A step is a `site` (its `line`, its `kind` and what it
+`names`), an `if` (each arm's `condition` block and way, and its
+`else`), a `match` (its `subject` block and a way for each arm), a
+`right` (an `and` or `or` whose right side holds a choice: its `left`
+block, then the `add` working out its right side's `block` adds), a
+`loop` (a `for`'s body, or an `inline` function's, with its `region`,
+its `block` and what a `return` inside it adds as it `leave`s through
+it), a `return` or a `cut`; a way has its `branch`, `line`, `add` and
+`block`. At each choice, the way taken is the one whose `add` is the
+largest at most what is left of the body's way, and its `add` is taken
+off. Counts past 2^53 are written as decimal text.
+
+`jadpo manifest protocol <endpoint>` is the protocol's conformance test.
+A monitoring product runs it in its own CI against its own endpoint,
+needing only `jadpo` at the release it targets. It sends a sample build
+whose id no build has, `b_000000000000`, and checks every answer above:
+the first manifest is kept, one naming another build and one that isn't
+a manifest are refused, and an unknown build isn't found. With
+`OTEL_EXPORTER_OTLP_HEADERS` set, it sends that credential, and a request
+without it must be refused.
+
+### Who may read the telemetry
+
+A monitoring product may show an app's telemetry to the app's own
+people, its staff, each seeing what their role may. It needs no
+permission system of its own for that: the manifest it is given carries
+the app's roles and what each may see, read from the app's own
+[policy](09-policy.md).
+
+Here a library's staff hold a role across the whole application. Its
+admins may add books, and its front desk may only read them:
+
+```jadpo check project=telemetry-readers file=domains/desk/entities/staff_member.jadpo
+use desk/entities { Patron }
+use desk/types { StaffRole }
+
+/// A patron who works at the library.
+entity StaffMember {
+    id: Uuid
+    patron_id: Patron.id {
+        on_delete: OnDelete.cascade
+    }
+    role: StaffRole
+
+    membership: {
+        scope: MembershipScope.application
+        member: patron_id
+        role: role
+    }
+
+    policy: {
+        create: [StaffRole.admin]
+        read: [StaffRole.admin, patron_id]
+    }
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/entities/book.jadpo
+use desk/types { StaffRole, Title }
+
+/// A book on the shelves.
+entity Book {
+    id: Uuid
+    title: Title
+
+    policy: {
+        create: [StaffRole.admin]
+        read: [StaffRole.admin, StaffRole.front_desk]
+    }
+}
+```
+
+```jadpo check project=telemetry-readers file=app.jadpo hidden
+use desk/entities { Patron }
+
+application {
+    telemetry: {
+        endpoint: config.collector
+    }
+}
+
+principal {
+    user: {
+        subject: Patron.email
+    }
+}
+```
+
+```jadpo check project=telemetry-readers file=config.jadpo hidden
+config {
+    collector: Url
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/entities/patron.jadpo hidden
+/// Someone with a library card.
+entity Patron {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/types/staff_role.jadpo hidden
+/// What a member of staff does.
+type StaffRole = Enum {
+    admin
+    front_desk
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/types/title.jadpo hidden
+/// A book's title.
+type Title = Text {
+    max_length: 200
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/types/book_card.jadpo hidden
+use desk/types { Title }
+
+/// A book as the desk shows it.
+type BookCard = Output {
+    id: Uuid
+    title: Title
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/actions/add_book.jadpo hidden
+use desk/entities { Book }
+use desk/types { BookCard, Title }
+
+/// Adds a book to the shelves.
+action add_book(title: Title) -> BookCard {
+    var book: Book = Book.create {
+        set: {
+            title: title
+        }
+    }
+    return BookCard {
+        id: book.id
+        title: book.title
+    }
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/queries/books.jadpo hidden migrate=initial
+use desk/entities { Book }
+use desk/types { BookCard }
+
+/// Every book, by title.
+query books() -> List<BookCard> {
+    from: Book
+    order: [Book.title asc]
+    limit: 100
+}
+```
+
+With its action `add_book` and query `books`, the manifest's `roles` are:
+
+```json
+"roles": [
+  {
+    "role": "desk.StaffRole.admin",
+    "sees": ["action add_book", "query books"]
+  },
+  {
+    "role": "desk.StaffRole.front_desk",
+    "sees": ["query books"]
+  }
+]
+```
+
+Each role is its enum, with its domain before it, and its value, in name
+order, and `sees` lists the keys of what its holders may see, in key
+order:
+
+- **An action or a query it may run on every request.** Each create,
+  read, update and delete it reaches, in its own body and through what it
+  calls, is granted to the role by name, to `Access.authenticated` or to
+  `Access.public`, and its line under `actions:`, when it is listed
+  ([Permissions on actions](09-policy.md#permissions-on-actions)), lets
+  the role in. A grant to a user field, such as `patron_id`, depends on
+  the record, so it lets no role in.
+- **A route that runs one it sees,** as `route GET /books`: a request's
+  span is named after its route, `GET /books`, as a threshold names it.
+- **Nothing that reaches a tenant's records,** since telemetry spans
+  every tenant ([Tenancy](09-policy.md#tenancy)).
+
+A product shows a holder of a role the spans whose `jadpo.identity` it
+sees, the metrics naming those (`jadpo.name`, or the route's
+`http.route`), and the logs of the requests whose routes it sees; what
+names nothing it sees is for the product's own operators. A role held in
+a record, a company's editor, sees nothing and isn't listed: telemetry
+carries no record or tenant, so it would see every company's requests.
+How a reader signs in to the product, and which role they hold there,
+is the product's: the manifest carries no one's membership.
+
 ## Path IDs
 <!-- topic: path-ids -->
 
 Every request records the path it took through your app: the route,
-each action and query, and each branch taken inside them. The compiler
-knows every possible path, so a path can be named by a number rather
-than described. You write nothing for this.
+each action and function it entered, and each branch taken inside them.
+The compiler knows every possible path, so a path can be named by a
+number rather than described. You write nothing for this.
 
 ### `path`
 
 `path` is a number that decodes against that build's graph. It uses
 Ball–Larus path numbering, which gives each path without loops through a
-callable its own small integer, at little cost to record.
-`jadpo path <build> <path>`, not built yet, will draw the route from the
-number alone, with no recorded data.
+callable its own small integer, at little cost to record: taking a
+branch adds a number the compiler worked out. A request's `path` joins
+these up: its route, then, for its action and each action or function it
+called, how that frame ended, the way through its body, the ways its
+loops' turns took and which of its calls ran, and each call that ran in
+turn. It is written in decimal, as text, since it can pass 64 bits.
+
+`jadpo path <build> <path>` draws the route from the number alone, with
+no recorded data ([`jadpo path`](14-tooling.md#jadpo-path)). Here a
+lobby refuses to welcome nobody, and asks a function for its salutation:
+
+```jadpo check project=path-ids file=domains/lobby/actions/welcome_guest.jadpo
+use lobby/types { Doorbell, GuestName, Reception }
+use lobby/failures { NoGuest }
+
+/// The salutation a guest called `name` gets.
+function salutation_for(name: GuestName) -> GuestName {
+    if (name == "Ada Lovelace") {
+        return "Welcome back"
+    }
+    return name
+}
+
+/// Welcomes whoever rings.
+action welcome_guest(guest: Doorbell) fails NoGuest -> Reception {
+    if (guest.name == "Nemo") {
+        reject NoGuest
+    }
+    return Reception {
+        salutation: salutation_for(guest.name)
+    }
+}
+```
+
+```jadpo check project=path-ids file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=path-ids file=policy.jadpo hidden
+use lobby
+
+policy {
+    actions: {
+        lobby.welcome_guest: [Access.public]
+    }
+}
+```
+
+```jadpo check project=path-ids file=domains/lobby/types/guest_name.jadpo hidden
+/// What a guest is called.
+type GuestName = Text {}
+```
+
+```jadpo check project=path-ids file=domains/lobby/types/reception.jadpo hidden
+use lobby/types { GuestName }
+
+/// What a guest is told.
+type Reception = Output {
+    salutation: GuestName
+}
+```
+
+```jadpo check project=path-ids file=domains/lobby/types/doorbell.jadpo hidden
+use lobby/types { GuestName }
+
+/// Who rang.
+type Doorbell = Input {
+    name: GuestName
+}
+```
+
+```jadpo check project=path-ids file=domains/lobby/failures/no_guest.jadpo hidden
+/// No one rang.
+type NoGuest = Failure {
+    kind: FailureKind.invalid_value
+    message: "No one rang."
+}
+```
+
+```jadpo check project=path-ids file=domains/lobby/routes/lobby.jadpo hidden
+use lobby/types { Doorbell, Reception }
+use lobby/actions { welcome_guest }
+
+/// The lobby.
+routes Lobby {
+    prefix: /lobby
+
+    /// Welcomes a guest.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: Doorbell
+        output: Reception
+        run: welcome_guest(input)
+    }
+}
+```
+
+In `jadpo dev`, welcoming Ada Lovelace took path `2354`, which `jadpo
+trace` shows with the request, and `jadpo path` draws:
+
+```text
+$ jadpo path dev 2354
+POST /lobby  path 2354 · pk_bf714e0857520468 · build dev
+  route     domains/lobby/routes/lobby.jadpo:9
+  action    welcome_guest           domains/lobby/actions/welcome_guest.jadpo:13
+    if        :14  if (guest.name == "Nemo") {  no condition held
+    function  salutation_for          domains/lobby/actions/welcome_guest.jadpo:5
+      if        :6  if (name == "Ada Lovelace") {
+      return    :7  return "Welcome back"
+    return    :17  return Reception {
+```
+
+Each line under a frame is a choice, a call or where the frame ended,
+with the line of source it took: an `if` gives the arm taken, or says no
+condition held; a `match` gives its arm; a loop the ways its turns took;
+a query or a write its name. A frame that stopped says where, and
+nothing after it is drawn, as for the request from `Nemo`:
+
+```text
+$ jadpo path dev 86
+POST /lobby  path 86 · pk_3df0b27971c13a61 · build dev
+  route     domains/lobby/routes/lobby.jadpo:9
+  action    welcome_guest           domains/lobby/actions/welcome_guest.jadpo:13
+    if        :14  if (guest.name == "Nemo") {
+    stopped   :15  reject NoGuest
+```
+
+`dev` is the build `jadpo dev` runs, its project as it is now; any other
+build is a deployable's build id, which this source must make. A
+deployable's request is drawn the same way against its build, and the
+same way through the same code is drawn alike from either executor.
 
 ### `path_key`
 
 `path_key` is a hash of the stable identities on the path
 ([Stable identity](18-records-and-manifest.md#stable-identity)), so the
 same path can be compared across builds: "p95 of this path since
-Tuesday's deploy". An edit inside a declaration changes its key, which
-is right, because the path changed.
+Tuesday's deploy". It is `pk_` and sixteen hex digits, made from the
+route's key and each frame's declaration, its content and the way it
+went. An edit inside a declaration changes its key, which is right,
+because the path changed. A route added elsewhere changes `path`, which
+counts the routes, but not `path_key`.
 
 ### Loops and recursion
 
-A `for` body records which inner paths ran, not how many times. A
-recursive call records the path of its first entry.
+A `for` body records which inner paths ran, not how many times: the set
+of ways its turns took, for a body with up to 63 ways, or its first
+turn's way for one with more. A call made again from the same place, in
+a later turn, isn't recorded again. A recursive call records the path of
+its first entry.
 
 ### Where path IDs go
 
-Both go on the root span and on every failure and fault event. A path ID
+Both go on the root span, as `jadpo.path` and `jadpo.path_key`, and on
+every failure and fault event, as `path` and `path_key`
+([Logging](04-failures.md#logging)); `jadpo trace` shows them. A path ID
 says which way a request went, not how long it took or what it carried.
 Timings, the request and the response come from the trace
 ([The request timeline in `jadpo dev`](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)).
 
 Two failures at the same line reached from different routes keep
 different paths. A path also shows the branches that ran and finished
-before the failure, which a stack no longer holds.
+before the failure, which a stack no longer holds. `detail:`'s
+`Trace.new_paths` and `samples:` count paths by `path_key`
+([Telemetry](#telemetry)).
 
-Path IDs need the compiler's graph to hold the control flow inside each
-callable. Each body's ways are numbered today, and the gate compares the
-paths each test's bodies took, run interpreted and compiled, but no request
-carries a `path` or a `path_key` yet ([What is built](#what-is-built)).
+A request a route answers carries both. A request no route takes, a
+`404` or a health check, carries neither, and nor yet does a webhook's
+([What is built](#what-is-built)).
 
 ## Monitoring
 <!-- topic: monitoring-thresholds -->
@@ -6116,6 +6538,10 @@ FAIL  a longer sheet isn't kept
   stack: domains/bakery/actions/keep_prices.jadpo:11       action keep_prices
          domains/bakery/actions/keep_prices.test.jadpo:11  test "a longer sheet isn't kept"
 
+  what ran: action keep_prices         fault file_refused
+              call sheets.put          answered
+              write PriceSheet.create  fault file_refused
+  clock: 2000-01-01T00:00:00Z
   rule: test.fault
   rerun: jadpo test domains/bakery/actions/keep_prices.test.jadpo:11 --seed 1
 
@@ -6542,8 +6968,8 @@ The errors this page describes are built with the feature they belong to.
 | Documents | Not built yet: the application's `documents:` is `toolchain.not_built_yet` where it is written. |
 | Bot protection | Not built yet: the application's `bot_check:` and a route's are `toolchain.not_built_yet` where they are written. |
 | Outgoing webhooks | Partly built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on the entity whose `webhooks:` lists them, each with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). Not built yet: the records of a second entity registering addresses. |
-| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, which no test has yet run under workerd; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: spans of schedule runs and deliveries of their own, `jadpo.path` and `jadpo.path_key`, which come with path IDs on requests, the queue's size and its oldest delivery's age, which come with a tick's metrics, a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
-| Path IDs | Not built yet for requests. Each body's ways are numbered, and the gate compares the paths each test's bodies took when it runs them interpreted and compiled, but no request carries a `path` or a `path_key`, and `jadpo path` isn't built. |
+| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, which no test has yet run under workerd; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: spans of schedule runs and deliveries of their own, the queue's size and its oldest delivery's age, which come with a tick's metrics, a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
+| Path IDs | Partly built: each request a route answers carries its `path` and `path_key`, on its root span, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)). Not built yet: a webhook's request's path, path coverage in `jadpo test`, production path counts and query cost in review, and metrics for each flag value's path. |
 | Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through MCP. |
 
 ## Errors

@@ -136,6 +136,7 @@ pub mod outbox;
 mod outcome;
 pub mod outgoing;
 mod outside;
+pub mod path_ids;
 pub mod paths;
 mod places;
 mod plan;
