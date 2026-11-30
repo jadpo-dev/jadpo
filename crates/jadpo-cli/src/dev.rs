@@ -1094,6 +1094,14 @@ pub fn serve_unwatched_to(
         report_failure(&mut out, *problem);
         return 1;
     }
+    // And the field key checked against what each sealed field holds, so a
+    // restored database sealed with a key `.env.local` doesn't hold stops
+    // here rather than at each read (area 15, "What a restore needs"; chunk
+    // O5).
+    if let Err(problem) = check_field_keys(&first.prepared, &first.config, &urls, &secured) {
+        report_failure(&mut out, *problem);
+        return 1;
+    }
     // The listener.
     let listener = match TcpListener::bind(("127.0.0.1", args.port)) {
         Ok(listener) => listener,
@@ -2089,6 +2097,66 @@ fn replay_erasures(
         ))
         .map(|_| ())
         .map_err(|stopped| failed(format!("In `{}`: {}.", stopped.store, stopped.why)))
+}
+
+/// Whether the field key this machine gives opens what each sealed field
+/// holds, as a deployable checks as it starts (area 15, "What a restore
+/// needs"; chunk O5).
+fn check_field_keys(
+    prepared: &Arc<Prepared>,
+    config: &ConfigValues,
+    urls: &BTreeMap<String, String>,
+    secured: &BTreeMap<String, jadpo_host_native::Security>,
+) -> Result<(), Box<Diagnostic>> {
+    let program = Program::new(Arc::clone(prepared)).with_config(config);
+    let plan = jadpo_runtime::Executor::plan(&program);
+    if plan.reseals.is_empty() {
+        return Ok(());
+    }
+    let Some(started) = jadpo_runtime::Executor::started(&program) else {
+        return Ok(());
+    };
+    let failed = |title: &str, why: String, next: &str| {
+        Box::new(
+            Diagnostic::new(&rule::CLI_DEV_START_FAILED, title.to_string())
+                .reason(why)
+                .next(next.to_string()),
+        )
+    };
+    let runtime = Runtime::new().map_err(|error| {
+        failed(
+            "The sealed fields couldn't be checked",
+            format!("Starting it failed: {error}."),
+            "Run `jadpo dev` again",
+        )
+    })?;
+    let mut host = jadpo_host_native::NativeHost::new();
+    for (store, url) in urls {
+        let security = secured.get(store).cloned().unwrap_or_default();
+        if let Ok(database) = postgres_secured(url, security) {
+            host = host.with_store(store.clone(), database);
+        }
+    }
+    let checked = runtime.block_on(jadpo_runtime::deployable::check_field_keys(
+        &host, plan, &started,
+    ));
+    let Err(problem) = checked else {
+        return Ok(());
+    };
+    let message = problem["message"].as_str().unwrap_or_default().to_string();
+    Err(if problem["problem"] == "field_key_missing" {
+        failed(
+            "A sealed field holds a value no key this machine has opens",
+            message,
+            "Give the key it was sealed with in `.env.local`, then run `jadpo dev` again",
+        )
+    } else {
+        failed(
+            "The sealed fields couldn't be checked",
+            message,
+            "Check that each store can be reached, then run `jadpo dev` again",
+        )
+    })
 }
 
 /// Applies each store's pending migrations, working out in Jadpo with

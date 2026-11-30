@@ -656,13 +656,26 @@ pub fn diagnostic(
                 && jadpo_std::standard::text_rules(&broken.rule).is_some() =>
         {
             let standard = broken.rule;
+            // Said as the type checks it: its pattern, its own check where
+            // it has one, and never a list Jadpo doesn't ship (area 19,
+            // "Checking a code against its list").
+            let checks = if jadpo_std::standard::standard_type(&standard)
+                .is_some_and(|entry| entry.validator.is_some())
+            {
+                "its pattern and its own check accept"
+            } else {
+                "its pattern accepts"
+            };
+            let list = jadpo_std::standard::unshipped_list(&standard).map_or(String::new(), |list| {
+                format!(" Only its form is checked, not whether it is in {list}.")
+            });
             Diagnostic::new(
                 &rule::TYPE_INVALID_LITERAL,
                 format!("`{written}` isn't a valid `{expected}`"),
             )
             .at(span, format!("not a valid `{standard}`"))
             .reason(format!(
-                "The value {}: its pattern and check digits accept only `{standard}`'s canonical text, and a literal is checked while compiling.",
+                "The value {}: {checks} only `{standard}`'s canonical text, and a literal is checked while compiling.{list}",
                 broken.why
             ))
             .next(format!("Write a valid `{standard}` in its canonical text"))
