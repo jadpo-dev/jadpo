@@ -240,6 +240,11 @@ into a browser.
   removed lines carry a faint wash of their token beside their sign,
   because a reader scans a long diff by them. Panels are solid, never
   glass.
+- **Diagrams** run their lines down the gutters between columns and
+  through the gaps between boxes, never across a box, each ending in an
+  arrowhead where it arrives. A name in a box wraps only after a dot or
+  before a slash, a route's method kept with its path; one too long for its
+  box ends in an ellipsis and shows whole when pointed at or focused.
 - **Focus** is a 2px accent outline, offset 2px, on everything a key can
   reach.
 - **Motion** says what changed state and nothing else: under 250 ms, eased

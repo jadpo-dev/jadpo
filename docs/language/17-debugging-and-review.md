@@ -873,7 +873,10 @@ names as it is now and as it was:
 - **The flow chart** draws what the change touches, from callers to the
   data and types read and carried: each declaration it added, changed or
   removed, the decisions' paths through what it didn't, and what it newly
-  reaches. A decision's paths light up on their own.
+  reaches. Its lines run between declarations, never over one, and each
+  declaration names the decisions whose paths run through it (`◆ 3`
+  waiting, `✓ 2` accepted). A decision's paths light up on their own, and
+  where the chart is too narrow for its columns it becomes a list.
 - **Every line leads to its source,** shown beside the page as it is now,
   as it was, or as the lines that changed. Opened where `jadpo approval`
   wrote it, the page also offers each file in VS Code.

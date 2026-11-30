@@ -67,13 +67,19 @@
   const s = (tag, props, ...kids) => add(set(doc.createElementNS(SVG, tag), props), kids);
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 
-  // A name or path that may wrap only after its dots, underscores and
-  // slashes.
+  // A name or path that may wrap only after a dot or before a slash:
+  // never inside a word, and never between a route's method and its path
+  // (`GET /todos` stays whole, then `/{todo_id}`).
   function breakable(name) {
+    const parts = [];
+    for (const part of String(name).split(/(?<=\.)|(?=\/)/)) {
+      if (parts.length && / $/.test(parts[parts.length - 1])) parts[parts.length - 1] += part;
+      else parts.push(part);
+    }
     const out = [];
-    for (const part of String(name).split(/(?<=[._/])/)) {
+    for (const part of parts) {
       if (out.length) out.push(doc.createElement('wbr'));
-      out.push(part);
+      out.push(part.includes(' ') ? h('span', { class: 'nb' }, part) : part);
     }
     return out;
   }
@@ -561,9 +567,12 @@
     return null;
   }
 
+  // A link back to a decision, marked with its state: ◆ while it waits, ✓
+  // once accepted.
   function toDecision(i) {
-    return h('a', { class: 'to-decision', href: '#d' + (i + 1), onclick: (event) => { event.preventDefault(); go(stopIndex('d' + (i + 1)), false); } },
-      mark('decision', 'decision'), 'Decision ' + (i + 1));
+    const done = stateOf(decisions[i]).cls === 'done';
+    return h('a', { class: 'to-decision' + (done ? ' done' : ''), href: '#d' + (i + 1), onclick: (event) => { event.preventDefault(); go(stopIndex('d' + (i + 1)), false); } },
+      mark(done ? 'success' : 'decision', done ? 'success' : 'decision'), 'Decision ' + (i + 1));
   }
 
   function diffBox(item, line, opts) {
@@ -749,132 +758,248 @@
     return { nodes, edges, onPaths };
   }
 
-  // Each column ordered to keep edges short: by the mean place of what
-  // reaches it, then of what it reaches, over a few sweeps.
+  // Each column ordered to keep lines short: by the mean height of what
+  // reaches each declaration, then of what it reaches, over a few sweeps,
+  // each column in turn, the last sweep by what reaches it, so every
+  // declaration sits near its callers. Heights are a column's own share of
+  // its length, so columns of different lengths compare; a call within a
+  // column puts the callee just under its caller.
   function ordered(model) {
     const cols = COLUMNS.map(() => []);
     for (const node of model.nodes) cols[columnOf(node)].push(node);
     const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     for (const col of cols) col.sort(byName);
+    const colOf = new Map(model.nodes.map((n) => [n.key, columnOf(n)]));
+    const ins = new Map();
+    const outs = new Map();
+    for (const e of model.edges) {
+      if (!ins.has(e.to)) ins.set(e.to, []);
+      if (!outs.has(e.from)) outs.set(e.from, []);
+      ins.get(e.to).push(e.from);
+      outs.get(e.from).push(e.to);
+    }
     const where = new Map();
-    const index = () => cols.forEach((col) => col.forEach((node, i) => where.set(node.key, i)));
-    index();
-    for (let sweep = 0; sweep < 6; sweep++) {
+    const place = (col) => col.forEach((node, i) => where.set(node.key, col.length > 1 ? i / (col.length - 1) : 0.5));
+    cols.forEach(place);
+    for (let sweep = 0; sweep < 9; sweep++) {
       const back = sweep % 2 === 0;
-      for (const col of cols) {
+      const order = back ? [0, 1, 2, 3] : [3, 2, 1, 0];
+      for (const c of order) {
+        const col = cols[c];
         const mean = new Map();
         for (const node of col) {
-          const ns = model.edges.filter((e) => (back ? e.to === node.key : e.from === node.key)).map((e) => (back ? e.from : e.to)).filter((k) => where.has(k));
-          mean.set(node.key, ns.length ? ns.reduce((sum, k) => sum + where.get(k), 0) / ns.length : where.get(node.key));
+          const ns = ((back ? ins : outs).get(node.key) || []).filter((k) => where.has(k));
+          const lean = (k) => (colOf.get(k) === c ? (back ? 0.01 : -0.01) : 0);
+          mean.set(node.key, ns.length ? ns.reduce((sum, k) => sum + where.get(k) + lean(k), 0) / ns.length : where.get(node.key));
         }
         col.sort((a, b) => mean.get(a.key) - mean.get(b.key) || byName(a, b));
+        place(col);
       }
-      index();
     }
     return cols;
   }
 
   let chartState = null;
 
+  // Names in a sentence, each kept whole: `a, b and 2 more`. On one line
+  // (`single`) a name has no place to wrap at all.
+  function nameList(nodes, most, single) {
+    const shown = nodes.slice(0, most);
+    const out = [];
+    shown.forEach((n, k) => {
+      if (k) out.push(k === shown.length - 1 && nodes.length <= most ? ' and ' : ', ');
+      out.push(n.kind === 'actor' ? h('span', { class: 'who' }, n.name) : h('code', null, single ? n.name : breakable(n.name)));
+    });
+    if (nodes.length > most) out.push(' and ' + (nodes.length - most) + ' more');
+    return out;
+  }
+
+  // The decisions whose paths run through a declaration, marked as the
+  // decision rows above the chart mark them: ◆ 3 waits for a person, ✓ 2
+  // is accepted.
+  function decisionMarks(ds) {
+    const list = [...ds].sort((a, b) => a - b);
+    const shown = list.length > 4 ? list.slice(0, 3) : list;
+    return h('span', { class: 'dms' },
+      shown.map((i) => {
+        const st = stateOf(decisions[i]);
+        return h('span', { class: 'dm ' + (st.cls === 'done' ? 'done' : 'waiting') }, mark(st.mark), String(i + 1));
+      }),
+      list.length > shown.length ? h('span', { class: 'dm more' }, '+' + (list.length - shown.length)) : null);
+  }
+
+  function onPathsSaid(ds) {
+    const list = [...ds].sort((a, b) => a - b).map((i) => String(i + 1));
+    if (list.length === 1) return 'on decision ' + list[0] + '’s path';
+    return 'on the paths of decisions ' + list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
+  }
+
+  const linksOf = (key) => {
+    const { model, byKey } = chartState;
+    return {
+      ins: model.edges.filter((e) => e.to === key).map((e) => byKey.get(e.from)).filter(Boolean),
+      outs: model.edges.filter((e) => e.from === key).map((e) => byKey.get(e.to)).filter(Boolean),
+    };
+  };
+
+  // A declaration in the chart: what it is, how the change left it, the
+  // decisions whose paths run through it and, when the chart is a list,
+  // where it leads. It lights what it connects to.
+  function chartNode(node, model, byKey) {
+    const ds = model.onPaths.get(node.key) || new Set();
+    const change = changeOf(node);
+    const actor = node.kind === 'actor';
+    const ins = model.edges.filter((e) => e.to === node.key).map((e) => byKey.get(e.from)).filter(Boolean);
+    const outs = model.edges.filter((e) => e.from === node.key).map((e) => byKey.get(e.to)).filter(Boolean);
+    const label = [actor ? 'caller ' + node.name : kindWord(node.kind) + ' ' + node.name];
+    if (change) label.push(CHANGE_WORD[change]);
+    if (ds.size) label.push(onPathsSaid(ds));
+    if (ins.length) label.push('reached from ' + ins.map((n) => n.name).join(', '));
+    if (outs.length) label.push('leads to ' + outs.map((n) => n.name).join(', '));
+    const chip = h('button', {
+      class: 'node' + (actor ? ' actor' : '') + (change ? ' ' + change : ''), type: 'button',
+      'data-key': node.key, 'aria-pressed': 'false', 'aria-label': label.join('; '),
+    },
+    h('span', { class: 'label' }, actor ? null : [h('span', { class: 'kind' }, kindWord(node.kind)), ' '], h('span', { class: 'name' }, breakable(node.name))),
+    change || ds.size ? h('span', { class: 'meta' },
+      change ? h('span', { class: 'chg ' + CHANGE_CLASS[change] }, CHANGE_WORD[change]) : null,
+      ds.size ? decisionMarks(ds) : null) : null,
+    outs.length ? h('span', { class: 'outs', 'aria-hidden': 'true' }, '→ ', nameList(outs, 6)) : null);
+    chip.addEventListener('mouseenter', () => lightNear(node.key));
+    chip.addEventListener('mouseleave', () => lightNear(null));
+    chip.addEventListener('focus', () => lightNear(node.key));
+    chip.addEventListener('blur', () => lightNear(null));
+    chip.addEventListener('click', () => activate(node.key));
+    return chip;
+  }
+
+  // The line in the chart's key, as the chart draws one.
+  function lineSample(gone) {
+    return s('svg', { class: 'sample', viewBox: '0 0 26 8', 'aria-hidden': 'true', focusable: 'false' },
+      s('path', { class: 'line' + (gone ? ' gone' : ''), d: 'M1 4H20' }), s('path', { class: 'head', d: 'M25 4 19 .5v7Z' }));
+  }
+
+  // What every mark in the chart means, for the marks this chart has.
+  function chartKey(model) {
+    const on = [...model.onPaths.values()].flatMap((ds) => [...ds]);
+    const waiting = on.filter((i) => stateOf(decisions[i]).cls !== 'done').sort((a, b) => a - b)[0];
+    const done = on.filter((i) => stateOf(decisions[i]).cls === 'done').sort((a, b) => a - b)[0];
+    const item = (...kids) => h('span', { class: 'key-item' }, kids);
+    return h('p', { class: 'key' },
+      waiting != null ? item(h('span', { class: 'dm waiting' }, mark('decision'), String(waiting + 1)), 'on decision ' + (waiting + 1) + '’s path') : null,
+      done != null ? item(h('span', { class: 'dm done' }, mark('success'), String(done + 1)), 'on decision ' + (done + 1) + '’s path, accepted') : null,
+      item(lineSample(false), 'runs, calls, reads or writes what it points to'),
+      model.edges.some((e) => e.change === 'removed') ? item(lineSample(true), 'a connection the change removed') : null,
+      model.nodes.some((n) => changeOf(n) === 'reached') ? item(h('span', { class: 'accent' }, 'now reached'), 'newly reachable') : null);
+  }
+
   function renderChart() {
     const model = chartModel();
     if (model.nodes.length < 2) {
       return quietStop('chart', 'The flow chart', model.nodes.length ? 'One declaration, with nothing it touches to connect.' : 'This change touches no route, action, query, entity or type.');
     }
-    const cols = ordered(model);
-    const chart = h('div', { class: 'chart', role: 'group', 'aria-label': 'The change as a flow chart' });
-    const svg = s('svg', { class: 'edges', 'aria-hidden': 'true' });
+    const byKey = new Map(model.nodes.map((n) => [n.key, n]));
+    const shown = ordered(model).map((col, c) => ({ col, c })).filter(({ col }) => col.length);
+    const last = shown[shown.length - 1].c;
+    const chart = h('div', { class: 'chart' + (model.edges.some((e) => columnOf(byKey.get(e.from)) === last && columnOf(byKey.get(e.to)) === last) ? ' right-lanes' : '') });
+    chart.style.setProperty('--cols', shown.map(({ c }) => (c === 0 ? 'minmax(0, 0.62fr)' : 'minmax(0, 1fr)')).join(' '));
+    const svg = s('svg', { class: 'edges', 'aria-hidden': 'true', focusable: 'false' });
     chart.append(svg);
     const elements = new Map();
-    const byKey = new Map(model.nodes.map((n) => [n.key, n]));
-    cols.forEach((col, c) => {
-      if (!col.length) return;
-      const column = h('div', { class: 'col' }, h('p', { class: 'col-title' }, COLUMNS[c]));
+    const columns = [];
+    for (const { col, c } of shown) {
+      const column = h('div', { class: 'col', role: 'group', 'aria-label': COLUMNS[c] }, h('p', { class: 'col-title', 'aria-hidden': 'true' }, COLUMNS[c]));
       for (const node of col) {
-        const count = model.onPaths.has(node.key) ? model.onPaths.get(node.key).size : 0;
-        const change = changeOf(node);
-        const outs = model.edges.filter((e) => e.from === node.key).map((e) => byKey.get(e.to)).filter(Boolean);
-        const chip = h('button', {
-          class: 'node' + (node.kind === 'actor' ? ' actor' : '') + (change ? ' ' + change : ''), type: 'button', 'data-key': node.key,
-          'aria-label': kindWord(node.kind) + ' ' + node.name + (change ? ', ' + CHANGE_WORD[change] : '') + (count ? ', on ' + plural(count, 'decision’s path', 'decisions’ paths') : ''),
-        },
-        h('span', { class: 'kind' }, kindWord(node.kind)), ' ', h('span', { class: 'name' }, breakable(node.name)),
-        change || count ? h('span', { class: 'meta' },
-          change ? h('span', { class: 'chg ' + CHANGE_CLASS[change] }, CHANGE_WORD[change]) : null,
-          count ? h('span', { class: 'ds', title: 'On ' + plural(count, 'decision’s path', 'decisions’ paths') }, '◆ ' + count) : null) : null,
-        outs.length ? h('span', { class: 'outs' }, '→ ', outs.map((n, k) => [k ? ', ' : '', n.name])) : null);
-        chip.addEventListener('mouseenter', () => paint(node.key));
-        chip.addEventListener('mouseleave', () => paint());
-        chip.addEventListener('focus', () => paint(node.key));
-        chip.addEventListener('blur', () => paint());
-        chip.addEventListener('click', () => activate(node.key));
+        const chip = chartNode(node, model, byKey);
         elements.set(node.key, chip);
         column.append(chip);
       }
+      columns.push({ el: column, nodes: col });
       chart.append(column);
-    });
-    const filters = h('div', { class: 'chart-filters', role: 'group', 'aria-label': 'Light one decision’s paths' });
+    }
+    const rows = h('div', { class: 'drows', role: 'group', 'aria-label': 'Light one decision’s paths' });
     decisions.forEach((d, i) => {
       if (!d.paths.length) return;
       const st = stateOf(d);
-      filters.append(h('button', { class: 'dchip', type: 'button', 'aria-pressed': 'false', 'data-d': String(i), 'aria-label': 'Light decision ' + (i + 1) + '’s paths', title: d.said.replace(/`/g, ''), onclick: () => lightDecision(i) },
-        mark(st.mark, st.cls === 'done' ? 'success' : 'decision'), String(i + 1)));
+      rows.append(h('button', {
+        class: 'drow ' + (st.cls === 'done' ? 'done' : 'waiting'), type: 'button', 'aria-pressed': 'false', 'data-d': String(i),
+        title: d.said.replace(/`/g, ''), onclick: () => lightDecision(i),
+      }, mark(st.mark, st.cls === 'done' ? 'success' : 'decision'), h('span', { class: 'num' }, String(i + 1)), h('span', { class: 'said' }, said(d.said, true))));
     });
     const inspect = h('div', { class: 'inspect', role: 'status', 'aria-live': 'polite' });
-    chartState = { model, chart, svg, elements, inspect, active: null, decision: null, filters, byKey };
+    const note = h('div', { class: 'list-note', hidden: true });
+    chartState = { model, chart, svg, elements, columns, inspect, note, rows, byKey, active: null, decision: null, detail: null };
     resetInspect();
     if (typeof ResizeObserver === 'function') new ResizeObserver(() => drawEdges()).observe(chart);
     window.requestAnimationFrame(drawEdges);
-    return addStop('chart', 'The flow chart', h('section', { class: 'stop', id: 'chart', 'aria-labelledby': 'chart-h' },
+    return addStop('chart', 'The flow chart', h('section', { class: 'stop chart-stop', id: 'chart', 'aria-labelledby': 'chart-h', onkeydown: chartKeys },
       stopHead('chart', 'The change as a flow chart'),
-      h('p', { class: 'about' }, 'What this change touches, from who calls to what is read and carried: each declaration it changed, the decisions’ paths through what it didn’t, and what it newly reaches. Choose a node to light what it connects to, or a decision to light its paths.'),
-      filters.childNodes.length ? h('div', { class: 'chart-bar' }, h('span', { class: 'muted' }, 'Decisions'), filters) : null,
-      h('div', { class: 'chart-frame' }, chart),
-      h('p', { class: 'legend' },
-        h('span', { class: 'success' }, 'added'), h('span', { class: 'warning' }, 'changed'), h('span', { class: 'failure' }, 'removed'),
-        h('span', { class: 'accent' }, 'now reached'), h('span', null, h('b', { class: 'decision' }, '◆ 2'), ' on two decisions’ paths')),
-      inspect));
+      h('p', { class: 'about' }, 'Everything this change touches, from who calls it to the data it reads and returns: what it changed, the paths of its decisions and what it newly reaches.'),
+      chartKey(model),
+      rows.childNodes.length ? h('div', { class: 'chart-bar' }, h('p', { class: 'bar-label', 'aria-hidden': 'true' }, 'Light a decision’s paths'), rows) : null,
+      inspect,
+      h('div', { class: 'chart-frame' }, note, chart)));
   }
+
+  // The chart is a list when its frame is too narrow for its columns.
+  const listed = () => Boolean(chartState) && getComputedStyle(chartState.svg).display === 'none';
 
   function drawEdges() {
     if (!chartState) return;
-    const { model, chart, svg, elements } = chartState;
+    const { model, chart, svg, elements, columns } = chartState;
     svg.replaceChildren();
-    if (getComputedStyle(svg).display === 'none') return;
-    const box = chart.getBoundingClientRect();
-    svg.setAttribute('width', String(chart.scrollWidth));
-    svg.setAttribute('height', String(chart.scrollHeight));
-    svg.setAttribute('viewBox', '0 0 ' + Math.max(1, chart.scrollWidth) + ' ' + Math.max(1, chart.scrollHeight));
-    for (const e of model.edges) {
-      const a = elements.get(e.from);
-      const b = elements.get(e.to);
-      if (!a || !b) continue;
-      const ra = a.getBoundingClientRect();
-      const rb = b.getBoundingClientRect();
-      const y1 = ra.top + ra.height / 2 - box.top;
-      const y2 = rb.top + rb.height / 2 - box.top;
-      let d;
-      if (rb.left > ra.right + 8) {
-        const x1 = ra.right - box.left;
-        const x2 = rb.left - box.left;
-        const bend = Math.min(60, Math.max(20, (x2 - x1) / 2));
-        d = 'M' + x1 + ' ' + y1 + ' C' + (x1 + bend) + ' ' + y1 + ' ' + (x2 - bend) + ' ' + y2 + ' ' + x2 + ' ' + y2;
-      } else {
-        const x1 = ra.right - box.left;
-        const x2 = rb.right - box.left;
-        const out = Math.max(x1, x2) + 18;
-        d = 'M' + x1 + ' ' + y1 + ' C' + out + ' ' + y1 + ' ' + out + ' ' + y2 + ' ' + x2 + ' ' + y2;
-      }
-      svg.append(s('path', { d, class: e.change === 'removed' ? 'gone' : null, 'data-from': e.from, 'data-to': e.to, 'data-ds': [...e.decisions].join(' ') }));
+    for (const el of elements.values()) {
+      const label = el.querySelector('.label');
+      const cut = label.scrollWidth > label.clientWidth + 1;
+      el.classList.toggle('cut', cut);
+      if (cut) { el.setAttribute('data-full', label.textContent); el.setAttribute('title', label.textContent); }
+      else { el.removeAttribute('data-full'); el.removeAttribute('title'); }
+    }
+    if (!listed()) {
+      const box = chart.getBoundingClientRect();
+      const width = chart.clientWidth;
+      const height = chart.clientHeight;
+      svg.setAttribute('viewBox', '0 0 ' + Math.max(1, width) + ' ' + Math.max(1, height));
+      const laid = columns.map(({ nodes }) => ({
+        nodes: nodes.map((n) => {
+          const r = elements.get(n.key).getBoundingClientRect();
+          return { key: n.key, x0: r.left - box.left, y0: r.top - box.top, x1: r.right - box.left, y1: r.bottom - box.top };
+        }),
+      }));
+      const routes = Route.lay(laid, model.edges.map((e, i) => ({ id: String(i), from: e.from, to: e.to })), width);
+      model.edges.forEach((e, i) => {
+        const route = routes.get(String(i));
+        if (!route) return;
+        const pts = route.points.map((p) => p.slice());
+        const tip = pts[pts.length - 1].slice();
+        const way = route.enter === 'left' ? 1 : -1;
+        pts[pts.length - 1][0] -= way * 4;
+        const head = 'M' + tip[0] + ' ' + tip[1] + 'L' + (tip[0] - way * 6) + ' ' + (tip[1] - 3.5) + 'V' + (tip[1] + 3.5) + 'Z';
+        svg.append(s('g', { class: 'edge' + (e.change === 'removed' ? ' gone' : ''), 'data-from': e.from, 'data-to': e.to, 'data-ds': [...e.decisions].join(' ') },
+          s('path', { class: 'line', d: Route.path(pts, 6) }), s('path', { class: 'head', d: head })));
+      });
     }
     paint();
+    // The details move between the line above the chart and the list only
+    // when the chart changes between the two.
+    const mode = listed();
+    if (mode !== chartState.mode) { chartState.mode = mode; showDetail(); }
   }
 
-  // Lights what one node connects to, a decision's paths, or neither.
+  // Pointing at or tabbing to a declaration lights what it connects to,
+  // unless a declaration or a decision is already lit; then it waits.
+  function lightNear(key) {
+    if (!chartState || chartState.active || chartState.decision != null) return;
+    paint(key);
+  }
+
+  // Lights what one declaration connects to, a decision's paths, or
+  // neither, and keeps the lit lines over the rest.
   function paint(hover) {
     if (!chartState) return;
-    const { model, elements, svg } = chartState;
+    const { model, elements, svg, note } = chartState;
     const key = hover || chartState.active;
+    const decision = key ? null : chartState.decision;
     const near = new Set();
     let lit = () => false;
     if (key) {
@@ -883,71 +1008,166 @@
         if (e.from === key) near.add(e.to);
         if (e.to === key) near.add(e.from);
       }
-      lit = (path) => path.dataset.from === key || path.dataset.to === key;
-    } else if (chartState.decision != null) {
-      const want = String(chartState.decision);
-      for (const [k, ds] of model.onPaths) if (ds.has(chartState.decision)) near.add(k);
-      lit = (path) => path.dataset.ds.split(' ').includes(want);
+      lit = (g) => g.dataset.from === key || g.dataset.to === key;
+    } else if (decision != null) {
+      for (const [k, ds] of model.onPaths) if (ds.has(decision)) near.add(k);
+      const want = String(decision);
+      lit = (g) => g.dataset.ds.split(' ').includes(want);
     }
-    const focus = Boolean(key) || chartState.decision != null;
+    const focus = Boolean(key) || decision != null;
     for (const [k, el] of elements) {
       el.classList.toggle('dim', focus && !near.has(k));
+      el.classList.toggle('off', decision != null && !near.has(k));
       el.classList.toggle('lit', k === key);
-      el.classList.toggle('on-path', !key && chartState.decision != null && near.has(k));
+      el.classList.toggle('on-path', decision != null && near.has(k));
+      el.setAttribute('aria-pressed', String(k === chartState.active));
     }
-    for (const path of svg.children) {
-      const on = focus && lit(path);
-      path.classList.toggle('lit', on && Boolean(key));
-      path.classList.toggle('on-path', on && !key);
-      path.classList.toggle('dim', focus && !on);
+    const over = [];
+    for (const g of [...svg.children]) {
+      const on = focus && lit(g);
+      g.classList.toggle('lit', on && Boolean(key));
+      g.classList.toggle('on-path', on && !key);
+      g.classList.toggle('dim', focus && !on);
+      if (on) over.push(g);
     }
+    for (const g of over) svg.append(g);
+    note.hidden = decision == null;
+    if (decision != null && chartState.noteFor !== decision) {
+      chartState.noteFor = decision;
+      note.replaceChildren();
+      add(note, [h('span', null, 'Only decision ' + (decision + 1) + '’s path is shown.'),
+        h('button', { class: 'show-all', type: 'button', onclick: () => clearChart(true) }, 'Show all ' + elements.size)]);
+    }
+    if (decision == null) chartState.noteFor = null;
+  }
+
+  function syncRows() {
+    for (const row of chartState.rows.querySelectorAll('.drow')) row.setAttribute('aria-pressed', String(Number(row.dataset.d) === chartState.decision));
   }
 
   function lightDecision(i) {
     if (!chartState) return;
     chartState.decision = chartState.decision === i ? null : i;
     chartState.active = null;
-    for (const chip of chartState.filters.querySelectorAll('.dchip')) chip.setAttribute('aria-pressed', String(Number(chip.dataset.d) === chartState.decision));
+    syncRows();
     paint();
-    resetInspect();
+    showDetail();
   }
 
+  function clearChart(focusRows) {
+    chartState.active = null;
+    chartState.decision = null;
+    syncRows();
+    paint();
+    showDetail();
+    if (focusRows) { const row = chartState.rows.querySelector('.drow'); if (row) row.focus(); }
+  }
+
+  const keysOn = (i) => new Set([...chartState.model.onPaths].filter(([, ds]) => ds.has(i)).map(([k]) => k));
+
+  // The line above the chart: how to use it, the lit decision's paths, or
+  // the lit declaration's connections, its source and its select toggle.
   function resetInspect() {
-    const inspect = chartState.inspect;
+    const { inspect } = chartState;
     inspect.replaceChildren();
-    if (chartState.decision != null) {
-      const d = decisions[chartState.decision];
-      const st = stateOf(d);
-      add(inspect, [mark(st.mark, st.cls === 'done' ? 'success' : 'decision'), h('span', null, said(d.said, true)), toDecision(chartState.decision)]);
+    const i = chartState.decision;
+    if (i != null) {
+      const d = decisions[i];
+      const keys = keysOn(i);
+      const same = decisions.findIndex((other, j) => {
+        if (j === i || !other.paths.length) return false;
+        const theirs = keysOn(j);
+        return theirs.size === keys.size && [...keys].every((k) => theirs.has(k));
+      });
+      const steps = [...keys].filter((k) => !k.startsWith('actor ')).length;
+      const paths = d.paths.length === 1 ? 'Its path runs' : 'Its ' + (d.more_paths ? d.paths.length + ' shortest paths run' : d.paths.length + ' paths run');
+      add(inspect, [
+        h('span', { class: 'lead' }, toDecision(i)),
+        h('span', null, paths + ' through ' + plural(steps, 'declaration') + (d.more_paths ? '; ' + plural(d.more_paths, 'longer one isn’t', 'longer ones aren’t') + ' drawn.' : '.')),
+        same >= 0 ? h('span', { class: 'muted' }, 'Decision ' + (same + 1) + ' takes the same path.') : null]);
     } else {
-      add(inspect, h('span', { class: 'muted' }, 'Choose a node to see what it connects to; x selects it for your request.'));
+      add(inspect, h('span', { class: 'muted' }, 'Choose a decision to light its paths, or a declaration to light what it connects to. The arrow keys move between declarations; x selects one for your request.'));
     }
-    inspect.classList.toggle('idle', chartState.decision == null);
+    inspect.classList.toggle('idle', i == null);
+    inspect.classList.remove('node-view');
   }
 
   function activate(key) {
     if (!chartState) return;
     chartState.active = chartState.active === key ? null : key;
     chartState.decision = null;
-    for (const chip of chartState.filters.querySelectorAll('.dchip')) chip.setAttribute('aria-pressed', 'false');
+    syncRows();
     paint();
+    showDetail();
+  }
+
+  // The lit declaration's details: in the line above the chart, or, when
+  // the chart is a list, under the declaration itself.
+  function showDetail() {
+    if (chartState.detail) { chartState.detail.remove(); chartState.detail = null; }
     const node = chartState.byKey.get(chartState.active);
-    if (!node) { resetInspect(); return; }
-    const inspect = chartState.inspect;
-    inspect.replaceChildren();
-    inspect.classList.remove('idle');
-    const names = (list) => list.map((n, k) => [k ? ', ' : '', h('code', null, n.name)]);
-    const ins = chartState.model.edges.filter((e) => e.to === node.key).map((e) => chartState.byKey.get(e.from)).filter(Boolean);
-    const outs = chartState.model.edges.filter((e) => e.from === node.key).map((e) => chartState.byKey.get(e.to)).filter(Boolean);
+    if (!node || listed()) resetInspect();
+    if (!node) return;
+    const { ins, outs } = linksOf(node.key);
     const change = changeOf(node);
+    const actor = node.kind === 'actor';
+    const single = !listed();
+    const what = actor ? h('span', { class: 'who' }, node.name) : [h('span', { class: 'muted' }, kindWord(node.kind)), ' ', h('code', { class: 'name' }, single ? node.name : breakable(node.name))];
+    const chg = change ? h('span', { class: CHANGE_CLASS[change] }, CHANGE_WORD[change]) : null;
+    const from = ins.length ? [h('span', { class: 'muted' }, 'from '), nameList(ins, 3, single)] : null;
+    const to = outs.length ? [h('span', { class: 'muted' }, 'to '), nameList(outs, 3, single)] : null;
+    const place = node.file ? placeLink(node.file, node.lines && node.lines[0], { key: node.key }) : null;
+    const pick = actor ? null : pickButton({ kind: 'node', key: node.key }, node.name);
+    if (listed()) {
+      chartState.detail = add(h('div', { class: 'node-detail' }), [h('span', { class: 'lead' }, what), chg, from && h('span', null, from), to && h('span', null, to), place, pick]);
+      chartState.elements.get(node.key).after(chartState.detail);
+      return;
+    }
+    // Above the chart, two rows that never grow: what it is, its source and
+    // its select toggle, then what it connects to, each cut short with an
+    // ellipsis rather than wrapping, so lighting it never moves the chart.
+    const { inspect } = chartState;
+    inspect.replaceChildren();
     add(inspect, [
-      h('span', { class: 'muted' }, kindWord(node.kind)), h('code', { class: 'name' }, node.name),
-      change ? h('span', { class: CHANGE_CLASS[change] }, CHANGE_WORD[change]) : null,
-      ins.length ? h('span', null, h('span', { class: 'muted' }, 'from '), names(ins)) : null,
-      outs.length ? h('span', null, h('span', { class: 'muted' }, 'to '), names(outs)) : null,
-      node.file ? placeLink(node.file, node.lines && node.lines[0], { key: node.key }) : null,
-      node.kind !== 'actor' ? pickButton({ kind: 'node', key: node.key }, node.name) : null,
+      h('div', { class: 'ins-row' }, h('span', { class: 'lead', title: node.name }, what), chg, h('span', { class: 'ins-end' }, place, pick)),
+      from || to ? h('div', { class: 'ins-row ins-links' }, from, from && to ? h('span', { class: 'muted' }, ' · ') : null, to) : null,
     ]);
+    inspect.classList.remove('idle');
+    inspect.classList.add('node-view');
+  }
+
+  // The chart's own keys: the arrows move between declarations, and
+  // Escape puts out what is lit.
+  function chartKeys(event) {
+    if (!chartState || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === 'Escape') {
+      if (!drawer.hidden || !(chartState.active || chartState.decision != null)) return;
+      clearChart(false);
+      event.preventDefault();
+      return;
+    }
+    const from = event.target.closest && event.target.closest('.chart button.node');
+    const move = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -2, ArrowRight: 2 }[event.key];
+    if (!from || !move) return;
+    const cols = chartState.columns.map(({ el }) => [...el.querySelectorAll('button.node')].filter((b) => b.offsetParent));
+    const c = cols.findIndex((list) => list.includes(from));
+    if (c < 0) return;
+    const i = cols[c].indexOf(from);
+    let next = null;
+    if (Math.abs(move) === 1 || listed()) {
+      const all = cols.flat();
+      next = all[all.indexOf(from) + Math.sign(move)];
+    } else {
+      const side = cols[c + Math.sign(move)];
+      if (side && side.length) {
+        const y = from.getBoundingClientRect().top + from.offsetHeight / 2;
+        next = side.reduce((best, b) => {
+          const d = Math.abs(b.getBoundingClientRect().top + b.offsetHeight / 2 - y);
+          return !best || d < best.d ? { b, d } : best;
+        }, null).b;
+      }
+    }
+    if (i >= 0 && next) { next.focus(); event.preventDefault(); }
   }
 
   // --- other behaviour ---------------------------------------------------------------------

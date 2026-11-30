@@ -22,6 +22,7 @@
   --added-wash: #e6f4ed;
   --removed-wash: #fbebeb;
   --edge: #878e98;
+  --edge-dim: #ebecee;
   --shadow: 0 1px 2px rgb(16 18 22 / 6%), 0 6px 20px rgb(16 18 22 / 9%);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
@@ -51,6 +52,7 @@
   --added-wash: #1c3329;
   --removed-wash: #3d2422;
   --edge: #6f747c;
+  --edge-dim: #2c2e31;
   --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 38%);
 }
 
@@ -73,6 +75,8 @@
     --added-wash: #1c3329;
     --removed-wash: #3d2422;
     --edge: #6f747c;
+    --edge-dim: #2c2e31;
+  --edge-dim: #2c2e31;
     --shadow: 0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px rgb(0 0 0 / 38%);
   }
 }
@@ -375,7 +379,6 @@ kbd {
 }
 
 .stage > * { max-width: 880px; }
-.stage > #chart { max-width: 1240px; }
 
 .intro { margin-bottom: 36px; }
 
@@ -454,7 +457,7 @@ kbd {
 .stop-head h2, .quiet-stop h2 { font-size: 19px; line-height: 1.3; font-weight: 650; letter-spacing: -0.008em; }
 .stop-head .count { color: var(--muted); font-family: var(--mono); font-size: 13px; }
 
-.stop .about { max-width: 68ch; color: var(--muted); font-size: 14px; margin-bottom: 18px; }
+.stop .about { max-width: 60ch; color: var(--muted); font-size: 14px; margin-bottom: 18px; }
 
 .quiet-stop { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 40px; }
 .quiet-stop h2 { font-size: 16px; }
@@ -588,6 +591,7 @@ h1:focus:not(:focus-visible), h2:focus:not(:focus-visible), h3:focus:not(:focus-
 
 .place {
   display: inline;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 12.5px;
@@ -610,6 +614,7 @@ a.place:hover { color: var(--accent); text-decoration: underline; text-underline
 }
 
 .to-decision .mark { width: 9px; height: 9px; }
+.to-decision.done { color: var(--success); }
 .to-decision:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* --- the record lines that changed --------------------------------------- */
@@ -687,7 +692,8 @@ a.place:hover { color: var(--accent); text-decoration: underline; text-underline
 }
 
 .node .kind { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.node .name { font-family: var(--mono); font-size: 12.75px; }
+.node .name { font-family: var(--mono); font-size: 12.75px; overflow-wrap: anywhere; }
+.nb { white-space: nowrap; }
 .node .chg { display: block; font-size: 11.5px; }
 .node.removed .name { text-decoration: line-through; text-decoration-color: var(--failure); }
 .node.actor { border-style: dashed; background: transparent; }
@@ -884,94 +890,63 @@ button.more { min-height: 26px; padding: 3px 6px; border-radius: 5px; color: var
 
 /* --- the change as a flow chart ------------------------------------------- */
 
-.chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 10px; font-size: 13px; }
-.chart-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The key: what every mark in the chart means, before the chart. */
+.key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; margin: -8px 0 18px; font-size: 12.5px; color: var(--muted); }
+.key-item { display: inline-flex; align-items: center; gap: 7px; }
+.key .sample { width: 26px; height: 8px; overflow: visible; }
+.key .sample .line { fill: none; stroke: var(--edge); stroke-width: 1.25; }
+.key .sample .line.gone { stroke-dasharray: 4 3; }
+.key .sample .head { fill: var(--edge); }
 
-.dchip {
-  display: inline-flex;
+/* A decision's mark and number, as its row above the chart shows it. */
+.dm { display: inline-flex; align-items: center; gap: 3px; font-family: var(--mono); font-size: 11.5px; font-weight: 600; line-height: 1.3; white-space: nowrap; }
+.dm .mark { width: 8px; height: 8px; }
+.dm.waiting { color: var(--decision); }
+.dm.done { color: var(--success); }
+.dm.more { color: var(--muted); font-weight: 500; }
+.dms { display: inline-flex; flex-wrap: wrap; gap: 0 8px; }
+
+/* The decision rows: each lights its decision's paths. */
+.chart-bar { margin-bottom: 12px; }
+.bar-label { margin-bottom: 7px; font-size: 12.5px; color: var(--muted); }
+.drows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 6px 10px; }
+
+.drow {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 2px 10px;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 12px 6px 11px;
   border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  font-family: var(--mono);
-  font-size: 12.5px;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  border-radius: 7px;
+  background: var(--bg);
+  text-align: left;
+  font-size: 13.5px;
+  line-height: 1.35;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }
 
-.dchip .mark { width: 9px; height: 9px; }
-.dchip[aria-pressed="true"] { border-color: var(--decision); background: var(--layer); }
+.drow .mark { width: 9px; height: 9px; }
+.drow .num { flex: none; font-family: var(--mono); font-size: 12.5px; font-weight: 650; }
+.drow .said { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drow .said code { font-size: 0.86em; }
+.drow[aria-pressed="true"] { border-color: var(--decision); background: var(--layer); box-shadow: 0 0 0 1px var(--decision); }
 
 @media (hover: hover) and (pointer: fine) {
-  .dchip:hover { background: var(--raise); }
+  .drow:hover { background: var(--raise); }
 }
 
-.chart-frame {
-  position: relative;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
-}
-
-.chart {
-  position: relative;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: max-content;
-  justify-content: space-between;
-  gap: 0 48px;
-  width: max-content;
-  min-width: 100%;
-  padding: 16px 20px 20px;
-}
-
-.chart .col { display: flex; flex-direction: column; align-items: stretch; gap: 9px; position: relative; z-index: 1; }
-.chart .col-title { font-size: 12px; color: var(--muted); margin-bottom: 3px; white-space: nowrap; }
-
-.chart .node { display: block; width: 100%; min-width: 136px; max-width: 228px; padding: 6px 10px 7px; }
-.chart .node .kind { margin-right: 4px; }
-.chart .node .meta { display: flex; flex-wrap: wrap; gap: 0 8px; margin-top: 1px; font-size: 11.5px; }
-.chart .node .ds { color: var(--decision); white-space: nowrap; }
-.chart .node .outs { display: none; }
-
-/* Dimmed by colour, never by opacity, so dimmed text still reads. */
-.chart .node.dim { border-color: var(--line); color: var(--muted); background: var(--bg); }
-.chart .node.dim .name { color: var(--muted); }
-.chart .node.lit { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.chart .node.on-path { border-color: var(--decision); box-shadow: 0 0 0 1px var(--decision); }
-
-.chart svg.edges {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 0;
-  overflow: visible;
-}
-
-.chart svg.edges path { fill: none; stroke: var(--edge); stroke-width: 1; transition: stroke 120ms ease; }
-.chart svg.edges path.gone { stroke-dasharray: 4 4; }
-.chart svg.edges path.dim { stroke: var(--line); }
-.chart svg.edges path.lit { stroke: var(--accent); stroke-width: 2; }
-.chart svg.edges path.on-path { stroke: var(--decision); stroke-width: 2; }
-
-.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
-.legend b { font-family: var(--mono); font-weight: 600; }
-
+/* The line above the chart: how to use it, or what is lit. It keeps two
+   lines' height, so lighting something never moves the chart. */
 .inspect {
-  position: sticky;
-  bottom: calc(var(--tray-h) + 10px);
-  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
-  min-height: 44px;
-  margin-top: 10px;
+  align-content: center;
+  gap: 3px 14px;
+  min-height: 72px;
+  margin-bottom: 12px;
   padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -979,8 +954,142 @@ button.more { min-height: 26px; padding: 3px 6px; border-radius: 5px; color: var
   font-size: 13.5px;
 }
 
+.inspect .lead { display: inline-flex; align-items: baseline; gap: 7px; }
+.inspect.node-view { display: grid; align-content: center; gap: 3px; }
+.ins-row { display: flex; align-items: baseline; gap: 4px 14px; min-width: 0; }
+.ins-row .lead { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ins-end { display: inline-flex; flex: none; align-items: baseline; gap: 14px; max-width: 62%; margin-left: auto; }
+.ins-end .place { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ins-links { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ins-row code { overflow-wrap: normal; }
+.inspect .lead .to-decision { font-size: 13.5px; }
 .inspect .name { font-size: 13px; }
 .inspect .mark { width: 10px; height: 10px; }
+.who { font-family: var(--sans); font-weight: 600; }
+
+.chart-frame {
+  position: relative;
+  container: chart / inline-size;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+/* Four columns, from who calls to what is kept, with gutters wide enough
+   for the lines to run down them: no line crosses a declaration. */
+.chart {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--cols, repeat(4, minmax(0, 1fr)));
+  align-items: start;
+  column-gap: 60px;
+  padding: 14px 16px 26px;
+}
+
+.chart.right-lanes { padding-right: 40px; }
+
+.chart .col { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.chart .col:has(.node.cut:is(:hover, :focus-visible)) { z-index: 2; }
+.chart .col-title { margin-bottom: -3px; overflow: hidden; font-size: 12px; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+
+.chart .node { display: block; width: 100%; padding: 7px 10px 8px; }
+.chart .node .label { display: block; overflow: hidden; text-overflow: ellipsis; }
+.chart .node .name { overflow-wrap: normal; }
+.chart .node .kind { margin-right: 1px; }
+.chart .node.actor .name { font-family: var(--sans); font-size: 13px; font-weight: 600; }
+.chart .node .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 10px; margin-top: 3px; font-size: 11.5px; }
+.chart .node .chg { display: inline; }
+.chart .node .outs { display: none; }
+
+/* A name too long for its declaration ends in an ellipsis; pointing at it
+   or tabbing to it shows it whole. */
+.chart .node.cut:is(:hover, :focus-visible)::after {
+  content: attr(data-full);
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  z-index: 3;
+  width: max-content;
+  min-width: calc(100% + 2px);
+  max-width: min(440px, 80vw);
+  padding: 7px 10px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 12.75px;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
+}
+
+/* What isn't lit steps back, by colour, never by opacity, so it still
+   reads. */
+.chart .node.dim { border-color: var(--line); color: var(--muted); background: var(--bg); }
+.chart .node.dim .name, .chart .node.dim .chg, .chart .node.dim .dm { color: var(--muted); }
+.chart .node.lit { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.chart .node.on-path { border-color: var(--decision); box-shadow: 0 0 0 1px var(--decision); }
+
+.chart svg.edges {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.chart .edge .line { fill: none; stroke: var(--edge); stroke-width: 1.25; transition: stroke 120ms ease; }
+.chart .edge .head { fill: var(--edge); transition: fill 120ms ease; }
+.chart .edge.gone .line { stroke-dasharray: 4 3; }
+.chart .edge.dim .line { stroke: var(--edge-dim); stroke-width: 1; }
+.chart .edge.dim .head { fill: var(--edge-dim); }
+.chart .edge.lit .line { stroke: var(--accent); stroke-width: 2; }
+.chart .edge.lit .head { fill: var(--accent); }
+.chart .edge.on-path .line { stroke: var(--decision); stroke-width: 2; }
+.chart .edge.on-path .head { fill: var(--decision); }
+
+.list-note { display: none; }
+.node-detail { display: none; }
+
+/* Too narrow for the columns, the chart is a list of them, each
+   declaration saying where it leads; a lit decision shows only its path,
+   and a lit declaration opens its details under itself. */
+@container chart (max-width: 679px) {
+  .chart { grid-template-columns: minmax(0, 1fr); row-gap: 24px; padding: 14px; }
+  .chart .col { gap: 6px; }
+  .chart .col:not(:has(.node:not(.off))) { display: none; }
+  .chart svg.edges { display: none; }
+  .chart .node .label { overflow: visible; }
+  .chart .node .name { overflow-wrap: anywhere; }
+  .chart .node .outs { display: block; margin-top: 3px; color: var(--muted); font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
+  .chart .node .outs code { font-size: 1em; }
+  .chart .node.off { display: none; }
+  .list-note:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    padding: 11px 14px 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .node-detail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 12px;
+    margin: -2px 0 4px;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--layer);
+    font-size: 13px;
+  }
+}
+
+.show-all { min-height: 30px; padding: 2px 4px; color: var(--accent); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 
 /* --- the close: the CLI's decision block ------------------------------------ */
 
@@ -1301,13 +1410,6 @@ button.more { min-height: 26px; padding: 3px 6px; border-radius: 5px; color: var
   .section-body { padding-left: 0; }
   .row { grid-template-columns: 22px minmax(0, 1fr); }
   .row .tail { grid-column: 2; justify-self: start; text-align: left; }
-  /* The chart becomes a list per column, each node naming where it leads. */
-  .chart { grid-auto-flow: row; grid-auto-columns: auto; width: auto; min-width: 0; justify-content: stretch; gap: 22px 0; padding: 14px; }
-  .chart .col { gap: 6px; }
-  .chart .node { width: 100%; min-width: 0; max-width: none; }
-  .chart .node .outs { display: block; margin-top: 2px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
-  .chart svg.edges { display: none; }
-  .inspect { position: static; }
   .inspect.idle { display: none; }
   .drawer, .shell.with-drawer .drawer { left: 0; right: 0; width: auto; top: 0; bottom: 0; height: auto; z-index: 45; border-left: 0; }
   body.reading .tray { display: none; }
@@ -1324,7 +1426,7 @@ button.more { min-height: 26px; padding: 3px 6px; border-radius: 5px; color: var
 /* Touch: every control a finger can find. */
 @media (pointer: coarse) {
   .pick { min-height: 40px; padding-left: 8px; padding-right: 10px; }
-  .copy, .toggle, .tool, .ask, button.more, .dchip { min-height: 40px; }
+  .copy, .toggle, .tool, .ask, button.more, .drow { min-height: 40px; }
   a.place { display: inline-block; padding: 9px 0; }
   .stoplink { padding-top: 9px; padding-bottom: 9px; }
   .section-toggle, .group-head { padding-top: 13px; padding-bottom: 13px; }

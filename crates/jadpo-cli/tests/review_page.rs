@@ -266,15 +266,20 @@ fn the_page_pins_its_own_script_and_style_and_asks_for_nothing() {
             pinned(style)
         )
     );
-    // The page's script starts with what its copy button may copy, the
-    // file its own tests run (request.test.mjs).
-    let request = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/review_page/request.js"),
-    )
-    .expect("request.js");
+    // The page's script starts with what its copy button may copy and how
+    // its flow chart lays its lines, the files their own tests run
+    // (request.test.mjs and route.test.mjs).
+    let asset = |name: &str| {
+        fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("src/review_page")
+                .join(name),
+        )
+        .expect(name)
+    };
     assert!(
-        script.starts_with(&request),
-        "the page's script starts with request.js"
+        script.starts_with(&format!("{}\n{}\n", asset("request.js"), asset("route.js"))),
+        "the page's script starts with request.js, then route.js"
     );
     // One style, and two scripts: the data, which never runs, and the
     // page's own.

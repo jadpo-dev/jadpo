@@ -11,7 +11,9 @@
 //! and the report's other parts in order with the terminal's counts. The
 //! script (`review_page/page.js`) draws the page from that data with the
 //! DOM's text nodes alone; what its copy button may copy is
-//! `review_page/request.js`, which its own tests run.
+//! `review_page/request.js`, and how its flow chart lays its lines, in the
+//! gutters between its columns so none passes over a declaration, is
+//! `review_page/route.js`; their own tests run both.
 //!
 //! A source with errors writes no report (area 17), so the page then says
 //! so and lists the errors, and the Markdown and JSON an earlier run wrote
@@ -30,6 +32,7 @@ pub(crate) const PAGE: &str = "build/review/approval.html";
 
 const STYLE: &str = include_str!("review_page/page.css");
 const REQUEST: &str = include_str!("review_page/request.js");
+const ROUTE: &str = include_str!("review_page/route.js");
 const SCRIPT: &str = include_str!("review_page/page.js");
 
 /// The data block's opening tag; its type keeps a browser from running it.
@@ -44,7 +47,7 @@ const MOST_SOURCE: usize = 8 * 1024 * 1024;
 /// The page for `data`: the report's, from [`report_data`], or a source
 /// with errors', from [`blocked_data`].
 pub(crate) fn page(data: &Value) -> String {
-    let script = format!("{REQUEST}\n{SCRIPT}");
+    let script = format!("{REQUEST}\n{ROUTE}\n{SCRIPT}");
     let policy = format!(
         "default-src 'none'; script-src {}; style-src {}; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'",
         pin(&script),
