@@ -436,22 +436,13 @@ work below (Richard, 2026-11-08).
     - [x] **O1 The `telemetry:` section**: area 16, "Telemetry", "Custom metrics" and its notes; area 17, "Traces, metrics and logs in development"; area 14, "`jadpo traces`, `jadpo metrics` and `jadpo logs`"; compiler-runtime §2.6, "Telemetry".
     - [x] **O2 Trace context and outside request IDs**: area 16, "Trace context and request IDs from outside" and its notes; area 11, "How the API is reached: `provider.jadpo`" and "How webhooks are received"; area 7, "How failures reach the client"; compiler-runtime §2.6, "Trace context from outside".
     - [x] **O3 The build manifest as an open protocol**: area 16, "The manifest protocol" and its notes; area 14, "`jadpo manifest`"; area 18, "Production builds"; compiler-runtime §2.6, "The manifest protocol".
-    - [ ] **O4 Who may read an app's telemetry** **needs a maintainer**:
-      area 9; area 18, "The manifest". A service showing telemetry to
-      readers with different permissions needs the app's roles and what
-      each may see. Recommended: the manifest carries them, read from the
-      app's own policy, so there is no second permission system.
+    - [x] **O4 Who may read an app's telemetry**: area 16, "Who may read the telemetry" and its notes, "Roles in the manifest protocol"; area 9, "The permissions report", and its notes, "What a role sees, as built"; area 18, "Production builds", and its notes; compiler-runtime §2.6, "The manifest protocol".
     - [ ] **O5 What a backup service reads** **needs a maintainer**: area
       15, "What erasure doesn't rewrite"; area 19, "Encrypted fields". The
       erasure log's replay on restore is designed; how a service outside
       the app reads the log, and holds the keys a restore needs apart from
       the backups, isn't.
-    - [ ] **O6 When the collector can't be reached** **needs a
-      maintainer**: area 16, "Telemetry". The pages don't say what an app
-      does when its endpoint is down, which an installation running
-      without the internet depends on. Recommended: a bounded buffer on
-      disk natively and in memory on Workers, oldest dropped first, and
-      what was dropped counted in a metric.
+    - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
     - [ ] **L1 Lists that need a licence** **needs a maintainer**: area 19,

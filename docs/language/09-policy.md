@@ -3630,6 +3630,12 @@ When a change alters this table, the approval report shows it in plain
 terms, such as "`CompanyRole.viewer` can now read `work.Project.budget`"
 ([Reviewing a change](17-debugging-and-review.md#reviewing-a-change)).
 
+The same policy decides what each of your staff may see of the app's
+telemetry in a monitoring product: each role held across the whole
+application sees the actions, queries and routes it may run on every
+request, and the manifest the product is given lists them
+([Who may read the telemetry](16-built-in-services.md#who-may-read-the-telemetry)).
+
 Policy adds no index of its own. Every field a condition filters on is a
 reference (a user field, a role's or the tenant's reference, a
 membership's scope and member), and each already has its own

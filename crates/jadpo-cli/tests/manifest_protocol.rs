@@ -98,6 +98,9 @@ fn a_deploy_sends_each_builds_manifest_to_the_telemetry_endpoint() {
     assert_eq!(greet["domain"], "greeting");
     assert_eq!(greet["file"], "domains/greeting/actions/greet.jadpo");
     assert_eq!(greet["lines"][0], 5);
+    // An app with no role held across the whole application has no
+    // `roles` (chunk O4).
+    assert!(body.get("roles").is_none(), "{body}");
     // What decodes telemetry, and nothing else: no description, digest
     // or edge.
     for left_out in ["doc", "digest", "calls", "raises"] {
@@ -323,4 +326,403 @@ fn a_product_that_differs_is_told_how() {
     );
     assert_eq!(nothing.code, 1, "{}", nothing.stdout);
     assert_eq!(rule_of(&nothing), "manifest.protocol_mismatch");
+}
+
+/// A library desk whose staff hold roles across the whole application,
+/// and whose companies' members hold one in their company (area 16, "Who
+/// may read the telemetry"; chunk O4).
+const DESK: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        r#"use desk/entities { Patron }
+
+application {
+    telemetry: {
+        endpoint: config.collector
+    }
+}
+
+principal {
+    user: {
+        subject: Patron.email
+    }
+}
+"#,
+    ),
+    (
+        "authentication.jadpo",
+        r#"authentication {
+    browser_session: {
+        cookie: "desk_session"
+        signing_key: config.session_signing_key
+        origin: config.browser_origin
+    }
+}
+"#,
+    ),
+    (
+        "config.jadpo",
+        r#"config {
+    collector: Url
+    session_signing_key: SigningKey {
+        secret: true
+    }
+    browser_origin: Url
+}
+"#,
+    ),
+    (
+        "domains/desk/actions/add_book.jadpo",
+        r#"use desk/entities { Book }
+use desk/types { BookCard, NewBook }
+
+/// Adds a book to the shelves.
+action add_book(input: NewBook) -> BookCard {
+    var book: Book = Book.create {
+        set: {
+            title: input.title
+        }
+    }
+    return BookCard {
+        id: book.id
+        title: book.title
+    }
+}
+"#,
+    ),
+    (
+        "domains/desk/actions/check_health.jadpo",
+        r#"use desk/types { Health }
+
+/// Says the desk is working.
+action check_health() -> Health {
+    return Health {
+        ok: true
+    }
+}
+"#,
+    ),
+    (
+        "domains/desk/entities/book.jadpo",
+        r#"use desk/types { StaffRole, Title }
+
+/// A book on the shelves.
+entity Book {
+    id: Uuid
+    title: Title
+
+    policy: {
+        create: [StaffRole.admin]
+        read: [StaffRole.admin, StaffRole.front_desk]
+        update: [StaffRole.admin]
+        delete: [StaffRole.admin]
+    }
+}
+"#,
+    ),
+    (
+        "domains/desk/entities/company.jadpo",
+        r#"use desk/types { CompanyRole, StaffRole }
+
+/// A company that lends books through the desk.
+entity Company {
+    id: Uuid
+
+    policy: {
+        create: [StaffRole.admin]
+        read: [CompanyRole.editor, StaffRole.admin]
+    }
+}
+"#,
+    ),
+    (
+        "domains/desk/entities/company_member.jadpo",
+        r#"use desk/entities { Company, Patron }
+use desk/types { CompanyRole, StaffRole }
+
+/// A patron's place in a company.
+entity CompanyMember {
+    id: Uuid
+    company_id: Company.id {
+        on_delete: OnDelete.cascade
+    }
+    patron_id: Patron.id {
+        on_delete: OnDelete.cascade
+    }
+    role: CompanyRole
+
+    membership: {
+        scope: company_id
+        member: patron_id
+        role: role
+    }
+
+    policy: {
+        create: [StaffRole.admin]
+        read: [CompanyRole.editor]
+    }
+}
+"#,
+    ),
+    (
+        "domains/desk/entities/loan.jadpo",
+        r#"use desk/entities { Book, Patron }
+
+/// A book a patron has borrowed.
+entity Loan {
+    id: Uuid
+    book_id: Book.id {
+        on_delete: OnDelete.cascade
+    }
+    patron_id: Patron.id {
+        on_delete: OnDelete.cascade
+    }
+
+    policy: {
+        read: [patron_id]
+    }
+}
+"#,
+    ),
+    (
+        "domains/desk/entities/patron.jadpo",
+        r#"/// Someone with a library card.
+entity Patron {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+    }
+}
+"#,
+    ),
+    (
+        "domains/desk/entities/staff_member.jadpo",
+        r#"use desk/entities { Patron }
+use desk/types { StaffRole }
+
+/// A patron who works at the library.
+entity StaffMember {
+    id: Uuid
+    patron_id: Patron.id {
+        on_delete: OnDelete.cascade
+    }
+    role: StaffRole
+
+    membership: {
+        scope: MembershipScope.application
+        member: patron_id
+        role: role
+    }
+
+    policy: {
+        create: [StaffRole.admin]
+        read: [StaffRole.admin, patron_id]
+        delete: [StaffRole.admin]
+    }
+}
+"#,
+    ),
+    (
+        "domains/desk/queries/books.jadpo",
+        r#"use desk/entities { Book }
+use desk/types { BookCard }
+
+/// Every book, by title.
+query books() -> List<BookCard> {
+    from: Book
+    order: [Book.title asc]
+    limit: 100
+}
+"#,
+    ),
+    (
+        "domains/desk/queries/my_loans.jadpo",
+        r#"use desk/entities { Loan, Patron }
+use desk/types { LoanCard }
+
+/// A patron's loans.
+query my_loans(patron_id: Patron.id) -> List<LoanCard> {
+    from: Loan
+    where: Loan.patron_id == patron_id
+    order: [Loan.id asc]
+    limit: 100
+}
+"#,
+    ),
+    (
+        "domains/desk/routes/shelves.jadpo",
+        r#"use desk/entities { Patron }
+use desk/types { BookCard, Health, LoanCard, NewBook }
+use desk/actions { add_book, check_health }
+use desk/queries { books, my_loans }
+
+/// The shelves.
+routes Shelves {
+    prefix: /shelves
+
+    /// Adds a book.
+    POST / {
+        input: NewBook
+        output: BookCard
+        status: SuccessStatus.created
+        run: add_book(input)
+    }
+
+    /// Every book.
+    GET / {
+        output: List<BookCard>
+        run: books()
+    }
+
+    /// How the desk is doing.
+    GET /health {
+        output: Health
+        run: check_health()
+    }
+
+    /// A patron's loans.
+    GET /loans/{patron_id: Patron.id} {
+        output: List<LoanCard>
+        run: my_loans(patron_id)
+    }
+}
+"#,
+    ),
+    (
+        "domains/desk/types/book_card.jadpo",
+        r#"use desk/types { Title }
+
+/// A book as the desk shows it.
+type BookCard = Output {
+    id: Uuid
+    title: Title
+}
+"#,
+    ),
+    (
+        "domains/desk/types/company_role.jadpo",
+        r#"/// What a member of a company does.
+type CompanyRole = Enum {
+    editor
+}
+"#,
+    ),
+    (
+        "domains/desk/types/health.jadpo",
+        r#"/// How the desk is doing.
+type Health = Output {
+    ok: Bool
+}
+"#,
+    ),
+    (
+        "domains/desk/types/loan_card.jadpo",
+        r#"/// A loan as its patron sees it.
+type LoanCard = Output {
+    id: Uuid
+}
+"#,
+    ),
+    (
+        "domains/desk/types/new_book.jadpo",
+        r#"use desk/types { Title }
+
+/// A book to add.
+type NewBook = Input {
+    title: Title
+}
+"#,
+    ),
+    (
+        "domains/desk/types/staff_role.jadpo",
+        r#"/// What a member of staff does.
+type StaffRole = Enum {
+    admin
+    front_desk
+}
+"#,
+    ),
+    (
+        "domains/desk/types/title.jadpo",
+        r#"/// A book's title.
+type Title = Text {
+    max_length: 200
+}
+"#,
+    ),
+    (
+        "policy.jadpo",
+        r#"use desk
+use desk/types { StaffRole }
+
+policy {
+    actions: {
+        desk.check_health: [StaffRole.admin]
+    }
+}
+"#,
+    ),
+];
+
+/// The manifest carries each role held across the whole application and
+/// what its holders may see, read from the app's own policy (chunk O4): the
+/// actions and queries it may run on every request and the routes that run
+/// them. A role held in a company sees nothing and isn't listed, and what
+/// only a user field grants, a patron's own loans, no role sees.
+#[test]
+fn the_manifest_carries_each_role_and_what_it_sees() {
+    let dir = tempdir::Dir::new("manifest-roles");
+    let root = dir.path();
+    for (path, text) in DESK {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+        std::fs::write(&path, text).expect("written");
+    }
+    checked(root);
+    let product = FakeProduct::start(None);
+    let sent = jadpo(root, &["manifest", "send"], &[("COLLECTOR", &product.url)]);
+    assert_eq!(sent.code, 0, "{}{}", sent.stdout, sent.stderr);
+    let body = product.requests()[0].json();
+    assert_eq!(body["protocol"], 1, "an addition keeps the protocol");
+    assert_eq!(
+        body["roles"],
+        serde_json::json!([
+            {
+                "role": "desk.StaffRole.admin",
+                "sees": [
+                    "action add_book",
+                    "action check_health",
+                    "query books",
+                    "route GET /shelves",
+                    "route GET /shelves/health",
+                    "route POST /shelves",
+                ],
+            },
+            {
+                "role": "desk.StaffRole.front_desk",
+                "sees": ["query books", "route GET /shelves"],
+            },
+        ]),
+        "{body}"
+    );
+    // What a role sees is a node the manifest holds, or a route.
+    let ids: Vec<&str> = body["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .filter_map(|node| node["id"].as_str())
+        .collect();
+    assert!(ids.contains(&"query my_loans"), "{ids:?}");
+    assert_eq!(
+        jadpo_cli::manifest_protocol::check_manifest(
+            &body,
+            body["build"].as_str().expect("a build")
+        ),
+        Ok(())
+    );
 }

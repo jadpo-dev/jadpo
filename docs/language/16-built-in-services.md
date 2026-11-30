@@ -2328,9 +2328,11 @@ naming the variable to set.
   (`jadpo.query.duration`), provider calls and their durations
   (`jadpo.provider.calls`), failures by code (`jadpo.failures`) and
   rate-limit refusals (`jadpo.rate_limit.refusals`), each duration
-  histogram with a bucket at every threshold's duration. They are sent
-  with delta temporality, one request's worth at a time, which a
-  collector adds up.
+  histogram with a bucket at every threshold's duration, and the
+  payloads dropped while the collector couldn't be reached
+  (`jadpo.telemetry.dropped`, [below](#when-the-collector-cant-be-reached)).
+  They are sent with delta temporality, one request's worth at a time,
+  which a collector adds up.
 - **No values from your app's data,** unless you add them deliberately.
   Spans carry names, identifiers and failure codes, never field values,
   and a log event's fields follow the log's rules
@@ -2344,9 +2346,48 @@ naming the variable to set.
   against the build's manifest, which a deploy gives it through [the
   manifest protocol](#the-manifest-protocol).
 
-Health checks send nothing, and a payload the collector refuses or
-doesn't answer is counted in the host's log as `telemetry.send_failed`,
-never sent twice.
+Health checks send nothing. A payload the collector refuses is counted
+in the host's log as `telemetry.send_failed` and never sent again.
+
+### When the collector can't be reached
+
+Telemetry never holds up a request, or fails one: it is sent after the
+response, and while the collector can't be reached what would have been
+sent waits. That is what an installation running without the internet,
+or through a collector's restart, depends on.
+
+- **What waits.** A payload the collector doesn't answer, or answers
+  `429`, `502`, `503` or `504`, as OTLP says to try again after, is kept
+  exactly as it would have been sent, with its signal and nothing else.
+  So it holds nothing the telemetry rules above wouldn't send, and never
+  the credential, which is added as each payload goes.
+- **When it is tried again.** After one second, doubling to a minute
+  while the collector still can't be reached. Meanwhile each new payload
+  waits behind the others without a try. Once the wait is over, the next
+  request or tick sends what waits, oldest first, 20 payloads a send,
+  with what is new behind it.
+- **Where it waits.** A native deployable keeps it on disk, one file a
+  payload, readable by the app's user only, in a folder of its own for
+  each deployable and destination below the folder
+  `JADPO_TELEMETRY_BUFFER` names, or else `jadpo-telemetry` in the
+  system's temporary folder. Every worker, and every process of that
+  deployable sending to the same endpoint with the same credential,
+  shares it, and a process that starts sends what one before it left. A
+  folder it can't make, or one other users can write to, isn't used: the
+  deployable logs `telemetry.unsent_in_memory` with why as it starts and
+  keeps its payloads in memory. A Worker keeps them in its isolate's
+  memory, and `jadpo dev --export-telemetry` on disk in
+  `build/dev/telemetry/unsent/`.
+- **How much.** At most 64 MiB on disk, and 4 MiB in memory. Past that
+  the oldest is dropped first, and a payload larger than the whole bound
+  is dropped itself.
+- **What was dropped is counted.** `jadpo.telemetry.dropped`, a counter of
+  payloads by `jadpo.signal` (`traces`, `metrics` or `logs`), goes in a
+  metrics payload of its own once the collector takes something again,
+  and is counted off only once it is taken, so the count itself is never
+  dropped. The host's log says so meanwhile: `telemetry.send_failed`
+  gives how many sends failed, how many payloads wait and how many were
+  dropped, with the endpoint's origin and never a header.
 
 ### Trace context and request IDs from outside
 
@@ -2517,7 +2558,9 @@ deployable reaches that has a place in your source:
 
 Each node is the build manifest's node of the same key
 ([What a node holds](18-records-and-manifest.md#what-a-node-holds))
-without its description, digest or edges. The JSON is canonical:
+without its description, digest or edges. An app with roles held across
+the whole application also has `roles`, what each may see
+([Who may read the telemetry](#who-may-read-the-telemetry)). The JSON is canonical:
 members sorted, nodes in key order, no timestamps. So everything in it
 is decided by the build id. `protocol` changes only when a member is
 removed or changes meaning, as the build manifest's `format` does, and a
@@ -2604,6 +2647,189 @@ the first manifest is kept, one naming another build and one that isn't
 a manifest are refused, and an unknown build isn't found. With
 `OTEL_EXPORTER_OTLP_HEADERS` set, it sends that credential, and a request
 without it must be refused.
+
+### Who may read the telemetry
+
+A monitoring product may show an app's telemetry to the app's own
+people, its staff, each seeing what their role may. It needs no
+permission system of its own for that: the manifest it is given carries
+the app's roles and what each may see, read from the app's own
+[policy](09-policy.md).
+
+Here a library's staff hold a role across the whole application. Its
+admins may add books, and its front desk may only read them:
+
+```jadpo check project=telemetry-readers file=domains/desk/entities/staff_member.jadpo
+use desk/entities { Patron }
+use desk/types { StaffRole }
+
+/// A patron who works at the library.
+entity StaffMember {
+    id: Uuid
+    patron_id: Patron.id {
+        on_delete: OnDelete.cascade
+    }
+    role: StaffRole
+
+    membership: {
+        scope: MembershipScope.application
+        member: patron_id
+        role: role
+    }
+
+    policy: {
+        create: [StaffRole.admin]
+        read: [StaffRole.admin, patron_id]
+    }
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/entities/book.jadpo
+use desk/types { StaffRole, Title }
+
+/// A book on the shelves.
+entity Book {
+    id: Uuid
+    title: Title
+
+    policy: {
+        create: [StaffRole.admin]
+        read: [StaffRole.admin, StaffRole.front_desk]
+    }
+}
+```
+
+```jadpo check project=telemetry-readers file=app.jadpo hidden
+use desk/entities { Patron }
+
+application {
+    telemetry: {
+        endpoint: config.collector
+    }
+}
+
+principal {
+    user: {
+        subject: Patron.email
+    }
+}
+```
+
+```jadpo check project=telemetry-readers file=config.jadpo hidden
+config {
+    collector: Url
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/entities/patron.jadpo hidden
+/// Someone with a library card.
+entity Patron {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/types/staff_role.jadpo hidden
+/// What a member of staff does.
+type StaffRole = Enum {
+    admin
+    front_desk
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/types/title.jadpo hidden
+/// A book's title.
+type Title = Text {
+    max_length: 200
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/types/book_card.jadpo hidden
+use desk/types { Title }
+
+/// A book as the desk shows it.
+type BookCard = Output {
+    id: Uuid
+    title: Title
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/actions/add_book.jadpo hidden
+use desk/entities { Book }
+use desk/types { BookCard, Title }
+
+/// Adds a book to the shelves.
+action add_book(title: Title) -> BookCard {
+    var book: Book = Book.create {
+        set: {
+            title: title
+        }
+    }
+    return BookCard {
+        id: book.id
+        title: book.title
+    }
+}
+```
+
+```jadpo check project=telemetry-readers file=domains/desk/queries/books.jadpo hidden migrate=initial
+use desk/entities { Book }
+use desk/types { BookCard }
+
+/// Every book, by title.
+query books() -> List<BookCard> {
+    from: Book
+    order: [Book.title asc]
+    limit: 100
+}
+```
+
+With its action `add_book` and query `books`, the manifest's `roles` are:
+
+```json
+"roles": [
+  {
+    "role": "desk.StaffRole.admin",
+    "sees": ["action add_book", "query books"]
+  },
+  {
+    "role": "desk.StaffRole.front_desk",
+    "sees": ["query books"]
+  }
+]
+```
+
+Each role is its enum, with its domain before it, and its value, in name
+order, and `sees` lists the keys of what its holders may see, in key
+order:
+
+- **An action or a query it may run on every request.** Each create,
+  read, update and delete it reaches, in its own body and through what it
+  calls, is granted to the role by name, to `Access.authenticated` or to
+  `Access.public`, and its line under `actions:`, when it is listed
+  ([Permissions on actions](09-policy.md#permissions-on-actions)), lets
+  the role in. A grant to a user field, such as `patron_id`, depends on
+  the record, so it lets no role in.
+- **A route that runs one it sees,** as `route GET /books`: a request's
+  span is named after its route, `GET /books`, as a threshold names it.
+- **Nothing that reaches a tenant's records,** since telemetry spans
+  every tenant ([Tenancy](09-policy.md#tenancy)).
+
+A product shows a holder of a role the spans whose `jadpo.identity` it
+sees, the metrics naming those (`jadpo.name`, or the route's
+`http.route`), and the logs of the requests whose routes it sees; what
+names nothing it sees is for the product's own operators. A role held in
+a record, a company's editor, sees nothing and isn't listed: telemetry
+carries no record or tenant, so it would see every company's requests.
+How a reader signs in to the product, and which role they hold there,
+is the product's: the manifest carries no one's membership.
 
 ### Custom metrics
 

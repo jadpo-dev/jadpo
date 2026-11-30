@@ -213,6 +213,7 @@ fn manifest_of(
                 compiler: VERSION,
             },
             &reached,
+            &[],
             &plan.control_flow(),
         ));
     }

@@ -3834,6 +3834,9 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
 - `runtime.waiting`, while a database can't be reached;
 - `runtime.erasures_replayed`, with how many entries the erasure log holds and
   how many times the replay found someone still there, only when it did;
+- `telemetry.unsent_in_memory`, when the folder its telemetry would wait
+  in while the collector can't be reached can't be used, with why
+  ([When the collector can't be reached](16-built-in-services.md#when-the-collector-cant-be-reached));
 - `runtime.started`, with the address, workers, `trigger` (`native` or
   `external`), each connection whose driver wasn't built (`unbuilt`) and where
   the log's hashes get their key (`log_hash_key`, `variable` or
