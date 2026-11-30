@@ -1,0 +1,10 @@
+use lending/entities { Book }
+
+/// No book has that id.
+type BookNotFound = Failure {
+    kind: FailureKind.not_found
+    message: "Book not found."
+    client: {
+        book_id: Book.id
+    }
+}

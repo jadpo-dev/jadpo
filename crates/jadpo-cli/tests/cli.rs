@@ -80,6 +80,7 @@ Look things up
   calls         Show provider calls in dev    list, show, script
   trace         Show what one request did
   path          Draw the way a request went
+  replay        Replay a request a deployment recorded
   traces        List the requests jadpo dev traced
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
@@ -178,6 +179,7 @@ Look things up
   calls         Show provider calls in dev    list · show · script
   trace         Show what one request did
   path          Draw the way a request went
+  replay        Replay a request a deployment recorded
   traces        List the requests jadpo dev traced
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
@@ -377,6 +379,7 @@ fn help_json_is_the_whole_command_reference() {
             "calls",
             "trace",
             "path",
+            "replay",
             "traces",
             "metrics",
             "logs",
@@ -872,6 +875,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "calls\tShow provider calls in dev",
             "trace\tShow what one request did",
             "path\tDraw the way a request went",
+            "replay\tReplay a request a deployment recorded",
             "traces\tList the requests jadpo dev traced",
             "metrics\tAdd up the metrics jadpo dev kept",
             "logs\tList the log events jadpo dev kept",

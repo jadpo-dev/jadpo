@@ -644,7 +644,8 @@ clock, new identity, flag read), which replay, `why` and coverage need.
 Queries are declarative nodes, not bodies. Executors walk the structured
 body, and each way through it is numbered from the same structure
 ("Path numbers" below), which a request's path is written from (§2.6,
-"Request paths"); branch coverage and review paths are not built yet.
+"Request paths") and `jadpo test` counts its paths by; branch coverage
+and review paths are not built yet.
 
 Typed bodies (`jadpo_graph::body`) cover functions, actions,
 fixtures, library functions, tests and seeds: one salsa query per callable
@@ -3328,6 +3329,26 @@ from the manifest's own JSON. Proved by `crates/jadpo-check/tests/flows.rs`,
 every way of a body drawn back from its number, and by
 `crates/jadpo-cli/tests/path_ids.rs` and `deployable.rs`, each request's
 path drawn from `jadpo dev` and a native deployable alike.
+
+**Path coverage and recorded requests** (area 17, "Coverage by path" and
+"Replaying a production request"; chunk E1b). A test's context keeps each
+request its routes answer with its path, status and code
+(`Ctx::keep_requests`, `path_ids::RequestRun`), which `test_run::Ran`
+hands to `jadpo-test`, whose `Run::paths` counts each route and key once
+for the footer, `--full` and `--json`. A deployment whose environment sets
+`JADPO_RECORD_FAILING_REQUESTS=true` (`recording::wanted`, read once per
+`Worker`) keeps a timeline and a tape of random bytes for each request
+(`recording::start`) and logs `request.recorded` for one a route answered
+with a failure, a fault or a 5xx (`recording::finish`): its values tagged
+as `jadpo dev`'s kept requests are, but each field and placeholder the
+plan's `RouteTable::personal` names as holding personal data written as
+the log's keyed hash. `jadpo replay` writes the test `jadpo test new
+--from` would from it (`capture::replaying`) and runs it through
+`jadpo_test::Options::replay`: the project loaded with the test beside its
+files (`jadpo_db::load_with`), no record of the run written, and the
+recorded bytes given by `Ctx::replay_random_on_request` once the request's
+route is found. Proved by `crates/jadpo-cli/tests/path_coverage.rs` and
+`replay.rs`, and in `deployable.rs` from a native deployable.
 
 **The request guarantees,** in the same component. A body
 over `BODY_LIMIT` (1 MB) is 413 before routing; the native host stops

@@ -125,6 +125,7 @@ fn bash_completes_commands_and_values() {
             "calls",
             "trace",
             "path",
+            "replay",
             "traces",
             "metrics",
             "logs",

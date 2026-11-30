@@ -267,6 +267,15 @@ event gives a field of no single text form from its plain JSON, field by
 field. A `Password`, a key or a secret goes in no log, hashed or not, even
 if a failure's field holds one.
 
+A recording of a failing request, which a deployment can log for `jadpo
+replay`, keeps personal data the same way: each marked field, each field
+of a standard type that is personal data and each placeholder of such a
+type, wherever the request's input, records and provider answers hold it,
+as its keyed hash, and a secret as its type alone. The replay gives each
+hash a generated value of its type, the same one wherever the hash
+recurs
+([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)).
+
 ### Sensitive fields
 
 A sensitive field is never put in a cache, and every read of one is

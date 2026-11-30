@@ -636,6 +636,46 @@ pub fn shallow(lookup: &dyn TypeView, ty: &TypeRef) -> Vec<(String, String)> {
     out
 }
 
+/// Whether `host`'s field `field`, of type `declared`, holds personal
+/// data (area 15, "Marking personal fields"): marked `personal:`, of a
+/// standard type that is, or a field of another type's that is, as
+/// `pick` and a field reference copy one. A reference to a record names
+/// the record, not a person's data. What a captured test gives generated
+/// values (chunk E0c) and a recording of a failing request replaces
+/// (area 17, "Replaying a production request"; chunk E1b).
+pub fn holds_personal(
+    table: &dyn TypeView,
+    marks: &Marks,
+    host: &str,
+    field: &str,
+    declared: &Ty,
+) -> bool {
+    if marks.mark(host, field).is_some() {
+        return true;
+    }
+    if let Ty::Field(_, path) = declared.strip_nullable()
+        && path.as_slice() == ["id"]
+    {
+        return false;
+    }
+    if !standard_personal(table, declared).is_empty() {
+        return true;
+    }
+    match declared.strip_nullable() {
+        Ty::Field(owner, path) => match path.as_slice() {
+            [name] => {
+                let inner = table
+                    .field(owner, std::slice::from_ref(name))
+                    .map(|def| def.declared.clone());
+                marks.mark(owner, name).is_some()
+                    || inner.is_some_and(|inner| !standard_personal(table, &inner).is_empty())
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// [`shallow`] for a type as the checker holds it: what an audited
 /// entity's field is checked by (area 16; chunk B11).
 pub fn standard_personal(lookup: &dyn TypeView, ty: &Ty) -> Vec<(String, String)> {

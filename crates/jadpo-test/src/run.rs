@@ -7,6 +7,7 @@
 //! whichever thread finished first, so a run reads the same however its
 //! tests were spread.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -30,6 +31,9 @@ const NO_VARIABLES: fn(&str) -> Option<String> = |_| None;
 /// How one test went: what it failed with, `None` when it passed, and its
 /// record when the run keeps them (chunk 8.1c).
 pub(crate) type Done = (Option<Box<TestFailure>>, Option<TestRecord>);
+
+/// Each request a test's route answered, with its path (chunk E1b).
+pub(crate) type Requests = Vec<jadpo_runtime::path_ids::RequestRun>;
 
 /// What a test's run kept of what it did, for its record: the runtime's
 /// entries and its database's rows when it ended.
@@ -95,7 +99,7 @@ pub(crate) fn run_all(
     databases: Option<&TestDatabases>,
     keep: Keep,
     (maker, contract): (Option<Maker<'_>>, Option<&Contracted>),
-) -> Vec<(Done, Sandboxed)> {
+) -> Vec<(Done, Sandboxed, Requests)> {
     let sources = prepared.plan().files();
     // Every test reads the same settings: each field's `test:` value, its
     // default, and throwaway secrets made for this run (area 10); a
@@ -198,7 +202,7 @@ fn spread<E: Executor>(
     sources: &(dyn Sources + Sync),
     (databases, contract): (Option<&TestDatabases>, Option<(&[u32], bool)>),
     keep: Keep,
-) -> Vec<(Done, Sandboxed)> {
+) -> Vec<(Done, Sandboxed, Requests)> {
     let next = AtomicUsize::new(0);
     let work = || {
         let executor = make();
@@ -219,10 +223,12 @@ fn spread<E: Executor>(
             // Nothing is kept unless the app reports it (chunk R10b).
             undecodable: reports.then(Rc::default),
         });
+        let requests = RefCell::new(Vec::new());
         let stores = Stores {
             databases,
             runtime: runtime.as_ref(),
             sandbox: sandbox.as_ref(),
+            requests: &requests,
         };
         let mut done = Vec::new();
         loop {
@@ -231,6 +237,7 @@ fn spread<E: Executor>(
                 break;
             };
             let ran = one(&executor, test, (rerun, generated), sources, &stores, keep);
+            let answered = std::mem::take(&mut *requests.borrow_mut());
             // Each undecodable answer is cut to its shape here, before it
             // leaves the thread, so no value outlives its case.
             let sandboxed = sandbox
@@ -249,11 +256,11 @@ fn spread<E: Executor>(
                         .unwrap_or_default(),
                 })
                 .unwrap_or_default();
-            done.push((index, (ran, sandboxed)));
+            done.push((index, (ran, sandboxed, answered)));
         }
         done
     };
-    let mut results: Vec<(usize, (Done, Sandboxed))> = if workers(tests.len()) <= 1 {
+    let mut results: Vec<(usize, (Done, Sandboxed, Requests))> = if workers(tests.len()) <= 1 {
         work()
     } else {
         std::thread::scope(|scope| {
@@ -293,6 +300,8 @@ struct Stores<'a> {
     /// Where a contract run's case sends its unscripted provider calls
     /// (chunk K4c); `None` in every other run.
     sandbox: Option<&'a test_run::Sandbox>,
+    /// Each request the running test's route answered (chunk E1b).
+    requests: &'a RefCell<Requests>,
 }
 
 /// Runs one test, keeping its record when `keep` asks for one.
@@ -427,6 +436,7 @@ fn tested<E: Executor>(
             exchanges: &[],
             erasing: None,
             sandbox: stores.sandbox,
+            requests: stores.requests,
         };
         let first = stored.run(None, kept);
         // A contract run's case runs once: its crashes are `jadpo test`'s
@@ -474,6 +484,7 @@ fn tested<E: Executor>(
         erasing: None,
         timeline: rerun.keep_trace,
         sandbox: stores.sandbox,
+        random: rerun.random.as_deref(),
     };
     // A contract run's calls to the sandbox go out on the native host's
     // runtime.
@@ -482,6 +493,10 @@ fn tested<E: Executor>(
         _ => block_on(test_run::once(executor, &host, once))
             .unwrap_or_else(|_| test_run::stalled(places, record.as_deref())),
     };
+    stores
+        .requests
+        .borrow_mut()
+        .extend(ran.requests.iter().cloned());
     if let (Some(record), Some(kept)) = (&record, kept) {
         kept.entries = record.entries();
     }
@@ -560,6 +575,9 @@ struct Stored<'s, E> {
     erasing: Option<&'s str>,
     /// Where a contract run's case sends its unscripted provider calls.
     sandbox: Option<&'s test_run::Sandbox>,
+    /// Each request the test's route answered, kept from its run without
+    /// a crash (chunk E1b).
+    requests: &'s RefCell<Requests>,
 }
 
 /// How one run of a test with a database went.
@@ -600,8 +618,14 @@ impl<E: Executor> Stored<'_, E> {
                 erasing: self.erasing,
                 timeline: self.rerun.keep_trace && crash.is_none(),
                 sandbox: self.sandbox,
+                random: self.rerun.random.as_deref(),
             },
         ));
+        if crash.is_none() {
+            self.requests
+                .borrow_mut()
+                .extend(ran.requests.iter().cloned());
+        }
         let failure = match &ran.outcome {
             Outcome::Value(_) => None,
             other => Some(Box::new(outcome::failure(
@@ -688,6 +712,7 @@ fn generated_test<E: Executor>(
                 exchanges: &exchanges,
                 erasing: None,
                 sandbox: None,
+                requests: stores.requests,
             };
             let ran = stored.run(None, kept);
             if ran.failure.is_some() {
@@ -707,9 +732,14 @@ fn generated_test<E: Executor>(
                 erasing: None,
                 timeline: rerun.keep_trace,
                 sandbox: None,
+                random: None,
             };
             let ran = block_on(test_run::once(executor, &host, once))
                 .unwrap_or_else(|_| test_run::stalled(places, record.as_deref()));
+            stores
+                .requests
+                .borrow_mut()
+                .extend(ran.requests.iter().cloned());
             if let (Some(record), Some(kept)) = (&record, kept) {
                 kept.entries = record.entries();
             }
@@ -764,6 +794,7 @@ fn erasure_test<E: Executor>(
         exchanges: &[],
         erasing: Some(&erasure.person),
         sandbox: None,
+        requests: stores.requests,
     };
     stored.run(None, kept).failure
 }
@@ -844,6 +875,7 @@ mod tests {
             seed: 1,
             project: std::path::PathBuf::new(),
             keep_trace: false,
+            random: None,
         };
         let sources: BTreeMap<String, String> = BTreeMap::new();
         let generated = crate::generated::Table::new();
@@ -857,7 +889,7 @@ mod tests {
         )
         .iter()
         .enumerate()
-        .filter(|(_, ((failure, _), _))| failure.is_some())
+        .filter(|(_, ((failure, _), _, _))| failure.is_some())
         .map(|(n, _)| n)
         .collect();
         let expected: Vec<usize> = (0..40).filter(|n: &usize| n.is_multiple_of(3)).collect();

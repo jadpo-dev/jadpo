@@ -37,6 +37,7 @@ pub use crate::path::path;
 pub use crate::privacy::privacy;
 pub use crate::records::records;
 pub use crate::rename::rename;
+pub use crate::replay::replay;
 pub use crate::routes::routes;
 use crate::run::{Call, Reply, Session, both, either, quoted, unknown_topic};
 pub use crate::runs::runs;

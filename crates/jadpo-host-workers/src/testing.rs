@@ -475,6 +475,7 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
         exchanges: &exchanges,
         erasing: asked.erasing.as_deref(),
         sandbox: None,
+        random: None,
     };
     // The stack the run itself takes, measured from here.
     jadpo_runtime::reset_deepest_stack();
