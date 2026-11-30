@@ -6862,7 +6862,10 @@ Each value is sealed under a key derived from the setting for this one use,
 and bound to its column and its record's `id`. There is one key for the
 application, never one per person
 ([Encrypted fields](15-personal-data.md#encrypted-fields), which also says
-how it rotates, and what losing it costs).
+how it rotates, and what losing it costs). A restore is given the key its
+backup was sealed with from your secret store, never from beside the
+backups, and doesn't serve without it
+([What a restore needs](15-personal-data.md#what-a-restore-needs)).
 
 > `encrypt`, `decrypt`, `hash_password`, `verify_password`, `hmac`,
 > `verify_hmac`, `sign`, `verify_signature`, `public_key` and `new_key` are
