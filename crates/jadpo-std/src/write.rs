@@ -188,14 +188,14 @@ pub struct WritePlan {
     /// by `id` that leaves a field a rule reads as it is checks the rule in
     /// its statement instead, as [`Guard::rules`] says.
     #[serde(default)]
-    pub rules: Vec<RecordCheck>,
+    pub rules: Vec<KeptRule>,
 }
 
 /// A rule across an entity's fields a write checks before its statement
 /// (area 5, "Rules across an entity's fields"; chunk Q14): the record as
 /// it would be once written, each field from where the write takes it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct RecordCheck {
+pub struct KeptRule {
     /// `Booking.ends_after_start`, as a refusal and a defect name it.
     pub name: String,
     pub rule: crate::across::CrossRule,
@@ -208,7 +208,7 @@ pub struct RecordCheck {
     pub refusal: Option<u32>,
 }
 
-/// Where a field's value comes from for a [`RecordCheck`].
+/// Where a field's value comes from for a [`KeptRule`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RuleValue {
     /// As a parameter's value is found: an input, a field of a loaded

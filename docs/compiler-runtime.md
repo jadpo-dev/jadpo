@@ -3016,7 +3016,7 @@ its entity with a typed body, as an object's is, lowered to a
 `CrossRule`; an arm mapping it is keyed by that node and listed among the
 refusals by its check's name, `<table>_<rule>_rule`. A create, a change
 to a loaded record and a change by `id` giving every field the rule
-reads carry a `RecordCheck` (`WritePlan::rules`): each field's value as
+reads carry a `KeptRule` (`WritePlan::rules`): each field's value as
 the record would be written, from the write's inputs, the loaded record,
 the clock or a lifecycle's `initial:`, run by
 `jadpo_runtime::write::rules_kept` before the statement on both

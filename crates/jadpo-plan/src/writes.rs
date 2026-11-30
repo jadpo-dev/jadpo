@@ -1586,7 +1586,7 @@ impl Planner<'_> {
             let mut out = Vec::new();
             for (name, fields) in record_checks {
                 let rule = across.iter().find(|rule| rule.name == name)?.clone();
-                out.push(jadpo_std::write::RecordCheck {
+                out.push(jadpo_std::write::KeptRule {
                     name: format!("{}.{name}", entity_model.name),
                     rule,
                     fields,
@@ -1900,7 +1900,7 @@ impl Planner<'_> {
                 };
                 let constraint =
                     jadpo_check::data::entity_rules::rule_check_name(&entity.table, &rule.name);
-                rules.push(jadpo_std::write::RecordCheck {
+                rules.push(jadpo_std::write::KeptRule {
                     name: format!("{}.{}", entity.name, rule.name),
                     rule: across.iter().find(|r| r.name == rule.name)?.clone(),
                     fields,

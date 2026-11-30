@@ -551,13 +551,16 @@ action book(starts: Moment, ends: Moment) fails BookingBackwards -> Booking {
 }
 ```
 
-```jadpo check project=entity-rules file=domains/stays/actions/extend.jadpo
+```jadpo check project=entity-rules file=domains/stays/actions/move_end.jadpo
 use stays/entities { Booking, BookingNotFound }
 use stays/types { Moment }
 use stays/failures { BookingBackwards }
 
 /// Moves a booking's end, leaving its start as it is stored.
-action extend(booking_id: Booking.id, ends: Moment) fails BookingNotFound, BookingBackwards -> Booking {
+action move_end(
+    booking_id: Booking.id,
+    ends: Moment
+) fails BookingNotFound, BookingBackwards -> Booking {
     return attempt Booking.update(booking_id) {
         set: {
             ends: ends
@@ -582,7 +585,7 @@ test "a booking that ends before it starts is refused" {
 }
 ```
 
-```jadpo check project=entity-rules file=domains/stays/actions/extend.test.jadpo
+```jadpo check project=entity-rules file=domains/stays/actions/move_end.test.jadpo
 use stays/entities { Booking }
 use stays/failures { BookingBackwards }
 
@@ -591,8 +594,8 @@ test "a booking moved to end before it starts is refused" {
         starts: "2026-03-02T09:00:00Z"
         ends: "2026-03-02T10:00:00Z"
     }
-    assert extend(booking.id, "2026-03-02T08:00:00Z") fails BookingBackwards
-    var later: Booking = attempt extend(booking.id, "2026-03-02T11:00:00Z")
+    assert move_end(booking.id, "2026-03-02T08:00:00Z") fails BookingBackwards
+    var later: Booking = attempt move_end(booking.id, "2026-03-02T11:00:00Z")
     assert later.ends == "2026-03-02T11:00:00Z"
 }
 ```
