@@ -218,6 +218,39 @@ pub(crate) async fn write(
         {
             return Err(refused(ctx, error, site));
         }
+        // A change made from an old copy asks whether the record is there,
+        // the caller's to change, with another version: then the copy was
+        // stale (area 6, "A change made from an old copy"; chunk Q16).
+        // Otherwise the write is classified as one without it would be.
+        if let Some(version) = &plan.version {
+            let params = params_of(ctx, &version.params, json, inputs, site, now)?;
+            let probe = match (&version.unpoliced, unpoliced) {
+                (Some(sql), true) => sql,
+                _ => &version.sql,
+            };
+            let found = match ctx.transaction(&plan.store).await {
+                Ok(transaction) => transaction.query(probe, &params).await,
+                Err(error) => Err(error),
+            };
+            match found {
+                Ok(rows) if !rows.is_empty() => {
+                    let mut cause =
+                        Failure::new("runtime refused", "VersionRefused", "version_refused");
+                    cause.kind = Some("conflict".to_string());
+                    cause.status = Some(409);
+                    let at = version.refusal;
+                    if let Some(refusal) = plan.refusals.get(at as usize) {
+                        cause
+                            .internal
+                            .push(("rule".to_string(), Value::text(&refusal.constraint)));
+                    }
+                    let cause = ctx.fail(cause, site);
+                    return Ok(Written::Refused { at, cause });
+                }
+                Ok(_) => {}
+                Err(error) => return Err(refused(ctx, error, site)),
+            }
+        }
         // A transition whose `when:` can refuse a visible record asks
         // whether the record is there: then the condition refused it.
         if let Some(guard) = &plan.guard {

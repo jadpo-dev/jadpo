@@ -623,6 +623,9 @@ pub fn decisions_needed(before: &Schema, after: &Schema) -> Vec<Needed> {
         // nothing to decide, and its new ones are filled from them.
         let converts = was.is_none() && !now.retired && retyped(old, new, &field);
         let kind = match was {
+            // A record's version starts at 1, with nothing to decide (area
+            // 6, "A change made from an old copy"; chunk Q16).
+            None if now.version => continue,
             None if converts && !now.sealed => NeededKind::Backfill,
             None if !now.nullable && !now.sealed => NeededKind::Backfill,
             Some(was) if !was.retired && now.retired && retyped(old, new, &field) => continue,
@@ -1163,6 +1166,24 @@ pub fn migration_sql(
                 let need = needed
                     .iter()
                     .find(|n| &n.table == table && &n.column == column);
+                // A record's version, added to a table that may hold
+                // records: each starts at 1, as a new record does (chunk
+                // Q16), and every write sets it from then on.
+                if col.version {
+                    plan.columns.push(Statement {
+                        sql: table::add_column(
+                            table,
+                            column,
+                            &format!("{} NOT NULL DEFAULT 1", col.sql_type),
+                        ),
+                        does: "add column",
+                    });
+                    plan.columns.push(Statement {
+                        sql: table::drop_default(table, column),
+                        does: "drop default",
+                    });
+                    continue;
+                }
                 plan.columns.push(Statement {
                     sql: table::add_column(
                         table,
@@ -1213,6 +1234,7 @@ pub fn migration_sql(
                         need,
                         &decided,
                         (batched.contains(store), !need.converts || !col.nullable),
+                        new.and_then(version_column),
                     );
                     plan.fill(table, filled);
                 }
@@ -1356,6 +1378,7 @@ pub fn migration_sql(
                             need,
                             &decided,
                             (batched.contains(store), true),
+                            new.and_then(version_column),
                         );
                         plan.fill(table, filled);
                     }
@@ -1911,6 +1934,16 @@ struct Filled {
     also: Vec<String>,
 }
 
+/// The column of `table` holding its records' `RecordVersion`, when it
+/// has one (chunk Q16).
+fn version_column(table: &Table) -> Option<&str> {
+    table
+        .columns
+        .iter()
+        .find(|(_, column)| column.version && !column.retired)
+        .map(|(name, _)| name.as_str())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn backfill(
     table: &str,
@@ -1920,6 +1953,7 @@ fn backfill(
     need: &Needed,
     decided: &dyn Fn(&Needed) -> Option<Decided>,
     (batched, require): (bool, bool),
+    version: Option<&str>,
 ) -> Filled {
     // A converted field that may be `none`, given `none`: its new column
     // starts empty, with nothing to fill (chunk Q3b).
@@ -1930,6 +1964,19 @@ fn backfill(
         return Filled::default();
     }
     let mut filled = filling(table, key, columns, broken, need, decided, batched);
+    // A backfill or a refit changes each record it fills, so its version
+    // moves on (area 6, "A change made from an old copy"; chunk Q16).
+    if let Some(version) = version {
+        let bump = table::version_bump(table, version);
+        for statement in filled
+            .now
+            .iter_mut()
+            .chain(filled.batches.iter_mut())
+            .chain(filled.required.iter_mut().map(|(_, statement)| statement))
+        {
+            statement.sql = table::with_bump(&statement.sql, &bump);
+        }
+    }
     filled.require = require;
     // The other columns of a value held in several, each required too
     // unless it may be `NULL`, as an object's part that may be `none` is.
@@ -2383,6 +2430,7 @@ mod tests {
                     nullable: *nullable,
                     retired: *retired,
                     sealed: false,
+                    version: false,
                     allows: None,
                     comment: None,
                     generated: None,
@@ -3022,6 +3070,7 @@ mod tests {
                     nullable: true,
                     retired: false,
                     sealed: false,
+                    version: false,
                     allows: None,
                     comment: None,
                     generated: Some(expression.into()),

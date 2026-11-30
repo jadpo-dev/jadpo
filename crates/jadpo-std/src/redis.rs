@@ -52,6 +52,11 @@ pub struct RedisEntity {
     pub indexed: Vec<KeyedField>,
     /// Who may read, create, update and delete its records.
     pub policy: RecordPolicy,
+    /// Its `RecordVersion` field, by name, when it has one (area 6, "A
+    /// change made from an old copy"; chunk Q16): it reads the revision
+    /// Jadpo keeps on the record, whatever the record's JSON holds.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 /// A field Jadpo keeps a key or a set for.
@@ -157,6 +162,10 @@ pub enum Kept {
     NewId,
     /// The operation's clock, for a generated field.
     Now,
+    /// The record's version: the revision its action's commit gives it,
+    /// 1 for a new record (area 6, "A change made from an old copy"; chunk
+    /// Q16).
+    Version,
     /// The value stored in `field` as the write is made: the record as
     /// Redis holds it when the action commits.
     Stored(String),
@@ -176,7 +185,9 @@ impl Kept {
             }
             Kept::Negate(inner) => inner.reads_stored(),
             Kept::WhenSupplied { value, .. } => value.reads_stored(),
-            Kept::Input(_) | Kept::Patched { .. } | Kept::NewId | Kept::Now => false,
+            Kept::Input(_) | Kept::Patched { .. } | Kept::NewId | Kept::Now | Kept::Version => {
+                false
+            }
         }
     }
 }
@@ -198,6 +209,12 @@ pub struct RedisWrite {
     /// [`RedisEntity::unique`]) whose refusal the site's `conflict:` maps,
     /// the position in the plan's `refusals` of what it raises.
     pub conflicts: Vec<(u32, u32)>,
+    /// `expected_version:` (chunk Q16): the input holding the version the
+    /// write was made from, and the position in the plan's `refusals` of
+    /// what another one raises. The write is then held to the revision it
+    /// saw when its action commits.
+    #[serde(default)]
+    pub expected: Option<(u32, u32)>,
 }
 
 /// The key record `id` of the entity kept under `keyspace` is kept under.

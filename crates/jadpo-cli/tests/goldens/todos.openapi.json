@@ -61,6 +61,16 @@
         },
         "description": "The request can't be read: its path or query string isn't valid UTF-8, a header's value isn't printable ASCII, the body isn't JSON or isn't sent as `application/json`, or the `Idempotency-Key` header is missing where the API requires it or isn't 1 to 255 printable ASCII characters."
       },
+      "PreconditionFailed": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PreconditionFailed"
+            }
+          }
+        },
+        "description": "The request sent `If-Match` or `If-Unmodified-Since`; Jadpo sends no entity tags or dates, so the condition can't hold and nothing ran. A change made from an old copy sends the record's version in the body instead."
+      },
       "RateLimited": {
         "content": {
           "application/json": {
@@ -339,6 +349,35 @@
         ],
         "type": "object"
       },
+      "PreconditionFailed": {
+        "description": "The request sent `If-Match` or `If-Unmodified-Since`; Jadpo sends no entity tags or dates, so the condition can't hold and nothing ran. A change made from an old copy sends the record's version in the body instead.",
+        "properties": {
+          "error": {
+            "properties": {
+              "code": {
+                "const": "precondition_failed",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "request_id"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "type": "object"
+      },
       "RateLimited": {
         "description": "Too many requests from this caller; wait as `Retry-After` says.",
         "properties": {
@@ -534,6 +573,9 @@
           "400": {
             "$ref": "#/components/responses/InvalidRequest"
           },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
+          },
           "413": {
             "$ref": "#/components/responses/RequestTooLarge"
           },
@@ -614,6 +656,9 @@
           },
           "400": {
             "$ref": "#/components/responses/InvalidRequest"
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           },
           "413": {
             "$ref": "#/components/responses/RequestTooLarge"
@@ -711,6 +756,9 @@
               }
             },
             "description": "Fails with `conflict`."
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           },
           "413": {
             "$ref": "#/components/responses/RequestTooLarge"
@@ -813,6 +861,9 @@
               }
             },
             "description": "Fails with `todo_not_found`."
+          },
+          "412": {
+            "$ref": "#/components/responses/PreconditionFailed"
           },
           "413": {
             "$ref": "#/components/responses/RequestTooLarge"

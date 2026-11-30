@@ -181,6 +181,7 @@ input ShowRequest
         invalid_input: "Les données sont invalides."
         invalid_request: "La requête est invalide."
         method_not_allowed: "Cette méthode n'est pas permise."
+        precondition_failed: "La condition de la requête ne peut pas être remplie."
         rate_limited: "Trop de requêtes."
         request_too_large: "La requête est trop grande."
         route_not_found: "Cette adresse n'existe pas."

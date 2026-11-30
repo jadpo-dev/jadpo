@@ -476,16 +476,7 @@ work below (Richard, 2026-11-08).
       refused. Done when the page's booking is a `check` block, and a write
       that breaks the rule is refused by the action on both executors and
       by PostgreSQL for a row written around Jadpo.
-    - [ ] **Q16 A record's version and conditional headers** `opus · high`:
-      area 6, "A change made from an old copy"; area 7, "Conditional
-      headers" and "A `GET` that runs an action"; area 5, "Fields and their
-      settings". `RecordVersion` kept in each change's statement, Redis's
-      revision and D1's version column as it, `expected_version:` on
-      updates, transitions and deletes mapped under `conflict:`, `If-Match`
-      and `If-Unmodified-Since` answered 412, and a `HEAD` keeping no
-      events. Done when two renames from one copy end in one
-      `TodoChanged` on both executors, a counter beside them still
-      commits, and a `HEAD` of area 7's dish route emits nothing.
+    - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
     - [ ] **Q15 Clearing only the cache entries a change affects** `opus ·
       xhigh`: area 5, "What a change clears" and its notes; area 16, "How a
       cache is kept"; area 14, "The `build/` folder" (the query report);

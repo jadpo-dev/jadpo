@@ -409,11 +409,15 @@ honour such a condition:
 - **`If-None-Match` and `If-Modified-Since`** change nothing: the route
   answers as it would without them.
 
+The 412 comes once the route is found and its method allowed, before the
+caller is signed in or the input read, as `precondition_failed` with the
+message "This server sends no entity tags or dates, so the request's
+condition can't hold." A path no route answers is still 404, and a method
+it doesn't answer 405.
+
 A client that must not write over someone else's change sends the
 record's version in the body instead
 ([A change made from an old copy](06-reads-and-writes.md#a-change-made-from-an-old-copy)).
-
-Not built yet: the 412. Today these headers are ignored.
 
 ## Output and status
 <!-- topic: output-and-status -->
@@ -1110,7 +1114,8 @@ as any route does.
 
 A `HEAD` keeps none of the events its action emits: it serves nothing, so
 a count of what a `GET` serves, such as a download count, counts only the
-`GET`s. Not built yet: today a `HEAD` keeps them as the `GET` does.
+`GET`s. A `HEAD` of `/dishes/{dish_id}` above runs `show_dish` and sends
+its head, and `note_each_showing` notes nothing.
 
 ### Listing tokens and keys
 
@@ -1801,6 +1806,7 @@ The runtime answers these itself, before or around what the route runs:
 | A field is missing, unknown or breaks a rule (body, query, header or placeholder), or the route reads no query string or body and one came | 422 `invalid_input` |
 | No route matches | 404 `route_not_found` |
 | The path exists but not for this method | 405 `method_not_allowed`, with `Allow` |
+| `If-Match` or `If-Unmodified-Since` is sent ([Conditional headers](#conditional-headers)) | 412 `precondition_failed` |
 | The body is over the limit | 413 `request_too_large` |
 | The deadline passed | 504 `deadline_exceeded` |
 | An `Idempotency-Key` is missing where the API requires one, or isn't 1 to 255 printable ASCII characters | 400 `invalid_request` |
@@ -2336,8 +2342,8 @@ where an app uses it.
 | `x-jadpo-events` | Partly built: each API's document carries it ([The `x-jadpo` fields](#the-x-jadpo-fields)); the importer doesn't read it yet. |
 | Rate limits | Built: a route's own `rate_limit:` and an API's, counted in the Redis store `rate_limits:` names, natively and on Workers ([Rate limits](16-built-in-services.md#rate-limits)). |
 | Classifying breaking changes and their acceptances | Built ([Acceptances](18-records-and-manifest.md#acceptances)). |
-| Conditional headers | Not built yet: `If-Match` and `If-Unmodified-Since` answered 412 `precondition_failed` before anything runs ([Conditional headers](#conditional-headers)); today they are ignored. |
-| A `HEAD` keeping no events | Not built yet: a `HEAD` of a `GET` that runs an action keeps the events the action emits ([A `GET` that runs an action](#a-get-that-runs-an-action)). |
+| Conditional headers | Built: `If-Match` and `If-Unmodified-Since` answered 412 `precondition_failed` by the runtime's HTTP component once the route is found, before anything runs, on any method; `If-None-Match` and `If-Modified-Since` change nothing ([Conditional headers](#conditional-headers)). |
+| A `HEAD` keeping no events | Built: a `HEAD` of a `GET` that runs an action runs it and sends its head, keeping none of the events it emits ([A `GET` that runs an action](#a-get-that-runs-an-action)). |
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
 
 ## Errors

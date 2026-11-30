@@ -451,6 +451,13 @@ pub struct FileField {
 }
 
 impl FieldModel {
+    /// Whether it is its entity's `RecordVersion` (area 6, "A change made
+    /// from an old copy"; chunk Q16): 1 on create and one more in every
+    /// change Jadpo makes, which code never sets.
+    pub fn version(&self) -> bool {
+        self.builtin == Some(jadpo_std::Builtin::RecordVersion)
+    }
+
     /// Its column as a condition or a literal written into SQL sees it.
     pub fn column(&self) -> jadpo_sql::Column<'_> {
         jadpo_sql::Column {
@@ -1210,6 +1217,44 @@ impl Reader<'_> {
                         .next("Write `id: Uuid`"),
                     );
                 }
+            }
+        }
+        // A record's version (area 6, "A change made from an old copy";
+        // chunk Q16): at most one, and always there.
+        let versions: Vec<usize> = entity
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(_, field)| field.version())
+            .map(|(at, _)| at)
+            .collect();
+        if let Some(&first) = versions.first() {
+            let first_name = entity.fields[first].name.clone();
+            if entity.fields[first].nullable {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::DATA_RECORD_VERSION_INVALID,
+                        format!("`{name}.{first_name}` can be `none`"),
+                    )
+                    .at(self.spans.fields[first].clone(), "can be `none`")
+                    .reason("A record's version is 1 when it is created and one more after every change, so every record has one; `RecordVersion` is never optional.")
+                    .next(format!("Write `{first_name}: RecordVersion`")),
+                );
+            }
+            for &again in versions.iter().skip(1) {
+                let again_name = entity.fields[again].name.clone();
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::DATA_RECORD_VERSION_INVALID,
+                        format!("`{name}` keeps a second version, `{again_name}`"),
+                    )
+                    .at(self.spans.fields[again].clone(), "a second `RecordVersion`")
+                    .also(self.spans.fields[first].clone(), "its version")
+                    .reason(format!(
+                        "Jadpo keeps one version a record, which every change moves on; a second would always hold the same number as `{first_name}`."
+                    ))
+                    .next(format!("Remove `{again_name}`, and read `{name}.{first_name}` instead")),
+                );
             }
         }
         let section = |member: &Option<ast::Member>| {
@@ -4490,6 +4535,7 @@ fn table_of(
                         || entry.is_some_and(|entry| entry.part_may_be_none(at)),
                     retired: false,
                     sealed: field.sealed.is_some(),
+                    version: field.version(),
                     allows: Some(allows),
                     comment: match entry {
                         Some(entry) => entry.part_comment(at),
@@ -4655,6 +4701,7 @@ fn table_of(
                 nullable: true,
                 retired: false,
                 sealed: false,
+                version: false,
                 allows: None,
                 comment: None,
                 generated: Some(jadpo_sql::search::document(search.language, &columns)),
@@ -4701,6 +4748,7 @@ fn table_of(
                 comment: None,
                 generated: None,
                 sealed: false,
+                version: false,
             },
         );
     }
@@ -4708,6 +4756,11 @@ fn table_of(
 }
 
 impl EntityModel {
+    /// Its `RecordVersion` field, when it has one (chunk Q16).
+    pub fn version(&self) -> Option<&FieldModel> {
+        self.fields.iter().find(|field| field.version())
+    }
+
     /// Whether erasing one of its records keeps it field by field (area
     /// 15, "The person's own record"; chunk P4b): it is a person, and a
     /// field of theirs that isn't a reference says `erase:
@@ -4810,6 +4863,10 @@ pub struct WriteRules {
     /// Q10): an update by `id` works out only whole numbers from what is
     /// stored, and its references hold no foreign key.
     pub redis: bool,
+    /// Its `RecordVersion` field, by name, when it has one (area 6, "A
+    /// change made from an old copy"; chunk Q16): `expected_version:`
+    /// compares with it, and a stale one is mapped under it.
+    pub version: Option<String>,
 }
 
 /// What one transition writes (area 5, "Lifecycle").
@@ -4864,6 +4921,9 @@ pub fn write_rules<'db>(
     for field in &found.fields {
         if field.immutable {
             rules.immutable.push(field.name.clone());
+        }
+        if field.version() && rules.version.is_none() {
+            rules.version = Some(field.name.clone());
         }
         if field.unique && field.name != "id" {
             rules.unique.push(UniqueRule {

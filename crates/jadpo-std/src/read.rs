@@ -607,7 +607,7 @@ impl Column {
         use crate::Builtin;
         Some(match builtin {
             Builtin::Bool => Column::Bool,
-            Builtin::Int => Column::Int,
+            Builtin::Int | Builtin::RecordVersion => Column::Int,
             Builtin::Decimal => Column::Decimal,
             Builtin::Text => Column::Text,
             Builtin::Bytes => Column::Bytes,

@@ -131,6 +131,12 @@ pub struct Column {
     /// `Bytes` field's column is `bytea` either way, so the type alone
     /// doesn't say; a snapshot written before chunk P9 has none.
     pub sealed: bool,
+    /// Whether it holds its record's `RecordVersion` (area 6, "A change
+    /// made from an old copy"; chunk Q16): added to a table with records,
+    /// each starts at 1 with nothing to decide, and a backfill or a refit
+    /// moves it on as any change does. A snapshot written before chunk Q16
+    /// has none.
+    pub version: bool,
 }
 
 /// What a column's field allows beyond its column type: an enum's
@@ -544,6 +550,7 @@ impl Table {
             entry.set_some("nullable", column.nullable);
             entry.set_some("retired", column.retired);
             entry.set_some("sealed", column.sealed);
+            entry.set_some("version", column.version);
             if let Some(allows) = &column.allows {
                 entry.set("allows", allows.to_value());
             }
@@ -669,6 +676,7 @@ impl Table {
                     nullable: flag(entry, "nullable"),
                     retired: flag(entry, "retired"),
                     sealed: flag(entry, "sealed"),
+                    version: flag(entry, "version"),
                     allows: entry
                         .get("allows")
                         .map(Allows::from_value)
@@ -1355,6 +1363,7 @@ mod tests {
                 nullable: false,
                 retired: false,
                 sealed: false,
+                version: false,
                 allows: None,
                 comment: None,
                 generated: None,
@@ -1370,6 +1379,7 @@ mod tests {
                     nullable: true,
                     retired: false,
                     sealed: false,
+                    version: false,
                     allows: None,
                     comment: None,
                     generated: None,

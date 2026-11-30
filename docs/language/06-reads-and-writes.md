@@ -3341,23 +3341,62 @@ nobody is told. An entity whose records people change from a copy they
 read earlier keeps a version, and a change says which version it was
 made from:
 
-```jadpo fragment
+```jadpo check project=old-copy file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=old-copy file=domains/planning/types/todo_title.jadpo hidden
+type TodoTitle = Text {
+    min_length: 1
+    max_length: 200
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/types/times_viewed.jadpo hidden
+type TimesViewed = Int {
+    min: 0
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/entities/todo.jadpo migrate=initial
+use planning/types { TimesViewed, TodoTitle }
+
 entity Todo {
     id: Uuid
     title: TodoTitle
+    times_viewed: TimesViewed
     version: RecordVersion
-}
 
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/failures/todo_changed.jadpo
 type TodoChanged = Failure {
     kind: FailureKind.conflict
+    message: "Someone changed this todo since you opened it."
 }
+```
 
-type RenameTodo = Input {
+```jadpo check project=old-copy file=domains/planning/types/new_title.jadpo
+use planning/entities { Todo }
+
+type NewTitle = Input {
     title: Todo.title
     version: Todo.version
 }
+```
 
-action rename_todo(todo_id: Todo.id, input: RenameTodo) fails TodoNotFound, TodoChanged -> Todo {
+```jadpo check project=old-copy file=domains/planning/actions/rename_todo.jadpo
+use planning/entities { Todo, TodoNotFound }
+use planning/types { NewTitle }
+use planning/failures { TodoChanged }
+
+action rename_todo(todo_id: Todo.id, input: NewTitle) fails TodoNotFound, TodoChanged -> Todo {
     return attempt Todo.update(todo_id) {
         expected_version: input.version
         set: {
@@ -3370,11 +3409,180 @@ action rename_todo(todo_id: Todo.id, input: RenameTodo) fails TodoNotFound, Todo
 }
 ```
 
+```jadpo check project=old-copy file=domains/planning/actions/view_todo.jadpo
+use planning/entities { Todo, TodoNotFound }
+use planning/types { TimesViewed }
+
+action view_todo(todo_id: Todo.id) fails TodoNotFound -> Todo {
+    return attempt Todo.update(todo_id) {
+        set: {
+            times_viewed: TimesViewed(Todo.times_viewed + 1)
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/actions/add_todo.jadpo hidden
+use planning/entities { Todo }
+
+action add_todo(title: Todo.title) -> Todo {
+    return Todo.create {
+        set: {
+            title: title
+            times_viewed: 0
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/types/todo_view.jadpo hidden
+use planning/entities { Todo }
+
+type TodoView = Output {
+    pick: [Todo.id, Todo.title, Todo.version]
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/actions/retitle.jadpo hidden
+use planning/entities { Todo, TodoNotFound }
+use planning/types { NewTitle, TodoView }
+use planning/failures { TodoChanged }
+use planning/actions { rename_todo }
+
+action retitle(todo_id: Todo.id, input: NewTitle) fails TodoNotFound, TodoChanged -> TodoView {
+    var todo: Todo = attempt rename_todo(todo_id, input)
+    return TodoView {
+        id: todo.id
+        title: todo.title
+        version: todo.version
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/routes/todos.jadpo hidden
+use planning/entities { Todo }
+use planning/types { NewTitle, TodoView }
+use planning/actions { retitle }
+
+routes Todos {
+    prefix: /todos
+
+    PUT /{todo_id: Todo.id}/title {
+        authentication: RouteAuthentication.none
+        input: NewTitle
+        output: TodoView
+        run: retitle(todo_id, input)
+    }
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/actions/rename_todo.test.jadpo hidden
+use planning/entities { Todo, TodoNotFound }
+use planning/types { NewTitle }
+use planning/failures { TodoChanged }
+use planning/actions { add_todo, view_todo }
+
+test "two renames from one read_copy end in one TodoChanged" {
+    var read_copy: Todo = add_todo("Buy milk")
+    assert read_copy.version == 1
+    var renamed_todo: Todo = attempt rename_todo(
+        read_copy.id,
+        NewTitle {
+            title: "Buy oat milk"
+            version: read_copy.version
+        }
+    )
+    assert renamed_todo.version == 2
+    assert rename_todo(
+        read_copy.id,
+        NewTitle {
+            title: "Buy soy milk"
+            version: read_copy.version
+        }
+    ) fails TodoChanged
+    var kept: Todo = attempt Todo.get(read_copy.id)
+    assert kept.title == "Buy oat milk"
+}
+
+test "a counter beside them still commits" {
+    var read_copy: Todo = add_todo("Buy milk")
+    var viewed: Todo = attempt view_todo(read_copy.id)
+    assert viewed.times_viewed == 1
+    assert viewed.version == 2
+    assert rename_todo(
+        read_copy.id,
+        NewTitle {
+            title: "Buy oat milk"
+            version: read_copy.version
+        }
+    ) fails TodoChanged
+    var renamed_todo: Todo = attempt rename_todo(
+        read_copy.id,
+        NewTitle {
+            title: "Buy oat milk"
+            version: viewed.version
+        }
+    )
+    assert renamed_todo.version == 3
+    assert renamed_todo.times_viewed == 1
+}
+
+test "a todo that isn't there is not found, whatever version is sent" {
+    assert rename_todo(
+        "0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e",
+        NewTitle {
+            title: "Buy milk"
+            version: 1
+        }
+    ) fails TodoNotFound
+}
+```
+
+```jadpo check project=old-copy file=domains/planning/routes/todos.test.jadpo hidden
+use planning/entities { Todo }
+use planning/types { NewTitle, TodoView }
+use planning/actions { add_todo }
+
+test "the second rename from one read_copy answers 409" {
+    var read_copy: Todo = add_todo("Buy milk")
+    var first: Response = request {
+        method: HttpMethod.put
+        path: "/todos/{todo_id}/title"
+        params: {
+            todo_id: read_copy.id
+        }
+        input: NewTitle {
+            title: "Buy oat milk"
+            version: read_copy.version
+        }
+    }
+    assert first.status == 200
+    assert first.output == TodoView {
+        id: read_copy.id
+        title: "Buy oat milk"
+        version: 2
+    }
+    var second: Response = request {
+        method: HttpMethod.put
+        path: "/todos/{todo_id}/title"
+        params: {
+            todo_id: read_copy.id
+        }
+        input: NewTitle {
+            title: "Buy soy milk"
+            version: read_copy.version
+        }
+    }
+    assert second.status == 409
+    assert second.code == "todo_changed"
+}
+```
+
 - **`RecordVersion` is kept by Jadpo.** It is 1 when the record is
   created, and one more after every change Jadpo makes to it, in that
   change's own statement: an update, a patch, a transition, a counter, a
   backfill and an erasure. Code never sets it, and an entity has at most
-  one.
+  one ([`data.record_version_invalid`](../errors/data.record_version_invalid.md)).
 - **The client keeps the version it read.** An `Output` picks it, so the
   client gets it with the record, and sends it back in the body of its
   change, in an `Input` field typed `Todo.version`.
@@ -3384,17 +3592,151 @@ action rename_todo(todo_id: Todo.id, input: RenameTodo) fails TodoNotFound, Todo
   changes made from one copy can't both win. Another version is the
   conflict the write maps under `Todo.version` in `conflict:`, a 409, with
   no catch-all; a record that isn't there is still its not-found failure.
+  An entity without a version has nothing to expect
+  ([`data.expected_version_unversioned`](../errors/data.expected_version_unversioned.md)).
 - **Only where you ask.** A write without `expected_version:` changes the
   record whatever version it holds, as a counter, a job or an import
   should. Only the writes a person makes from a copy say which one they
-  saw.
+  saw: above, the counter commits from any copy, and moves the version on.
 - **In the body, not a header.** Jadpo sends no `ETag` and reads no
   `If-Match` ([Conditional headers](07-http.md#conditional-headers)), so
   the version is a field like any other, in OpenAPI, the API record and a
   route test.
+- **In Redis it is the record's revision**, which Jadpo keeps on every
+  record there ([Reading and writing entities in Redis](#reading-and-writing-entities-in-redis)):
+  it moves on once each time an action that changed the record commits,
+  however many writes the action made to it, and a write with
+  `expected_version:` is held to the revision it saw when its action
+  commits.
 
-Not built yet: `RecordVersion` and `expected_version:`. Until they are, a
-change made from an old copy writes over a newer one.
+```jadpo check project=old-copy-redis file=app.jadpo hidden
+application {
+    connections: {
+        drafts: {
+            driver: Driver.redis
+            url: config.redis_url
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-redis file=config.jadpo hidden
+config {
+    redis_url: RedisUrl
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/types/draft_text.jadpo hidden
+/// What a draft says.
+type DraftText = Text {
+    max_length: 2000
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/types/times_saved.jadpo hidden
+/// How many times a draft was saved.
+type TimesSaved = Int {
+    min: 0
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/entities/draft.jadpo hidden
+use writing/types { DraftText, TimesSaved }
+
+/// A draft someone is writing, kept a day after it last changed.
+entity Draft {
+    id: Uuid
+    text: DraftText
+    times_saved: TimesSaved
+    version: RecordVersion
+
+    store: drafts
+    expires_after: 1d
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/failures/draft_changed.jadpo hidden
+/// Someone saved the draft since this read_copy was read.
+type DraftChanged = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/actions/save_draft.jadpo hidden
+use writing/entities { Draft, DraftNotFound }
+use writing/failures { DraftChanged }
+
+/// TimesSaved a draft's text from the read_copy at `version`.
+action save_draft(
+    draft_id: Draft.id,
+    draft_words: Draft.text,
+    version: Draft.version
+) fails DraftNotFound, DraftChanged -> Draft {
+    return attempt Draft.update(draft_id) {
+        expected_version: version
+        set: {
+            text: draft_words
+        }
+        conflict: {
+            Draft.version: DraftChanged
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/actions/count_save.jadpo hidden
+use writing/entities { Draft, DraftNotFound }
+use writing/types { TimesSaved }
+
+/// Counts a save, whatever version the draft is at.
+action count_save(draft_id: Draft.id) fails DraftNotFound -> Draft {
+    return attempt Draft.update(draft_id) {
+        set: {
+            times_saved: TimesSaved(Draft.times_saved + 1)
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/actions/start_draft.jadpo hidden
+use writing/entities { Draft }
+
+/// Starts a draft.
+action start_draft(draft_words: Draft.text) -> Draft {
+    return Draft.create {
+        set: {
+            text: draft_words
+            times_saved: 0
+        }
+    }
+}
+```
+
+```jadpo check project=old-copy-redis file=domains/writing/actions/save_draft.test.jadpo hidden
+use writing/entities { Draft }
+use writing/failures { DraftChanged }
+use writing/actions { count_save, start_draft }
+
+test "two times_saved from one read_copy of a draft in Redis end in one DraftChanged" {
+    var read_copy: Draft = start_draft("Dear Sam")
+    assert read_copy.version == 1
+    var saved: Draft = attempt save_draft(read_copy.id, "Dear Sam,", read_copy.version)
+    assert saved.version == 2
+    assert save_draft(read_copy.id, "Hello Sam", read_copy.version) fails DraftChanged
+    var counted_draft: Draft = attempt count_save(read_copy.id)
+    assert counted_draft.times_saved == 1
+    assert counted_draft.version == 3
+    var kept: Draft = attempt Draft.get(read_copy.id)
+    assert kept.text == "Dear Sam,"
+    assert kept.version == 3
+}
+```
 
 ## An import that skips duplicates
 <!-- topic: an-import-that-skips-duplicates -->
@@ -4526,7 +4868,7 @@ var owners: List<OwnerView> = identity.users_by_ids(owner_ids)
 | Everything else on this page | Built. |
 | Where a read comes from | Built: a route's display read of a query with `cache:` comes from its cache, and one of a record by `id` from its entity's record cache, each skipped by a later revision ("Where a read comes from"). |
 | Entities in Redis | Built: every read and write the table in "Reading and writing entities in Redis" allows, natively and on Workers. |
-| A record's version (`RecordVersion`, `expected_version:`) | Not built yet: a change made from an old copy refused as a conflict ([A change made from an old copy](#a-change-made-from-an-old-copy)). |
+| A record's version (`RecordVersion`, `expected_version:`) | Built: a version kept in each change's statement and in Redis as the record's revision, and a change made from an old copy refused as the conflict mapped under the version, on PostgreSQL and Redis ([A change made from an old copy](#a-change-made-from-an-old-copy)). |
 
 ## Errors
 
@@ -4602,6 +4944,7 @@ below. A write placed before a later outside call is
 - [`data.conflict_unmapped`](../errors/data.conflict_unmapped.md)
 - [`data.conflict_unknown`](../errors/data.conflict_unknown.md)
 - [`data.conflict_cannot_break`](../errors/data.conflict_cannot_break.md)
+- [`data.expected_version_unversioned`](../errors/data.expected_version_unversioned.md)
 ### Patches
 
 - [`data.patch_not_input`](../errors/data.patch_not_input.md)

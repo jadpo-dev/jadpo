@@ -237,6 +237,9 @@ pub struct Ctx<'p> {
     /// The next action to open a boundary of its own runs what a `GET` runs
     /// ([`Ctx::read_only`]).
     read_only: bool,
+    /// The next action to open a boundary of its own answers a `HEAD`, so
+    /// it keeps none of the events it emits ([`Ctx::set_serves_nothing`]).
+    serves_nothing: bool,
     /// What a held boundary left open.
     held: Option<Held>,
     /// The signed-in caller of the request being answered (area 8).
@@ -411,6 +414,7 @@ impl<'p> Ctx<'p> {
             actions: 0,
             hold: false,
             read_only: false,
+            serves_nothing: false,
             held: None,
             caller: None,
             client: None,
@@ -2007,6 +2011,17 @@ impl<'p> Ctx<'p> {
 
     pub(crate) fn take_read_only(&mut self) -> bool {
         std::mem::take(&mut self.read_only)
+    }
+
+    /// Whether the request being answered is a `HEAD`, which serves
+    /// nothing: the action it runs keeps none of the events it emits (area
+    /// 7, "A `GET` that runs an action"; chunk Q16).
+    pub fn set_serves_nothing(&mut self, serves_nothing: bool) {
+        self.serves_nothing = serves_nothing;
+    }
+
+    pub(crate) fn take_serves_nothing(&mut self) -> bool {
+        std::mem::take(&mut self.serves_nothing)
     }
 
     /// Whether what is running runs as a `GET` runs.

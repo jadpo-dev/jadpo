@@ -58,6 +58,9 @@ pub(crate) struct WriteFact {
     /// field, checked with the store before the write (area 16,
     /// "Uploading").
     pub attaches: bool,
+    /// Whether its `expected_version:` reads, compared with the entity's
+    /// `RecordVersion` in its statement (chunk Q16).
+    pub expected_version: bool,
 }
 
 /// Whether `ty` is a `FileUpload`.
@@ -92,6 +95,10 @@ pub(crate) enum Breach {
     /// A lifecycle transition whose `when:` doesn't hold: `Loan.check_in`
     /// (area 5, "Lifecycle"; chosen in chunk 3.4).
     Transition { entity: String, name: String },
+    /// A record whose version isn't the one `expected_version:` gives:
+    /// `Todo.version` (area 6, "A change made from an old copy"; chunk
+    /// Q16).
+    Version { entity: String, field: String },
 }
 
 impl Breach {
@@ -101,6 +108,7 @@ impl Breach {
             Breach::Unique { entity, name, .. } => format!("{entity}.{name}"),
             Breach::Reference { entity, field } => format!("{entity}.{field}"),
             Breach::Transition { entity, name } => format!("{entity}.{name}"),
+            Breach::Version { entity, field } => format!("{entity}.{field}"),
         }
     }
 
@@ -109,7 +117,8 @@ impl Breach {
         match self {
             Breach::Unique { entity, .. }
             | Breach::Reference { entity, .. }
-            | Breach::Transition { entity, .. } => entity,
+            | Breach::Transition { entity, .. }
+            | Breach::Version { entity, .. } => entity,
         }
     }
 }
@@ -119,10 +128,16 @@ impl Breach {
 /// only `conflict:`.
 fn sections(op: WriteOp, transition: bool) -> &'static [&'static str] {
     match op {
-        _ if transition => &["conflict"],
+        _ if transition => &["expected_version", "conflict"],
         WriteOp::Create => &["set", "conflict"],
-        WriteOp::Update => &["set", "patch", "when_supplied", "conflict"],
-        WriteOp::Delete => &["conflict"],
+        WriteOp::Update => &[
+            "expected_version",
+            "set",
+            "patch",
+            "when_supplied",
+            "conflict",
+        ],
+        WriteOp::Delete => &["expected_version", "conflict"],
     }
 }
 
@@ -705,7 +720,19 @@ impl Body<'_> {
                 (field, failure)
             })
             .collect();
-        let breakable = breakable(entity, op, &rules, &sets.fields, transition.as_deref());
+        // `expected_version:` (area 6, "A change made from an old copy";
+        // chunk Q16): the version the change was made from, compared in
+        // its statement, which a stale copy breaks.
+        let expected = members
+            .get("expected_version")
+            .and_then(|member| self.expected_version(entity, member, &rules, &written));
+        let mut breakable = breakable(entity, op, &rules, &sets.fields, transition.as_deref());
+        if let Some(field) = expected.clone() {
+            breakable.push(Breach::Version {
+                entity: entity.to_string(),
+                field,
+            });
+        }
         let before = self.out.len();
         let arms = self.conflicts(
             entity,
@@ -753,6 +780,7 @@ impl Body<'_> {
                 fallible,
                 erase: false,
                 attaches,
+                expected_version: expected.is_some(),
             },
         );
         result
@@ -896,6 +924,7 @@ impl Body<'_> {
                 fallible: Fallible::Fails(vec![not_found]),
                 erase: true,
                 attaches: false,
+                expected_version: false,
             },
         );
         Ty::Prim(Prim::Unit)
@@ -1118,7 +1147,7 @@ impl Body<'_> {
                 && matches!(word.as_str(), "set" | "patch" | "when_supplied")
             {
                 format!(
-                    "`{written}` is a lifecycle transition: the fields it changes are fixed in the lifecycle's `set:`, so it takes only `conflict:`."
+                    "`{written}` is a lifecycle transition: the fields it changes are fixed in the lifecycle's `set:`, so it takes only `expected_version:` and `conflict:`."
                 )
             } else if !known {
                 match word.as_str() {
@@ -2498,6 +2527,45 @@ impl Body<'_> {
         Some(Ty::Error)
     }
 
+    // --- a record's version ---------------------------------------------------
+
+    /// `expected_version: input.version` (area 6, "A change made from an
+    /// old copy"; chunk Q16): a value of the entity's `RecordVersion`
+    /// field. The field, when the entity keeps one.
+    fn expected_version(
+        &mut self,
+        entity: &str,
+        member: &ast::Member,
+        rules: &WriteRules,
+        written: &str,
+    ) -> Option<String> {
+        let Some(field) = rules.version.clone() else {
+            let key = member.member_key();
+            let span = key.map_or_else(|| self.span(member), |key| self.span(&key));
+            self.walk(|walk| walk.member(member));
+            // No edit: dropping the guard is the owner's choice, never a
+            // mechanical fix.
+            self.out.push(
+                Diagnostic::new(
+                    &rule::DATA_EXPECTED_VERSION_UNVERSIONED,
+                    format!("`{entity}` keeps no version for `{written}` to expect"),
+                )
+                .at(span, "no `RecordVersion`")
+                .reason(format!(
+                    "`expected_version:` lets the change go ahead only while the stored version is the one the client read, so its entity keeps one: a field typed `RecordVersion`, which Jadpo sets to 1 on create and moves on with every change. `{entity}` has none."
+                ))
+                .next(format!(
+                    "Add `version: RecordVersion` to `{entity}` and send it out and back, or remove `expected_version: ...`"
+                )),
+            );
+            return None;
+        };
+        let value = member.value()?;
+        let expected = Ty::Field(entity.to_string(), vec![field.clone()]);
+        self.check(&value, &expected);
+        Some(field)
+    }
+
     // --- conflicts ----------------------------------------------------------
 
     /// `conflict: { Rule: Failure }`: each rule the write can break mapped
@@ -2609,7 +2677,13 @@ impl Body<'_> {
             let transition = breakable.iter().find(|rule| {
                 matches!(rule, Breach::Transition { .. }) && !first.contains_key(rule)
             });
+            let version = breakable
+                .iter()
+                .find(|rule| matches!(rule, Breach::Version { .. }) && !first.contains_key(rule));
             let why = match (transition, op) {
+                _ if version.is_some() && unmapped.len() == 1 => format!(
+                    "`{written}` is refused when the stored version isn't the one `expected_version:` gives, as when someone else changed the record since it was read"
+                ),
                 (Some(rule), _) => format!(
                     "`{}` is refused when its `when:` doesn't hold for the record, which is still there and visible",
                     rule.written()
@@ -2651,6 +2725,12 @@ impl Body<'_> {
             return Some(Breach::Transition {
                 entity: holder.to_string(),
                 name: name.to_string(),
+            });
+        }
+        if rules.version.as_deref() == Some(name) {
+            return Some(Breach::Version {
+                entity: holder.to_string(),
+                field: name.to_string(),
             });
         }
         rules.reference(name).map(|_| Breach::Reference {
@@ -2711,6 +2791,16 @@ impl Body<'_> {
         meant: Option<&String>,
     ) {
         let reason = match (rule, op) {
+            (Breach::Version { entity: holder, .. }, _) if holder != entity => format!(
+                "`{written}` writes `{entity}`, so only `{entity}`'s own version can refuse it."
+            ),
+            (Breach::Version { .. }, WriteOp::Create) => {
+                "A create makes a new record, at version 1, so no copy of it can be out of date."
+                    .to_string()
+            }
+            (Breach::Version { .. }, _) => format!(
+                "`{written}` gives no `expected_version:`, so it changes the record whatever version it holds, and a stale copy can't refuse it."
+            ),
             (
                 Breach::Transition {
                     entity: holder,

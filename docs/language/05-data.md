@@ -486,6 +486,17 @@ rather than the caller, is the lifecycle's `initial:`
 which only the application can read
 ([Encrypted fields](15-personal-data.md#encrypted-fields)).
 
+A field typed `RecordVersion` is the record's version, which Jadpo keeps:
+1 when the record is created and one more after every change it makes,
+so a change made from an old copy can be refused
+([A change made from an old copy](06-reads-and-writes.md#a-change-made-from-an-old-copy)).
+Like a generated field, code never sets it, and it is never in a create's
+`set:`; an `Input` field typed `Todo.version` takes the version a client
+read. It is a `bigint`; an entity keeps at
+most one, never optional
+([`data.record_version_invalid`](../errors/data.record_version_invalid.md)),
+and added to an entity with records, each starts at 1.
+
 ### Rules across an entity's fields
 
 A rule can hold across an entity's stored fields, as one holds across an
@@ -3377,6 +3388,7 @@ source.
 - [`data.entity_in_field`](../errors/data.entity_in_field.md)
 - [`data.field_without_json`](../errors/data.field_without_json.md)
 - [`data.generated_type`](../errors/data.generated_type.md)
+- [`data.record_version_invalid`](../errors/data.record_version_invalid.md)
 - [`data.on_delete_required`](../errors/data.on_delete_required.md)
 - [`data.on_delete_not_reference`](../errors/data.on_delete_not_reference.md)
 - [`data.cleared_required_reference`](../errors/data.cleared_required_reference.md)

@@ -98,7 +98,42 @@ pub enum Builtin {
     /// "Translations as messages"): used directly as a `Message` field, and
     /// written as `{count}` in each form's wording.
     PluralCount,
+    /// A record's version (area 6, "A change made from an old copy"; chunk
+    /// Q16): a whole number Jadpo keeps on an entity that declares a field
+    /// of it, 1 when the record is created and one more after every change
+    /// Jadpo makes to it. Code never sets it; an `Output` sends it and an
+    /// `Input` field typed `Todo.version` takes it back.
+    RecordVersion,
 }
+
+/// `RecordVersion`'s own rules: from 1 to 2^53 - 1, so it is a JSON
+/// number every client reads exactly (area 2, "Numbers in JSON").
+static RECORD_VERSION_RULES: crate::Rules = crate::Rules {
+    min: Some(crate::Num {
+        mantissa: 1,
+        scale: 0,
+    }),
+    max: Some(crate::Num {
+        mantissa: 9_007_199_254_740_991,
+        scale: 0,
+    }),
+    min_length: None,
+    max_length: None,
+    pattern: None,
+    format: None,
+    scale: None,
+    version: None,
+    min_duration: None,
+    max_duration: None,
+    currency: None,
+    rounding: None,
+    rate_from: None,
+    rate_to: None,
+    dimensions: None,
+    distance: None,
+    standard: None,
+    double: false,
+};
 
 /// The fewest characters a [`Builtin::SigningKey`] has: 256 bits of a
 /// hexadecimal key, as `jadpo test` generates for a test run.
@@ -137,7 +172,7 @@ static PAGE_SIZE_RULES: crate::Rules = crate::Rules {
 };
 
 impl Builtin {
-    pub const ALL: [Builtin; 50] = [
+    pub const ALL: [Builtin; 51] = [
         Builtin::Bool,
         Builtin::Int,
         Builtin::Decimal,
@@ -188,6 +223,7 @@ impl Builtin {
         Builtin::PrivateKey,
         Builtin::PresentationText,
         Builtin::PluralCount,
+        Builtin::RecordVersion,
     ];
 
     pub fn name(self) -> &'static str {
@@ -224,6 +260,7 @@ impl Builtin {
             Builtin::PrivateKey => "PrivateKey",
             Builtin::PresentationText => "PresentationText",
             Builtin::PluralCount => "PluralCount",
+            Builtin::RecordVersion => "RecordVersion",
         }
     }
 
@@ -251,7 +288,7 @@ impl Builtin {
             | Builtin::SigningKey
             | Builtin::EncryptionKey
             | Builtin::PrivateKey => Builtin::Text,
-            Builtin::PageSize | Builtin::PluralCount => Builtin::Int,
+            Builtin::PageSize | Builtin::PluralCount | Builtin::RecordVersion => Builtin::Int,
             other => other,
         }
     }
@@ -281,6 +318,7 @@ impl Builtin {
                 | Builtin::PrivateKey
                 | Builtin::PresentationText
                 | Builtin::PluralCount
+                | Builtin::RecordVersion
         )
     }
 
@@ -320,6 +358,7 @@ impl Builtin {
     pub fn rules(self) -> Option<&'static crate::Rules> {
         match self {
             Builtin::PageSize => Some(&PAGE_SIZE_RULES),
+            Builtin::RecordVersion => Some(&RECORD_VERSION_RULES),
             _ => None,
         }
     }
