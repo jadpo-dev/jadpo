@@ -1479,7 +1479,10 @@ fn a_deployable_counts_a_routes_own_limit_as_dev_does() {
 /// The `telemetry:` section on a native deployable (area 16, "Telemetry";
 /// chunk O1): compiled, the greeter of `telemetry.rs` sends the collector
 /// double on this machine what `jadpo dev --export-telemetry` sends it,
-/// interpreted, carrying no value from its requests.
+/// interpreted, carrying no value from its requests. Then the collector
+/// goes down (chunk O6): every request is answered, the payloads are kept
+/// on disk below `JADPO_TELEMETRY_BUFFER`, and they are sent once it is
+/// back.
 #[test]
 fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
     let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -1492,12 +1495,15 @@ fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
     jadpo(&root, &["build", "--json"]);
     let binary = root.join("build/target/app/app");
     let collector = super::telemetry::Collector::start();
+    let buffer = target.join(format!("telemetry-unsent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&buffer);
     let (mut child, lines) = start(
         &binary,
         &[
             ("HOST", "127.0.0.1"),
             ("PORT", "0"),
             ("COLLECTOR", collector.address.as_str()),
+            ("JADPO_TELEMETRY_BUFFER", &buffer.to_string_lossy()),
         ],
     );
     let started = next(&lines, 60);
@@ -1516,6 +1522,12 @@ fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
         .expect("a trace");
     assert!(traces.body.contains("\"jadpo.target\""), "{}", traces.body);
     assert!(traces.body.contains("\"native\""), "{}", traces.body);
+    super::telemetry::outlasts_an_outage(
+        &collector,
+        Some(&buffer),
+        |method, path, headers, body| exchanged_with(&address, method, path, headers, body).0,
+    );
+    let _ = std::fs::remove_dir_all(&buffer);
     let stopped = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()

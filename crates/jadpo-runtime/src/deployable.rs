@@ -455,17 +455,30 @@ pub fn start(
     Ok((program, values))
 }
 
+/// Where a deployable's telemetry goes, the endpoint and the headers it
+/// sends, read as [`telemetry`] reads them: `None` when it sends none.
+pub fn telemetry_destination(
+    program: &dyn Executor,
+    values: &ConfigValues,
+    variable: &dyn Fn(&str) -> Option<String>,
+) -> Option<(String, Vec<(String, String)>)> {
+    let plan = program.plan();
+    crate::telemetry::destination(plan.telemetry?, plan.config, Some(values), variable).ok()
+}
+
 /// The telemetry a deployable stamped `stamp` sends for `program`, its
 /// settings given `values` and the standard variables read through
-/// `variable`, through `transport`: `None` when the program has no
-/// `telemetry:` section, or nowhere to send, which its start has already
-/// reported (chunk O1).
+/// `variable`, through `transport`, keeping what the collector can't be
+/// sent in `unsent`, or in memory when that is `None` (chunk O6): `None`
+/// when the program has no `telemetry:` section, or nowhere to send,
+/// which its start has already reported (chunk O1).
 pub fn telemetry(
     program: &dyn Executor,
     values: &ConfigValues,
     variable: &dyn Fn(&str) -> Option<String>,
     stamp: &Stamp,
     transport: std::rc::Rc<dyn crate::telemetry::Transport>,
+    unsent: Option<std::rc::Rc<dyn crate::telemetry::unsent::Unsent>>,
 ) -> Option<crate::telemetry::Telemetry> {
     let plan = program.plan();
     let section = plan.telemetry?;
@@ -478,14 +491,16 @@ pub fn telemetry(
         target: stamp.target.to_string(),
         instance: crate::instance::named().unwrap_or("jadpo").to_string(),
     };
-    Some(
-        crate::telemetry::Telemetry::new(resource).sending(crate::telemetry::Sending {
-            endpoint,
-            headers,
-            plan: section.clone(),
-            transport,
-        }),
-    )
+    let telemetry = crate::telemetry::Telemetry::new(resource).sending(crate::telemetry::Sending {
+        endpoint,
+        headers,
+        plan: section.clone(),
+        transport,
+    });
+    Some(match unsent {
+        Some(unsent) => telemetry.keeping_unsent(unsent),
+        None => telemetry,
+    })
 }
 
 /// A connection whose driver a host's factory didn't build

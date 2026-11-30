@@ -154,6 +154,11 @@ FAIL  a parcel for the moon is taken in
   message: We don't deliver there.
   path: test "a parcel for the moon is taken in" -> action label
 
+  what ran: action hand_in         1 ParcelHandedIn emitted
+              write Parcel.create  1 row
+            then label_handed_in   on ParcelHandedIn, failed for good
+              action label         failed no_such_place
+  clock: 2000-01-01T00:00:00Z
   rule: test.subscriber_failed
   rerun: jadpo test domains/post/actions/hand_in.test.jadpo:4 --seed 1
 
