@@ -115,6 +115,7 @@ fn bash_completes_commands_and_values() {
             "package",
             "migrate",
             "seed",
+            "call",
             "sql",
             "routes",
             "explain",

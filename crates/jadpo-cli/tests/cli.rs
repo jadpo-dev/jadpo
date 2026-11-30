@@ -68,6 +68,7 @@ Build and check
 Data
   migrate       Write and apply migrations    new, apply, status
   seed          Fill the development database from a seed
+  call          Run one query or action on your machine
   sql           Show the SQL a query or action sends
 
 Look things up
@@ -165,6 +166,7 @@ Build and check
 Data
   migrate       Write and apply migrations    new · apply · status
   seed          Fill the development database from a seed
+  call          Run one query or action on your machine
   sql           Show the SQL a query or action sends
 
 Look things up
@@ -365,6 +367,7 @@ fn help_json_is_the_whole_command_reference() {
             "package",
             "migrate",
             "seed",
+            "call",
             "sql",
             "routes",
             "explain",
@@ -859,6 +862,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "package\tShow, check, import and install packages",
             "migrate\tWrite and apply migrations",
             "seed\tFill the development database from a seed",
+            "call\tRun one query or action on your machine",
             "sql\tShow the SQL a query or action sends",
             "routes\tList every route",
             "explain\tPrint a digest of the app",
@@ -950,6 +954,7 @@ fn tab_completes_argument_values() {
         [
             "check\tCheck the project for errors",
             "ci\tRun what a change must pass",
+            "call\tRun one query or action on your machine",
             "calls\tShow provider calls in dev",
             "config\tCheck and set local settings",
             "completions\tTurn on Tab completion"

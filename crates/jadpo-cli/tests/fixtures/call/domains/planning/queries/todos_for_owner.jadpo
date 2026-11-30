@@ -1,0 +1,14 @@
+use accounts/entities { User }
+use planning/entities { Todo }
+use planning/types { TodoRow }
+
+/// A user's todos, by title.
+query todos_for_owner(owner_id: User.id, after: PageCursor?) -> Page<TodoRow> {
+    from: Todo
+    where: Todo.owner_id == owner_id
+    order: [Todo.title asc]
+    page: {
+        size: 25
+        after: after
+    }
+}

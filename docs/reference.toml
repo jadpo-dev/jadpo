@@ -666,7 +666,7 @@ status = [
   "21-ai: Keeping a streamed prompt's calls",
   "21-ai: `jadpo call`",
 ]
-missing = "keeping a streamed prompt's calls and `jadpo call`"
+missing = "keeping a streamed prompt's calls"
 topics = [
   "ai",
   "the-ai-capability",
@@ -967,7 +967,7 @@ commands = ["explain", "inspect", "impact", "rename", "domain", "routes", "sql",
 [[group.page.section]]
 id = "commands-for-the-database-settings-and-translations"
 title = "Commands for the database, settings and translations"
-commands = ["migrate", "seed", "config", "translations"]
+commands = ["migrate", "seed", "call", "config", "translations"]
 
 [[group.page.section]]
 id = "commands-for-records-findings-and-review"
@@ -1050,7 +1050,7 @@ status = [
   "17-debugging-and-review: `jadpo traces`, `metrics` and `logs`",
   "17-debugging-and-review: `jadpo watch`; path coverage, production counts in review, `jadpo replay` and query cost",
 ]
-missing = "jadpo incident, trace, watch, call, replay and mcp"
+missing = "jadpo incident, trace, watch, replay and mcp"
 topics = [
   "debugging-and-review",
   "errors-point-at-the-jadpo-line",
