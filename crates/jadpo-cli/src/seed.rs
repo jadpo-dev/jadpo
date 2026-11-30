@@ -562,7 +562,9 @@ fn run(
     let ran = jadpo_interp::on_large_stack(move || -> Result<Option<Stopped>, String> {
         let program = jadpo_interp::Program::new(Arc::clone(&prepared)).with_config(&config);
         let runtime = jadpo_host_native::Runtime::new().map_err(|error| error.to_string())?;
-        let host = dev_host(&root, &program, &prepared, &config, &unset, &addresses, false)?;
+        let host = dev_host(
+            &root, &program, &prepared, &config, &unset, &addresses, false,
+        )?;
         let now = host
             .now_ms()
             .ok_or_else(|| "the system clock can't be read".to_string())?;

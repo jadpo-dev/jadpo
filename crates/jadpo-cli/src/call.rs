@@ -131,31 +131,28 @@ fn asked(call: &Call) -> Result<Asked, Reply> {
 /// A query's or action's name as `jadpo call` takes it: `complete_todo`,
 /// or with its domain, `planning.complete_todo`.
 fn named<'p>(targets: &'p [CallTarget], name: &str) -> Result<&'p CallTarget, Reply> {
-    let bare = |target: &CallTarget| {
-        let name = target.key.name();
-        name.rsplit('.').next().unwrap_or(name).to_string()
+    let qualified = |target: &CallTarget| match &target.domain {
+        Some(domain) => format!("{domain}.{}", target.name),
+        None => target.name.clone(),
     };
-    if let Some(found) = targets.iter().find(|target| target.key.name() == name) {
+    if let Some(found) = targets.iter().find(|target| qualified(target) == name) {
         return Ok(found);
     }
-    let matching: Vec<&CallTarget> = targets.iter().filter(|t| bare(t) == name).collect();
+    let matching: Vec<&CallTarget> = targets.iter().filter(|t| t.name == name).collect();
     match matching.as_slice() {
         [one] => return Ok(one),
         [] => {}
         several => {
-            let names: Vec<String> = several.iter().map(|t| t.key.name().to_string()).collect();
+            let names: Vec<String> = several.iter().map(|t| qualified(t)).collect();
             return Err(Reply::failed(arguments(
                 format!("`{name}` names more than one query or action"),
-                format!(
-                    "It could be {}.",
-                    crate::run::either(&quoted(names.iter()))
-                ),
+                format!("It could be {}.", crate::run::either(&quoted(names.iter()))),
                 format!("Name it with its domain, `jadpo call {}`", names[0]),
             )));
         }
     }
-    let names: Vec<String> = targets.iter().map(bare).collect();
-    let next = match jadpo_diag::nearest(name, names.iter().map(String::as_str)) {
+    let names: Vec<&str> = targets.iter().map(|t| t.name.as_str()).collect();
+    let next = match jadpo_diag::nearest(name, names.iter().copied()) {
         Some(near) => format!("Use `{near}` instead of `{name}`"),
         None if names.is_empty() => {
             "Declare a query in a domain's `queries/` folder or an action in `actions/`".to_string()
@@ -193,11 +190,11 @@ pub fn call(call: &Call) -> Reply {
         Ok(target) => target.clone(),
         Err(reply) => return reply,
     };
-    let addresses = match crate::seed::databases(call, &root, &ready, "call", &rule::CLI_CALL_ARGUMENTS)
-    {
-        Ok(addresses) => addresses,
-        Err(reply) => return reply,
-    };
+    let addresses =
+        match crate::seed::databases(call, &root, &ready, "call", &rule::CLI_CALL_ARGUMENTS) {
+            Ok(addresses) => addresses,
+            Err(reply) => return reply,
+        };
     // Every store passes before any is reached, and nothing skips it.
     for (store, address) in &addresses {
         match crate::seed::elsewhere(store, address, unavailable) {
@@ -329,8 +326,9 @@ fn run(
     let ran = jadpo_interp::on_large_stack(move || -> Result<Result<Ran, Reply>, String> {
         let program = jadpo_interp::Program::new(Arc::clone(&prepared)).with_config(&config);
         let runtime = jadpo_host_native::Runtime::new().map_err(|error| error.to_string())?;
-        let host =
-            crate::seed::dev_host(&root, &program, &prepared, &config, &unset, &addresses, true)?;
+        let host = crate::seed::dev_host(
+            &root, &program, &prepared, &config, &unset, &addresses, true,
+        )?;
         let now = host
             .now_ms()
             .ok_or_else(|| "the system clock can't be read".to_string())?;
@@ -424,7 +422,11 @@ fn run(
             args.push(value.unwrap_or(Value::None));
         }
         for member in input.keys() {
-            if !target.params.iter().any(|(param, held)| param == member && held.is_some()) {
+            if !target
+                .params
+                .iter()
+                .any(|(param, held)| param == member && held.is_some())
+            {
                 problems.push(jadpo_value::json::Problem {
                     field: member.clone(),
                     rule: "unknown_field".to_string(),
@@ -440,7 +442,8 @@ fn run(
                     None => return Err(format!("`{name}` has no plan")),
                 },
             };
-            let outcome = runtime.block_on(jadpo_runtime::call::call(&program, &mut ctx, run, args));
+            let outcome =
+                runtime.block_on(jadpo_runtime::call::call(&program, &mut ctx, run, args));
             let Some(result) = codec(target.result) else {
                 return Err(format!("`{name}`'s result has no codec"));
             };
@@ -478,7 +481,7 @@ fn run(
                     (
                         "call",
                         json!({
-                            "name": target.key.name(),
+                            "name": target.name,
                             "kind": match target.kind {
                                 CallKind::Action(_) => "action",
                                 CallKind::Query(_) => "query",
@@ -540,10 +543,7 @@ fn answered(asked: &Asked, target: &CallTarget, ran: Ran, ms: i64) -> Reply {
         serde_json::from_str(&answer.body).unwrap_or(serde_json::Value::Null);
     let failed = answer.code.is_some();
     let data = Json::object([
-        (
-            "call",
-            Json::from(target.key.name()),
-        ),
+        ("call", Json::from(target.name.as_str())),
         (
             "kind",
             Json::from(match target.kind {
@@ -552,10 +552,7 @@ fn answered(asked: &Asked, target: &CallTarget, ran: Ran, ms: i64) -> Reply {
             }),
         ),
         ("requestId", Json::from(request_id.as_str())),
-        (
-            "caller",
-            caller.as_deref().map_or(Json::Null, Json::from),
-        ),
+        ("caller", caller.as_deref().map_or(Json::Null, Json::from)),
         ("status", Json::from(i64::from(answer.status))),
         (
             "code",
@@ -580,10 +577,7 @@ fn answered(asked: &Asked, target: &CallTarget, ran: Ran, ms: i64) -> Reply {
             subject: format!("`{}` answered {} {code}", asked.name, answer.status),
             fields: vec![("request".to_string(), request_id.clone())],
         });
-        stderr.push(Block::hint(
-            format!("jadpo why {request_id}"),
-            "says why",
-        ));
+        stderr.push(Block::hint(format!("jadpo why {request_id}"), "says why"));
     }
     Reply::Answered {
         stdout: format!("{}\n", answer.body),

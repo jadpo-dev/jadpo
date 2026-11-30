@@ -105,6 +105,21 @@ pub async fn call(
     target: Target<'_>,
     args: Vec<Value>,
 ) -> Outcome {
+    let outcome = ran(executor, ctx, target, args).await;
+    // The failure that ended it, and whether policy concealed its record,
+    // kept in the timeline as a route's is, for `jadpo why`.
+    if let Outcome::Failed(failure) = &outcome {
+        ctx.timeline_raised(failure);
+    }
+    outcome
+}
+
+async fn ran(
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    target: Target<'_>,
+    args: Vec<Value>,
+) -> Outcome {
     match target {
         Target::Action(callable) => executor.run(ctx, callable, args).await,
         Target::Query(read) => {
@@ -159,9 +174,7 @@ pub fn answer(
                 body,
             };
         }
-        Outcome::Failed(failure) => {
-            crate::http::declared_failure(&plan.app(), failure, request_id)
-        }
+        Outcome::Failed(failure) => crate::http::declared_failure(&plan.app(), failure, request_id),
         Outcome::Fault(_) | Outcome::Assertion(_) => {
             crate::http::runtime_failure(crate::http::INTERNAL_FAULT, request_id, None)
         }

@@ -720,8 +720,13 @@ pub struct Plan {
 /// table, whose codecs read its `--input` and write what it gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallTarget {
-    /// `action planning.complete_todo`.
+    /// `action complete_todo`.
     pub key: Key,
+    /// What `jadpo call` names it by: `complete_todo`.
+    pub name: String,
+    /// The domain that declares it, which names it where two share a
+    /// name: `planning.complete_todo`.
+    pub domain: Option<String>,
     pub kind: CallKind,
     /// Each parameter by name, with its type's number; `None` for the one
     /// whose type is a `Principal`, which is the caller, never input.
@@ -789,6 +794,8 @@ fn call_targets(
             .collect();
         out.push(CallTarget {
             key: node.key.clone(),
+            name: node.name.clone(),
+            domain: node.domain.clone(),
             kind,
             params,
             result: number(&signature.result),

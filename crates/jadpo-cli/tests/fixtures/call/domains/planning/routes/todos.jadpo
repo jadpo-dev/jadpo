@@ -1,18 +1,10 @@
-use accounts/entities { User }
 use planning/entities { Todo }
-use planning/types { CompletedTodo, TodoRow }
+use planning/types { CompletedTodo }
 use planning/actions { complete_todo }
-use planning/queries { todos_for_owner }
 
-/// Todos, each seen and changed only by its owner.
+/// Todos, each changed only by its owner.
 routes Todos {
     prefix: /todos
-
-    /// A user's todos.
-    GET /owners/{owner_id: User.id} {
-        output: Page<TodoRow>
-        run: todos_for_owner(owner_id, none)
-    }
 
     /// Marks a todo done.
     POST /{todo_id: Todo.id}/complete {

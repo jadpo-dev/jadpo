@@ -126,9 +126,7 @@ fn with_data(name: &str) -> Option<(PathBuf, String)> {
     );
     rows(
         &url,
-        &format!(
-            "INSERT INTO todo (id, owner_id, title) VALUES ('{MILK}', '{ANN}', 'Buy milk')"
-        ),
+        &format!("INSERT INTO todo (id, owner_id, title) VALUES ('{MILK}', '{ANN}', 'Buy milk')"),
     );
     Some((root, url))
 }
@@ -251,7 +249,11 @@ fn a_refused_grant_answers_as_through_a_route() {
             "{}",
             refused.stderr
         );
-        assert!(refused.stderr.contains("jadpo why req_"), "{}", refused.stderr);
+        assert!(
+            refused.stderr.contains("jadpo why req_"),
+            "{}",
+            refused.stderr
+        );
         let mut json = args.clone();
         json.push("--json");
         let document = data(&jadpo(&root, &json));
@@ -273,7 +275,12 @@ fn a_refused_grant_answers_as_through_a_route() {
             &url,
         ],
     );
-    assert_eq!(listed.stdout, "{\"items\":[],\"next\":null}\n", "{}", printed(&listed));
+    assert_eq!(
+        listed.stdout,
+        "{\"items\":[],\"next\":null}\n",
+        "{}",
+        printed(&listed)
+    );
 }
 
 #[test]
@@ -297,11 +304,14 @@ fn a_call_is_kept_in_the_timeline() {
         ],
     ));
     assert_eq!(rolled["rolledBack"], true, "{rolled}");
-    let id = rolled["requestId"].as_str().expect("a request id").to_string();
+    let id = rolled["requestId"]
+        .as_str()
+        .expect("a request id")
+        .to_string();
     let traced = jadpo(&root, &["trace", &id]);
     assert_eq!(traced.code, 0, "{}", printed(&traced));
     for expected in [
-        "call planning.complete_todo",
+        "call complete_todo",
         "ok",
         "as user 0192…a7",
         "action",
@@ -309,7 +319,11 @@ fn a_call_is_kept_in_the_timeline() {
         "UPDATE",
         "rolled back; no events emitted",
     ] {
-        assert!(traced.stdout.contains(expected), "{expected}: {}", traced.stdout);
+        assert!(
+            traced.stdout.contains(expected),
+            "{expected}: {}",
+            traced.stdout
+        );
     }
     let refused = data(&jadpo(
         &root,
@@ -325,7 +339,10 @@ fn a_call_is_kept_in_the_timeline() {
             "--json",
         ],
     ));
-    let id = refused["requestId"].as_str().expect("a request id").to_string();
+    let id = refused["requestId"]
+        .as_str()
+        .expect("a request id")
+        .to_string();
     let traced = jadpo(&root, &["trace", &id]);
     assert!(
         traced.stdout.contains("404 todo_not_found"),
@@ -334,7 +351,7 @@ fn a_call_is_kept_in_the_timeline() {
     );
     let why = jadpo(&root, &["why", &id, "--url", &url]);
     assert_eq!(why.code, 0, "{}", printed(&why));
-    assert!(why.stdout.contains("todo_not_found") || why.stdout.contains("conceal"), "{}", why.stdout);
+    assert!(why.stdout.contains("conceal"), "{}", why.stdout);
 }
 
 #[test]
@@ -362,7 +379,11 @@ fn a_password_is_never_printed_or_kept() {
         ],
     );
     assert_eq!(refused.code, 1, "{}", printed(&refused));
-    assert!(refused.stdout.contains("invalid_input"), "{}", refused.stdout);
+    assert!(
+        refused.stdout.contains("invalid_input"),
+        "{}",
+        refused.stdout
+    );
     for output in [&checked, &refused] {
         assert!(!printed(output).contains(PHRASE), "{}", printed(output));
     }
@@ -398,7 +419,11 @@ fn input_is_read_as_a_requests_body_is() {
             &url,
         ],
     );
-    assert!(unknown.stdout.contains("unknown_field"), "{}", printed(&unknown));
+    assert!(
+        unknown.stdout.contains("unknown_field"),
+        "{}",
+        printed(&unknown)
+    );
     let nobody = jadpo(
         &root,
         &[
@@ -411,8 +436,16 @@ fn input_is_read_as_a_requests_body_is() {
         ],
     );
     assert_eq!(nobody.code, 2, "{}", printed(&nobody));
-    assert!(printed(&nobody).contains("No user has the id"), "{}", printed(&nobody));
-    assert!(printed(&nobody).contains("cli.call_arguments"), "{}", printed(&nobody));
+    assert!(
+        printed(&nobody).contains("No user has the id"),
+        "{}",
+        printed(&nobody)
+    );
+    assert!(
+        printed(&nobody).contains("cli.call_arguments"),
+        "{}",
+        printed(&nobody)
+    );
 }
 
 #[test]
@@ -435,7 +468,10 @@ fn a_database_that_isnt_on_this_machine_is_refused_before_anything_runs() {
         printed(&refused)
     );
     assert!(printed(&refused).contains("call.production_refused"));
-    assert!(!root.join("build/dev/timelines.jsonl").exists(), "nothing ran");
+    assert!(
+        !root.join("build/dev/timelines.jsonl").exists(),
+        "nothing ran"
+    );
 }
 
 #[test]
