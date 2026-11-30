@@ -42,6 +42,10 @@ pub struct Compared {
     /// The requests and values its routes' typed entries read and wrote
     /// as the codec walk does (chunk 8.1p).
     pub requests: usize,
+    /// The most of the module's own stack, in bytes, its tests had in use
+    /// as a callable was entered, when they ran inside the test Worker
+    /// ([`jadpo_runtime::deepest_stack`]); 0 natively.
+    pub stack: usize,
 }
 
 impl fmt::Display for Compared {
@@ -67,6 +71,7 @@ impl Compared {
             tests: tests.parse().ok()?,
             passed: passed.parse().ok()?,
             requests: requests.parse().ok()?,
+            stack: 0,
         })
     }
 }
@@ -157,6 +162,7 @@ pub fn compare<E: Executor + 'static>(
                 tests: 0,
                 passed: 0,
                 requests: 0,
+                stack: 0,
             });
         }
         ran => done(ran)?,
@@ -169,6 +175,7 @@ pub fn compare<E: Executor + 'static>(
         tests,
         passed: compiled.passed(),
         requests: 0,
+        stack: 0,
     })
 }
 
@@ -533,6 +540,7 @@ mod tests {
             tests: 3,
             passed: 2,
             requests: 120,
+            stack: 0,
         };
         assert_eq!(
             compared.to_string(),

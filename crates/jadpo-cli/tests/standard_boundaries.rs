@@ -605,6 +605,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "shows a failed test's clock and a delivery's retry in its report, read by people and agents and never read back as data (chunk W3)",
     ),
     (
+        "crates/jadpo-cli/src/why.rs",
+        "shows a record's times and when it is purged in a `jadpo why` answer, a report read by people and never read back as data (chunk E0b)",
+    ),
+    (
         "crates/jadpo-cli/src/trace.rs",
         "writes when a request was answered into its timeline, a report read by people and never read back as data (chunk E0)",
     ),

@@ -56,6 +56,7 @@ use jadpo_value::Value;
 use crate::http::{App, Request};
 use crate::ratelimit::{STORE_PAUSE_MS, Unasked};
 use crate::read::JsonCodecs;
+use crate::timeline::CacheHow;
 use crate::{Ctx, FaultKind, Frame, Host, LocalFuture, Outcome, StoreOp, Stored};
 
 /// What a store said of an entry and the generations it was asked for.
@@ -514,14 +515,22 @@ pub(crate) async fn read(
 ) -> Outcome {
     let store = ctx.host().cache(&cache.store);
     let health = ctx.host().cache_health();
-    let (Some(store), Some(codec), Some(key)) = (store, route.output, entry_key(ctx, cache, args))
-    else {
+    let key = entry_key(ctx, cache, args);
+    let secret = key.is_none();
+    let (Some(store), Some(codec), Some(key)) = (store, route.output, key) else {
+        let how = if secret {
+            CacheHow::Secret
+        } else {
+            CacheHow::Unanswered
+        };
+        ctx.cache_seen(cache, revision, how);
         return queried(ctx, app, plan, args).await;
     };
     let monotonic = ctx.host().monotonic_ms();
     if !owed_cleared(ctx, &cache.store, store.as_ref(), health).await
         || health.owes_any(&cache.store, &cache.tags)
     {
+        ctx.cache_seen(cache, revision, CacheHow::Unanswered);
         return queried(ctx, app, plan, args).await;
     }
     let began = now(ctx);
@@ -529,26 +538,31 @@ pub(crate) async fn read(
         Ok(looked) => looked,
         Err(why) => {
             fell_back(ctx, &cache.store, why, health, monotonic, &[]);
+            ctx.cache_seen(cache, revision, CacheHow::Unanswered);
             return queried(ctx, app, plan, args).await;
         }
     };
+    let mut how = CacheHow::NoCopy;
     if let Some(bytes) = &looked.entry {
         let found = read_entry(bytes, |json, numbers| {
             let mut problems = Vec::new();
             let path = jadpo_value::json::Path::default().numbered(numbers);
             app.codecs.read(codec, json, &path, &mut problems)
         });
-        match found {
-            Some((generations, filled, value))
-                if generations == looked.generations
-                    && revision.is_none_or(|revision| filled > revision) =>
-            {
+        if let Some((generations, filled, value)) = found {
+            let age_ms = began.saturating_sub(filled);
+            if generations != looked.generations {
+                how = CacheHow::Cleared;
+            } else if revision.is_none_or(|revision| filled > revision) {
                 health.answered(&cache.store, &[]);
+                ctx.cache_seen(cache, revision, CacheHow::Served { age_ms });
                 return Outcome::Value(value);
+            } else {
+                how = CacheHow::Newer { age_ms };
             }
-            _ => {}
         }
     }
+    ctx.cache_seen(cache, revision, how);
     let outcome = queried(ctx, app, plan, args).await;
     if let Outcome::Value(value) = &outcome {
         let kept = entry(&looked.generations, began, |out| {
@@ -685,6 +699,7 @@ async fn kept_record(
     revision: Option<i64>,
 ) -> Result<Option<Value>, Outcome> {
     let Some(store) = ctx.host().cache(&cache.store) else {
+        ctx.cache_seen(cache, revision, CacheHow::Unanswered);
         return filled(ctx, (failures, json), records, id).await;
     };
     let health = ctx.host().cache_health();
@@ -692,6 +707,7 @@ async fn kept_record(
     if !owed_cleared(ctx, &cache.store, store.as_ref(), health).await
         || health.owes_any(&cache.store, &cache.tags)
     {
+        ctx.cache_seen(cache, revision, CacheHow::Unanswered);
         return filled(ctx, (failures, json), records, id).await;
     }
     let key = record_key(&cache.key, id);
@@ -700,19 +716,28 @@ async fn kept_record(
         Ok(looked) => looked,
         Err(why) => {
             fell_back(ctx, &cache.store, why, health, monotonic, &[]);
+            ctx.cache_seen(cache, revision, CacheHow::Unanswered);
             return filled(ctx, (failures, json), records, id).await;
         }
     };
+    let mut how = CacheHow::NoCopy;
     if let Some(bytes) = &looked.entry
         && let Some((generations, filled_at, record)) = read_entry(bytes, |value, numbers| {
             read_record(&json, records, value, numbers)
         })
-        && generations == looked.generations
-        && revision.is_none_or(|revision| filled_at > revision)
     {
-        health.answered(&cache.store, &[]);
-        return Ok(Some(record));
+        let age_ms = began.saturating_sub(filled_at);
+        if generations != looked.generations {
+            how = CacheHow::Cleared;
+        } else if revision.is_none_or(|revision| filled_at > revision) {
+            health.answered(&cache.store, &[]);
+            ctx.cache_seen(cache, revision, CacheHow::Served { age_ms });
+            return Ok(Some(record));
+        } else {
+            how = CacheHow::Newer { age_ms };
+        }
     }
+    ctx.cache_seen(cache, revision, how);
     let found = filled(ctx, (failures, json), records, id).await?;
     if let Some(text) = found
         .as_ref()

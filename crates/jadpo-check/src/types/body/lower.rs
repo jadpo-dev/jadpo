@@ -423,7 +423,20 @@ impl Lower<'_> {
     /// with no typed form yet (an entity write's block, area 6).
     fn scan(&mut self, node: &SyntaxNode) {
         for (named, key) in self.resolver.named(node) {
-            self.refer(&named, Refers::Node { key, uses: true });
+            // Each name of a dotted chain refers to what the names up to it
+            // mean: `Verbosity` in `Verbosity.verbose` is the type.
+            let refs: Vec<ast::NameRef> = match ast::Path::cast(named.clone()) {
+                Some(path) => path.name_refs().collect(),
+                None => Expr::cast(named.clone())
+                    .and_then(|expr| dotted(&expr))
+                    .map(|(first, rest)| std::iter::once(first).chain(rest).collect())
+                    .unwrap_or_default(),
+            };
+            if refs.len() > 1 {
+                self.path_names(&refs);
+            } else {
+                self.refer(&named, Refers::Node { key, uses: true });
+            }
         }
         for name in node.descendants().filter_map(ast::NameRef::cast) {
             if self.facts.reads.contains_key(&node_key(name.syntax())) {
@@ -1323,7 +1336,10 @@ impl Lower<'_> {
         let (library, name) = self.facts.constants.get(&node_key(expr.syntax()))?;
         let key = constant_key(self.names, library.as_deref(), name)?;
         if let Some((first, rest)) = dotted(expr) {
-            if let Some(library) = library
+            // `deposits.cap_weeks` names its library first; a library's own
+            // code reads `cap_weeks` bare, which names only the constant.
+            if !rest.is_empty()
+                && let Some(library) = library
                 && let Some(lib) = self.names.library(library)
                 && let Some(kind) = crate::graph::kind_of(&lib.kind)
             {
