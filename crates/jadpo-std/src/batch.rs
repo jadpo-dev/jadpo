@@ -247,8 +247,10 @@ pub const EACH_PARAMS: [&str; 4] = ["from", "each", "finished", "key"];
 /// `batches.each`'s; then, from chunk 6.4b3, `items_at:` (`json.read`'s
 /// only: where the list sits in the document, a text literal) and
 /// `max_unpacked_size:` (a size literal, which lowers to its bytes), each
-/// the plan's rather than a value the run saves.
-pub const READ_PARAMS: [&str; 7] = [
+/// the plan's rather than a value the run saves; then, from chunk L2b,
+/// `encoding:`, the `TextEncoding` a file without a byte-order mark is
+/// in, a value saved with the run as a writer's `format:` is.
+pub const READ_PARAMS: [&str; 8] = [
     "file",
     "as",
     "each",
@@ -256,6 +258,7 @@ pub const READ_PARAMS: [&str; 7] = [
     "key",
     "items_at",
     "max_unpacked_size",
+    "encoding",
 ];
 
 /// Where `items_at:` sits among [`READ_PARAMS`].
@@ -263,6 +266,9 @@ pub const ITEMS_AT: usize = 5;
 
 /// Where `max_unpacked_size:` sits among [`READ_PARAMS`].
 pub const MAX_UNPACKED_SIZE: usize = 6;
+
+/// Where `encoding:` sits among [`READ_PARAMS`].
+pub const ENCODING: usize = 7;
 
 /// A file helper's parameters when it writes (area 19, "Data formats";
 /// chunk 6.4b2), in the order its call is lowered: the store of files it
@@ -307,8 +313,8 @@ pub struct BatchPlan {
     pub from: BatchFrom,
     /// The JSON table's number of each value saved with the run, in
     /// order: `from:`'s arguments (or the file a file helper reads)
-    /// first, then a writer's `name:` and `format:`, then what `each:` and
-    /// `finished:` capture.
+    /// first, then a writer's `name:` and `format:` or a reader's
+    /// `encoding:`, then what `each:` and `finished:` capture.
     pub captured: Vec<u32>,
     /// How many of `captured` are `from:`'s arguments, in its query's
     /// parameter order, or the file: one.
@@ -381,6 +387,10 @@ pub struct FileRows {
     /// `max_unpacked_size:`, in bytes: a gzip file is unpacked up to it,
     /// and without it one stops the run (chunk 6.4b3).
     pub max_unpacked: Option<u64>,
+    /// The place in [`BatchPlan::captured`] of `encoding:`'s
+    /// `TextEncoding`, which a file without a byte-order mark is read in;
+    /// without it, UTF-8 (chunk L2b).
+    pub encoding: Option<u32>,
 }
 
 /// Where a run's tenant comes from: its saved values holding a tenant's

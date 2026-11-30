@@ -186,6 +186,57 @@ std_enum! {
 }
 
 std_enum! {
+    /// The legacy encoding a file helper's read is told its file is in
+    /// (area 19, "`csv`"; chunk L2b): what `encoding:` declares, each the
+    /// WHATWG Encoding Standard's encoding of that name, decoded by its
+    /// index. Without it a file is UTF-8, and a byte-order mark, UTF-8's
+    /// or UTF-16's, wins over it, as the standard's decode does.
+    TextEncoding: "TextEncoding" {
+        /// Western European: what Excel on Windows writes in the
+        /// Americas and Western Europe. The standard reads a file labelled
+        /// ISO-8859-1, Latin-1 or ASCII as this.
+        Windows1252: "windows_1252",
+        /// Central European, Excel on Windows there.
+        Windows1250: "windows_1250",
+        /// Cyrillic, Excel on Windows there.
+        Windows1251: "windows_1251",
+        /// Greek, Excel on Windows there.
+        Windows1253: "windows_1253",
+        /// Turkish, Excel on Windows there. The standard reads a file
+        /// labelled ISO-8859-9 as this.
+        Windows1254: "windows_1254",
+        /// Hebrew, Excel on Windows there.
+        Windows1255: "windows_1255",
+        /// Arabic, Excel on Windows there.
+        Windows1256: "windows_1256",
+        /// Baltic, Excel on Windows there.
+        Windows1257: "windows_1257",
+        /// Vietnamese, Excel on Windows there.
+        Windows1258: "windows_1258",
+        /// Thai, Excel on Windows there. The standard reads a file labelled
+        /// TIS-620 or ISO-8859-11 as this.
+        Windows874: "windows_874",
+        /// Western European with the euro sign, which Unix systems wrote
+        /// where Windows wrote windows-1252.
+        Iso885915: "iso_8859_15",
+        /// Mac OS Roman, what Excel for Mac wrote before 2016.
+        Macintosh: "macintosh",
+        /// Japanese, Excel on Windows there (code page 932).
+        ShiftJis: "shift_jis",
+        /// Japanese, as Unix systems wrote it.
+        EucJp: "euc_jp",
+        /// Korean, Excel on Windows there (code page 949).
+        EucKr: "euc_kr",
+        /// Simplified Chinese, Excel on Windows there (code page 936,
+        /// GBK, which it holds whole).
+        Gb18030: "gb18030",
+        /// Traditional Chinese, Excel on Windows there (code page 950),
+        /// with Hong Kong's additions.
+        Big5: "big5",
+    }
+}
+
+std_enum! {
     /// Which instant a local time takes when a zone's clocks change around
     /// it (area 10, "Time library and formatting"): an `overlap` happens twice, a `gap` never.
     /// Without `dst:`, or with `reject`, such a time is a failure the
@@ -899,6 +950,7 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
         (TranslationReview::NAME, TranslationReview::NAMES.to_vec()),
         (BatchState::NAME, BatchState::NAMES.to_vec()),
         (CsvFormat::NAME, CsvFormat::NAMES.to_vec()),
+        (TextEncoding::NAME, TextEncoding::NAMES.to_vec()),
         (Dst::NAME, Dst::NAMES.to_vec()),
         (InvalidDay::NAME, InvalidDay::NAMES.to_vec()),
         (ComponentStyle::NAME, ComponentStyle::NAMES.to_vec()),
@@ -996,6 +1048,7 @@ pub fn variant_ordinal(name: &str, variant: &str) -> Option<u32> {
         TranslationReview::NAME => position(TranslationReview::NAMES),
         BatchState::NAME => position(BatchState::NAMES),
         CsvFormat::NAME => position(CsvFormat::NAMES),
+        TextEncoding::NAME => position(TextEncoding::NAMES),
         Dst::NAME => position(Dst::NAMES),
         InvalidDay::NAME => position(InvalidDay::NAMES),
         ComponentStyle::NAME => position(ComponentStyle::NAMES),

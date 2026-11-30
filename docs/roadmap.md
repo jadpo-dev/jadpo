@@ -532,9 +532,7 @@ work below (Richard, 2026-11-08).
     can't start until what each names has happened.
     - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".
     - [x] **L2a Age ratings, sizes and symbologies**: area 19, "Age ratings", "Sizes" and "Barcodes, amounts and ratings", and its notes' decisions "More age-rating bodies", "More size systems" and "More symbologies".
-    - [ ] **L2b Legacy encodings in the file readers** `opus · high`: area 19,
-      "`csv`" and "`json_lines`". Reading the legacy encodings a format
-      declares.
+    - [x] **L2b Legacy encodings in the file readers**: area 19, "A file in a legacy encoding", and its notes' decision "Legacy encodings in the file readers"; area 12, "Encodings"; compiler-runtime, "Legacy encodings".
     - [ ] **L2c A calendar file's writer** `opus · high`: area 19, "Calendar
       events" and "Storing an event". RFC 5545's line folding and carriage
       returns, and `UID` and `DTSTAMP` from the app's own identity and times.
