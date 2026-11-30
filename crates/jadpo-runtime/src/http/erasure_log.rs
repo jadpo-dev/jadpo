@@ -130,7 +130,13 @@ fn page(entries: &[crate::erasure::Logged], more: bool) -> Response {
         body.push_str("{\"entity\":");
         write_string(&entry.entity, &mut body);
         body.push_str(",\"erased_at\":");
-        write_string(&jadpo_std::format_instant(entry.erased_at), &mut body);
+        // As the contract sends an `Instant` (area 19, "How a standard
+        // value is sent, stored and shown").
+        let at = jadpo_value::Value::Instant(entry.erased_at);
+        match jadpo_value::standard::entry_of(&at) {
+            Some(standard) => jadpo_value::standard::json::write(standard, &at, &mut body),
+            None => body.push_str("null"),
+        }
         body.push_str(",\"id\":");
         write_string(&uuid_text(&entry.id), &mut body);
         body.push('}');

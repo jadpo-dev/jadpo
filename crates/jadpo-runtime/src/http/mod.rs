@@ -632,7 +632,9 @@ async fn respond(
         if !headers_readable(request) {
             return runtime_failure(HEADER_UNREADABLE, request_id, None);
         }
-        let mut response = erasure_log::answer(ctx, request, request_id).await;
+        // Boxed, so what it holds never adds to the stack a request's
+        // deepest work runs on.
+        let mut response = Box::pin(erasure_log::answer(ctx, request, request_id)).await;
         response.route = app.routes.erasure_log_label();
         return response;
     }
