@@ -46,6 +46,7 @@ pub(crate) use batches::batch_fields;
 pub(crate) use identity::sign_in_object_fields;
 mod known;
 mod lower;
+mod map_literals;
 mod matching;
 mod numbers;
 mod ops;

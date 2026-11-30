@@ -78,6 +78,7 @@ mod lookup;
 mod lookups;
 mod magic_links;
 mod mail_packages;
+mod map_literals;
 mod maths;
 mod money;
 mod named_collections;

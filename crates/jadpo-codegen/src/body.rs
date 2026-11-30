@@ -743,6 +743,23 @@ impl Emitter<'_> {
                     rt::list(vec![#(#names),*], #set, #map)
                 })
             }
+            // Each key and then its value, worked out in the order written.
+            Expr::Map { entries } => {
+                let keys: Vec<TokenStream> =
+                    entries.iter().map(|(key, _)| self.expr(*key)).collect();
+                let values: Vec<TokenStream> =
+                    entries.iter().map(|(_, value)| self.expr(*value)).collect();
+                let key_names: Vec<proc_macro2::Ident> = (0..entries.len())
+                    .map(|at| format_ident!("k{}", at))
+                    .collect();
+                let value_names: Vec<proc_macro2::Ident> = (0..entries.len())
+                    .map(|at| format_ident!("v{}", at))
+                    .collect();
+                quote!({
+                    #(let #key_names = #keys; let #value_names = #values;)*
+                    Value::map(vec![#((#key_names, #value_names)),*])
+                })
+            }
             Expr::Binary { op, lhs, rhs } => self.binary(id, op, lhs, rhs),
             Expr::Unary { op, operand } => {
                 let operand = self.expr(operand);

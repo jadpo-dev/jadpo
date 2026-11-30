@@ -575,6 +575,7 @@ const BODY: &[&str] = &[
     "build variant with fields",
     "build plain variant",
     "expr list",
+    "expr map",
     "operator or",
     "operator and",
     "operator ==",
@@ -994,6 +995,9 @@ fn body_features(
                 }
                 Expr::List { .. } => {
                     out.insert("expr list");
+                }
+                Expr::Map { .. } => {
+                    out.insert("expr map");
                 }
                 Expr::Binary { op, .. } => {
                     out.insert(binary(*op));
