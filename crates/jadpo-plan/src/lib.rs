@@ -1894,7 +1894,7 @@ impl Plan {
             let counted: Vec<jadpo_std::http::RateLimit> = routes
                 .routes
                 .iter()
-                .filter_map(|route| route.rate_limit.as_ref().map(|own| own.limit))
+                .filter_map(|route| route.rate_limit.as_ref()?.own().map(|own| own.limit))
                 .chain(jadpo_std::http::COUNTED_LIMITS)
                 .collect();
             store

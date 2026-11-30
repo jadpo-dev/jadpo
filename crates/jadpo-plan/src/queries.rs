@@ -762,6 +762,7 @@ impl Planner<'_> {
             permitted,
             params: statement.params,
             columns: kinds,
+            rules: self.read_checks(&held),
             held,
             record,
             includes,
@@ -993,6 +994,7 @@ impl Planner<'_> {
                     permitted: None,
                     params: statement.params,
                     columns: columns.kinds,
+                    rules: self.read_checks(&held),
                     held,
                     record,
                     includes,
@@ -1100,6 +1102,63 @@ impl Planner<'_> {
                 Some(self.held_field(entity, field))
             })
             .collect()
+    }
+
+    /// The rules across an entity's fields a read whose columns are held
+    /// to `held` checks of each row (area 5, "Rules across an entity's
+    /// fields"; chunk Q14): each rule of an entity every field of which a
+    /// column holds.
+    pub(crate) fn read_checks(
+        &self,
+        held: &[Option<FieldRules>],
+    ) -> Vec<jadpo_std::read::ReadCheck> {
+        let mut by_entity: Vec<(&str, Vec<(&str, u32)>)> = Vec::new();
+        for (at, rules) in held.iter().enumerate() {
+            let Some((entity, field)) = rules.as_ref().and_then(|r| r.field.split_once('.')) else {
+                continue;
+            };
+            match by_entity.iter_mut().find(|(name, _)| *name == entity) {
+                Some((_, fields)) => fields.push((field, at as u32)),
+                None => by_entity.push((entity, vec![(field, at as u32)])),
+            }
+        }
+        let mut out = Vec::new();
+        for (name, columns) in by_entity {
+            let Some(entity) = self.model.entity(name) else {
+                continue;
+            };
+            if entity.rules.is_empty() {
+                continue;
+            }
+            let Some(key) = self.types.named(name) else {
+                continue;
+            };
+            let across = self.types.across(&TypeRef::Node(key));
+            let column = |field: &str| columns.iter().find(|(f, _)| *f == field).map(|(_, at)| *at);
+            for rule in &entity.rules {
+                if !rule.reads.iter().all(|field| column(field).is_some()) {
+                    continue;
+                }
+                let Some(cross) = across.iter().find(|r| r.name == rule.name) else {
+                    continue;
+                };
+                out.push(jadpo_std::read::ReadCheck {
+                    entity: name.to_string(),
+                    rule: cross.clone(),
+                    columns: entity
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            rule.reads
+                                .contains(&field.name)
+                                .then(|| column(&field.name))
+                                .flatten()
+                        })
+                        .collect(),
+                });
+            }
+        }
+        out
     }
 
     /// The rules `entity`'s `field` is held to when read: its validator.
@@ -1533,6 +1592,7 @@ impl Planner<'_> {
                 permitted,
                 params: statement.params,
                 columns: kinds,
+                rules: self.read_checks(&held),
                 held,
                 record: Record {
                     ty: entity.name.clone(),
@@ -1613,6 +1673,7 @@ impl Planner<'_> {
                 permitted,
                 params: statement.params,
                 columns: columns.kinds,
+                rules: self.read_checks(&held),
                 held,
                 record: Record {
                     ty: entity.name.clone(),

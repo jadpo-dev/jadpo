@@ -230,9 +230,9 @@ pub struct RouteModel {
     /// their own passkeys before it runs (`confirm: Confirmation.passkey`,
     /// area 8).
     pub confirm: bool,
-    /// The limit it writes with `rate_limit:` (area 16, "Rate limits");
-    /// its API's, or the defaults, when `None`.
-    pub rate_limit: Option<limit::Limit>,
+    /// The limit it writes with `rate_limit:` (area 16, "Rate limits"), or
+    /// `rate_limit: none`; its API's, or the defaults, when `None`.
+    pub rate_limit: Option<limit::Written>,
     pub run: Run,
     /// What it waits for before it answers, with `settle:`; its `output:`
     /// is then what `answer:` gives.
@@ -1763,9 +1763,11 @@ impl Reader<'_> {
         };
         // `rate_limit:`.
         let rate_limit = items.get("rate_limit").and_then(|member| {
-            let (limit, within) = limit::read(self.path, member, &mut self.out)?;
-            self.limits.push((limit, within));
-            Some(limit)
+            let (written, within) = limit::read(self.path, member, &mut self.out)?;
+            if let (Some(limit), Some(within)) = (written.limit(), within) {
+                self.limits.push((limit, within));
+            }
+            Some(written)
         });
         // `output:`.
         let output = items.get("output").map(|member| self.output(member));

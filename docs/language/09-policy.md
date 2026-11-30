@@ -3678,6 +3678,9 @@ compares the change with the default branch at its merge base through
 - a route that needed the person's passkey no longer asking for it
   (`"main POST /payouts/{payout_id: Uuid}/send":
   PolicyChange.confirmation_removed`);
+- a route's or an API's rate limits turned off
+  (`"main POST /restocks": PolicyChange.rate_limit_removed`,
+  [Turning a limit off](16-built-in-services.md#turning-a-limit-off-rate_limit-none));
 - a decline of `policy.call_ungranted`, a security rule
   (`PolicyChange.call_ungranted_declined`);
 - a field copied into a field people may read who may not read it

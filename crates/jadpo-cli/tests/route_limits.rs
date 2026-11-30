@@ -4,8 +4,10 @@
 //! `deployable.rs` and its Worker under workerd in `workers/limits.rs`. An
 //! anonymous `POST` that starts expensive work takes three a minute and an
 //! anonymous `GET` that runs an action, as one calling a model does, two in
-//! 10 seconds, each counted alone; two routes of an API share its limit; and
-//! a route that writes none keeps the default.
+//! 10 seconds, each counted alone; two routes of an API share its limit; a
+//! route that writes none keeps the default; and one that says
+//! `rate_limit: none` takes a thousand requests a minute from one address
+//! (chunk B18).
 
 use std::path::Path;
 
@@ -110,6 +112,10 @@ pub(crate) fn project_at(root: &Path, application: &str) {
             route("POST", "plain", "Plain", "", &["/"], ""),
         ),
         (
+            "domains/desk/routes/unlimited.jadpo",
+            route("POST", "unlimited", "Unlimited", "", &["/"], "        rate_limit: none\n"),
+        ),
+        (
             "domains/desk/routes/partners_shared.jadpo",
             route("POST", "partners/shared", "PartnersShared", "partners", &["/a", "/b"], ""),
         ),
@@ -186,6 +192,17 @@ pub(crate) fn answers_as_every_host_does(send: impl Fn(&str, &str) -> Answered) 
     }
 }
 
+/// `rate_limit: none` (area 16, "Turning a limit off"): a thousand
+/// requests from one address within the minute all run, with none of the
+/// `RateLimit` headers a limit sends, on every host.
+pub(crate) fn takes_a_thousand_as_every_host_does(send: impl Fn(&str, &str) -> Answered) {
+    for sent in 0..1_000 {
+        let (status, head) = send("POST", "/unlimited");
+        assert_eq!(status, 200, "request {sent}: {head}");
+        assert!(!head.contains("ratelimit"), "request {sent}: {head}");
+    }
+}
+
 #[test]
 fn a_routes_limit_is_counted_on_jadpo_dev() {
     let dir = tempdir::Dir::new("route-limits");
@@ -195,6 +212,14 @@ fn a_routes_limit_is_counted_on_jadpo_dev() {
     assert_eq!(records.code, 0, "{}{}", records.stdout, records.stderr);
     let dev = Dev::start_without_database(dir.path());
     answers_as_every_host_does(|method, path| {
+        let reply = dev.send(method, path, &[], "");
+        let head = ["ratelimit-policy", "ratelimit", "retry-after"]
+            .iter()
+            .filter_map(|name| reply.header(name).map(|value| format!("{name}: {value}\n")))
+            .collect();
+        (reply.status, head)
+    });
+    takes_a_thousand_as_every_host_does(|method, path| {
         let reply = dev.send(method, path, &[], "");
         let head = ["ratelimit-policy", "ratelimit", "retry-after"]
             .iter()
@@ -245,7 +270,13 @@ fn a_routes_limit_is_shown_in_routes_and_openapi() {
     assert_eq!(records.code, 0, "{}{}", records.stdout, records.stderr);
     let routes = run(&["routes".to_string()], &env);
     assert_eq!(routes.code, 0, "{}{}", routes.stdout, routes.stderr);
-    for shown in ["3/1m ip", "2/10s caller", "120/1m ip", "2/1m caller"] {
+    for shown in [
+        "3/1m ip",
+        "2/10s caller",
+        "120/1m ip",
+        "2/1m caller",
+        "none",
+    ] {
         assert!(routes.stdout.contains(shown), "{shown}: {}", routes.stdout);
     }
     let listed = run(&["routes".to_string(), "--json".to_string()], &env);
@@ -259,6 +290,15 @@ fn a_routes_limit_is_shown_in_routes_and_openapi() {
         releases["rate_limit"],
         serde_json::json!({"requests": 3, "within": "1m", "by": "ip"}),
         "{releases}"
+    );
+    // A route whose limits are off says so.
+    assert_eq!(
+        every
+            .iter()
+            .find(|route| route["path"] == "/unlimited")
+            .expect("the route")["rate_limit"],
+        "none",
+        "{listed}"
     );
     // A route Jadpo answers says its own (`generated_limits.rs`).
     assert_eq!(
@@ -283,5 +323,16 @@ fn a_routes_limit_is_shown_in_routes_and_openapi() {
     assert_eq!(
         document["paths"]["/plain"]["post"]["x-jadpo-rate-limit"],
         serde_json::json!({"requests": 120, "within": "1m", "by": "ip"}),
+    );
+    assert_eq!(
+        document["paths"]["/unlimited"]["post"]["x-jadpo-rate-limit"],
+        "none"
+    );
+    // The API record says so under the route, the change a person accepts.
+    let record =
+        std::fs::read_to_string(dir.path().join("api/main.jadpo_record")).expect("the record");
+    assert!(
+        record.contains("POST /unlimited\n    authentication none\n    rate_limit none\n"),
+        "{record}"
     );
 }
