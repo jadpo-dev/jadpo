@@ -390,6 +390,7 @@ impl Remote<'_> {
             stores,
             crash,
             record: record.then(crate::differential::digest_key),
+            hash_key: jadpo_runtime::test_run::HashKey::new(crate::differential::digest_key()),
             requests,
             erasing,
         };

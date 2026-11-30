@@ -2870,7 +2870,10 @@ start in `deployable.rs`.
 runtime records about a person's data through `Host::log`: a deployable's
 standard output or console, or a test's record so the two executors'
 events are compared line by line. `Hasher` keys a value's hash with the
-record's key in a test, `JADPO_LOG_HASH_KEY`, else one drawn per process.
+record's key in a test, else the run's own (`test_run::HashKey`, which
+`jadpo-test` draws once a process and gives every run, record or not, and
+a test Worker with each test), else `JADPO_LOG_HASH_KEY`, else one drawn
+per process.
 A plan's `FailurePlan` field says it is `hashed` when the flow walk finds
 personal data reaches it, by the same walk that follows values to a
 connection (`exits::failure_fields_holding`); a `Select` carries

@@ -2214,16 +2214,15 @@ test "erasing a customer keeps their feedback's history without them" {
         list.map(feedback_history.items, entry -> entry.fields)
     )
     assert list.map(kept_changes, change -> change.field) == ["customer_id", "author_name", "stars"]
-    assert list.map(list.keep_first(kept_changes, 1), change -> change.after) == ["<erased>"]
-    assert list.map(list.keep_last(kept_changes, 1), change -> change.after) == ["5"]
+    assert list.map(kept_changes, change -> change.after) == ["<erased>", "<erased>", "5"]
     var order_history: Page<AuditEntry> = Order.history(order.id)
     assert order_history.items == []
 }
 ```
 
-The feedback's history still says it was created, with three fields, and the
-reference to Ada reads `<erased>`, as her name's hash does in a deployed app;
-its stars stay as they were.
+The feedback's history still says it was created, with three fields. The
+reference to Ada and her name's hash read `<erased>`; its stars stay as
+they were.
 
 A copy of an entry already sent as `AuditEntryRecorded` keeps what it held,
 as every event does

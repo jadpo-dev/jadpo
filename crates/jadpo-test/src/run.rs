@@ -337,6 +337,14 @@ fn verdict(failure: Option<&TestFailure>) -> String {
     }
 }
 
+/// The key a run's log and history hashes are made with (area 15,
+/// "Marked fields in logs": "`jadpo test` keys it itself"): the process's
+/// own, as its records' digests are, so a test hashes a value alike with
+/// a record and without one, and never a deployment's key.
+fn hash_key() -> test_run::HashKey {
+    test_run::HashKey::new(crate::differential::digest_key())
+}
+
 /// The record `kept` asks for, when it asks for one, its digests keyed
 /// with the process's key.
 fn recording(kept: Option<&Kept>) -> Option<Rc<Record>> {
@@ -470,6 +478,7 @@ fn tested<E: Executor>(
         order: None,
         crash: None,
         record: record.clone(),
+        hash_key: hash_key(),
         exchanges: &[],
         erasing: None,
         timeline: rerun.keep_trace,
@@ -595,6 +604,7 @@ impl<E: Executor> Stored<'_, E> {
                 order: Some(self.rerun.seed),
                 crash,
                 record: record.clone(),
+                hash_key: hash_key(),
                 exchanges: self.exchanges,
                 erasing: self.erasing,
                 timeline: self.rerun.keep_trace && crash.is_none(),
@@ -701,6 +711,7 @@ fn generated_test<E: Executor>(
                 order: None,
                 crash: None,
                 record: record.clone(),
+                hash_key: hash_key(),
                 exchanges: &exchanges,
                 erasing: None,
                 timeline: rerun.keep_trace,

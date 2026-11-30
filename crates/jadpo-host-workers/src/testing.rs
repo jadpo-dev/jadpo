@@ -10,7 +10,8 @@
 //! posted to the Worker): which program, the test's key, the run's order
 //! seed for a test with a database, the address of a copy of each store's
 //! database on the run's server, which the Worker reaches over
-//! `connect()`, a crash to make and whether to keep a record, and for a
+//! `connect()`, a crash to make, whether to keep a record, the key its
+//! hashes are made with, and for a
 //! test the compiler generated, what it runs in place of a body: a route
 //! test's requests, or the person entity whose erasure it runs (area 13,
 //! "Tests generated for each route"; chunk W2b). The Worker runs it as `jadpo test` runs one
@@ -72,6 +73,10 @@ pub struct Asked {
     /// keyed with: the asking process's own, so they are compared with its
     /// records' (chunk 8.4a).
     pub record: Option<[u8; 32]>,
+    /// The key the run's log and history hashes are made with, with a
+    /// record or without one: the asking process's own (area 15, "Marked
+    /// fields in logs").
+    pub hash_key: test_run::HashKey,
     /// For a route test the compiler generated, the requests it sends in
     /// place of a body; empty for any other test.
     pub requests: Vec<Requested>,
@@ -92,6 +97,7 @@ impl Asked {
                 "boundary": boundary.word(),
             })),
             "record": self.record.map(|key| key.iter().map(|byte| format!("{byte:02x}")).collect::<String>()),
+            "hash_key": self.hash_key.to_hex(),
             "requests": self.requests.iter().map(requested_json).collect::<Vec<_>>(),
             "erasing": self.erasing,
         })
@@ -133,6 +139,10 @@ impl Asked {
                 Value::Null => None,
                 key => Some(digest_key(key)?),
             },
+            hash_key: at(&value, "hash_key")
+                .as_str()
+                .and_then(test_run::HashKey::from_hex)
+                .ok_or("`hash_key` isn't a key")?,
             requests: match at(&value, "requests") {
                 Value::Null => Vec::new(),
                 requests => list(requests, "requests")?
@@ -464,6 +474,7 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
         order: asked.order,
         crash: asked.crash,
         record: record.clone(),
+        hash_key: asked.hash_key,
         exchanges: &exchanges,
         erasing: asked.erasing.as_deref(),
         sandbox: None,
@@ -686,6 +697,7 @@ mod tests {
             stores: BTreeMap::from([("main".into(), "postgresql://jadpo@127.0.0.1:5432/t".into())]),
             crash: Some((2, Boundary::AfterSend)),
             record: Some(core::array::from_fn(|at| at as u8 * 7)),
+            hash_key: test_run::HashKey::new(core::array::from_fn(|at| 255 - at as u8)),
             requests: vec![
                 Requested {
                     route: 3,
@@ -728,6 +740,7 @@ mod tests {
             stores: BTreeMap::new(),
             crash: None,
             record: None,
+            hash_key: test_run::HashKey::new([0; 32]),
             requests: Vec::new(),
             erasing: Some("User".into()),
         };

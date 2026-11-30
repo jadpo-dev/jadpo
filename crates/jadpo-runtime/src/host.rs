@@ -481,6 +481,14 @@ pub trait Host {
         None
     }
 
+    /// The key a test run's hashes are made with (area 15, "Marked fields
+    /// in logs"): only a test's host has one ([`crate::capability::Faked`]),
+    /// with a record or without. Only with the `testing` feature.
+    #[cfg(feature = "testing")]
+    fn test_hash_key(&self) -> Option<crate::test_run::HashKey> {
+        None
+    }
+
     /// The passkey ceremonies (area 8, "Passkeys"): `None` on a host that
     /// carries none, such as a test's with no store, whose passkey routes
     /// answer `authentication_misconfigured`.
@@ -732,6 +740,11 @@ impl<H: Host + ?Sized> Host for &H {
     #[cfg(feature = "testing")]
     fn record(&self) -> Option<&crate::record::Record> {
         (**self).record()
+    }
+
+    #[cfg(feature = "testing")]
+    fn test_hash_key(&self) -> Option<crate::test_run::HashKey> {
+        (**self).test_hash_key()
     }
 
     fn passkeys(&self) -> Option<&dyn Passkeys> {

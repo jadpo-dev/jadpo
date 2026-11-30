@@ -90,6 +90,47 @@ pub fn env(plan: Plan<'_>, key: &str, callable: u32) -> Env {
     }
 }
 
+/// The key a test run's log and history hashes are made with (area 15,
+/// "Marked fields in logs": "`jadpo test` keys it itself"): the run's
+/// own, drawn at random by whoever runs the tests, never a deployment's
+/// `JADPO_LOG_HASH_KEY`, and never written out, so no `Debug` shows it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct HashKey([u8; 32]);
+
+impl HashKey {
+    pub fn new(key: [u8; 32]) -> HashKey {
+        HashKey(key)
+    }
+
+    /// Its bytes, for the hasher alone.
+    pub(crate) fn bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// As 64 hex digits, to hand to a test Worker.
+    pub fn to_hex(&self) -> String {
+        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    /// From the 64 hex digits [`HashKey::to_hex`] writes.
+    pub fn from_hex(text: &str) -> Option<HashKey> {
+        if text.len() != 64 || !text.is_ascii() {
+            return None;
+        }
+        let mut key = [0; 32];
+        for (at, byte) in key.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).ok()?;
+        }
+        Some(HashKey(key))
+    }
+}
+
+impl std::fmt::Debug for HashKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HashKey(..)")
+    }
+}
+
 /// One run of a test.
 #[derive(Debug)]
 pub struct Once<'a> {
@@ -108,6 +149,9 @@ pub struct Once<'a> {
     /// The record each statement, event and outside call is kept in, when
     /// the run keeps one; the host's stores keep theirs in it too.
     pub record: Option<Rc<Record>>,
+    /// The key its log's and its histories' hashes are made with, with a
+    /// record or without one.
+    pub hash_key: HashKey,
     /// For a generated test (area 13, "Tests generated for each route"), the requests it
     /// sends in place of running `callable`, which is then not a test's;
     /// empty for every other test.
@@ -200,28 +244,31 @@ pub struct Ran {
     pub timeline: Option<Box<serde_json::Value>>,
 }
 
-/// Runs one test on `executor` over `host`, which holds its stores, as
-/// `once` says.
-pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> Ran {
-    let plan = executor.plan();
-    // Every provider package's connection is answered by its fake (area
-    // 13; chunk 7.2d), but the email connection's, whose mail the host
-    // catches whole; every model asked answers through the `ai` fake
-    // (area 21, "Tests"), first, so it answers a package's connection
-    // that fills `ai` too (chunk 5.5v3b).
-    let fake = Rc::new(ProviderFake::new());
-    let ai = Rc::new(AiFake::new());
+/// The host a test runs on: `host` with its fakes, its record, the run's
+/// hash key and its caches and Redis stores in memory. Made in a frame of
+/// its own and kept boxed, so the frame [`once`] polls the test from holds
+/// one pointer, not a copy of it for each step that builds it: on Workers
+/// a test's frames share V8's fixed stack with the run's (chunk 8.4a).
+#[inline(never)]
+fn faked<'h>(
+    plan: crate::Plan<'_>,
+    host: &'h dyn Host,
+    once: &Once<'_>,
+    fake: &Rc<ProviderFake>,
+    ai: &Rc<AiFake>,
+) -> Box<Faked<&'h dyn Host>> {
     let mail = plan.mail_connection();
+    let faked = Faked::new(host).with_hash_key(once.hash_key);
     let faked = match plan.ai_connection() {
-        Some(models) => Faked::new(host).with(models, Rc::clone(&ai) as Rc<dyn Capability>),
-        None => Faked::new(host),
+        Some(models) => faked.with(models, Rc::clone(ai) as Rc<dyn Capability>),
+        None => faked,
     };
     // A contract run's case sends what its `fakes:` doesn't script to the
     // sandbox (chunk K4c).
     let answering: Rc<dyn Capability> = match once.sandbox {
         Some(sandbox) => {
             let to = crate::fakes::ToSandbox::new(
-                Rc::clone(&fake),
+                Rc::clone(fake),
                 Rc::clone(&sandbox.driver),
                 Rc::clone(&sandbox.sent),
             );
@@ -230,7 +277,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
                 None => to,
             })
         }
-        None => Rc::clone(&fake) as Rc<dyn Capability>,
+        None => Rc::clone(fake) as Rc<dyn Capability>,
     };
     let faked = plan
         .provider_connections()
@@ -249,7 +296,22 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     // Every entity in Redis in memory of its own, empty at first (chunk
     // Q10).
     let faked = faked.with_records(plan.redis_connections());
-    let mut ctx = Ctx::of(executor, &faked, env(plan, once.key, once.callable));
+    Box::new(faked)
+}
+
+/// Runs one test on `executor` over `host`, which holds its stores, as
+/// `once` says.
+pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> Ran {
+    let plan = executor.plan();
+    // Every provider package's connection is answered by its fake (area
+    // 13; chunk 7.2d), but the email connection's, whose mail the host
+    // catches whole; every model asked answers through the `ai` fake
+    // (area 21, "Tests"), first, so it answers a package's connection
+    // that fills `ai` too (chunk 5.5v3b).
+    let fake = Rc::new(ProviderFake::new());
+    let ai = Rc::new(AiFake::new());
+    let faked = faked(plan, host, &once, &fake, &ai);
+    let mut ctx = Ctx::of(executor, &*faked, env(plan, once.key, once.callable));
     // A contract run's connections keep the settings the environment
     // gave them, whatever the test's own `config:` says (chunk K4c).
     let mut settings = plan.test_settings(once.callable);
@@ -1081,6 +1143,10 @@ impl<H: Host> Host for AtClock<H> {
 
     fn record(&self) -> Option<&Record> {
         self.host.record()
+    }
+
+    fn test_hash_key(&self) -> Option<HashKey> {
+        self.host.test_hash_key()
     }
 
     fn passkeys(&self) -> Option<&dyn crate::Passkeys> {
