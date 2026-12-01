@@ -1193,6 +1193,23 @@ pub const WEBHOOK_SENDS: SystemTable = SystemTable {
     indexes: &[],
 };
 
+/// The addresses that unsubscribed from the application's bulk mail (area
+/// 16, "Bulk mail"; chunk L2e), in `email: { bulk: { store: } }`: each by
+/// the digest of its lower-cased text, never the address, and when. A bulk
+/// email to one of them is sent to nobody. Kept for good, through a
+/// person's erasure, since the objection to bulk mail outlives the record.
+pub const UNSUBSCRIBES: SystemTable = SystemTable {
+    table: "jadpo_unsubscribes",
+    columns: &[
+        column("address", SqlType::Text, false),
+        column("unsubscribed_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["address"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
 /// What must commit with an action's own writes, in every store that
 /// holds an entity, since any of them can be written: the outbox, its
 /// deliveries, handled records and idempotency keys; the log of what
@@ -1219,7 +1236,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 35] = [
+pub const ALL: [&SystemTable; 36] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1255,6 +1272,7 @@ pub const ALL: [&SystemTable; 35] = [
     &FILES,
     &WEBHOOK_ADDRESSES,
     &WEBHOOK_SENDS,
+    &UNSUBSCRIBES,
 ];
 
 /// The system table called `name`, without its prefix; `None` for a name

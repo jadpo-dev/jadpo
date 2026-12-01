@@ -149,6 +149,22 @@ pub fn routes(call: &Call) -> Reply {
         }
         lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
     }
+    // A bulk email's unsubscribe, in the first API that accepts browser
+    // sessions (area 16, "Bulk mail"; chunk L2e).
+    if let Some(api) = jadpo_check::routes::served::unsubscribe_api(db, project) {
+        lines.push(Line {
+            api,
+            method: "POST".to_string(),
+            path: format!("/{}", jadpo_std::email::UNSUBSCRIBE_PATH.join("/")),
+            runs: "generated unsubscribe".to_string(),
+            authentication: "none",
+            limit: limit::generated(jadpo_std::http::Authentication::Public, Vec::new()),
+            file: String::new(),
+            line: 0,
+            place: "generated".to_string(),
+        });
+        lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
+    }
     // Each sign-in provider's routes, in the same API (area 8,
     // "Providers"; chunk A7b).
     if let Some(api) = jadpo_check::routes::served::sign_in_api(db, project) {

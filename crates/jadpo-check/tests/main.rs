@@ -21,6 +21,7 @@ mod at_the_cause;
 mod audit;
 mod batches;
 mod bodies;
+mod bulk_mail;
 mod calendar;
 mod calendar_events;
 mod call_order;

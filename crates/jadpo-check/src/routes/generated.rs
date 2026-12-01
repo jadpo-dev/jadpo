@@ -34,6 +34,9 @@ pub enum Generating {
         path: Vec<String>,
         self_service: bool,
     },
+    /// `POST /email/unsubscribe` (area 16, "Bulk mail"; chunk L2e): a bulk
+    /// email's one-click unsubscribe, and its page's post.
+    Unsubscribe,
     /// A sign-in provider's two routes under `/auth/<name>` (area 8,
     /// "Providers"; chunk A7b), by its connection's name.
     Provider(String),
@@ -126,6 +129,12 @@ impl Generating {
                     },
                 })
                 .collect(),
+            Generating::Unsubscribe => vec![GeneratedRoute {
+                method: HttpMethod::Post,
+                path: format!("/{}", jadpo_std::email::UNSUBSCRIBE_PATH.join("/")),
+                generated: "unsubscribe",
+                authentication: "none",
+            }],
             Generating::Provider(name) => ProviderStep::ALL
                 .into_iter()
                 .map(|step| GeneratedRoute {
@@ -201,6 +210,10 @@ pub fn generating(db: &dyn Db, project: Project) -> BTreeMap<String, Vec<Generat
     // accepts browser sessions (area 8), routes of its own or not.
     let sign_in = super::served::sign_in_api(db, project);
     apis.extend(sign_in.iter().cloned());
+    // A bulk email's unsubscribe, in the first API that accepts browser
+    // sessions, whose origin its links name (chunk L2e).
+    let unsubscribe = super::served::unsubscribe_api(db, project);
+    apis.extend(unsubscribe.iter().cloned());
     // Each connection's webhook, in the `webhooks` API the app declares
     // (chunk 7.7).
     if !crate::webhooks::declared_in(db, project, crate::webhooks::DEFAULT_PREFIX).is_empty() {
@@ -234,6 +247,9 @@ pub fn generating(db: &dyn Db, project: Project) -> BTreeMap<String, Vec<Generat
                     path: privacy.path.clone(),
                     self_service: privacy.self_service.is_some(),
                 });
+            }
+            if unsubscribe.as_deref() == Some(api.as_str()) {
+                out.push(Generating::Unsubscribe);
             }
             if signs_in_here {
                 for provider in &identity.providers {

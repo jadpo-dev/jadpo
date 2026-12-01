@@ -785,6 +785,10 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             corpus_project(&file_held(), "compiled-file-held").expect("it checks"),
         ),
         (
+            "bulk mail".into(),
+            corpus_project(&crate::bulk_mail::files(), "compiled-bulk-mail").expect("it checks"),
+        ),
+        (
             "an erasure".into(),
             corpus_project(&crate::erasure::files(), "compiled-erasure").expect("it checks"),
         ),
@@ -1193,6 +1197,14 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
     // Its three route tests and the five generated for its routes (area
     // 13, "Tests generated for each route").
     assert_eq!(counted("docs/language/07-http.md todos"), Some((8, 8)));
+    // Bulk mail (chunk L2e): sent through its own connection, a reader's
+    // unsubscribe posted and honoured as the next issue is sent, and a link
+    // the app didn't sign refused, compiled as interpreted.
+    let bulk = counted("bulk mail");
+    assert!(
+        bulk.is_some_and(|(tests, passed)| tests >= 3 && tests == passed),
+        "{bulk:?}"
+    );
     assert_eq!(counted("a return inside an inline function"), Some((2, 1)));
     assert_eq!(counted("an export run to its end"), Some((1, 1)));
     assert_eq!(counted("a package's action caught"), Some((2, 2)));

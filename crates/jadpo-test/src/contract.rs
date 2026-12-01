@@ -184,10 +184,15 @@ pub(crate) fn scope(loaded: &jadpo_db::Loaded, prepared: &Prepared, tests: &[Tes
     // The connections whose calls a test's host answers otherwise: the
     // email connection's mail is caught whole, and the models `ai:` asks
     // are answered by the `ai` fake.
-    let mail = plan.events().emails.connection.clone();
+    let mail: Vec<String> = plan
+        .events()
+        .emails
+        .connections()
+        .map(str::to_string)
+        .collect();
     let models = plan.ai().map(|ai| ai.connection.clone());
     let answered_otherwise =
-        |name: &str| mail.as_deref() == Some(name) || models.as_deref() == Some(name);
+        |name: &str| mail.iter().any(|mail| mail == name) || models.as_deref() == Some(name);
     // Each operation's node name, `{through}.{resource}.{operation}`, and
     // the connection the app calls it through.
     let mut operations: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -246,11 +251,12 @@ pub(crate) fn scope(loaded: &jadpo_db::Loaded, prepared: &Prepared, tests: &[Tes
             if connection.package != package {
                 continue;
             }
+            let models: Vec<String> = models.iter().cloned().collect();
             for (capability, through) in [("ai", &models), ("email", &mail)] {
                 let fills = files
                     .iter()
                     .any(|path| *path == format!("{}/provides/{capability}.jadpo", home.folder));
-                if fills && through.as_deref() == Some(name) {
+                if fills && through.iter().any(|known| known == name) {
                     suites.push(LiveSuite {
                         package: package.clone(),
                         capability: capability.to_string(),

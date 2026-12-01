@@ -115,6 +115,10 @@ pub(crate) fn sign_in_object_fields(
         jadpo_std::http::PRIVACY_DOWNLOAD => {
             Some(vec![("token", Ty::Prim(Prim::SignInToken).nullable())])
         }
+        // What a route test sends a bulk email's unsubscribe (chunk L2e).
+        jadpo_std::email::EMAIL_UNSUBSCRIBE => {
+            Some(vec![("token", Ty::Prim(Prim::Text).nullable())])
+        }
         jadpo_std::http::PRIVACY_REQUEST_ACCEPTED => Some(vec![
             ("request_id", Ty::Prim(Prim::Uuid)),
             (

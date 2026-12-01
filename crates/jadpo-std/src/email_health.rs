@@ -65,11 +65,17 @@ pub enum Check {
     CapitalSubject,
     /// HTML over [`CLIPPED_AT`].
     TooLarge,
+    /// Bulk mail whose one-click unsubscribe doesn't work: its
+    /// `List-Unsubscribe` isn't one `https://` address, its
+    /// `List-Unsubscribe-Post` isn't `List-Unsubscribe=One-Click` (RFC
+    /// 8058), or a part of it shows no link to unsubscribe with (chunk
+    /// L2e). A mail with neither header isn't bulk mail, and passes.
+    Unsubscribe,
 }
 
 impl Check {
     /// Every check, in the order a score lists them.
-    pub const ALL: [Check; 7] = [
+    pub const ALL: [Check; 8] = [
         Check::NoText,
         Check::ImageOnly,
         Check::BrokenHtml,
@@ -77,6 +83,7 @@ impl Check {
         Check::LinkShortener,
         Check::CapitalSubject,
         Check::TooLarge,
+        Check::Unsubscribe,
     ];
 
     /// How `--json` names it.
@@ -89,6 +96,7 @@ impl Check {
             Check::LinkShortener => "link_shortener",
             Check::CapitalSubject => "capital_subject",
             Check::TooLarge => "too_large",
+            Check::Unsubscribe => "unsubscribe",
         }
     }
 
@@ -102,6 +110,7 @@ impl Check {
             Check::LinkShortener => "A link through a shortener",
             Check::CapitalSubject => "A subject in capitals",
             Check::TooLarge => "HTML Gmail clips",
+            Check::Unsubscribe => "Bulk mail without a working unsubscribe",
         }
     }
 
@@ -129,6 +138,9 @@ impl Check {
             Check::TooLarge => {
                 "Keep the HTML under 102 KB: Gmail hides the rest behind a link, often the footer and any unsubscribe link"
             }
+            Check::Unsubscribe => {
+                "Write `{{ unsubscribe_link }}` in each of the email's templates: Gmail and Yahoo ask bulk senders for a one-click unsubscribe and a visible one, and a reader who can't find one reports the mail as spam"
+            }
         }
     }
 }
@@ -141,10 +153,85 @@ pub struct Finding {
     pub detail: String,
 }
 
+/// A bulk email's one-click unsubscribe headers, as its message gives
+/// them (chunk L2e).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unsubscribe<'a> {
+    /// `List-Unsubscribe`.
+    pub header: Option<&'a str>,
+    /// `List-Unsubscribe-Post`.
+    pub post: Option<&'a str>,
+}
+
 /// Every check a rendered mail fails, in [`Check::ALL`]'s order. A link to
 /// this machine (`localhost`) is let through, since a development
 /// session's links lead there.
 pub fn check_message(subject: &str, html: Option<&str>, text: Option<&str>) -> Vec<Finding> {
+    check_mail(subject, html, text, Unsubscribe::default())
+}
+
+/// Why a mail's one-click unsubscribe doesn't work, when it is bulk mail
+/// and it doesn't: its header isn't one `<https://...>` address (this
+/// machine's passes), its post header isn't RFC 8058's, or a part of it
+/// shows no link carrying the header's token.
+pub fn unsubscribe_problem(
+    unsubscribe: Unsubscribe<'_>,
+    html: Option<&str>,
+    text: Option<&str>,
+) -> Option<String> {
+    if unsubscribe.header.is_none() && unsubscribe.post.is_none() {
+        return None;
+    }
+    let Some(header) = unsubscribe.header else {
+        return Some("It has `List-Unsubscribe-Post` and no `List-Unsubscribe`.".to_string());
+    };
+    let address = header
+        .trim()
+        .strip_prefix('<')
+        .and_then(|rest| rest.strip_suffix('>'))
+        .filter(|address| !address.contains(['<', '>', ',']));
+    let Some(address) = address.filter(|address| link_problem(address, true).is_none()) else {
+        return Some(format!(
+            "`List-Unsubscribe: {header}` isn't one `https://` address."
+        ));
+    };
+    if unsubscribe.post != Some(crate::email::ONE_CLICK) {
+        return Some(format!(
+            "`List-Unsubscribe-Post` is {}, not `{}`.",
+            unsubscribe
+                .post
+                .map_or_else(|| "missing".to_string(), |post| format!("`{post}`")),
+            crate::email::ONE_CLICK
+        ));
+    }
+    let token = address.split_once("token=").map(|(_, token)| token);
+    let shown = |links: Vec<String>| {
+        links.iter().any(|link| match token {
+            Some(token) => link.contains(&format!("token={token}")),
+            None => link == address,
+        })
+    };
+    if let Some(html) = html
+        && !shown(html_links(html))
+    {
+        return Some("Its HTML shows no link to unsubscribe with.".to_string());
+    }
+    if let Some(text) = text
+        && !shown(text_links(text))
+    {
+        return Some("Its text shows no link to unsubscribe with.".to_string());
+    }
+    None
+}
+
+/// Every check a rendered mail fails, in [`Check::ALL`]'s order, bulk
+/// mail's unsubscribe among them (chunk L2e).
+pub fn check_mail(
+    subject: &str,
+    html: Option<&str>,
+    text: Option<&str>,
+    unsubscribe: Unsubscribe<'_>,
+) -> Vec<Finding> {
     let mut out = Vec::new();
     if let Some(html) = html {
         if text.is_none() {
@@ -208,6 +295,12 @@ pub fn check_message(subject: &str, html: Option<&str>, text: Option<&str>) -> V
                 "Its HTML is {} KB; Gmail clips past 102 KB.",
                 html.len().div_ceil(1024)
             ),
+        });
+    }
+    if let Some(detail) = unsubscribe_problem(unsubscribe, html, text) {
+        out.push(Finding {
+            check: Check::Unsubscribe,
+            detail,
         });
     }
     out
@@ -635,6 +728,51 @@ mod tests {
                 Some("Open: https://notes.example/a")
             ),
             Vec::<Check>::new()
+        );
+    }
+
+    #[test]
+    fn bulk_mail_needs_a_one_click_unsubscribe_it_shows() {
+        let header = "<https://notes.example/email/unsubscribe?token=abc>";
+        let working = Unsubscribe {
+            header: Some(header),
+            post: Some("List-Unsubscribe=One-Click"),
+        };
+        let html = "<p>News.</p><p><a href=\"https://notes.example/unsubscribe?token=abc\">Unsubscribe</a></p>";
+        let text = "News.\n\nUnsubscribe: https://notes.example/unsubscribe?token=abc\n";
+        assert_eq!(unsubscribe_problem(working, Some(html), Some(text)), None);
+        // Transactional mail has neither header, and passes.
+        assert_eq!(
+            unsubscribe_problem(Unsubscribe::default(), Some("<p>x</p>"), None),
+            None
+        );
+        // This machine's address passes, as the dev inbox's links do.
+        let local = Unsubscribe {
+            header: Some("<http://localhost:3000/email/unsubscribe?token=abc>"),
+            ..working
+        };
+        assert_eq!(unsubscribe_problem(local, Some(html), Some(text)), None);
+        let plain = Unsubscribe {
+            header: Some("<http://notes.example/email/unsubscribe?token=abc>"),
+            ..working
+        };
+        assert!(unsubscribe_problem(plain, Some(html), Some(text)).is_some());
+        let no_post = Unsubscribe {
+            post: None,
+            ..working
+        };
+        assert!(unsubscribe_problem(no_post, Some(html), Some(text)).is_some());
+        // A part that shows no way out.
+        assert_eq!(
+            unsubscribe_problem(working, Some("<p>News.</p>"), Some(text)).as_deref(),
+            Some("Its HTML shows no link to unsubscribe with.")
+        );
+        assert_eq!(
+            check_mail("News", Some("<p>News.</p>"), Some(text), working)
+                .into_iter()
+                .map(|finding| finding.check)
+                .collect::<Vec<_>>(),
+            [Check::Unsubscribe]
         );
     }
 

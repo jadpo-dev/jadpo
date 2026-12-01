@@ -239,7 +239,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     // that fills `ai` too (chunk 5.5v3b).
     let fake = Rc::new(ProviderFake::new());
     let ai = Rc::new(AiFake::new());
-    let mail = plan.mail_connection();
+    let mail = plan.mail_connections();
     let faked = match plan.ai_connection() {
         Some(models) => Faked::new(host).with(models, Rc::clone(&ai) as Rc<dyn Capability>),
         None => Faked::new(host),
@@ -263,7 +263,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     let faked = plan
         .provider_connections()
         .into_iter()
-        .filter(|connection| Some(*connection) != mail)
+        .filter(|connection| !mail.contains(connection))
         .fold(faked, |faked, connection| {
             faked.with(connection, Rc::clone(&answering))
         });
@@ -933,7 +933,8 @@ pub struct Caught {
     files: MemoryFiles,
     file_stores: Vec<String>,
     mail: crate::capability::Fake,
-    mail_connection: Option<String>,
+    /// The connections whose mail is caught: `email:`'s and bulk mail's.
+    mail_connections: Vec<String>,
     /// Every event published outward, caught rather than sent (area 12,
     /// "Where events travel"), through the connections in `publishing`.
     published: Published,
@@ -965,7 +966,7 @@ impl Caught {
     pub fn of(plan: Plan<'_>) -> Caught {
         Caught::default()
             .files_for(plan.file_stores())
-            .mail_for(plan.mail_connection().map(str::to_string))
+            .mail_through(plan.mail_connections().into_iter().map(str::to_string))
             .published_for(plan.publishing_connections())
     }
 
@@ -991,7 +992,14 @@ impl Caught {
 
     /// Catches the mail sent through `connection`.
     pub fn mail_for(mut self, connection: Option<String>) -> Caught {
-        self.mail_connection = connection;
+        self.mail_connections = connection.into_iter().collect();
+        self
+    }
+
+    /// Catches the mail sent through each of `connections`, bulk mail's
+    /// with the rest (chunk L2e).
+    pub fn mail_through(mut self, connections: impl IntoIterator<Item = String>) -> Caught {
+        self.mail_connections = connections.into_iter().collect();
         self
     }
 
@@ -1011,7 +1019,11 @@ impl Caught {
 
     /// What fills `connection`: the caught mail, or the files in memory.
     pub fn capability(&self, connection: &str) -> Option<&dyn Capability> {
-        if self.mail_connection.as_deref() == Some(connection) {
+        if self
+            .mail_connections
+            .iter()
+            .any(|known| known == connection)
+        {
             return Some(&self.mail);
         }
         if self.publishing.iter().any(|known| known == connection) {

@@ -595,6 +595,7 @@ topics = [
   "email-templates-and-sending",
   "email-subjects",
   "built-in-emails",
+  "bulk-mail",
   "the-dev-inbox-and-the-health-score",
   "the-smtp-driver",
 ]

@@ -104,7 +104,7 @@ pub(super) fn does(node: &Node) -> Does<'_> {
 /// The sites a site runs first, in the order it runs them, but an inline
 /// function's body, which a run or a standard operation runs, never the
 /// site itself.
-pub(super) fn children(node: &Node) -> Vec<SiteId> {
+pub(crate) fn children(node: &Node) -> Vec<SiteId> {
     let mut out = Vec::new();
     match node {
         Node::Stmt(stmt) => match stmt {

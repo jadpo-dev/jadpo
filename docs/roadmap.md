@@ -426,10 +426,7 @@ work below (Richard, 2026-11-08).
     - [x] **L2b Legacy encodings in the file readers**: area 19, "A file in a legacy encoding", and its notes' decision "Legacy encodings in the file readers"; area 12, "Encodings"; compiler-runtime, "Legacy encodings".
     - [x] **L2c A calendar file's writer**: area 19, "Calendar files", and its notes' decisions "A calendar file's writer" and "A calendar file's zones".
     - [x] **L2d An XML byte format**: area 11, "Replies in XML" and its notes' decisions "Replies in XML" and "What a reply in XML refuses, and reading XML"; compiler-runtime, "Replies in XML".
-    - [ ] **L2e Two kinds of mail, and bulk mail** `opus · high`: area 11,
-      "How a package provides a capability"; area 16, "The score's checks".
-      Two kinds of mail through two connections; the unsubscribe check, with
-      bulk mail.
+    - [x] **L2e Two kinds of mail, and bulk mail**: area 16, "Bulk mail" and "The score's checks", and its notes' decisions of 2026-12-01; area 11, "How a package provides a capability"; area 15, "What erasure reaches"; compiler-runtime, "Bulk mail".
     - [x] **L2f A provider's own DNS records**: area 16, "`jadpo email check-domain`", and its notes' decision "A mail provider's own DNS records"; area 11, "How a package provides a capability"; area 14, "`jadpo email`".
     - [ ] **L2g Kafka as a built-in driver** `opus · high`: area 11, "Queues".
     - [x] **L2h Gemini's envelope**: area 21, "A package filling `ai`" and "Streams, embeddings and the model packages", and its notes' decisions "Gemini through `generateContent`" to "Gemini's embeddings and tools"; area 11, "How provider calls are made".

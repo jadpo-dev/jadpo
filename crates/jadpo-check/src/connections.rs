@@ -294,6 +294,7 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
     let table = jadpo_db::symbols(db, project);
     let domains: Vec<String> = table.domains.iter().cloned().collect();
     let emailed = crate::emails::written_connection(db, project);
+    let bulk = crate::emails::written_bulk_connection(db, project);
     for found in singletons(db, project, "application") {
         for (key, member) in tree::members(found.list.clone()) {
             if name_text(&key).as_deref() != Some("connections") {
@@ -317,7 +318,8 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
                     connection: &connection,
                     name_span: node_span(&found.path, name.syntax()),
                     domains: &domains,
-                    emailed: emailed.as_deref() == Some(connection.as_str()),
+                    emailed: emailed.as_deref() == Some(connection.as_str())
+                        || bulk.as_deref() == Some(connection.as_str()),
                 };
                 let Some(home) = reader.package(package, &homes, &mut out.problems) else {
                     continue;
@@ -1344,6 +1346,8 @@ impl Reader<'_> {
         if listed == 0
             && crate::emails::written_connection(self.db, self.project).as_deref()
                 != Some(self.connection)
+            && crate::emails::written_bulk_connection(self.db, self.project).as_deref()
+                != Some(self.connection)
         {
             out.push(
                 self.invalid(
@@ -2298,19 +2302,29 @@ pub fn hosts(db: &dyn Db, project: Project, domains: bool) -> Vec<Row> {
     }
     // Each SMTP server, which email is reached for (area 16; chunk 7.3),
     // by the domains whose emails go through it, the one `email:` names.
-    let sending: Vec<String> = if !domains {
-        Vec::new()
-    } else {
+    // Bulk mail goes through `bulk:`'s connection, the rest through
+    // `email:`'s (chunk L2e).
+    let sending_of = |bulk: bool| -> Vec<String> {
+        if !domains {
+            return Vec::new();
+        }
         let mut domains: Vec<String> = crate::emails::analysis(db, project)
             .emails
             .iter()
+            .filter(|email| email.bulk == bulk)
             .filter_map(|email| email.ownership.domain().map(str::to_string))
             .collect();
         domains.sort();
         domains.dedup();
         domains
     };
+    let sending = sending_of(false);
+    let bulk_sending = sending_of(true);
     let mailer = crate::emails::settings(db, project).connection.clone();
+    let bulk_mailer = crate::emails::settings(db, project)
+        .bulk
+        .as_ref()
+        .and_then(|bulk| bulk.connection.clone());
     for smtp in &crate::emails::smtp_connections(db, project).list {
         let (host, address, setting) = match &smtp.host {
             Some(crate::emails::SmtpHost::Written(host)) => (
@@ -2336,6 +2350,8 @@ pub fn hosts(db: &dyn Db, project: Project, domains: bool) -> Vec<Row> {
             reached_for: "email".to_string(),
             domains: if mailer.as_deref() == Some(smtp.name.as_str()) {
                 sending.clone()
+            } else if bulk_mailer.as_deref() == Some(smtp.name.as_str()) {
+                bulk_sending.clone()
             } else {
                 Vec::new()
             },

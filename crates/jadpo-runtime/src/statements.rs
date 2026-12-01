@@ -364,6 +364,14 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::http::passkeys::USED.to_string(),
         ),
         (
+            "http::unsubscribe::KEEP",
+            crate::http::unsubscribe::KEEP.to_string(),
+        ),
+        (
+            "http::unsubscribe::FIND",
+            crate::http::unsubscribe::FIND.to_string(),
+        ),
+        (
             "http::privacy::SWEEP",
             crate::http::privacy::SWEEP.to_string(),
         ),

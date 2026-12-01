@@ -39,7 +39,7 @@ impl FieldsBase {
             "Input" => FieldsBase::Input,
             "Output" => FieldsBase::Output,
             "Event" => FieldsBase::Event,
-            "EmailMessage" => FieldsBase::EmailMessage,
+            "EmailMessage" | "BulkEmailMessage" => FieldsBase::EmailMessage,
             "EmailPartial" => FieldsBase::EmailPartial,
             "Message" => FieldsBase::Message,
             "Prompt" => FieldsBase::Prompt,
