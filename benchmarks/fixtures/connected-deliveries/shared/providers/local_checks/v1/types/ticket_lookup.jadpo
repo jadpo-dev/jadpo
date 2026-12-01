@@ -1,2 +1,2 @@
 /// A ticket to check.
-public type TicketLookup = Object { ticket: CheckedTicket }
+public type TicketLookup = Object { ticket: CheckedTicket { personal: none } }

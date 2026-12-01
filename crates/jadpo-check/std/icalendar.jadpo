@@ -1,0 +1,19 @@
+// The `icalendar` namespace (area 19, "Calendar files"). Its operation
+// is listed, typed, in `jadpo-std`'s operation table, which names the
+// Rust function in `jadpo-value` that runs it; a test holds this stub to
+// that table. It doesn't fail: every `CalendarEvent` was checked by its
+// rules when it was made, and the one event it can't write, an all-day
+// event whose last day is 31 December 9999, is the fault
+// `time_out_of_range`, as its text is. `events` takes any map whose keys
+// are built on `Uuid`, as an application's identities are, as
+// `text.join` takes any list of text.
+
+public library icalendar {
+    /// A calendar file of `events`, RFC 5545's `VCALENDAR` in UTF-8: each
+    /// event under the identity the app keeps it by, its `UID`, in the
+    /// map's order, stamped with `stamp`, to the second, as its
+    /// `DTSTAMP`, with a `VTIMEZONE` for each zone a timed event is in.
+    /// Each line ends with a carriage return and a line feed, and a line
+    /// longer than 75 octets is folded between characters.
+    function write(events: Map<Uuid, CalendarEvent>, stamp: Instant) -> Bytes {}
+}

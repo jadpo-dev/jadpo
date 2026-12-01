@@ -267,6 +267,15 @@ event gives a field of no single text form from its plain JSON, field by
 field. A `Password`, a key or a secret goes in no log, hashed or not, even
 if a failure's field holds one.
 
+A recording of a failing request, which a deployment can log for `jadpo
+replay`, keeps personal data the same way: each marked field, each field
+of a standard type that is personal data and each placeholder of such a
+type, wherever the request's input, records and provider answers hold it,
+as its keyed hash, and a secret as its type alone. The replay gives each
+hash a generated value of its type, the same one wherever the hash
+recurs
+([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)).
+
 ### Sensitive fields
 
 A sensitive field is never put in a cache, and every read of one is
@@ -312,29 +321,38 @@ public type ChargeRequest = Input {
 }
 ```
 
+- **A field holding an object needs no label of its own**: the object's
+  fields carry theirs, however deep, through a list, an option or a map's
+  values. A field holding anything else carries one, an enumeration or an
+  `AnyObject` among them. What a package receives needs none.
 - **The publishing bar refuses a field with no label**
-  (`package.personal_unlabelled`), and so does `jadpo check` in the app's
-  own integration, so it can be published unchanged. The importer adds no
-  label it would have to guess, beyond the standard types it maps by
-  name, and lists each field it leaves under "To check".
+  ([`package.personal_unlabelled`](../errors/package.personal_unlabelled.md)),
+  and so does `jadpo check` in the app's own integration, so it can be
+  published unchanged. The importer adds no label it would have to guess,
+  beyond the standard types it maps by name, and lists each field it
+  leaves under "To check".
+- **`none` is only for what a package sends, and only where it can be
+  true.** On an entity's, an event's or an email's field, or on a field
+  of a standard type that is personal data, such as `receipt_email:
+  Email`, it is `type.setting_value`.
 - **An app can't send personal data into `none`.** A value that is
   personal data, from a marked field or of a standard type that is, given
-  to a field labelled `personal: none` is `data.personal_into_unmarked`,
-  naming the field, the operation and its host. You can decline it with a
-  reason, which [the personal-data report](#where-personal-data-goes)
-  lists.
+  to a field labelled `personal: none` is
+  [`data.personal_into_unmarked`](../errors/data.personal_into_unmarked.md),
+  naming the field, the operation and its host, however it got there: built
+  into text, passed through a function, or given to a package's action
+  that puts it there. What only decided the value isn't sent in it. You
+  can decline it with a reason, above the action or function, which
+  [the personal-data report](#where-personal-data-goes) lists.
 - **A label counts in the app.** A value the package labels personal is
   personal data in the app whether or not the app marked it.
 - **The registry shows every label** on the package's page, and the
   release's facts list every field labelled `none` beside the marked
-  ones, for each host it reaches. A label moved from a category to `none`
-  is a change in the release's change record.
+  ones, for each host it reaches (`not_personal`), as `jadpo package
+  check` does. A label moved from a category to `none` is a change in the
+  release's change record (`marked_not_personal`).
 - **An installed package published before labels** keeps working: a
   field it left unlabelled counts as one that may hold personal data.
-
-Not built yet: `personal: none` and a label on every field a package
-sends. Until they are, a package marks only the fields that hold personal
-data.
 
 ## The person
 <!-- topic: person-entities (was the-person) -->
@@ -2062,6 +2080,13 @@ and no purge is listed in the report as "kept until erased".
   commit has nothing to compare with, so there it is a notice for a person,
   and the next change is refused until one accepts it
   ([What a first record holds](18-records-and-manifest.md#what-a-first-record-holds)).
+- **What a package sends is labelled.** Every field an operation of a
+  package the app can change sends carries a category, a standard type
+  that is personal data or `personal: none`
+  ([`package.personal_unlabelled`](../errors/package.personal_unlabelled.md)),
+  and no personal data is given to a `none` field
+  ([`data.personal_into_unmarked`](../errors/data.personal_into_unmarked.md))
+  ([What a package sends](#what-a-package-sends)).
 - **Sensitive fields stay out of caches.** A cache on an entity that holds
   one leaves those fields out.
 - **A public cache keeps no personal data.** A route saying `cache: immutable`
@@ -2614,7 +2639,7 @@ This is not legal advice. A privacy professional reviews the report.
 | Marked fields in logs | Built: a marked field and a standard type that is personal data, written as a keyed hash in a failure's log event and an audited entity's history, interpreted and compiled. |
 | Sensitive fields and access records | Built: `privacy.exported`, `privacy.erased` once it commits, and a `privacy.read` event for each record a read of a sensitive field reads, a search among them, interpreted and compiled. A `create` or `update` that returns the record makes none, since the code wrote what it holds; an aggregate reads no one record, so it makes none. |
 | `<Entity>.lookup(email: address)` | Built, interpreted and compiled: one record by an exact match on a unique `Email` field of an entity every tenant shares, behind the calling action's line, checked as it starts, with its `id` always given and its other fields proved against the entity's `read:`. |
-| A label on every field a package sends (`personal: none`) | Not built yet: a category, a standard personal type or `personal: none` on each sent field, and personal data refused into `none` ([What a package sends](#what-a-package-sends)). |
+| A label on every field a package sends (`personal: none`) | Built: a category, a standard personal type or `personal: none` on each field an operation sends, however deep, an unlabelled one `package.personal_unlabelled` at the publishing bar and in an app's own integration; personal data given to a `none` field `data.personal_into_unmarked`, declinable, its declines listed in the report; and each `none` field in a release's facts, with a label moved to `none` in its change record ([What a package sends](#what-a-package-sends)). |
 | Everything else on this page | Not built yet. |
 
 ## Errors
@@ -2639,6 +2664,7 @@ it and the compiler's real output from `jadpo check`.
 - [`data.field_encryption_key_invalid`](../errors/data.field_encryption_key_invalid.md)
 - [`data.field_encryption_key_required`](../errors/data.field_encryption_key_required.md)
 - [`data.person_removal_across_stores`](../errors/data.person_removal_across_stores.md)
+- [`data.personal_into_unmarked`](../errors/data.personal_into_unmarked.md)
 - [`data.personal_unread`](../errors/data.personal_unread.md)
 - [`data.personal_unreachable`](../errors/data.personal_unreachable.md)
 - [`data.privacy_person_required`](../errors/data.privacy_person_required.md)
@@ -2649,6 +2675,7 @@ it and the compiler's real output from `jadpo check`.
 - [`data.retention_lifecycle_field`](../errors/data.retention_lifecycle_field.md)
 - [`data.retention_period`](../errors/data.retention_period.md)
 - [`data.retention_since`](../errors/data.retention_since.md)
+- [`package.personal_unlabelled`](../errors/package.personal_unlabelled.md)
 - [`package.provider_invalid`](../errors/package.provider_invalid.md)
 - [`policy.lookup_unchecked`](../errors/policy.lookup_unchecked.md)
 - [`query.include_erased_reads`](../errors/query.include_erased_reads.md)

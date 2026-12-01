@@ -2674,6 +2674,13 @@ compiler checks each like an output:
   against its entity's `read:` as well as its fields', since a caller may
   change a record they may not read. What its `set:` gave a field, and a
   created record's values, are the caller's own.
+- **A total.** A count or a sum the runtime keeps shows what it counts
+  to everyone who may read its field, so every reader of the total may
+  read each record it counts, its reference to the total's record, and
+  each field it tests or sums, whatever the record; a person approves
+  it showing more with an acceptance from the reference, or the field,
+  into the total
+  ([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)).
 - **What a write stores.** A value stored in a field is read later, from
   any request, by everyone who may read that field. So a create or update
   stores a value in a field only when every one of them may read it,

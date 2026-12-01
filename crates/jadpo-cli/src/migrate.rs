@@ -2091,6 +2091,26 @@ pub(crate) fn migrate_failed(store: &str, error: jadpo_runtime::MigrateError) ->
                 rows,
                 find,
             } = *breaks;
+            // A total worked out past its bound (chunk Q17): `field` is
+            // `Project.todo_count`, `rules` `total `count(...)`, `max: 3``.
+            if let Some(total) = rules.strip_prefix("total ") {
+                let records = if rows == 1 {
+                    "1 stored record".to_string()
+                } else {
+                    format!("{rows} stored records")
+                };
+                return Diagnostic::new(
+                    &rule::MIGRATION_APPLY_FAILED,
+                    format!("`{field}` would be past its bound for {records}"),
+                )
+                .reason(format!(
+                    "`{name}` works `{field}`, {total}, out from the records there, and for {records} it comes to more than its type allows. The step that counted them was rolled back, and the rest of `{name}` waits for it. `{find}` gives their records."
+                ))
+                .next_for(
+                    format!("Remove records those count until each total fits, or widen `{field}`'s bound, then run `jadpo migrate apply` again"),
+                    Decider::Human,
+                );
+            }
             // An entity's rule (chunk Q14): `field` is the entity, `rules`
             // `rule `ends_after_start``.
             if let Some(rule) = rules.strip_prefix("rule ") {

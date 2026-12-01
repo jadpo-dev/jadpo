@@ -170,7 +170,9 @@ public resource bookings {
 ```jadpo check project=pieces-fit file=shared/providers/acme_couriers/v1/types/create_booking.jadpo
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -769,7 +771,7 @@ packages.
 | `idempotency:` | `header:` (where the key goes), `window:` (how long the provider keeps a key; required), `max_length:`, the provider's error codes `in_use:` (the key's first request is still running), `reused:` (the key came with a different request) and `new_key_on:` (the first attempt failed and the key cannot be used again), and `replays_failures: true` (default false) for a provider that replays a failed answer under the same key. Left out when the API takes no key |
 | `error_code:` | Where the provider's error code is in a failed response |
 | `request_id_header:` | The header the provider's answers carry its own request ID in (Stripe's `"Request-Id"`), kept on each call's span as `jadpo.provider.request_id` ([Trace context and request IDs from outside](16-built-in-services.md#trace-context-and-request-ids-from-outside)) |
-| `webhooks:` | `check:` (the signature scheme), `event_id:`, `event_type:`, `occurred_at:` where the body says when the event happened, `header:` for `SignatureScheme.hmac_sha256`, `handshake:` where the provider needs one, and `request_id_header:`, the header each delivery carries its request ID in (GitHub's `"X-GitHub-Delivery"`), kept on the delivery's request once its signature checks |
+| `webhooks:` | `check:` (the signature scheme), `event_id:`, `event_type:`, `occurred_at:` where the body says when the event happened, `header:` for `SignatureScheme.hmac_sha256`, `handshake:` where the provider needs one, `request_id_header:`, the header each delivery carries its request ID in (GitHub's `"X-GitHub-Delivery"`), kept on the delivery's request once its signature checks, and `reply_format:`, `ReplyFormat.xml` for a provider that takes its replies as XML ([Replies in XML](#replies-in-xml)) |
 | `polls:` | Operations the runtime calls on a schedule, each with a default interval and the event emitted when the answer changes |
 | `erasure:` | The operation that deletes a person at the provider and the key it takes (`by:`) |
 | `max_concurrent:` | How many of its calls run at once per app instance |
@@ -2028,7 +2030,7 @@ The verifier works out a release's **facts** from the compiled graph:
 | Who publishes it | `publisher:` in `package.jadpo` |
 | Each host, and the operations that reach it | `provider.jadpo` and each operation |
 | Which calls change something at the provider | Each operation |
-| Which personal data reaches which host | `personal:` marking followed to each operation that sends it ([Personal data](15-personal-data.md)) |
+| Which personal data reaches which host, and which fields never hold any | `personal:` marking followed to each operation that sends it, and each field labelled `personal: none` ([What a package sends](15-personal-data.md#what-a-package-sends)) |
 | Whether it declares an `erasure:` call | `provider.jadpo` ([Erasure at providers](15-personal-data.md#erasure-at-providers)) |
 | Types an app may store | Its library types |
 | Failures, per operation and function | The surface |
@@ -2065,8 +2067,9 @@ The verifier works out a release's **facts** from the compiled graph:
 
 `CHANGELOG.md` is written from the release's **change record**. Each entry
 names a declaration and what happened to it: added, removed, retyped, a new
-failure, a new host, personal data sent somewhere new, or its behaviour
-changed. The author writes only why.
+failure, a new host, personal data sent somewhere new, a field's label moved
+from a category to `personal: none`, or its behaviour changed. The author
+writes only why.
 
 - **Behaviour the types don't show.** The verifier runs the previous
   release's examples and tests against the new code. Each one that now
@@ -2233,7 +2236,8 @@ it can send makes a release live.
   which only a release that failed can have.
   A change record's entry is its `declaration`, its `kind` (`function`,
   `type`, `provider`), `change` (`added`, `removed`, `retyped`,
-  `new_failure`, `new_host`, `personal_data_sent`, `behaviour_changed`),
+  `new_failure`, `new_host`, `personal_data_sent`, `marked_not_personal`,
+  `behaviour_changed`),
   `detail` and `why`.
 - **A release refused for its publisher** is `failed` with a bar row whose
   `check` is `publisher` and whose `detail` says why, which `jadpo package
@@ -2523,7 +2527,9 @@ public resource bookings {
 ```jadpo check project=connecting-one file=shared/providers/acme_couriers/v1/types/create_booking.jadpo
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -2702,8 +2708,12 @@ public resource bookings {
 ```jadpo check project=p71c-connect file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
-    slot: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
+    slot: Text {
+        personal: none
+    }
 }
 ```
 
@@ -2750,8 +2760,12 @@ public resource postings {
 ```jadpo check project=p71c-connect file=shared/providers/ledger/v1/types/new_posting.jadpo hidden
 /// An amount to record.
 public type NewPosting = Object {
-    reference: Text
-    pence: Int
+    reference: Text {
+        personal: none
+    }
+    pence: Int {
+        personal: none
+    }
 }
 ```
 
@@ -3071,10 +3085,12 @@ public type TemplatedEmail = Object {
     }
     template_alias: Text {
         wire_name: "TemplateAlias"
+        personal: none
     }
     /// What the template's placeholders read.
     template_model: AnyObject {
         wire_name: "TemplateModel"
+        personal: PersonalData.identifying
     }
 }
 ```
@@ -3369,9 +3385,12 @@ provider {
 ```jadpo check project=p72c-call file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
     slot_id: SlotId {
         wire_name: "slotId"
+        personal: none
     }
 }
 ```
@@ -3531,7 +3550,9 @@ public resource parcels {
 ```jadpo check project=p72c2-retry file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    id: ParcelRef
+    id: ParcelRef {
+        personal: none
+    }
 }
 ```
 
@@ -3659,7 +3680,9 @@ public resource tracking {
   `{"amount": 1250, "currency": "GBP"}`, and a quantity keeps its unit.
   Write `wire:` only where the provider uses another encoding.
 - **Byte formats stay in the runtime**: JSON, form-encoded, multipart,
-  and XML later. Package functions reshape values, never bytes.
+  and XML for a reply its provider takes as XML
+  ([Replies in XML](#replies-in-xml)). Package functions reshape values,
+  never bytes.
 - **Decoding is lazy where it can be.** A field decoder runs only when
   code reads the field. A whole-response decoder reads what it reads, so a
   provider adding fields it ignores breaks nothing.
@@ -3734,7 +3757,7 @@ and `part_of_day: SlotWindow.after_noon`, and `{"ok": false, "error": {"code":
 
 ### The built-in encodings: `wire:`
 
-A field names one of these ten built-in encodings with `wire:`:
+A field names one of these eleven built-in encodings with `wire:`:
 
 | `wire:` | On a field of | The provider sends |
 |---|---|---|
@@ -3748,6 +3771,7 @@ A field names one of these ten built-in encodings with `wire:`:
 | `Wire.base64` | `Text` | The Base64 of its UTF-8 |
 | `Wire.json_text` | Anything | Its JSON, inside a string |
 | `Wire.minor_units` | `Money` whose type fixes its `currency:` | A whole number of the currency's minor units: `1250` |
+| `Wire.xml_text` | One value, in a reply its provider takes as XML | The value as its element's text rather than an attribute ([Replies in XML](#replies-in-xml)) |
 
 ### A field's own functions: `decode:` and `encode:`
 
@@ -3931,7 +3955,9 @@ public resource parcels {
 ```jadpo check project=p72c2-wire file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    id: ParcelRef
+    id: ParcelRef {
+        personal: none
+    }
 }
 ```
 
@@ -4123,7 +4149,9 @@ provider {
 ```jadpo check project=p72e-parts file=shared/providers/tidepay/v1/types/charge_lookup.jadpo hidden
 /// Which charge.
 public type ChargeLookup = Object {
-    id: ChargeId
+    id: ChargeId {
+        personal: none
+    }
 }
 ```
 
@@ -4357,7 +4385,9 @@ public type Postcode = Text {
 ```jadpo check project=p72f-failures file=shared/providers/postcodes_io/v1/types/postcode_lookup.jadpo hidden
 /// Which postcode to look up.
 public type PostcodeLookup = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -4519,7 +4549,9 @@ provider {
 ```jadpo check project=p76-actions file=shared/providers/acme_pay/v1/types/pay_request.jadpo hidden
 /// What each call takes.
 public type PayRequest = Object {
-    reference: Reference
+    reference: Reference {
+        personal: none
+    }
 }
 ```
 
@@ -4714,7 +4746,9 @@ public type Reference = Text {
 ```jadpo check project=p76b-subscribers file=shared/providers/acme_pay/v1/types/subscription_asked.jadpo hidden
 /// Which subscription to look up.
 type SubscriptionAsked = Object {
-    id: Reference
+    id: Reference {
+        personal: none
+    }
 }
 ```
 
@@ -5433,8 +5467,9 @@ The action takes the event and returns the reply type. It runs inside the
 webhook's request, once the signature is checked, and it can read and
 write like any action. Its reply is sent as the package's JSON and kept
 with the event's id, so a repeat of the same webhook gets the stored reply
-and the action doesn't run again. Twilio's own XML format waits for an XML
-byte format in a later Jadpo release.
+and the action doesn't run again. A provider that takes its replies as
+XML, as Twilio takes TwiML, says so in its package, and the reply is
+written as XML instead ([Replies in XML](#replies-in-xml)).
 
 An event that needs a reply isn't kept in the outbox, so no subscriber
 hears it: subscribing to one is `subscriber.event_invalid`.
@@ -5572,6 +5607,224 @@ A ringing call is answered `200` with
 `{"spoken":"Thanks for calling.","hangUp":true}`. If Acme Voice sends the
 same webhook again, it gets the same reply without the action running
 again.
+
+#### Replies in XML
+
+Twilio waits for TwiML, an XML document of instructions, when a call
+rings. A package whose provider takes its replies as XML says so in
+`provider.jadpo`'s `webhooks:` with `reply_format: ReplyFormat.xml`.
+The reply is then written as XML from the same type, and sent as
+`text/xml`:
+
+- **The reply type is the root element**, named by its own `wire_name:`
+  (`"Response"` for TwiML), or by its name without one.
+- **A field holding one value is an attribute**, named by its spelling:
+  text, a number, `true` or `false`, or an enum whose variants carry no
+  fields.
+- **The field marked `wire: Wire.xml_text` is the element's text**: at
+  most one in an element, and never beside child elements.
+- **An object is a child element** named by its field's spelling. **An
+  enum whose variants carry fields** is a child element named by the
+  variant's spelling, and a variant without fields is an empty one.
+- **A list is one child element per item**, named by the field's spelling
+  (a single value as its text) or, for such an enum, by each variant's.
+- **`none` is left out**, and the elements come in the order the fields
+  are declared, so the reply's verbs run in the order the app lists them.
+
+Every value is escaped, so nothing the app or a caller supplies can add an
+element, and the reply never holds a document type or an entity.
+
+```jadpo check project=l2d-twiml file=app.jadpo
+use support
+
+application {
+    connections: {
+        phone: {
+            package: TwilioVoice.v2010
+            domains: [support]
+            credential: config.twilio_credential
+            environment: config.twilio_environment
+            webhooks: {
+                secret: config.twilio_auth_token
+                replies: {
+                    incoming_call: support.answer_call
+                }
+            }
+        }
+    }
+}
+```
+
+```jadpo check project=l2d-twiml file=config.jadpo hidden
+config {
+    twilio_auth_token: Text {
+        secret: true
+    }
+    twilio_credential: Text {
+        secret: true
+    }
+    twilio_environment: ProviderEnvironment
+}
+```
+
+```jadpo check project=l2d-twiml file=shared/providers/twilio_voice/v2010/package.jadpo hidden
+/// Twilio's calls, answered with TwiML.
+package TwilioVoice.v2010 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=l2d-twiml file=shared/providers/twilio_voice/v2010/provider.jadpo
+/// Twilio's API, whose calls wait for TwiML in the webhook's response.
+provider {
+    protocol: Protocol.form_http
+    credential: CredentialScheme.basic
+    hosts: {
+        live: "https://api.twilio.com"
+        sandbox: "https://api.twilio.com"
+    }
+    webhooks: {
+        check: SignatureScheme.twilio
+        event_id: "CallSid"
+        event_type: "CallStatus"
+        reply_format: ReplyFormat.xml
+    }
+}
+```
+
+```jadpo check project=l2d-twiml file=shared/providers/twilio_voice/v2010/types/voice_response.jadpo
+/// TwiML: what Twilio does with a call, verb by verb.
+public type VoiceResponse = Object {
+    wire_name: "Response"
+    verbs: List<Verb>
+}
+```
+
+```jadpo check project=l2d-twiml file=shared/providers/twilio_voice/v2010/types/verb.jadpo
+/// One TwiML verb.
+public type Verb = Enum {
+    say: {
+        wire_name: "Say"
+        words: Text {
+            wire: Wire.xml_text
+        }
+        voice: Text?
+        language: Text?
+    }
+    gather: {
+        wire_name: "Gather"
+        input: GatherInput
+        timeout: Int?
+        num_digits: Int? {
+            wire_name: "numDigits"
+        }
+        prompts: List<GatherPrompt>
+    }
+    hangup: {
+        wire_name: "Hangup"
+    }
+}
+```
+
+```jadpo check project=l2d-twiml file=shared/providers/twilio_voice/v2010/types/gather_prompt.jadpo
+/// What a caller hears while `<Gather>` listens.
+public type GatherPrompt = Enum {
+    say: {
+        wire_name: "Say"
+        words: Text {
+            wire: Wire.xml_text
+        }
+    }
+    pause: {
+        wire_name: "Pause"
+        length: Int?
+    }
+}
+```
+
+```jadpo check project=l2d-twiml file=shared/providers/twilio_voice/v2010/types/gather_input.jadpo
+/// What `<Gather>` listens for.
+public type GatherInput = Enum {
+    dtmf
+    speech
+    dtmf_or_speech: {
+        wire_name: "speech dtmf"
+    }
+}
+```
+
+```jadpo check project=l2d-twiml file=shared/providers/twilio_voice/v2010/events/incoming_call.jadpo
+/// A call is ringing, and waits for TwiML.
+public type IncomingCall = Event {
+    wire_name: "ringing"
+    reply: VoiceResponse
+    occurred_at: Instant
+    call_sid: Text {
+        wire_name: "CallSid"
+    }
+    from: Text {
+        wire_name: "From"
+    }
+}
+```
+
+```jadpo check project=l2d-twiml file=domains/support/entities/answered_call.jadpo hidden
+/// A call the desk answered.
+entity AnsweredCall {
+    id: Uuid
+    call_sid: Text
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+```
+
+```jadpo check project=l2d-twiml file=domains/support/actions/answer_call.jadpo migrate=initial
+use shared/providers/twilio_voice
+
+/// Asks a caller which desk they want.
+action answer_call(event: TwilioVoice.IncomingCall) -> TwilioVoice.VoiceResponse {
+    return TwilioVoice.VoiceResponse {
+        verbs: [
+            TwilioVoice.Verb.gather {
+                input: TwilioVoice.GatherInput.dtmf_or_speech
+                timeout: 3
+                num_digits: 1
+                prompts: [
+                    TwilioVoice.GatherPrompt.say {
+                        words: "Please press 1 or say sales for sales."
+                    }
+                ]
+            }
+        ]
+    }
+}
+```
+
+```jadpo check project=l2d-twiml file=domains/support/actions/answer_call.test.jadpo
+use shared/providers/twilio_voice
+
+test "a caller is asked which desk they want" {
+    var reply: TwilioVoice.VoiceResponse = answer_call(
+        TwilioVoice.IncomingCall {
+            occurred_at: Instant("2026-12-01T09:00:00Z")
+            call_sid: "CA100"
+            from: "+447700900123"
+        }
+    )
+    assert list.count(reply.verbs) == 1
+}
+```
+
+A ringing call is answered `200` as `text/xml` with Twilio's own
+`<Gather>` example, without the whitespace:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?><Response><Gather input="speech dtmf" timeout="3" numDigits="1"><Say>Please press 1 or say sales for sales.</Say></Gather></Response>
+```
 
 ### Handshakes
 
@@ -6192,6 +6445,15 @@ provide email {
     limits: {
         attachments: 10mb
     }
+    domain: {
+        dkim: {
+            selectors: ["*pm"]
+        }
+        return_path: {
+            at: "pm-bounces"
+            cname: "pm.mtasv.net"
+        }
+    }
 }
 ```
 
@@ -6214,6 +6476,21 @@ provide email {
   `limits: { attachments: }`, the total size the provider accepts. A
   provider that can't send attachments stays a package, but can't be the
   email connection.
+- **The records a mail provider needs.** `domain:` in `provide email`
+  declares what the provider needs in the sending domain's DNS, so
+  `jadpo email check-domain` checks those and names the record to add
+  ([`jadpo email check-domain`](16-built-in-services.md#jadpo-email-check-domain)):
+  `spf: { at: include: }`, the SPF record at `at:` under the domain, or
+  the domain itself, and the provider's include; `dkim: { selectors:
+  cname: }`, the selectors it signs with and, when it keeps the keys, the
+  name each selector's `CNAME` points to; and `return_path: { at: }`
+  with `mx:` or `cname:`, where its bounces go. Names are text, `at:` the
+  labels before the domain (`"send"` is `send.<domain>`); in a selector
+  and a name a record points to, `*` stands for what differs by account
+  or region, as Postmark's `*pm` selectors and Resend's
+  `feedback-smtp.*.amazonses.com` do. Each part may be left out; a
+  package with no `domain:` gets the generic checks. Anything else, or a
+  name that isn't one, is `package.provider_invalid`.
 - **Emails without an idempotency key.** Postmark, SES, SendGrid and
   Mailgun take no idempotency key, so an email whose sending ends in
   `outcome_unknown` is parked rather than sent again
@@ -6486,7 +6763,9 @@ public type BookingId = Text {
 ```jadpo check project=e72d-development file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -6972,7 +7251,8 @@ bar, and what `jadpo package verify --json` writes.
 > service Jadpo runs" and "the address its connection gives" where it names
 > none. Each marked field is listed for each host it reaches, with its
 > operation and categories, and `decided_only` when the value only decides
-> what is sent. `storable_types` are every public type of a library
+> what is sent; `not_personal` lists each field labelled `personal: none`
+> the same way, with its operation. `storable_types` are every public type of a library
 > package, and of a provider's only the plain values, never an object or
 > an enum. `standard_candidates` are `package.standard_candidate`'s
 > findings on the package's types, which a package that compiles has
@@ -6989,7 +7269,10 @@ bar, and what `jadpo package verify --json` writes.
 > to an entry's facts one `retyped`, whose `detail` says what it says now
 > and what it said (`max_length: 30, was max_length: 20`). Descriptions,
 > files, sources and recordings alone aren't changes. Comparing the two
-> releases' facts gives `personal_data_sent`, once per field and host. A
+> releases' facts gives `personal_data_sent`, once per field and host, and
+> `marked_not_personal`, once per field, where a field the last release
+> sent with a category is now labelled `none` (`Customer.notes, was
+> health`). A
 > last release this Jadpo can't compile has no facts, so everything now
 > sent counts as new. `jadpo package check` writes `CHANGELOG.md`'s list
 > from these entries, a line each, and a first release's list is "first
@@ -7731,10 +8014,15 @@ again, and how its answer is classified and read.
 - **How the input is sent.** Written as the package's JSON, its members
   by their spellings on the wire; each placeholder in `path:` takes the
   member of its spelling, as text, escaped, as one segment (a value that
-  would leave it, empty, `.` or `..`, is a fault, and nothing is sent);
-  the rest is a `GET`'s or
-  `DELETE`'s query (a list as the key repeated, `none` left out, an
-  object as its JSON) and every other method's body, where a field
+  would leave it, empty, `.` or `..`, is a fault, and nothing is sent).
+  A path may end in a fixed query, `?name=value` joined by `&`, each name
+  and value plain letters, digits, `-`, `_`, `.` or `~` and never a
+  placeholder, sent as written whatever the method, as Gemini's
+  `streamGenerateContent?alt=sse` asks for server-sent events; a fragment,
+  or a query with a placeholder, is `package.operation_invalid`. The rest
+  is a `GET`'s or
+  `DELETE`'s query, after a fixed one (a list as the key repeated, `none`
+  left out, an object as its JSON) and every other method's body, where a field
   that is `none`, at any depth, is left out rather than sent as `null`,
   which some providers refuse. The body is written as the provider's
   `protocol:` says: `json_http` and `aws_json` its JSON; `form_http`
@@ -8710,9 +8998,38 @@ kept and limited.
   decides it and its client fields
   ([Field restrictions](09-policy.md#field-restrictions)).
 
+- **Replies in XML.** `reply_format:` in `webhooks:` names
+  `ReplyFormat.json`, what a reply is when it is left out, or
+  `ReplyFormat.xml` (`package.provider_invalid` otherwise). With `xml`,
+  each reply is written by its type's codec as XML rather than JSON, its
+  built-in encodings and spellings the same, and sent `200` as
+  `text/xml`: `<?xml version="1.0" encoding="UTF-8"?>` and the root
+  element, with no whitespace, document type, entity, comment or
+  processing instruction. The root is named by the reply type's own
+  `wire_name:`, which no other object type gives
+  (`package.wire_name_invalid`), or by its name. Each spelling that
+  names an element or attribute is an XML name: a letter or `_`, then
+  letters, digits, `_`, `-` and `.`, no `:`, not starting with `xml` in
+  any case (`package.wire_name_invalid`). A field is an attribute when
+  it holds one value written as one JSON string, number or boolean, the
+  element's text when it says `wire: Wire.xml_text`, a child element
+  when it holds an object or an enum any of whose variants carries
+  fields, and a list or set of child elements; a map, a list of lists,
+  a standard type written as several members (`Money`), `decode:` and
+  `encode:`, `wire_parts:`, a second text field and a text field beside
+  child elements are `package.wire_invalid` at the field, and so is
+  `Wire.xml_text` in a type no reply written as XML reaches. Text is
+  escaped `&amp;`, `&lt;` and `&gt;`, a carriage return `&#13;`;
+  an attribute, in double quotes, also `&quot;`, `&#9;` and `&#10;`. A
+  value holding a character XML 1.0 can't carry, a control character
+  but a tab, a line feed or a carriage return, or U+FFFE or U+FFFF, is a
+  fault: the claim is given back and the provider answered `500`, never a
+  reply with the character dropped. A repeat is answered with the kept
+  reply as `text/xml`. Nothing in Jadpo reads XML: Twilio sends its
+  webhooks as forms.
+
 > Graph's own notification check, its `clientState` in the body, isn't a
-> signature scheme yet. Twilio's TwiML replies wait for an XML byte
-> format.
+> signature scheme yet.
 
 
 ## Package actions and recipes
@@ -9181,8 +9498,12 @@ public resource bookings {
 ```jadpo check project=p71-own file=shared/providers/acme_couriers/v1/types/create_booking.jadpo
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
-    slot: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
+    slot: Text {
+        personal: none
+    }
 }
 ```
 

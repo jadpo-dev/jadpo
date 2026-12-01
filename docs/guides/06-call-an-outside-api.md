@@ -48,7 +48,10 @@ provider {
 ```
 
 The types the API takes and gives, each `public` so the app can use
-them:
+them. Every field the package sends says whether it can hold personal
+data: a category such as `personal: PersonalData.contact` where it may, or
+`personal: none` where it never does, as a book's ISBN never does
+([What a package sends](../language/15-personal-data.md#what-a-package-sends)):
 
 `shared/providers/open_shelf/v1/types/isbn_lookup.jadpo`:
 
@@ -58,6 +61,7 @@ public type IsbnLookup = Object {
     isbn: Text {
         min_length: 10
         max_length: 13
+        personal: none
     }
 }
 ```

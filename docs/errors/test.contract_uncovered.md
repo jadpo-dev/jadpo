@@ -72,7 +72,9 @@ public resource parcels {
 ```jadpo check project=e-contract-uncovered file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    parcel_id: Text
+    parcel_id: Text {
+        personal: none
+    }
 }
 ```
 
@@ -256,7 +258,9 @@ public resource parcels {
 ```jadpo check project=e-contract-uncovered-fixed file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    parcel_id: Text
+    parcel_id: Text {
+        personal: none
+    }
 }
 ```
 

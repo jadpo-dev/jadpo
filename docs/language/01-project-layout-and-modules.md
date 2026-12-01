@@ -981,9 +981,10 @@ is in `<folder>/<name>.jadpo`; it is a built-in; or it is declared in this
 file.
 
 The standard library's namespaces are `list`, `set`, `map`, `range`,
-`integer`, `decimal`, `money`, `units`, `text`, `markup`, `bytes`, `hash`,
-`encoding`, `crypto`, `random`, `json`, `csv`, `tsv`, `json_lines`,
-`temporal`, `locale`, `colour`, `media`, `web`, `semver`, `names`, `geo` and `ai`
+`integer`, `decimal`, `money`, `postal`, `units`, `text`, `markup`,
+`bytes`, `hash`, `encoding`, `crypto`, `random`, `json`, `csv`, `tsv`,
+`json_lines`, `icalendar`, `temporal`, `locale`, `colour`, `media`, `web`,
+`semver`, `names`, `geo` and `ai`
 ([Standard library](19-standard-library.md)). Each is reserved by
 `semantic.standard_namespace_reserved`, so nothing in a project can take
 its name. Fields and named arguments keep every word: `note.text` and

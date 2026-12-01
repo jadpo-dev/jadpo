@@ -1765,6 +1765,13 @@ impl Answers<'_> {
                     conform_fake::put(&mut answer, &place, &J::from(count));
                 }
             }
+            // More places the output is added up from (chunk L2h): none
+            // used, so the output's count is the one expected.
+            for path in &usage.output_also {
+                if let Some(place) = self.wire(codec, at.as_deref(), path) {
+                    conform_fake::put(&mut answer, &place, &J::from(0));
+                }
+            }
         }
         Ok(answer)
     }

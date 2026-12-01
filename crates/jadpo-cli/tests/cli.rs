@@ -81,6 +81,7 @@ Look things up
   trace         Show what one request did
   incident      Explain a production event
   path          Draw the way a request went
+  replay        Replay a request a deployment recorded
   traces        List the requests jadpo dev traced
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
@@ -180,6 +181,7 @@ Look things up
   trace         Show what one request did
   incident      Explain a production event
   path          Draw the way a request went
+  replay        Replay a request a deployment recorded
   traces        List the requests jadpo dev traced
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
@@ -380,6 +382,7 @@ fn help_json_is_the_whole_command_reference() {
             "trace",
             "incident",
             "path",
+            "replay",
             "traces",
             "metrics",
             "logs",
@@ -608,12 +611,12 @@ fn an_unknown_command_with_nothing_near_points_at_help() {
 
 #[test]
 fn commands_that_are_not_built_yet_are_unknown() {
-    let output = jadpo(&["replay"]);
+    let output = jadpo(&["mcp"]);
     assert_eq!(output.code, 2);
     assert!(
         output
             .stderr
-            .starts_with("error: `replay` isn't a jadpo command"),
+            .starts_with("error: `mcp` isn't a jadpo command"),
         "{}",
         output.stderr
     );
@@ -876,6 +879,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "trace\tShow what one request did",
             "incident\tExplain a production event",
             "path\tDraw the way a request went",
+            "replay\tReplay a request a deployment recorded",
             "traces\tList the requests jadpo dev traced",
             "metrics\tAdd up the metrics jadpo dev kept",
             "logs\tList the log events jadpo dev kept",

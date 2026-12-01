@@ -243,6 +243,46 @@ fn jadpo(cwd: &Path, args: &[&str]) -> Output {
     output
 }
 
+/// `jadpo` run after an agent has labelled each field the import left
+/// without a personal-data label, as its "To check" asks (area 15, "What a
+/// package sends"): these documents' ids, counts and choices never hold
+/// personal data, so each is labelled `personal: none`.
+fn labelled(cwd: &Path, args: &[&str]) -> Output {
+    let report = json(&jadpo(cwd, &["check", "--json"]));
+    let mut places: Vec<(String, usize)> = report["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|found| found["rule"] == "package.personal_unlabelled")
+        .filter_map(|found| {
+            let at = &found["location"];
+            Some((
+                at["path"].as_str()?.to_string(),
+                at["line"].as_u64()? as usize,
+            ))
+        })
+        .collect();
+    places.sort();
+    places.dedup();
+    for (path, line) in places.into_iter().rev() {
+        let text = read(cwd, &path);
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let at = line - 1;
+        if lines[at].ends_with('{') {
+            let close = (at + 1..lines.len())
+                .find(|i| lines[*i] == "    }")
+                .expect("its block's end");
+            lines.insert(close, "        personal: none".to_string());
+        } else {
+            lines[at].push_str(" {");
+            lines.insert(at + 1, "    }".to_string());
+            lines.insert(at + 1, "        personal: none".to_string());
+        }
+        write(cwd, &path, &(lines.join("\n") + "\n"));
+    }
+    jadpo(cwd, args)
+}
+
 fn json(output: &Output) -> serde_json::Value {
     serde_json::from_str(&output.stdout).expect("a JSON report")
 }
@@ -269,7 +309,7 @@ fn orders_document(dir: &tempdir::Dir) -> PathBuf {
     let updated = jadpo(&root, &["records", "update"]);
     assert_eq!(updated.code, 0, "{}", updated.stdout);
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}", checked.stdout);
     root.join("build/openapi/main.json")
 }
@@ -295,6 +335,12 @@ fn a_jadpo_applications_document_imports_exactly() {
     types       3
     failures    2
 
+To check
+  Check what the provider does with each field sent, then label it `personal:
+  PersonalData.<category>`, or `personal: none` if it can never hold personal
+  data (agent)
+    AddMemo.text, V1MemosGetInput.memo_id
+
 To review
   Once the app calls its operations, go through each type they reach against
   the provider's documentation: use the standard type wherever one fits, add a
@@ -303,7 +349,7 @@ To review
   then add the type to `reviewed:` in `imported:`. `jadpo check` lists them
   (agent)
 
-imported: 2 operations, 3 types, 2 failures
+imported: 2 operations, 3 types, 2 failures, 2 to check
 
 next: jadpo check  checks the package with the app
 "
@@ -379,7 +425,7 @@ public resource v1_memos {
             .exists()
     );
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}", checked.stdout);
     // Importing the same document again changes nothing.
     let again = jadpo(
@@ -532,7 +578,7 @@ public type Booking = Object {
             .all(|finding| finding["decides"] == "agent")
     );
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}", checked.stdout);
 }
 
@@ -600,7 +646,7 @@ fn importing_again_keeps_corrections_and_adds_what_is_new() {
     };
     assert!(provider.contains(&format!("sha256:{digest}")), "{provider}");
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}", checked.stdout);
 }
 
@@ -649,7 +695,7 @@ fn importing_again_keeps_a_rename() {
         );
     }
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}", checked.stdout);
 }
 
@@ -846,6 +892,11 @@ To check
   decline `package.standard_candidate` with the reason (agent)
     Charge.created
 
+  Check what the provider does with each field sent, then label it `personal:
+  PersonalData.<category>`, or `personal: none` if it can never hold personal
+  data (agent)
+    ChargesGetChargesInput.id
+
 To review
   Once the app calls its operations, go through each type they reach against
   the provider's documentation: use the standard type wherever one fits, add a
@@ -854,7 +905,7 @@ To review
   then add the type to `reviewed:` in `imported:`. `jadpo check` lists them
   (agent)
 
-imported: 1 operation, 3 types, 4 to check
+imported: 1 operation, 3 types, 5 to check
 
 next: jadpo check  checks the package with the app
 "
@@ -898,7 +949,7 @@ public type Charge = Object {
     // What the importer wasn't sure of stops `check` until it is swapped
     // or declined.
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check", "--json"]);
+    let checked = labelled(&root, &["check", "--json"]);
     assert_ne!(checked.code, 0, "{}", checked.stdout);
     let rules: Vec<String> = json(&checked)["diagnostics"]
         .as_array()
@@ -926,7 +977,7 @@ public type Charge = Object {
         );
     write(&root, &charge, &swapped);
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}", checked.stdout);
     // Importing again keeps the swaps, and has nothing more to flag.
     let again = jadpo(
@@ -966,7 +1017,7 @@ fn a_guess_declined_with_a_reason_passes() {
         );
     write(&root, charge, &declined);
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}", checked.stdout);
     let listed = jadpo(&root, &["declines", "list"]);
     assert!(
@@ -1001,7 +1052,7 @@ fn the_review_is_scoped_to_what_the_app_calls() {
   then add the type to `reviewed:` in `imported:`. `jadpo check` lists them
   (agent)
 
-imported: 1 operation, 3 types, 4 to check
+imported: 1 operation, 3 types, 5 to check
 "
         ),
         "{}",
@@ -1021,7 +1072,7 @@ imported: 1 operation, 3 types, 4 to check
     write(&root, &charge, &declined);
     // Nothing called, nothing to review.
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(checked.stdout, "checked: 7 files\n");
     // The app calls one operation: the types it reaches are to review,
     // and the call to confirm.
@@ -1041,7 +1092,7 @@ imported: 1 operation, 3 types, 4 to check
         "use app { payments }\nuse shared/providers/tidepay\n\n/// Looks a charge up.\naction look_up(input: Tidepay.ChargesGetChargesInput) -> Tidepay.Charge {\n    return payments.charges.get_charges(input)\n}\n",
     );
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}", checked.stdout);
     assert_eq!(
         checked.stdout,
@@ -1084,7 +1135,7 @@ checked: 3 to review, 1 unconfirmed, 9 files
     };
     write(&root, &provider, &listed("Chrage"));
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check", "--json"]);
+    let checked = labelled(&root, &["check", "--json"]);
     assert_ne!(checked.code, 0);
     let diagnostics = &json(&checked)["diagnostics"];
     assert_eq!(diagnostics[0]["rule"], "package.provider_invalid");
@@ -1100,7 +1151,7 @@ checked: 3 to review, 1 unconfirmed, 9 files
         &listed("Charge, ChargesGetChargesInput, Shop"),
     );
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(
         checked.stdout,
         "Not yet confirmed
@@ -1117,7 +1168,7 @@ checked: 1 unconfirmed, 9 files
         "{}\n",
     );
     jadpo(&root, &["records", "update"]);
-    let checked = jadpo(&root, &["check"]);
+    let checked = labelled(&root, &["check"]);
     assert_eq!(checked.stdout, "checked: 9 files\n");
     // Importing again keeps the list, less `Shop`, which the description
     // added to and so is to review again.

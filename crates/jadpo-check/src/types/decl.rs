@@ -784,14 +784,16 @@ impl Decls<'_> {
                 && longitude_named(&field.name)
                 && built_on(field, &[Prim::Int, Prim::Decimal])
         });
-        // The fields already marked `personal:`, which say what they hold.
+        // The fields already marked `personal:` with a category, which say
+        // what they hold; `personal: none` says a field holds none, which
+        // its name may question.
         let marked: Vec<&str> = lines
             .iter()
             .filter_map(|line| match line {
                 Line::Field { name, settings, .. }
-                    if settings
-                        .iter()
-                        .any(|(key, _)| key == crate::ai_personal::PERSONAL) =>
+                    if settings.iter().any(|(key, value)| {
+                        key == crate::ai_personal::PERSONAL && *value != Const::None
+                    }) =>
                 {
                     Some(name.as_str())
                 }
@@ -1570,11 +1572,41 @@ impl Decls<'_> {
                 );
                 continue;
             }
-            if field.is_some_and(|field| field.later)
+            // `total:` is kept by the runtime from an entity's records
+            // (area 5, "Totals the runtime keeps"; chunk Q17); an event or
+            // an email is sent as written.
+            if let Some(field) = field.filter(|field| field.later && !field.entity)
+                && key == "total"
+            {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::DATA_TOTAL_INVALID,
+                        "`total:` is a setting of an entity's fields",
+                    )
+                    .at(key_span, "not on an entity")
+                    .reason(format!(
+                        "A total is kept on a stored record, changed in the same transaction as each write to the records it counts; `{}` is sent as it was written, and nothing keeps a total in it.",
+                        match &field.ty {
+                            Ty::Field(host, _) => host.clone(),
+                            other => other.to_string(),
+                        }
+                    ))
+                    .next("Remove `total:`, and keep the total on an entity's field"),
+                );
+                continue;
+            }
+            if let Some(later) = field.filter(|field| field.later)
                 && LATER_FIELD_SETTINGS.contains(&key.as_str())
             {
                 // Read for what reaches a model (area 21; chunk 5.5v5b).
-                if let Some(problem) = crate::ai_personal::mark_problem(&key, &value, value_span) {
+                // `personal: none` labels only what a package sends (area
+                // 15, "What a package sends"; chunk K8).
+                let problem = if key == crate::ai_personal::PERSONAL && value == Const::None {
+                    crate::ai_personal::none_problem(value_span, &later.ty, false, None)
+                } else {
+                    crate::ai_personal::mark_problem(&key, &value, value_span)
+                };
+                if let Some(problem) = problem {
                     self.out.push(problem);
                 }
                 continue;
@@ -1586,7 +1618,21 @@ impl Decls<'_> {
             if let Some(field) = field
                 && key == crate::ai_personal::PERSONAL
             {
-                if field.marked {
+                if field.marked && value == Const::None {
+                    // A package's field that never holds personal data
+                    // (area 15, "What a package sends"; chunk K8), unless
+                    // its type always may.
+                    let standard =
+                        crate::ai_personal::standard_personal(self.table, &field.declared);
+                    if let Some(problem) = crate::ai_personal::none_problem(
+                        value_span,
+                        &field.ty,
+                        true,
+                        standard.first().map(|(name, _)| name.as_str()),
+                    ) {
+                        self.out.push(problem);
+                    }
+                } else if field.marked {
                     if let Some(problem) =
                         crate::ai_personal::mark_problem(&key, &value, value_span)
                     {
@@ -2137,6 +2183,9 @@ impl Decls<'_> {
             WireEncoding::Base64 => representation == Some(Prim::Text),
             WireEncoding::JsonText => true,
             WireEncoding::MinorUnits => prim == Some(Prim::Money),
+            // Where it may be, and on what, is a reply written as XML's to
+            // say (`crate::xml_replies`; chunk L2d).
+            WireEncoding::XmlText => true,
         };
         let shown = field.declared.to_string();
         if !fits {
@@ -2915,9 +2964,11 @@ fn unbuilt_field_setting(key: &str, entity: bool) -> Option<(&'static str, &'sta
 /// since chunk 5.5v5b, an entity's field's `retention:` by
 /// [`crate::data::retention`] (chunk P2), and its `erase:` by
 /// [`crate::erasure`] (chunk P3), and its `encrypted:` by
-/// [`crate::data::sealed`] (chunk P9). An event's `retention:` is refused
-/// before this ([`unbuilt_field_setting`]), and its `erase:` too.
-const LATER_FIELD_SETTINGS: [&str; 14] = [
+/// [`crate::data::sealed`] (chunk P9), and its `total:` by
+/// [`crate::data::totals`] (chunk Q17). An event's `retention:` is refused
+/// before this ([`unbuilt_field_setting`]), and its `erase:` and `total:`
+/// too.
+const LATER_FIELD_SETTINGS: [&str; 15] = [
     "encrypted",
     "erase",
     "generated",
@@ -2930,6 +2981,7 @@ const LATER_FIELD_SETTINGS: [&str; 14] = [
     "role",
     "store",
     "to_models",
+    "total",
     "types",
     "unique",
 ];

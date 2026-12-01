@@ -203,3 +203,24 @@ pub fn rules(layout: Layout, files: &[(&str, &str)]) -> Vec<String> {
 }
 
 pub const APP: (&str, &str) = ("app.jadpo", "application {}\n");
+
+/// `fields`, a type's field lines, each a field of its own without a block
+/// given `personal: <label>` (area 15, "What a package sends"): what a
+/// provider package's operation sends carries a label.
+pub fn labelled(fields: &str, label: &str) -> String {
+    fields
+        .lines()
+        .map(|line| {
+            let field = line.starts_with("    ")
+                && !line.starts_with("     ")
+                && line.contains(": ")
+                && !line.ends_with('{')
+                && !line.trim_start().starts_with("decline ");
+            if field {
+                format!("{line} {{\n        personal: {label}\n    }}\n")
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect()
+}

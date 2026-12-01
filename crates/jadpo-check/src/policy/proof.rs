@@ -332,6 +332,12 @@ impl<'a> Prover<'a> {
         })
     }
 
+    /// Whether `facts` show the caller passes one of `grants`, a field's
+    /// own list, on a record of `entity`.
+    pub fn passes_any(&self, entity: &str, facts: &Facts, grants: &[Grant]) -> bool {
+        self.proves_on(entity, facts, grants)
+    }
+
     /// Whether `facts` show the caller passes `grants` on a record of
     /// `entity`, within its tenant: a write's check.
     pub fn passes(&self, entity: &str, facts: &Facts, grants: &[Grant]) -> bool {
@@ -462,6 +468,81 @@ impl<'a> Prover<'a> {
                         push(Fact::Tenant);
                     }
                 }
+            }
+        }
+        out
+    }
+
+    /// What a caller with `facts` on a record of `parent` is known to pass
+    /// on any record of `child` whose reference `via` points at it (area 5,
+    /// "Totals the runtime keeps"; chunk Q17): what holds of them whatever
+    /// the record, and their tenant, when the reference keeps the child in
+    /// the parent's. Nothing about who the parent's record names says who
+    /// a child's does.
+    pub fn down(&self, parent: &str, via: &str, child: &str, facts: &Facts) -> Facts {
+        let mut out: Facts = Vec::new();
+        let mut push = |fact: Fact| {
+            if !out.contains(&fact) {
+                out.push(fact);
+            }
+        };
+        let theirs = self
+            .policies
+            .entity(child)
+            .and_then(|policy| policy.tenancy.as_ref());
+        let own = self
+            .policies
+            .entity(parent)
+            .and_then(|policy| policy.tenancy.as_ref());
+        // The child's tenant is the parent's: the reference keeps it there,
+        // or the parent is the tenant and the child belongs to it by it.
+        let shared = match (own, theirs) {
+            (Some(_), Some(_)) if self.policies.kept_in_tenant(child, parent).is_some() => true,
+            (Some(own), Some(theirs)) => own.via == "id" && theirs.via == via,
+            _ => false,
+        };
+        let tenants = &self.policies.root().tenant_memberships;
+        for fact in facts {
+            match fact {
+                Fact::Grant(grant @ (Grant::Public | Grant::Signed | Grant::System)) => {
+                    push(Fact::Grant(grant.clone()));
+                }
+                Fact::Grant(Grant::Role {
+                    membership,
+                    role,
+                    via: None,
+                }) => {
+                    push(Fact::Grant(Grant::Role {
+                        membership: membership.clone(),
+                        role: role.clone(),
+                        via: None,
+                    }));
+                }
+                Fact::Grant(Grant::Role {
+                    membership,
+                    role,
+                    via: Some(through),
+                }) => {
+                    push(Fact::Grant(Grant::Signed));
+                    // A role held in the parent's tenant is held in the
+                    // child's, when they share it.
+                    if shared
+                        && tenants.contains(membership)
+                        && let (Some(own), Some(theirs)) = (own, theirs)
+                        && *through == own.via
+                    {
+                        push(Fact::Grant(Grant::Role {
+                            membership: membership.clone(),
+                            role: role.clone(),
+                            via: Some(theirs.via.clone()),
+                        }));
+                    }
+                }
+                Fact::Grant(Grant::Caller { .. }) | Fact::Member(_) => {
+                    push(Fact::Grant(Grant::Signed));
+                }
+                Fact::Tenant if shared => push(Fact::Tenant),
+                Fact::Tenant | Fact::Fresh | Fact::MaybeHidden => {}
             }
         }
         out

@@ -1595,6 +1595,18 @@ impl Body<'_> {
                 self.texts_argument(&value, &given, written, &name);
                 continue;
             }
+            // A map keyed by identities (`icalendar.write`'s events, area
+            // 19, "Calendar files"): any map whose keys are built on
+            // `Uuid`, as an app's are, and whose values are the
+            // parameter's. A map written out takes the parameter's type.
+            if let Ty::Map(key, item) = &param
+                && **key == Ty::Prim(Prim::Uuid)
+                && let Some(given) = &ty
+            {
+                let name = params[*slot].0.clone();
+                self.identities_argument(&value, given, item, written, &name);
+                continue;
+            }
             let expected = substitute(&param, &bound);
             // A value that may be `none` (`header: Text?`) takes a value
             // built on the type, or one that may be `none`.
@@ -2483,6 +2495,46 @@ impl Body<'_> {
         if !built {
             self.require(value, &ty, expected);
         }
+    }
+
+    /// A map keyed by identities, for `icalendar.write` (area 19, "Calendar
+    /// files"): any map whose keys are built on `Uuid` and whose
+    /// values are `item`, as `text.join` takes any list of text.
+    fn identities_argument(
+        &mut self,
+        value: &Expr,
+        given: &Ty,
+        item: &Ty,
+        written: &str,
+        param: &str,
+    ) {
+        if given.has_error() {
+            return;
+        }
+        let fits = match self.table.structure(given) {
+            Ty::Map(key, held) if !self.table.is_nullable(given) => {
+                !self.table.is_nullable(&key)
+                    && self.table.representation(&key) == Some(Prim::Uuid)
+                    && self.table.assignable(&held, item)
+            }
+            _ => false,
+        };
+        if fits {
+            return;
+        }
+        let span = self.span(value);
+        self.out.push(
+            Diagnostic::new(
+                &rule::TYPE_MISMATCH,
+                format!("`{given}` can't be used where a map of `{item}` by identity is required"),
+            )
+            .at(span, format!("this is `{given}`"))
+            .reason(format!(
+                "`{written}`'s `{param}` takes a map whose keys are built on `Uuid`, each the identity the app keeps its `{item}` by, and whose values are `{item}`; `{given}` is {}.",
+                super::super::literal::what(self.table, given)
+            ))
+            .next(format!("Pass a `Map` of `{item}` keyed by a type built on `Uuid` here")),
+        );
     }
 
     /// Binds the type variables in `param` from an argument's type, read

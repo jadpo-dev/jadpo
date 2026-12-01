@@ -1,0 +1,6 @@
+use lending/types { ReaderEmail }
+
+/// Who borrows a book.
+type Loan = Input {
+    email: ReaderEmail
+}

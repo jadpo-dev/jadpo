@@ -352,7 +352,7 @@ provider {
     ),
     (
         "shared/providers/acme_pay/v1/types/pay_request.jadpo",
-        "/// What each call takes.\npublic type PayRequest = Object {\n    reference: Reference\n}\n",
+        "/// What each call takes.\npublic type PayRequest = Object {\n    reference: Reference {\n        personal: none\n    }\n}\n",
     ),
     (
         "shared/providers/acme_pay/v1/types/pay_reply.jadpo",
@@ -858,6 +858,11 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
                 "compiled-erasure-log-in-files",
             )
             .expect("it checks"),
+        ),
+        (
+            "a model asked through Gemini's package".into(),
+            corpus_project(&crate::ai_packages::gemini_files(), "compiled-gemini")
+                .expect("it checks"),
         ),
         (
             "ai calls kept".into(),

@@ -191,6 +191,7 @@ spelling with `wire_name:`:
 public type ParcelLookup = Object {
     parcel_id: Text {
         wire_name: "parcelId"
+        personal: none
     }
 }
 ```
@@ -279,7 +280,9 @@ provider {
 ```jadpo check project=e72c-operation-fix-2 file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    parcel_id: Text
+    parcel_id: Text {
+        personal: none
+    }
 }
 ```
 
@@ -339,7 +342,9 @@ provider {
 ```jadpo check project=e72f-failures-alike-fix file=shared/providers/postcodes_io/v1/types/outcode_lookup.jadpo hidden
 /// Which outward code to look up.
 public type OutcodeLookup = Object {
-    outcode: Text
+    outcode: Text {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -408,7 +413,9 @@ provider {
 ```jadpo check project=e72f-failures-alike-fix-2 file=shared/providers/postcodes_io/v1/types/outcode_lookup.jadpo hidden
 /// Which outward code to look up.
 public type OutcodeLookup = Object {
-    outcode: Text
+    outcode: Text {
+        personal: PersonalData.contact
+    }
 }
 ```
 

@@ -1,0 +1,29 @@
+public resource models {
+    generate_content: {
+        method: HttpMethod.post
+        path: "/v1beta/models/{model}:generateContent"
+        input: GenerateContentRequest
+        output: GenerateContentResponse
+        changes: false
+        source: PackageSource.written
+        docs: "https://ai.google.dev/api/generate-content"
+    }
+    stream_generate_content: {
+        method: HttpMethod.post
+        path: "/v1beta/models/{model}:streamGenerateContent?alt=sse"
+        input: GenerateContentRequest
+        output: GenerateContentResponse
+        changes: false
+        source: PackageSource.written
+        docs: "https://ai.google.dev/api/generate-content"
+    }
+    batch_embed_contents: {
+        method: HttpMethod.post
+        path: "/v1beta/models/{model}:batchEmbedContents"
+        input: BatchEmbedContentsRequest
+        output: BatchEmbedContentsResponse
+        changes: false
+        source: PackageSource.written
+        docs: "https://ai.google.dev/api/embeddings"
+    }
+}
