@@ -1179,6 +1179,7 @@ pub(crate) fn record_block(heading: String, record: &[ChangeEntry]) -> Block {
                 Change::Removed => (ChangeMark::Removed, "removed"),
                 Change::Retyped => (ChangeMark::Changed, "retyped"),
                 Change::NewFailure => (ChangeMark::Changed, "new failure"),
+                Change::MarkedNotPersonal => (ChangeMark::Changed, "not personal"),
                 Change::BehaviourChanged => (ChangeMark::Changed, "behaviour changed"),
             };
             let what = match entry.change {

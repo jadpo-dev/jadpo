@@ -544,6 +544,7 @@ fn registry_change(change: jadpo_registry::protocol::Change) -> &'static str {
         Change::NewFailure => "new_failure",
         Change::NewHost => "new_host",
         Change::PersonalDataSent => "personal_data_sent",
+        Change::MarkedNotPersonal => "marked_not_personal",
         Change::BehaviourChanged => "behaviour_changed",
     }
 }
@@ -563,6 +564,7 @@ fn entry_cells(entry: &Entry) -> Vec<String> {
         "new_failure" => "new failure",
         "new_host" => "new host",
         "personal_data_sent" => "personal data",
+        "marked_not_personal" => "not personal",
         "behaviour_changed" => "behaviour changed",
         other => other,
     };

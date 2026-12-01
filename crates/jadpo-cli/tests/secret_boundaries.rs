@@ -52,7 +52,7 @@ fn files_of(sandbox: &str, method: &str, path: &str) -> Vec<(String, String)> {
         ),
         package(
             "types/bind_request.jadpo",
-            "/// A sign-in to check against the directory.\npublic type BindRequest = Object {\n    user: Text\n    password: Password\n    key: ApiKey?\n}\n",
+            "/// A sign-in to check against the directory.\npublic type BindRequest = Object {\n    user: Text {\n        personal: PersonalData.identifying\n    }\n    password: Password {\n        personal: PersonalData.identifying\n    }\n    key: ApiKey? {\n        personal: none\n    }\n}\n",
         ),
         package(
             "types/bind_result.jadpo",
@@ -461,7 +461,7 @@ fn repository(name: &str, recipe: &str) -> super::http::tempdir::Dir {
     write(
         root,
         "types/bind_request.jadpo",
-        "/// A sign-in to check against the directory.\npublic type BindRequest = Object {\n    user: Text\n    password: Password\n}\n",
+        "/// A sign-in to check against the directory.\npublic type BindRequest = Object {\n    user: Text {\n        personal: PersonalData.identifying\n    }\n    password: Password {\n        personal: PersonalData.identifying\n    }\n}\n",
     );
     write(
         root,

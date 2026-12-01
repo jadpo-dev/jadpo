@@ -98,7 +98,9 @@ public resource receipts {
 ```jadpo check project=e-step-unkeyed file=shared/providers/acme_pay/v1/types/payment_request.jadpo hidden
 /// What a payment, a receipt or a statement is for.
 public type PaymentRequest = Object {
-    reference: Reference
+    reference: Reference {
+        personal: none
+    }
 }
 ```
 
@@ -254,7 +256,9 @@ public resource payments {
 ```jadpo check project=e-step-unkeyed-fix-1 file=shared/providers/acme_pay/v1/types/payment_request.jadpo hidden
 /// What a payment, a receipt or a statement is for.
 public type PaymentRequest = Object {
-    reference: Reference
+    reference: Reference {
+        personal: none
+    }
 }
 ```
 
@@ -479,7 +483,9 @@ public resource receipts {
 ```jadpo check project=e-step-unkeyed-fix-2 file=shared/providers/acme_pay/v1/types/payment_request.jadpo hidden
 /// What a payment, a receipt or a statement is for.
 public type PaymentRequest = Object {
-    reference: Reference
+    reference: Reference {
+        personal: none
+    }
 }
 ```
 
