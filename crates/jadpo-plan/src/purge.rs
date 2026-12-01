@@ -253,13 +253,15 @@ fn expired(
 /// `id`s, with the sign-in state of each record it deletes, or reaches
 /// through a cascade, of an entity someone signs in as, deleted in the
 /// same statement (area 8, "Deleting someone who signs in"; chunk
-/// 10.13b), as retention and erasure delete it. `None` when it deletes no
+/// 10.13b), as retention and erasure delete it, giving back `giving`
+/// after each `id` as `delete` does (chunk Q15). `None` when it deletes no
 /// one who signs in, so the statement stays as it is.
 pub(crate) fn signing_out(
     model: &DataModel,
     entity: &EntityModel,
     delete: &str,
     sign_in: &SignInState,
+    giving: &[String],
 ) -> Option<String> {
     let (reached, cascades) = cascades_from(model, entity)?;
     let mut removed = Vec::new();
@@ -272,7 +274,9 @@ pub(crate) fn signing_out(
         return None;
     }
     let leading = leading_to(&cascades, &removed);
-    Some(text::with_removed(delete, &leading, &removed))
+    Some(text::with_removed_giving(
+        delete, &leading, &removed, giving,
+    ))
 }
 
 /// The entities deleting a record of `entity` cascades to, its own first,

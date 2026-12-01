@@ -1033,7 +1033,7 @@ fn ids(host: &dyn Host) -> impl FnMut() -> [u8; 8] + '_ {
 /// the access records and what the runtime did information.
 pub fn level_of(event: &str) -> Level {
     match event {
-        "operation.failed" | "runtime.start_failed" => Level::Error,
+        "operation.failed" | "runtime.start_failed" | "runtime.panicked" => Level::Error,
         "failure.rejected" => Level::Info,
         _ if event.ends_with(".alert") || event.ends_with("_failed") => Level::Warn,
         "rate_limits.fallback" | "telemetry.value_refused" => Level::Warn,

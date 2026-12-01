@@ -685,3 +685,9 @@ tool
 # a write checks with `expected_version:` (area 6, "A change made from an old
 # copy"), and every release's and package's version
 version
+
+# Ordinary English and Unicode's vocabulary: a character's general category,
+# which `text`'s operations and the standard types' rules read, beside area 5's
+# shop, whose products each have one (chunk Q15)
+category
+categories

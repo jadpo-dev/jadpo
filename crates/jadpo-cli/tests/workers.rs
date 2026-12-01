@@ -45,6 +45,8 @@ mod depot;
 /// A person's erasure and the replay of its log (chunk P4c).
 mod erased;
 mod external;
+/// A fault's `.jadpo` frames and `jadpo incident` (chunk E0e).
+mod incident;
 /// Teaching example 23's kiosk (chunks 8.2b, 8.2d, 8.2i and 8.4f).
 mod kiosk;
 /// A route's own rate limit (chunk G4).

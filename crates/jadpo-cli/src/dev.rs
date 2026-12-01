@@ -402,7 +402,7 @@ impl Observer for Lines {
             fault: response.fault.as_ref().map(|fault| {
                 (
                     fault.kind.classification().to_string(),
-                    fault.stack(answered.program.places()),
+                    jadpo_runtime::deployable::request_stack(answered, fault),
                 )
             }),
             calls: response.calls.clone(),

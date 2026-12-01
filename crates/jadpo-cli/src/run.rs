@@ -550,6 +550,9 @@ pub fn spinner(args: &[String], env: &Environment) -> jadpo_term::Spinner {
         (Some("approval"), _) => "Checking",
         // Checking, writing the Rust, then cargo (chunk 8.1o).
         (Some("build"), _) => "Building",
+        // Rebuilding each event's commit once (chunk E0e); not while text
+        // is pasted at its prompt.
+        (Some("incident"), Some(_)) => "Reading the events",
         // A backfill's batches say how far they have got (chunk 5.6b).
         (Some("migrate"), Some("apply")) => "Applying migrations",
         // Against a deployment it waits for the app's tick (chunk 6.2d).

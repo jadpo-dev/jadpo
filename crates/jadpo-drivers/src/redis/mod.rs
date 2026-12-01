@@ -623,35 +623,54 @@ impl Redis {
         })
     }
 
+    /// The generations of `tags` alone, in one `MGET` (chunk Q15).
+    pub async fn generations(&self, tags: &[String]) -> Result<Vec<u64>, Error> {
+        if tags.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut command = vec![b"MGET".to_vec()];
+        command.extend(
+            tags.iter()
+                .map(|tag| jadpo_std::caches::generation_key(tag).into_bytes()),
+        );
+        let replies = self.run(&[command]).await?;
+        if let Some(message) = replies.iter().find_map(Reply::refused) {
+            return Err(Error::Refused(message.to_string()));
+        }
+        generations(replies.first(), tags.len())
+    }
+
     /// Keeps `entry` under `key` for `keep_ms`, listed under each of
-    /// `tags`, in one transaction, then reads the generations of `tags`
-    /// again, in the same write.
+    /// `listed`, in one transaction, then reads the generations of
+    /// `checked` again, in the same write.
     pub async fn keep(
         &self,
         key: &str,
         entry: &[u8],
         keep_ms: u64,
-        tags: &[String],
+        listed: &[String],
+        checked: &[String],
     ) -> Result<Vec<u64>, Error> {
         let keep = keep_ms.max(1).to_string();
-        let listed = jadpo_std::caches::LISTING_KEEP_MS.to_string();
+        let lasts = jadpo_std::caches::LISTING_KEEP_MS.to_string();
         let mut commands = vec![
             words(&[b"MULTI"]),
             words(&[b"SET", key.as_bytes(), entry, b"PX", keep.as_bytes()]),
         ];
-        for tag in tags {
+        for tag in listed {
             let listing = jadpo_std::caches::listing_key(tag);
             commands.push(words(&[b"SADD", listing.as_bytes(), key.as_bytes()]));
-            commands.push(words(&[b"PEXPIRE", listing.as_bytes(), listed.as_bytes()]));
+            commands.push(words(&[b"PEXPIRE", listing.as_bytes(), lasts.as_bytes()]));
         }
         commands.push(words(&[b"EXEC"]));
         let exec = commands.len().saturating_sub(1);
         let mut read = vec![b"MGET".to_vec()];
         read.extend(
-            tags.iter()
+            checked
+                .iter()
                 .map(|tag| jadpo_std::caches::generation_key(tag).into_bytes()),
         );
-        if !tags.is_empty() {
+        if !checked.is_empty() {
             commands.push(read);
         }
         let replies = self.run(&commands).await?;
@@ -667,10 +686,10 @@ impl Redis {
             }
             _ => return Err(Error::Unreadable("a transaction's answers")),
         }
-        if tags.is_empty() {
+        if checked.is_empty() {
             return Ok(Vec::new());
         }
-        generations(replies.last(), tags.len())
+        generations(replies.last(), checked.len())
     }
 
     /// Deletes the entry under `key`.
@@ -682,7 +701,7 @@ impl Redis {
         }
     }
 
-    /// Clears every entry that reads any of `tags`: in one transaction,
+    /// Clears every entry listed under any of `tags`: in one transaction,
     /// one more on each one's generation, and its list of entries taken;
     /// then each entry those lists named deleted.
     pub async fn clear(&self, tags: &[String]) -> Result<(), Error> {
@@ -755,16 +774,25 @@ impl Cache for Redis {
         Box::pin(async move { Redis::look(self, key, tags).await.map_err(unasked) })
     }
 
+    fn generations<'a>(
+        &'a self,
+        tags: &'a [String],
+        _now: i64,
+    ) -> LocalFuture<'a, Result<Vec<u64>, Unasked>> {
+        Box::pin(async move { Redis::generations(self, tags).await.map_err(unasked) })
+    }
+
     fn keep<'a>(
         &'a self,
         key: &'a str,
         entry: &'a [u8],
         keep_ms: u64,
-        tags: &'a [String],
+        listed: &'a [String],
+        checked: &'a [String],
         _now: i64,
     ) -> LocalFuture<'a, Result<Vec<u64>, Unasked>> {
         Box::pin(async move {
-            Redis::keep(self, key, entry, keep_ms, tags)
+            Redis::keep(self, key, entry, keep_ms, listed, checked)
                 .await
                 .map_err(unasked)
         })

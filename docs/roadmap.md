@@ -292,17 +292,7 @@ work below (Richard, 2026-11-08).
    - [x] **E0b The other forms of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` reads its answers"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
    - [x] **E0c `test new --from` and `--from-event`**: area 17, "Capturing a failing request as a test" and its "What is built", and its notes, "How a captured test is written"; `cli.test_arguments`.
    - [x] **E0d `jadpo call`**: area 17, "Running a query or action: `jadpo call`", "Policy always applies" and "Writes, on your machine only", and its notes, "How `jadpo call` runs"; area 14, "`jadpo call`".
-   - [ ] **E0e Mapped `.jadpo` stacks and `jadpo incident`** `opus · high`
-     after E0d: area 17, "Errors point at the `.jadpo` line" and
-     "Production incidents after the code has changed"; area 18,
-     "Production builds" and "Stable identity"; area 14's paragraph on
-     `jadpo incident`. The compiler's source map, every logged frame rewritten
-     to `.jadpo` on the native target and WebAssembly alike, runtime
-     frames as `runtime: <component>`; the commit in the build stamp;
-     `jadpo incident [file | -]` finding the events in log text, naming
-     the line then and now by stable identity, or saying it changed, was
-     removed or split. Done when the page's fault event and incident
-     screen come out of a compiled deployable on both targets.
+   - [x] **E0e Mapped `.jadpo` stacks and `jadpo incident`**: area 17, "Errors point at the `.jadpo` line" and "Production incidents after the code has changed", and its notes, "How a stack is mapped and `jadpo incident` explains an event"; area 18, "Production builds" and "A production incident traced to source"; area 14, "Commands for debugging, editors and help".
    - [x] **E1 Path IDs on requests and `jadpo path`**: area 16, "Path IDs" and "The manifest protocol", and its notes, "How a request's path is written" to "`jadpo path`"; area 14, "`jadpo path`"; compiler-runtime §2.6, "Request paths".
    - [ ] **E1b Path coverage, production evidence and replay**
      `opus · xhigh` after E1, split from it (2026-11-29) once requests
@@ -414,17 +404,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q13 A map literal with entries**: area 2, "A map literal", and its notes, "A map literal as built"; area 19, "Maps" and "`LocalisedText`"; `docs/errors/type.map_literal_key.md`.
     - [x] **Q14 Rules across an entity's fields**: area 5, "Rules across an entity's fields", and its notes, "Rules across an entity's fields, as built"; area 6, "When a write is refused" and "A one-step update that refuses"; area 2, "Rules across fields"; area 15, "What erasure reaches"; compiler-runtime §2.6, "The runtime".
     - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
-    - [ ] **Q15 Clearing only the cache entries a change affects** `opus ·
-      xhigh`: area 5, "What a change clears" and its notes; area 16, "How a
-      cache is kept"; area 14, "The `build/` folder" (the query report);
-      compiler-runtime, "Caches" and "Record caches". Entries kept apart by
-      each `==` against an argument and by tenant, with a generation per
-      value; a write's statement giving the old values of the fields that
-      decide them; a record cache cleared by `id`; everything else by
-      entity, as now. Done when, on both executors, a change to a product
-      leaves another category's cached page served from the cache, moving
-      it clears both categories, one tenant's change clears nothing of
-      another's, and a cascade still clears the entity.
+    - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
     - [ ] **Q17 Totals the runtime keeps** `opus · xhigh` after Q14 and Q15:
       area 5, "Totals the runtime keeps"; area 6, "Counters and other
       one-step updates" and "A one-step update that refuses"; area 9,

@@ -555,19 +555,27 @@ async fn a_cache_keeps_reads_and_clears(redis: &Redis) {
         })
     );
     let kept = redis
-        .keep("jadpo:cache:entry:a", b"{\"a\":1}", 60_000, &product)
+        .keep(
+            "jadpo:cache:entry:a",
+            b"{\"a\":1}",
+            60_000,
+            &product,
+            &product,
+        )
         .await;
     assert_eq!(kept, Ok(vec![0]));
     let kept = redis
-        .keep("jadpo:cache:entry:b", b"{\"b\":2}", 60_000, &both)
+        .keep("jadpo:cache:entry:b", b"{\"b\":2}", 60_000, &both, &both)
         .await;
     assert_eq!(kept, Ok(vec![0, 0]));
+    let category = tags(&["Category"]);
     let kept = redis
         .keep(
             "jadpo:cache:entry:c",
             b"{\"c\":3}",
             60_000,
-            &tags(&["Category"]),
+            &category,
+            &category,
         )
         .await;
     assert_eq!(kept, Ok(vec![0]));
@@ -606,6 +614,28 @@ async fn a_cache_keeps_reads_and_clears(redis: &Redis) {
         .await
         .expect("looked");
     assert_eq!(left.entry, None);
+    // An entry kept apart (chunk Q15) is listed under what it is listed
+    // under alone, and asks the generations of what it checks: a clear of
+    // the entity's own moves its generation and leaves the entry, a clear
+    // of a tag it is listed under deletes it.
+    let listed = tags(&["Teapot:*", "Teapot:colour=ab"]);
+    let checked = tags(&["Teapot", "Teapot:colour", "Teapot:colour=ab"]);
+    let kept = redis
+        .keep("jadpo:cache:entry:d", b"{}", 60_000, &listed, &checked)
+        .await;
+    assert_eq!(kept, Ok(vec![1, 0, 0]));
+    assert_eq!(redis.clear(&tags(&["Teapot"])).await, Ok(()));
+    assert_eq!(redis.generations(&checked).await, Ok(vec![2, 0, 0]));
+    let looked = redis.look("jadpo:cache:entry:d", &checked).await;
+    assert_eq!(
+        looked.map(|looked| looked.entry.is_some()),
+        Ok(true),
+        "listed under its whole and its value, never its entity's own"
+    );
+    assert_eq!(redis.clear(&tags(&["Teapot:colour=ab"])).await, Ok(()));
+    let looked = redis.look("jadpo:cache:entry:d", &checked).await;
+    assert_eq!(looked.map(|looked| looked.entry), Ok(None));
+    assert_eq!(redis.generations(&[]).await, Ok(Vec::new()));
 }
 
 #[test]
