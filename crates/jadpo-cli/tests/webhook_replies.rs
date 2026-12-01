@@ -545,7 +545,7 @@ fn a_webhook_that_needs_a_reply_is_answered_by_its_action_and_a_repeat_by_its_re
     let harness = Harness::postgres(&loaded.url).at(T0).random_from(0);
     let program = &loaded.program;
     let runtime = Runtime::new().expect("runtime");
-    runtime.block_on(async {
+    let (answered, repeated) = runtime.block_on(async {
         let first = ringing("CA100", "+447700900123", VOICE_TOKEN);
         let (response, _) = send(&harness, program, &first).await;
         assert_eq!(
@@ -598,7 +598,33 @@ fn a_webhook_that_needs_a_reply_is_answered_by_its_action_and_a_repeat_by_its_re
         assert_eq!(body(&refused)["error"]["code"], "unauthenticated");
         assert_eq!(count(&harness, "call").await, 1);
         assert_eq!(count(&harness, "jadpo_received_events").await, 1);
+        // Each request's path (area 16, "Path IDs"; chunk E1c): the first
+        // went through the action answering the call, the repeat and the
+        // forgery took the connection's way, which runs none of the app's
+        // code.
+        let answered = response.path().expect("a path").clone();
+        assert_eq!(again.path(), refused.path());
+        let repeated = again.path().expect("a path").clone();
+        assert_ne!(answered.key, repeated.key);
+        (answered, repeated)
     });
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("webhooks-7.7b-reply");
+    let out = jadpo(&root, &["path", "dev", &answered.path]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("POST /webhooks/voice  path"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains(&answered.key), "{}", out.stdout);
+    assert!(out.stdout.contains("answer_call"), "{}", out.stdout);
+    let out = jadpo(&root, &["path", "dev", &repeated.path]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert!(
+        out.stdout.contains("the runtime's own answer"),
+        "{}",
+        out.stdout
+    );
 }
 
 /// A reply the action refuses is answered as a route answers its failure

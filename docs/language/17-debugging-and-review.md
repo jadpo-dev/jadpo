@@ -589,10 +589,10 @@ the call log:
 
 Each command takes the same filters, which choose requests: by route
 (`--route "POST /todos"`), action, domain, failure, slowness
-(`--slower-than 200ms`) and request id; `jadpo traces` and `jadpo logs`
-also by the path a request took, `--path` with its number or its key
-([Path IDs](16-built-in-services.md#path-ids)), which a metric doesn't
-carry. Metrics and logs are those of the
+(`--slower-than 200ms`), request id and the path a request took,
+`--path` with its number or its key
+([Path IDs](16-built-in-services.md#path-ids)), which a request's
+duration is measured by. Metrics and logs are those of the
 requests chosen, and `jadpo logs --level warn` lists only the levels at
 or above. `--follow` keeps printing as new entries arrive, and `--json`
 gives the output as data. Here a greeter has answered three visitors and
@@ -614,7 +614,7 @@ $ jadpo metrics
   metric                        by                               count     value
   greeting.greetings            warm=true                            3         3
   http.server.request.duration  POST /greeting 422 nobody_to...      1  avg 1 ms
-  http.server.request.duration  POST /greeting 200                   3  avg 0 ms
+  http.server.request.duration  POST /greeting 200 path 2            3  avg 0 ms
   jadpo.failures                /greeting nobody_to_greet            1         1
   jadpo.run.duration            action greeting.greet failure        1  avg 0 ms
   jadpo.run.duration            action greeting.greet value          3  avg 0 ms
@@ -1018,16 +1018,108 @@ generates for each route take no path, since their answers are given in
 place of what the route runs
 ([Tests generated for each route](13-testing.md#tests-generated-for-each-route)).
 
-Not built yet: given production path counts, listing the paths that ran
-in production but have no test, busiest first, for `jadpo test new
---from` to write the missing test, and the paths production hasn't used
-for 90 days, as candidates for removal.
+Given production's counts with `--production <file>`, the run also
+lists each path production took that no test takes, the busiest first,
+and each path production hasn't used for 90 days, as candidates for
+removal. Here the lobby's tests no longer greet a new guest by name,
+and nobody rang without one in production:
+
+```text
+$ jadpo test --production paths.json
+1 path production took has no test
+  route        path  requests  failed  key
+  POST /lobby   114      9318       0  pk_d5442fe42e9ae2fc
+
+1 path production hasn't used for 90 days
+  route        path  tests           key
+  POST /lobby    86  refuses nobody  pk_3df0b27971c13a61
+
+  traffic   37934 requests in the 90 days to 2026-11-29; 1204 on paths this source doesn't have
+
+✓ 6 passed · 3 route tests · 3 generated tests · 2 paths in 0.4 s
+→ jadpo path dev 114  draws the busiest path no test takes
+```
+
+To write the missing test, send a request that takes the path in `jadpo
+dev`, then `jadpo test new --from <request id>` captures it
+([Capturing a failing request as a test](#capturing-a-failing-request-as-a-test)).
+A path is only called unused when the counts cover 90 days and no
+request took it in the last 90 of them; with fewer days, the `traffic`
+line says so and nothing is listed. A path the source doesn't have, one
+recorded by an older build whose code has changed since, is counted
+apart. `--full` lists every path, past the first ten of each list, and
+`--json` gives them in `production`: the counts' `from`, `to`, `days`
+and `requests`, the `untested` paths and, when the counts cover 90
+days, the `unused` ones, each with its `route`, `path` and `key`, and
+`unplaced`, the paths and requests the source doesn't have.
+
+#### Production path counts
+
+Production path counts are a file your monitoring tool exports: how many
+requests took each path over a stretch of time, counted by the
+`jadpo.path_key` and `jadpo.path` every request's root span carries
+([Where path IDs go](16-built-in-services.md#where-path-ids-go)):
+
+```json
+{
+  "from": "2026-09-01T00:00:00Z",
+  "to": "2026-11-30T00:00:00Z",
+  "paths": [
+    { "path_key": "pk_bf714e0857520468", "path": "2354", "requests": 27412, "failed": 3, "last_seen": "2026-11-29T23:58:10Z" },
+    { "path_key": "pk_d5442fe42e9ae2fc", "path": "114", "requests": 9318 }
+  ]
+}
+```
+
+`from` and `to` are when the counts start and end, an instant or a date.
+Each path is its `path_key` and its `requests`, with its `path`, the
+number, which is how it is placed in the source, how many of the
+requests `failed` with a failure or a fault, and when one was
+`last_seen`. Rows with the same key add up, since a path's number
+changes when a build adds a route and its key doesn't. Each number is
+read against `jadpo dev`'s build and each deployable's, and placed only
+when it gives the same key.
+
+The file is someone else's data, so it is read as untrusted: at most 16
+MB and 100,000 rows, each value held to its form, and nothing else in
+it, so it holds aggregate numbers alone and never a request's contents.
+Anything else is
+[`cli.production_counts`](../errors/cli.production_counts.md), which says
+where, never what the file holds. `-` reads it from standard input.
 
 ### Production in review
 
-Given production path counts, the approval report says how much a change
-touches what is in use: "touches paths that served 38% of requests last
-week; one failed 12 times".
+Given production path counts, `jadpo approval --production <file>` says
+how much of what production uses a change touches. Each counted path is
+read against the before side, which is what production runs or close to
+it, for the declarations it ran: its route, each action and function it
+entered and each query it called. A change touches the path when one of
+those changed or went. Here the lobby's change tells Ada more, which
+Ada's path and Grace's both run, and production's week was mostly a bot
+ringing with no name:
+
+```text
+$ jadpo approval --before main --production paths.json
+No decision needs a person
+
+  before    main at 1a2b3c4
+  traffic   touches paths that served 38% of requests in the 7 days to 2026-11-29; one failed 12 times
+  other     no other change
+  source    1 declaration in 1 file
+
+✓ Wrote build/review/approval.md
+```
+
+The report lists each touched path, the busiest first, with what changed
+on it, under "What production uses". A path the before side doesn't
+have, recorded by an older build, is counted apart and isn't judged. In
+the JSON, `production` holds the counts' `from`, `to`, `days` and
+`requests`; `touched`, the `requests` that took a touched path, how many
+of them `failed`, how many `failing_paths` there are, and the `paths`,
+each with its `route`, `path`, `key`, `requests`, `failed` and the
+declarations `changed` on it; and `unplaced`, the `paths` and `requests`
+the before side doesn't have. Without `--production`, there is no
+`production`.
 
 ### Replaying a production request
 
@@ -1100,9 +1192,26 @@ in what it is given are
 
 ### Query cost of a change
 
-The compiler counts the queries on every path by itself, so the approval
-report can say "adds 2 queries to `POST /orders`". Given production
-counts, it also says which of those paths is busiest.
+The compiler counts the most queries each route, schedule and subscriber
+can send, as the query report gives them, so the approval report says
+what a change adds. Here a library's borrowing reads the book twice:
+
+```text
+$ jadpo approval --before main --production paths.json
+…
+  before    main at 1a2b3c4
+  traffic   touches no path production took in the 7 days to 2026-11-29
+  queries   adds 1 to POST /books/{book_id}/borrow (4210 requests)
+…
+```
+
+Each route, schedule and subscriber whose most queries rose comes first,
+then those that fell, three of each on the terminal and all in the
+report. Given production counts, each route says how many requests
+production sent it, and the busiest comes first. In the JSON,
+`queries` lists each with what it `runs` (`route`, `schedule` or
+`subscriber`), its `name`, the queries `before` and `after`, and, given
+counts, a route's `requests`.
 
 ## Everything as JSON
 <!-- topic: everything-as-json -->
@@ -1151,7 +1260,7 @@ personal value in a report follows the rules for
 | `jadpo test new --from` and `--from-event` | Built: `jadpo dev` keeps each request a route ran whole in `build/dev/requests.jsonl`, the last 500, readable by its owner alone; `jadpo test new --from <request id>` writes a route test beside the route with its clock, the caller and the records its reads gave as fixtures made through their builders, the fields a read left out filled from the local database, personal fields given generated values, its provider calls' answers as `fakes:`, and its observed status and code asserted; `--from-event <file>` writes the same from a `failure.rejected` or `operation.failed` event, without fixtures. |
 | `jadpo dev grants add` | Not built yet. |
 | The developer console, MCP (`jadpo mcp`) and the review web view | Not built yet. |
-| `jadpo traces`, `metrics` and `logs` | Partly built: what `jadpo dev` keeps of each request's telemetry, filtered and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). Not built yet: `jadpo metrics --path`, which comes with metrics for each path. |
-| Path coverage in `jadpo test` | Partly built: the footer counts the paths the run's tests took, `--full` lists each under its route with how it was answered, the tests that took it and its key, and `--json` gives the same. Not built yet: production path counts as an input, the untested production paths and the paths production hasn't used for 90 days. |
+| `jadpo traces`, `metrics` and `logs` | Built: what `jadpo dev` keeps of each request's telemetry, filtered by route, action, domain, failure, slowness, request and path, and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). |
+| Path coverage in `jadpo test` | Built: the footer counts the paths the run's tests took, `--full` lists each under its route with how it was answered, the tests that took it and its key, and `--json` gives the same; with `--production`, production path counts as an input, the paths production took that no test takes and those it hasn't used for 90 days. |
 | Recording failing requests and `jadpo replay` | Built: `JADPO_RECORD_FAILING_REQUESTS=true` logs each failing request as `request.recorded`, its personal data as keyed hashes, from either executor on a native server or on Workers; `jadpo replay` reads it from a log file or standard input and runs it as a route test it never saves, on a throwaway database with fakes, its clock and random bytes, and compares the status, code and path. |
-| `jadpo watch`; production counts in review and query cost | Not built yet. |
+| `jadpo watch`; production counts in review and query cost | Partly built: the approval report says the queries a change adds to each route, schedule and subscriber, and with `--production` how much of what production uses the change touches ([Production in review](#production-in-review), [Query cost of a change](#query-cost-of-a-change)). Not built yet: `jadpo watch`. |

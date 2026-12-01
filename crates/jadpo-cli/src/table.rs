@@ -364,7 +364,10 @@ pub static COMMANDS: &[Command] = &[
                       replays a request jadpo dev kept: its clock, the records it read as fixtures \
                       made through their entities' builders, personal fields given generated values, \
                       its provider calls' answers as fakes: and assertions of what was observed; \
-                      --from-event <file> writes the same from a production event, without fixtures.",
+                      --from-event <file> writes the same from a production event, without fixtures. \
+                      --production <file> reads production path counts exported from a monitoring \
+                      tool and lists the paths production took that no test takes, the busiest first, \
+                      and those it hasn't used for 90 days.",
         arguments: &[Argument {
             name: "path",
             description: "A test file, <file>:<line>, or a folder",
@@ -421,6 +424,12 @@ pub static COMMANDS: &[Command] = &[
                 values: &[],
             },
             Flag {
+                name: "--production",
+                value: Some("file"),
+                description: "List the production paths no test takes",
+                values: &[],
+            },
+            Flag {
                 name: "--from",
                 value: Some("request id"),
                 description: "With new: replay a request jadpo dev kept",
@@ -473,6 +482,10 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo test --kind contract",
             },
             Example {
+                description: "List the paths production took that no test takes, from your monitoring tool's counts",
+                command: "jadpo test --production paths.json",
+            },
+            Example {
                 description: "Print the results as data for tools",
                 command: "jadpo test --json",
             },
@@ -496,6 +509,7 @@ pub static COMMANDS: &[Command] = &[
             &rule::MIGRATION_EXTENSION_OUTDATED,
             &rule::TOOLCHAIN_NOT_BUILT_YET,
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+            &rule::CLI_PRODUCTION_COUNTS,
         ],
         run: commands::test,
     },
@@ -1637,15 +1651,25 @@ pub static COMMANDS: &[Command] = &[
                       that makes it true; then the declarations newly reachable; then the other \
                       behaviour: the API record, schema and migrations, failures, events and \
                       subscribers, integrations, who can do what and wording not yet accepted; then \
-                      the source by declaration. `jadpo check` is what fails until each decision has \
-                      its acceptance.",
+                      the source by declaration. Beside them, the queries the change adds to each \
+                      route, and with --production <file>, production path counts exported from a \
+                      monitoring tool, how much of what production uses the change touches. `jadpo \
+                      check` is what fails until each decision has its acceptance.",
         arguments: &[],
-        flags: &[Flag {
-            name: "--before",
-            value: Some("ref"),
-            description: "The branch or commit to compare with",
-            values: &[],
-        }],
+        flags: &[
+            Flag {
+                name: "--before",
+                value: Some("ref"),
+                description: "The branch or commit to compare with",
+                values: &[],
+            },
+            Flag {
+                name: "--production",
+                value: Some("file"),
+                description: "Say what share of production it touches",
+                values: &[],
+            },
+        ],
         examples: &[
             Example {
                 description: "Explain this branch's change against the default branch",
@@ -1655,12 +1679,17 @@ pub static COMMANDS: &[Command] = &[
                 description: "Explain what changed since a deployed commit",
                 command: "jadpo approval --before 8d113e6",
             },
+            Example {
+                description: "Say how much of what production used last week the change touches",
+                command: "jadpo approval --production paths.json",
+            },
         ],
         arguments_rule: &rule::CLI_APPROVAL_ARGUMENTS,
         raises: &[
             &rule::ACCEPTANCE_BASE_MISSING,
             &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+            &rule::CLI_PRODUCTION_COUNTS,
         ],
         run: commands::approval,
     },
@@ -2524,7 +2553,7 @@ pub static COMMANDS: &[Command] = &[
                       trace, whatever `telemetry: { detail: }` sends, the last 500 in build/dev/, \
                       which is never committed.",
         arguments: &[],
-        flags: TRACES_FLAGS,
+        flags: TELEMETRY_FLAGS,
         examples: &[
             Example {
                 description: "See the requests the app answered",
@@ -3601,19 +3630,10 @@ const FOLLOW_FLAG: Flag = Flag {
     values: &[],
 };
 
+/// `jadpo traces`' and `jadpo metrics`' flags: the shared filters, the
+/// path a request took, which its root span and its duration's metric
+/// carry (chunks E1 and E1c), and following.
 const TELEMETRY_FLAGS: &[Flag] = &[
-    ROUTE_FLAG,
-    ACTION_FLAG,
-    DOMAIN_FLAG,
-    FAILURE_FLAG,
-    SLOWER_FLAG,
-    REQUEST_FLAG,
-    FOLLOW_FLAG,
-];
-
-/// `jadpo traces`' flags: the shared filters and the path a request took,
-/// which its root span carries and a metric doesn't (chunk E1).
-const TRACES_FLAGS: &[Flag] = &[
     ROUTE_FLAG,
     ACTION_FLAG,
     DOMAIN_FLAG,

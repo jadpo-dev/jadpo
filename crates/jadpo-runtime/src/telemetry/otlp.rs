@@ -584,6 +584,14 @@ pub fn metrics(resource_of: &Resource, invocation: &Invocation<'_>, plan: Plan<'
             if let Some(code) = invocation.fault.or(invocation.failure) {
                 attributes.push(text("error.type", code));
             }
+            // Each path's own series (area 16, "Path IDs"; chunk E1c): so a
+            // flag's values, which take different ways through the code,
+            // are measured apart. The compiler knows every path, so the
+            // series can't grow without bound.
+            if let Some(id) = invocation.path {
+                attributes.push(text("jadpo.path", &id.path));
+                attributes.push(text("jadpo.path_key", &id.key));
+            }
             let watched = route
                 .map(|route| format!("route {route}"))
                 .unwrap_or_default();

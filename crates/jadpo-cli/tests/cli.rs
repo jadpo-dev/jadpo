@@ -482,7 +482,8 @@ fn help_json_is_the_whole_command_reference() {
             "migration.extension_missing",
             "migration.extension_outdated",
             "toolchain.not_built_yet",
-            "toolchain.project_not_found"
+            "toolchain.project_not_found",
+            "cli.production_counts"
         ])
     );
     // So does `jadpo fmt`, its formatter's own refusal among them.
@@ -521,6 +522,7 @@ fn help_json_is_the_whole_command_reference() {
             ("--affected", &serde_json::Value::Null),
             ("--interactive", &serde_json::Value::Null),
             ("--keep-failed", &serde_json::Value::Null),
+            ("--production", &serde_json::json!("file")),
             ("--from", &serde_json::json!("request id")),
             ("--from-event", &serde_json::json!("file")),
             ("--url", &serde_json::json!("url")),

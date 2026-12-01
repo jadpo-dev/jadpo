@@ -234,6 +234,8 @@ rules! {
         "A `--color` flag holds something other than `auto`, `always` or `never`, or nothing";
     CLI_PRIVACY_ARGUMENTS: "cli.privacy_arguments", area 14, Error, Agent,
         "A `jadpo privacy` command names an action it doesn't have, or a state or page `requests` doesn't list";
+    CLI_PRODUCTION_COUNTS: "cli.production_counts", area 14, Error, Agent,
+        "A `--production` file given to `jadpo test` or `jadpo approval` can't be read, or holds anything but production path counts: aggregate numbers by path key";
     CLI_RECORDS_ARGUMENTS: "cli.records_arguments", area 14, Error, Agent,
         "A `jadpo records` command names an action other than `update`";
     CLI_RENAME_ARGUMENTS: "cli.rename_arguments", area 14, Error, Agent,

@@ -617,9 +617,36 @@ fn record_route_path(ctx: &mut Ctx<'_>, app: &App<'_>, number: u32, route: &Rout
         Run::Action(callable) => Some(callable),
         _ => None,
     };
-    let routes = u32::try_from(app.table.routes.len()).unwrap_or(u32::MAX);
-    ctx.record_path(number, routes, &route.key, root);
+    ctx.record_path(number, app.routes.path_places(), &route.key, root);
     ctx.request_found();
+}
+
+/// Starts recording the path of a request webhook `at` of `webhooks`
+/// answers (area 16, "Path IDs"; chunk E1c): its place after the routes,
+/// for what it answers without the app's code, out of line as a route's
+/// is. A reply's action takes its own place as it starts
+/// (`crate::webhooks::replies`).
+#[inline(never)]
+fn record_webhook_path(
+    ctx: &mut Ctx<'_>,
+    app: &App<'_>,
+    webhooks: &[jadpo_std::provider::WebhookPlan],
+    at: usize,
+) {
+    let routes = u32::try_from(app.table.routes.len()).unwrap_or(u32::MAX);
+    let (Some(place), Some(webhook)) = (
+        jadpo_std::path_ids::webhook_place(webhooks, at, None),
+        webhooks.get(at),
+    ) else {
+        return;
+    };
+    let key = jadpo_std::path_ids::webhook_key(&webhook.segments);
+    ctx.record_path(
+        routes.saturating_add(place),
+        app.routes.path_places(),
+        &key,
+        None,
+    );
 }
 
 /// Writes the path of the request being answered, once its action has
@@ -692,6 +719,9 @@ async fn respond(
             if let Some(response) = by_address(ctx, request_id).await {
                 return response;
             }
+            // Its path names the webhook from here on, as a route's
+            // names its route once found (chunk E1c).
+            record_webhook_path(ctx, app, webhooks.plan, at as usize);
             if !headers_readable(request) {
                 return runtime_failure(HEADER_UNREADABLE, request_id, None);
             }
