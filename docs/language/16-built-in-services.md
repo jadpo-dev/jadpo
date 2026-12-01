@@ -4601,12 +4601,12 @@ query news_readers() -> List<Member> {
 }
 ```
 
-```jadpo check project=email-bulk file=domains/notes/actions/join.jadpo hidden
+```jadpo check project=email-bulk file=domains/notes/actions/become_member.jadpo hidden
 use notes/entities { Member }
 use notes/failures { AlreadyAMember }
 
 /// Makes a member, who may ask for the news.
-action join(email: Member.email, wants_news: Member.wants_news) fails AlreadyAMember -> Member {
+action become_member(email: Member.email, wants_news: Member.wants_news) fails AlreadyAMember -> Member {
     return attempt Member.create {
         set: {
             email: email
@@ -4742,11 +4742,11 @@ unsubscribe would. The next issue isn't sent to that reader.
 
 ```jadpo check project=email-bulk file=domains/notes/actions/send_news.test.jadpo migrate=initial
 use notes/entities { Member }
-use notes/actions { join }
+use notes/actions { become_member }
 
 test "the news goes to each reader who asked, with a way to stop it" {
-    var ada: Member = attempt join("ada@notes.example", true)
-    var bob: Member = attempt join("bob@notes.example", false)
+    var ada: Member = attempt become_member("ada@notes.example", true)
+    var bob: Member = attempt become_member("bob@notes.example", false)
     assert bob.wants_news == false
     send_news("Notes can be shared")
     var sent: List<SentEmail> = email.sent
@@ -4756,7 +4756,7 @@ test "the news goes to each reader who asked, with a way to stop it" {
 }
 
 test "a reader who unsubscribes gets no more news" {
-    var ada: Member = attempt join("ada@notes.example", true)
+    var ada: Member = attempt become_member("ada@notes.example", true)
     send_news("Notes can be shared")
     match list.first(email.sent) {
         none -> {
@@ -4764,14 +4764,14 @@ test "a reader who unsubscribes gets no more news" {
         }
         some(sent) -> {
             assert sent.to == ada.email
-            var stopped: Response = request {
+            var opted_out: Response = request {
                 method: HttpMethod.post
                 path: "/email/unsubscribe"
                 input: EmailUnsubscribe {
                     token: sent.unsubscribe_token
                 }
             }
-            assert stopped.status == 204
+            assert opted_out.status == 204
         }
     }
     send_news("Notes in folders")
@@ -4779,15 +4779,15 @@ test "a reader who unsubscribes gets no more news" {
 }
 
 test "a link this app didn't send is refused" {
-    var stopped: Response = request {
+    var opted_out: Response = request {
         method: HttpMethod.post
         path: "/email/unsubscribe"
         input: EmailUnsubscribe {
             token: "AAAA"
         }
     }
-    assert stopped.status == 404
-    assert stopped.code == "unsubscribe_link_invalid"
+    assert opted_out.status == 404
+    assert opted_out.code == "unsubscribe_link_invalid"
 }
 ```
 

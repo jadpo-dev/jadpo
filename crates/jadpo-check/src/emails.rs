@@ -541,7 +541,7 @@ pub fn settings(db: &dyn Db, project: Project) -> Settings {
                     let shared = bulk.connection.take().unwrap_or_default();
                     out.problems.push(
                         settings_invalid(format!("Bulk mail goes through `{shared}`, as every other email does"), bulk.span.clone(), "the same connection")
-                            .reason("Bulk mail goes through a connection of its own, so complaints about a newsletter never hold up a sign-in link or a receipt, and a provider's separate stream or account for bulk mail can be used; `bulk: { connection: }` names the one `email: { connection: }` does.")
+                            .reason("Bulk mail goes through a connection of its own, so complaints about bulk mail never hold up a sign-in link or a receipt, and a provider's separate stream or account for bulk mail can be used; `bulk: { connection: }` names the one `email: { connection: }` does.")
                             .next("Declare a second connection for bulk mail in `connections:`, and name it in `bulk: { connection: }`"),
                     );
                 }
@@ -626,7 +626,7 @@ fn bulk(
             settings_invalid("`bulk:` holds no block", span, "not a block")
                 .reason(shape)
                 .next(
-                    "Write `bulk: { connection: newsletter  signing_key: config.unsubscribe_key }`",
+                    "Write `bulk: { connection: <connection>  signing_key: config.<setting> }`",
                 ),
         );
         return out;
@@ -732,7 +732,7 @@ fn bulk(
                 None => problems.push(
                     settings_invalid("`signing_key:` must read a `SigningKey` setting", at, "not a setting")
                         .reason("Each unsubscribe link is signed with the key `signing_key:` reads, so a link names only the address it was sent to and can't be made for another.")
-                        .next("Write `signing_key: config.unsubscribe_key`, declaring `unsubscribe_key: SigningKey` in `config.jadpo`"),
+                        .next("Write `signing_key: config.<setting>`, declaring the setting as a `SigningKey` in `config.jadpo`"),
                 ),
             },
             _ => match literal_text(&value).filter(|text| {
@@ -1699,7 +1699,7 @@ fn unsent_bulk(db: &dyn Db, project: Project, settings: &Settings) -> Vec<Diagno
                     )
                     .at(Span::new(file.path(db), start, end), "no bulk mail connection")
                     .reason("Bulk mail goes through a connection of its own, which `email: { bulk: { connection: } }` names, with a one-click unsubscribe signed with the key its `signing_key:` reads; `email:` has no `bulk:`.")
-                    .next("Declare a second connection for bulk mail in `connections:`, and add `bulk: { connection: <its name>  signing_key: config.unsubscribe_key }` to `email:`"),
+                    .next("Declare a second connection for bulk mail in `connections:`, and add `bulk: { connection: <its name>  signing_key: config.<setting> }` to `email:`"),
                 ];
             }
         }

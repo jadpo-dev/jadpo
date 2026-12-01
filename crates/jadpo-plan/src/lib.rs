@@ -1867,14 +1867,14 @@ impl Plan {
             routes::table(db, project, &mut types, &callable_number, &queries, pruning);
         // A bulk email's unsubscribe checks its token against the key
         // `bulk: { signing_key: }` reads (chunk L2e).
-        let unsubscribe_key = jadpo_check::emails::settings(db, project)
+        let bulk_key = jadpo_check::emails::settings(db, project)
             .bulk
             .as_ref()
             .and_then(|bulk| bulk.signing_key.as_deref())
             .and_then(&setting_number);
         for route in &mut routes.routes {
             if let jadpo_std::http::Run::Unsubscribe { key, .. } = &mut route.run {
-                *key = unsubscribe_key;
+                *key = bulk_key;
             }
         }
         // `GET <prefix>/flags` answers a tenant's flags only to its
