@@ -414,6 +414,37 @@ pub(crate) fn reaches_the_collector(
             "{name} wasn't sent"
         );
     }
+    // Each request's duration is measured by the path it took, as its
+    // root span names it, so each way through the code, a flag's value's
+    // among them, has its own series (area 16, "Path IDs"; chunk E1c).
+    let durations: Vec<&Value> = metrics
+        .iter()
+        .filter(|metric| metric["name"] == "http.server.request.duration")
+        .flat_map(|metric| {
+            metric["histogram"]["dataPoints"]
+                .as_array()
+                .map(|points| points.iter().collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
+        .collect();
+    for root in &roots {
+        let status = attribute(&root["attributes"], "http.response.status_code");
+        let key = attribute(&root["attributes"], "jadpo.path_key").expect("the root's path key");
+        let measured = durations
+            .iter()
+            .find(|point| attribute(&point["attributes"], "http.response.status_code") == status)
+            .expect("the request's duration");
+        assert_eq!(
+            attribute(&measured["attributes"], "jadpo.path_key"),
+            Some(key),
+            "{measured}"
+        );
+        assert_eq!(
+            attribute(&measured["attributes"], "jadpo.path"),
+            attribute(&root["attributes"], "jadpo.path"),
+            "{measured}"
+        );
+    }
     let counted = metrics
         .iter()
         .find(|metric| metric["name"] == "greeting.greetings")
@@ -639,6 +670,36 @@ fn jadpo_dev_sends_spans_metrics_and_logs_and_keeps_them() {
     let metrics = jadpo(&["metrics", "--action", "greet"]);
     assert!(metrics.contains("greeting.greetings"), "{metrics}");
     assert!(metrics.contains("warm=true"), "{metrics}");
+    // A request's duration is shown by its path.
+    assert!(metrics.contains("POST /greeting 200 path "), "{metrics}");
+    // The refusal's path chooses its metrics alone (chunk E1c).
+    let kept =
+        std::fs::read_to_string(dir.path().join("build/dev/telemetry/traces.jsonl")).expect("kept");
+    let refusal_key = kept
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .flat_map(|payload| spans(&[payload]))
+        .find(|span| {
+            span["kind"] == 2
+                && attribute(&span["attributes"], "jadpo.failure")
+                    == Some(&serde_json::json!({ "stringValue": "nobody_to_greet" }))
+        })
+        .and_then(|span| attribute(&span["attributes"], "jadpo.path_key").cloned())
+        .and_then(|key| key["stringValue"].as_str().map(str::to_string))
+        .expect("the refusal's path key");
+    let chosen = jadpo(&["metrics", "--path", &refusal_key, "--json"]);
+    let chosen: Value = serde_json::from_str(&chosen).expect("JSON");
+    let series = chosen["data"]["metrics"].as_array().expect("metrics");
+    assert!(!series.is_empty(), "{chosen}");
+    assert!(
+        series
+            .iter()
+            .filter(|one| one["name"] == "http.server.request.duration")
+            .all(|one| one.to_string().contains("nobody_to_greet")),
+        "{chosen}"
+    );
+    let shown = jadpo(&["metrics", "--path", &refusal_key]);
+    assert!(shown.contains("1 request"), "{shown}");
     let logs = jadpo(&["logs", "--failure", "nobody_to_greet"]);
     assert!(logs.contains("failure.rejected"), "{logs}");
     assert!(logs.contains("code=nobody_to_greet"), "{logs}");

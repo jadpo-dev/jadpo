@@ -63,6 +63,12 @@ pub fn approval(call: &Call) -> Reply {
     let Some(root) = jadpo_db::find_root(&cwd) else {
         return project_needed("approval");
     };
+    // Production path counts, read before anything is built, so a file
+    // that isn't them stops the command at once (chunk E1c).
+    let counts = match crate::production::given(call, &cwd) {
+        Ok(counts) => counts,
+        Err(problem) => return Reply::Failed(problem),
+    };
     let checked =
         match checked_before_as(call, &root, JudgedOn::Today, &rule::CLI_APPROVAL_ARGUMENTS) {
             Ok(checked) => checked,
@@ -117,6 +123,10 @@ pub fn approval(call: &Call) -> Reply {
         Ok(found) => found,
         Err(problem) => return Reply::failed(*problem),
     };
+    // The queries each route sends now, as the query report counts them
+    // (chunk E1c).
+    let graph = jadpo_check::graph::graph(db, project);
+    let queries_now = crate::query_report::report(db, project, graph).json;
     let report = approval::report(
         db,
         project,
@@ -128,6 +138,12 @@ pub fn approval(call: &Call) -> Reply {
         &base.declines,
         &base.personal,
         &after,
+        approval::Evidence {
+            counts: counts.as_ref(),
+            before: base.tables.as_ref(),
+            queries_before: base.queries.as_ref(),
+            queries_now: Some(&queries_now),
+        },
     );
     written(loaded, &report)
 }
@@ -169,12 +185,15 @@ fn read_manifest(path: &Path) -> Option<Value> {
 }
 
 /// The before side, built: the whole commit, its manifest, its declines and
-/// its personal-data report.
+/// its personal-data report, and, when it has no errors, the route tables
+/// production's paths are read against and its query report (chunk E1c).
 struct BaseBuild {
     commit: String,
     manifest: Value,
     declines: Value,
     personal: Value,
+    tables: Option<jadpo_graph::production::Tables>,
+    queries: Option<Value>,
 }
 
 /// The before side at `commit`, kept in `build/before/<commit>/` once built,
@@ -186,18 +205,25 @@ fn base_build(root: &Path, commit: &str, day: i32) -> Result<BaseBuild, Box<Diag
     let kept = format!("build/before/{full}/manifest.json");
     let kept_declines = format!("build/before/{full}/declines.json");
     let kept_personal = format!("build/before/{full}/personal-data.json");
-    if let (Some(value), Some(declines), Some(personal)) = (
+    let kept_flow = format!("build/before/{full}/flow.json");
+    let kept_queries = format!("build/before/{full}/queries.json");
+    if let (Some(value), Some(declines), Some(personal), Some(flow), Some(queries)) = (
         read_manifest(&root.join(&kept)),
         read_manifest(&root.join(&kept_declines)),
         read_manifest(&root.join(&kept_personal)),
+        read_manifest(&root.join(&kept_flow)),
+        read_manifest(&root.join(&kept_queries)),
     ) && value.get("compiler").and_then(Value::as_str) == Some(VERSION)
         && value.get("format") == Some(&Value::Int(manifest::FORMAT))
     {
+        // A before side with errors keeps `null` for both.
         return Ok(BaseBuild {
             commit: full,
             manifest: value,
             declines,
             personal,
+            tables: jadpo_graph::production::Tables::read(&flow),
+            queries: (queries != Value::Null).then_some(queries),
         });
     }
     let files = crate::before::tree(root, &full);
@@ -219,14 +245,40 @@ fn base_build(root: &Path, commit: &str, day: i32) -> Result<BaseBuild, Box<Diag
     );
     let declines = approval::declines_json(&loaded.db, loaded.project);
     let personal = approval::personal_json(&loaded.db, loaded.project, errors);
+    // What production's paths are read against, and the queries each route
+    // sends, which a plan is built for: only from a before side that
+    // checks (chunk E1c).
+    let (tables, queries) = if errors == 0 {
+        (
+            Some(crate::production::tables(&loaded.db, loaded.project)),
+            Some(crate::query_report::report(&loaded.db, loaded.project, graph).json),
+        )
+    } else {
+        (None, None)
+    };
     crate::derived::put(root, &kept, &value.to_document())?;
     crate::derived::put(root, &kept_declines, &declines.to_document())?;
     crate::derived::put(root, &kept_personal, &personal.to_document())?;
+    crate::derived::put(
+        root,
+        &kept_flow,
+        &tables
+            .as_ref()
+            .map_or(Value::Null, jadpo_graph::production::Tables::to_value)
+            .to_document(),
+    )?;
+    crate::derived::put(
+        root,
+        &kept_queries,
+        &queries.clone().unwrap_or(Value::Null).to_document(),
+    )?;
     Ok(BaseBuild {
         commit: full,
         manifest: value,
         declines,
         personal,
+        tables,
+        queries,
     })
 }
 
@@ -329,6 +381,13 @@ fn screen(report: &Report) -> Screen {
         ));
     }
     let mut fields = vec![("before".to_string(), before)];
+    // What production uses, and the queries the change adds (chunk E1c).
+    if let Some(traffic) = &report.traffic {
+        fields.push(("traffic".to_string(), traffic.said()));
+    }
+    if let Some(said) = approval::evidence::queries_said(&report.queries) {
+        fields.push(("queries".to_string(), said));
+    }
     let label = |key: &'static str| -> &'static str {
         match key {
             "integrations" => "outside",
