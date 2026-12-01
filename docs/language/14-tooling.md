@@ -2306,7 +2306,9 @@ reaches a real address ([Email](16-built-in-services.md#email)). It takes
   one in `$BROWSER` or the system's browser.
 - `email clear` empties the inbox.
 - `email check-domain [<domain>]` reads SPF, DKIM (`--selector`) and DMARC
-  for the domain given, or for `email: { from: }`'s.
+  for the domain given, or for `email: { from: }`'s, and, when the email
+  connection's mail package declares them, the provider's own records:
+  its SPF include, DKIM selectors, return path and DMARC alignment.
 
 An unknown action, mail or link is `cli.email_arguments`, with the
 nearest. A browser that can't be started is `email.browser_failed`, with

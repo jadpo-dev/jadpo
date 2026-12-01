@@ -2,7 +2,10 @@
 /// in base64 and a part it doesn't have left out; Resend takes up to 40 MB
 /// an email once encoded, so 30 MB of files. Its refusals of the message
 /// are an email's `message_rejected`; its rate and quota limits (`429`)
-/// are retried as `unavailable`.
+/// are retried as `unavailable`. A sending domain carries Resend's DKIM
+/// key at `resend._domainkey`, and its bounces go to `send.<domain>`,
+/// whose SPF includes Amazon SES and whose MX names SES's feedback host
+/// in the domain's region.
 provide email {
     send: {
         call: emails.send
@@ -32,5 +35,18 @@ provide email {
     }
     limits: {
         attachments: 30mb
+    }
+    domain: {
+        spf: {
+            at: "send"
+            include: "amazonses.com"
+        }
+        dkim: {
+            selectors: ["resend"]
+        }
+        return_path: {
+            at: "send"
+            mx: "feedback-smtp.*.amazonses.com"
+        }
     }
 }
