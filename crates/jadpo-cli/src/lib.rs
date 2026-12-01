@@ -82,6 +82,7 @@ mod records;
 mod registry;
 mod releases;
 mod rename;
+mod replay;
 mod routes;
 mod run;
 mod runs;

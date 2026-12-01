@@ -7,8 +7,8 @@
 use std::time::Duration;
 
 use jadpo_term::{
-    Block, Diagram, DiagramLine, Fact, Field, Frame, Item, Mark, Outcome, Report, Screen, Text,
-    Token, shown_path,
+    Block, Cell, Diagram, DiagramLine, Fact, Field, Frame, Item, Mark, Outcome, Report, Screen,
+    Table, Text, Token, shown_path,
 };
 
 use jadpo_runtime::fields_text;
@@ -36,6 +36,13 @@ fn count(n: usize, one: &str, many: &str) -> String {
 /// The run's screen: every failure's report, then the footer.
 pub fn screen(run: &Run) -> Screen {
     let mut screen = Screen::new();
+    // With `--full`, each path the tests took, by route (area 17,
+    // "Coverage by path"; chunk E1b); otherwise the footer counts them.
+    if run.full {
+        for block in paths(run) {
+            screen.push(block);
+        }
+    }
     let root = run.root.as_deref();
     let repeats = run.fault_repeats();
     for (result, repeat) in run.results.iter().zip(repeats) {
@@ -102,6 +109,40 @@ pub fn reports(run: &Run) -> Vec<(String, Block)> {
         .collect()
 }
 
+/// Each path the run's tests took, a table for each route: the path's
+/// number, how it was answered, its key and the first test that took it,
+/// with how many more did (`2354  200  pk_bf714e0857520468  welcomes Ada
+/// back  +1 more`). The test's sentence is what is cut to fit.
+fn paths(run: &Run) -> Vec<Block> {
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut table: Option<Table> = None;
+    for path in run.paths() {
+        if table.as_ref().and_then(|table| table.heading.as_deref()) != Some(path.route.as_str()) {
+            blocks.extend(table.take().map(Block::Table));
+            let mut started = Table::new(["path", "answered", "key", "tests"])
+                .right(0)
+                .cut(3);
+            started.heading = Some(path.route.clone());
+            table = Some(started);
+        }
+        let first = path.tests.first().cloned().unwrap_or_default();
+        let tests = match path.tests.len() {
+            0 | 1 => Cell::text(first),
+            n => Cell::text(first).then(format!("+{} more", n - 1)),
+        };
+        table = table.map(|table| {
+            table.row(vec![
+                Cell::text(path.path.clone()),
+                Cell::text(path.answer()),
+                Cell::text(path.key.clone()),
+                tests,
+            ])
+        });
+    }
+    blocks.extend(table.map(Block::Table));
+    blocks
+}
+
 /// The run's footer: `✗ 1 failed  87 passed · 88 tests in 2.4 s`.
 pub fn footer(run: &Run) -> Block {
     let failed = run.failed();
@@ -148,6 +189,12 @@ pub fn footer(run: &Run) -> Block {
         }
         counts
     };
+    // How many ways through the app the tests took (area 17, "Coverage
+    // by path"; chunk E1b); `--full` lists them.
+    let paths = run.paths().len();
+    if paths > 0 {
+        counts.push(count(paths, "path", "paths"));
+    }
     if run.elapsed >= SHOW_TIME_FROM
         && let Some(last) = counts.last_mut()
     {

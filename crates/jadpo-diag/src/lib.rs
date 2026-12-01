@@ -238,6 +238,8 @@ rules! {
         "A `jadpo records` command names an action other than `update`";
     CLI_RENAME_ARGUMENTS: "cli.rename_arguments", area 14, Error, Agent,
         "A `jadpo rename` command names a declaration or field the project doesn't have, one it doesn't rename, or a new name that is taken or isn't one";
+    CLI_REPLAY_ARGUMENTS: "cli.replay_arguments", area 14, Error, Agent,
+        "A `jadpo replay` command is given no file of a production log, one that can't be read or holds no recording, or a request the file doesn't hold";
     CLI_ROUTES_ARGUMENTS: "cli.routes_arguments", area 14, Error, Agent,
         "A `jadpo routes` command is given an argument, which it doesn't take";
     CLI_RUNS_ARGUMENTS: "cli.runs_arguments", area 14, Error, Agent,
@@ -1014,6 +1016,8 @@ rules! {
         "A recording was refused before anything was sent, because its connection would call a live API or has nothing set for its sandbox, its package is installed, or there is nothing to ask its prompt with";
     REGISTRY_UNREACHABLE: "registry.unreachable", area 14, Error, Human,
         "The registry couldn't be reached, or answered in a way that can't be read";
+    REPLAY_DIFFERED: "replay.differed", area 14, Error, Agent,
+        "A request `jadpo replay` replayed was answered with another status or code, or took another path, than its recording kept";
     ROUTE_API_UNKNOWN: "route.api_unknown", area 7, Error, Agent,
         "A route group names an API the application doesn't declare";
     ROUTE_ARGUMENT_INVALID: "route.argument_invalid", area 7, Error, Agent,

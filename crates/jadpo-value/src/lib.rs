@@ -41,6 +41,7 @@ pub mod encoding;
 mod event;
 pub mod geo;
 pub mod hash;
+pub mod icalendar;
 pub mod integer;
 pub mod json;
 pub mod jwt;
@@ -440,6 +441,9 @@ pub fn run(
             Ok(bytes_value(&[&first[..], &second[..]].concat()))
         }
         (Op::BytesConcat, _) => Err(Fault::Shape),
+        // A calendar file (area 19, "Calendar files").
+        (Op::IcalendarWrite, [events, stamp]) => icalendar::write(events, stamp),
+        (Op::IcalendarWrite, _) => Err(Fault::Shape),
         // The encodings (area 19, "Encodings"): decoding fails `malformed`.
         (Op::EncodingToBase64, [Value::Bytes(bytes)]) => {
             Ok(Value::text(&encoding::to_base64(bytes)))
@@ -964,6 +968,12 @@ mod tests {
                 | Op::CryptoVerifyPassword
                 | Op::CryptoVerifySignature => continue,
                 Op::BytesConcat => vec![bytes.clone(), bytes.clone()],
+                // An empty calendar, the one file the table's sample
+                // values make; `icalendar`'s own tests write events.
+                Op::IcalendarWrite => vec![
+                    Value::Map(std::rc::Rc::new(std::collections::BTreeMap::new())),
+                    Value::Instant(0),
+                ],
                 Op::EncodingToBase64
                 | Op::EncodingToBase64url
                 | Op::EncodingToHex
