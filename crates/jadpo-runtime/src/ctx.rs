@@ -1340,6 +1340,15 @@ impl<'p> Ctx<'p> {
         self.capabilities.recorded()
     }
 
+    /// Gives `bytes`, a production request's random bytes, to the request
+    /// this context answers next, once its route is found: what `jadpo
+    /// replay` gives the request its test sends, whose fixtures draw as
+    /// any test's do (area 17, "Replaying a production request"; chunk
+    /// E1b). Its outside calls stay the test's fakes'.
+    pub fn replay_random_on_request(&mut self, bytes: Vec<u8>) {
+        self.capabilities.replay_random_on_request(bytes);
+    }
+
     /// Gives `recording`, a recorded run's, as the invocation's random
     /// bytes and its outside calls' answers, in order, so it makes the
     /// same tokens, codes and shuffles and no call leaves the process;
@@ -1518,19 +1527,33 @@ impl<'p> Ctx<'p> {
         self.paths.as_ref()?.request.written()
     }
 
-    /// Keeps the path of the request just answered by route `route` for a
-    /// test's record, when the test keeps one (chunk E1), and forgets it
-    /// for the next request.
+    /// Keeps the path of the request just answered by route `route` with
+    /// `status` and `code` for a test, when the test keeps its record
+    /// (chunk E1) or its requests (chunk E1b), and forgets it for the next
+    /// request.
     #[inline(never)]
-    pub fn keep_request_path(&mut self, route: &str) {
+    pub fn keep_request_path(&mut self, route: &str, status: u16, code: Option<&str>) {
         if let Some(paths) = &mut self.paths {
-            let keep = paths.test.is_some();
-            paths.request.answered(route, keep);
+            let keep = paths.keeps_requests();
+            paths.request.answered(route, (status, code), keep);
         }
     }
 
-    /// Each request's path a test's record keeps, by route, in order.
-    pub fn request_paths(&self) -> &[(String, crate::path_ids::PathId)] {
+    /// The request being answered has found its route: random bytes a
+    /// replay gave it are drawn from now on (chunk E1b).
+    pub(crate) fn request_found(&mut self) {
+        self.capabilities.request_found();
+    }
+
+    /// Keeps each request this context answers, with its path and how it
+    /// was answered, for a test's path coverage (area 17, "Coverage by
+    /// path"; chunk E1b).
+    pub fn keep_requests(&mut self) {
+        self.paths.get_or_insert_with(Box::default).keep_requests = true;
+    }
+
+    /// Each request a test kept, with its path, in order.
+    pub fn request_paths(&self) -> &[crate::path_ids::RequestRun] {
         self.paths
             .as_ref()
             .map_or(&[], |paths| paths.request.kept())
@@ -2336,6 +2359,34 @@ mod tests {
             !format!("{recorded:?}").contains("90, 90"),
             "never the bytes"
         );
+    }
+
+    /// A replayed production request's random bytes are its alone: a
+    /// test's fixtures draw from its seed until the request's route is
+    /// found, then the request draws the recorded bytes, and none past
+    /// them (area 17, "Replaying a production request"; chunk E1b).
+    #[test]
+    fn a_replayed_request_draws_its_recorded_bytes_once_its_route_is_found() {
+        let places = places();
+        let none = MemoryHost::new();
+        let seeded = Env {
+            seed: Some(7),
+            clock: crate::Clock::TEST,
+        };
+        let draw = |ctx: &mut Ctx<'_>| {
+            let mut bytes = [0u8; 4];
+            assert!(ctx.random_bytes(&mut bytes));
+            bytes
+        };
+        let mut plain = Ctx::new(&places, &none, seeded);
+        let fixture = draw(&mut plain);
+        let mut ctx = Ctx::new(&places, &none, seeded);
+        ctx.replay_random_on_request(vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(draw(&mut ctx), fixture, "the seed's, before the route");
+        ctx.request_found();
+        assert_eq!(draw(&mut ctx), [1, 2, 3, 4]);
+        assert_eq!(draw(&mut ctx), [5, 6, 7, 8]);
+        assert!(!ctx.random_bytes(&mut [0u8; 1]), "none past the tape");
     }
 
     #[test]

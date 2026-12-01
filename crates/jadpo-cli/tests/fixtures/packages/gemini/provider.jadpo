@@ -1,0 +1,9 @@
+/// Google's Gemini API, each request carrying the project's API key in
+/// `x-goog-api-key`. The connection gives its address,
+/// `https://generativelanguage.googleapis.com`, in `host:`.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.header
+    credential_header: "x-goog-api-key"
+    error_code: "error.status"
+}

@@ -292,6 +292,29 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
         connection.set("sent", fields);
         connections.push(connection);
     }
+    // Personal data the app sends into a field its package labels
+    // `personal: none`, each declined with a reason (area 15, "What a
+    // package sends"; chunk K8).
+    let into_none: Vec<crate::declines::Decline> = crate::declines::declines(db, project)
+        .into_iter()
+        .filter(|decline| decline.rule == jadpo_diag::rule::DATA_PERSONAL_INTO_UNMARKED.id)
+        .collect();
+    if !into_none.is_empty() {
+        markdown.push_str(
+            "## Sent into fields that are never personal\n\nEach action or function that sends personal data into a field its package labels `personal: none`, and why.\n\n| Where | Reason |\n|---|---|\n",
+        );
+        for decline in &into_none {
+            let place = match &decline.subject {
+                Some(subject) => format!("`{subject}` in `{}`", decline.path),
+                None => format!("`{}`", decline.path),
+            };
+            markdown.push_str(&format!(
+                "| {place} | {} |\n",
+                decline.reason.as_deref().unwrap_or_default()
+            ));
+        }
+        markdown.push('\n');
+    }
     // A key that is itself personal data, copied into the outbox as the
     // person is erased (area 15, "Erasure at providers").
     let waiting = crate::provider_erasure::personal_keys(db, project);
@@ -329,6 +352,23 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
                     let mut entry = Value::object();
                     entry.set("connection", connection.as_str());
                     entry.set("key", key.as_str());
+                    entry
+                })
+                .collect::<Vec<_>>(),
+        );
+    }
+    if !into_none.is_empty() {
+        json.set(
+            "sent_into_not_personal",
+            into_none
+                .iter()
+                .map(|decline| {
+                    let mut entry = Value::object();
+                    entry.set("path", decline.path.as_str());
+                    if let Some(subject) = &decline.subject {
+                        entry.set("declaration", subject.as_str());
+                    }
+                    entry.set("reason", decline.reason.clone().unwrap_or_default());
                     entry
                 })
                 .collect::<Vec<_>>(),
@@ -615,7 +655,13 @@ pub fn package_sends(
             _ => None,
         })
         .collect();
-    let hosts = crate::surface::homes(db, project)
+    (package_hosts(db, project, folder), sends)
+}
+
+/// The hosts the package in `folder` sends to: its live and sandbox hosts,
+/// or what stands for them where it names none.
+pub fn package_hosts(db: &dyn Db, project: Project, folder: &str) -> Vec<String> {
+    crate::surface::homes(db, project)
         .get(folder)
         .and_then(|home| crate::connections::reach(db, project, home))
         .map(|reach| {
@@ -633,8 +679,39 @@ pub fn package_sends(
             }
             hosts
         })
-        .unwrap_or_default();
-    (hosts, sends)
+        .unwrap_or_default()
+}
+
+/// Each field the package in `folder` sends labelled `personal: none`
+/// (area 15, "What a package sends"; chunk K8), by operation, as a
+/// release's facts list it beside the marked ones: the operation's name and
+/// the field, `ChargeRequest.amount`, without the package's own name.
+pub fn package_not_personal(db: &dyn Db, project: Project, folder: &str) -> Vec<(String, String)> {
+    let lookup = Lookup::new(db, project);
+    let marks = ai_personal::marks(db, project);
+    let mut out = Vec::new();
+    for operation in crate::providers::operations(db, project).of(folder) {
+        let Some((input, _)) = &operation.input else {
+            continue;
+        };
+        for sent in ai_personal::sent_fields(&lookup, marks, input) {
+            if sent.label != ai_personal::Label::None {
+                continue;
+            }
+            let row = (
+                operation.full_name(),
+                crate::release::named_holder(&Holder::Field {
+                    host: sent.host,
+                    field: sent.field,
+                }),
+            );
+            if !out.contains(&row) {
+                out.push(row);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 #[cfg(test)]

@@ -314,6 +314,29 @@ pub(crate) fn table(
             .get(&route.key)
             .and_then(|node| node.place.as_ref())
             .map_or(1, |place| place.lines.0);
+        // Its placeholders that hold personal data, which a recording of a
+        // failing request keeps only as a keyed hash (chunk E1b).
+        let personal: Vec<u32> = route
+            .segments
+            .iter()
+            .filter_map(|segment| match segment {
+                routes::Segment::Param { ty, .. } => Some(ty),
+                routes::Segment::Fixed(_) => None,
+            })
+            .enumerate()
+            .filter(|(_, ty)| {
+                !jadpo_check::ai_personal::standard_personal(
+                    jadpo_check::types::type_table(db, project),
+                    ty,
+                )
+                .is_empty()
+            })
+            .map(|(at, _)| u32::try_from(at).unwrap_or(u32::MAX))
+            .collect();
+        if !personal.is_empty() {
+            let number = u32::try_from(out.routes.len()).unwrap_or(u32::MAX);
+            out.personal.params.insert(number, personal);
+        }
         out.routes.push(RoutePlan {
             key: route.key.as_str().to_string(),
             method: route.method,

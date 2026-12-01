@@ -149,6 +149,66 @@ Publishing bar
     );
 }
 
+/// Every field a package sends carries a personal-data label, or the
+/// `compiles` row fails (area 15, "What a package sends"; chunk K8); one
+/// labelled `personal: none` is listed beside what it sends.
+#[test]
+fn an_unlabelled_field_fails_the_check_and_a_none_one_is_listed() {
+    let (_dir, root) = pay_repository("release-unlabelled");
+    let request = "/// A customer to create.\npublic type CustomerRequest = Object {\n    /// Their account's own notes.\n    notes: Text {\n        personal: PersonalData.health\n    }\n    /// Their plan.\n    plan: Text\n}\n";
+    write(&root, "types/customer_request.jadpo", request);
+    let checked = plain(&root, &["package", "check"]);
+    assert_eq!(checked.code, 1, "{}", checked.stdout);
+    assert!(
+        checked
+            .stdout
+            .contains("error: `CustomerRequest.plan` has no personal-data label"),
+        "{}",
+        checked.stdout
+    );
+    assert!(
+        checked
+            .stdout
+            .lines()
+            .any(|line| line.trim_start().starts_with("compiles") && line.contains("failed")),
+        "{}",
+        checked.stdout
+    );
+    write(
+        &root,
+        "types/customer_request.jadpo",
+        &request.replace(
+            "    plan: Text\n",
+            "    plan: Text {\n        personal: none\n    }\n",
+        ),
+    );
+    let checked = plain(&root, &["package", "check"]);
+    assert!(
+        checked.stdout.contains(
+            "Personal data sent
+  to https://api.acme-pay.example
+  customers.create  CustomerRequest.notes  health, sensitive
+  customers.create  CustomerRequest.plan   personal: none
+"
+        ),
+        "{}",
+        checked.stdout
+    );
+    let (data, _, _) = json(&root, &["package", "check"]);
+    assert_eq!(
+        data["personal_data"]["not_personal"],
+        serde_json::json!([{"operation": "customers.create", "field": "CustomerRequest.plan"}])
+    );
+    assert_eq!(
+        data["facts"]["not_personal"],
+        serde_json::json!([{
+            "field": "CustomerRequest.plan",
+            "host": "https://api.acme-pay.example",
+            "operation": "customers.create"
+        }])
+    );
+}
+
 #[test]
 fn a_package_with_errors_shows_no_facts() {
     let (_dir, root) = repository("release-errors");

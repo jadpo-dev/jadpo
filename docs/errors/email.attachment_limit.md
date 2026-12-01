@@ -100,8 +100,12 @@ public type OutgoingEmail = Object {
 ```jadpo check project=e-email-attachment-limit file=shared/providers/postbox/v1/types/outgoing_attachment.jadpo hidden
 /// One file sent with an email.
 public type OutgoingAttachment = Object {
-    filename: Text
-    content: Bytes
+    filename: Text {
+        personal: PersonalData.identifying
+    }
+    content: Bytes {
+        personal: PersonalData.identifying
+    }
 }
 ```
 
@@ -261,8 +265,12 @@ public type OutgoingEmail = Object {
 ```jadpo check project=e-email-attachment-limit-size file=shared/providers/postbox/v1/types/outgoing_attachment.jadpo hidden
 /// One file sent with an email.
 public type OutgoingAttachment = Object {
-    filename: Text
-    content: Bytes
+    filename: Text {
+        personal: PersonalData.identifying
+    }
+    content: Bytes {
+        personal: PersonalData.identifying
+    }
 }
 ```
 
@@ -434,8 +442,12 @@ public type OutgoingEmail = Object {
 ```jadpo check project=e-email-attachment-limit-fix file=shared/providers/postbox/v1/types/outgoing_attachment.jadpo hidden
 /// One file sent with an email.
 public type OutgoingAttachment = Object {
-    filename: Text
-    content: Bytes
+    filename: Text {
+        personal: PersonalData.identifying
+    }
+    content: Bytes {
+        personal: PersonalData.identifying
+    }
 }
 ```
 
@@ -577,8 +589,12 @@ public type OutgoingEmail = Object {
 ```jadpo check project=e-email-attachment-limit-size-fix file=shared/providers/postbox/v1/types/outgoing_attachment.jadpo hidden
 /// One file sent with an email.
 public type OutgoingAttachment = Object {
-    filename: Text
-    content: Bytes
+    filename: Text {
+        personal: PersonalData.identifying
+    }
+    content: Bytes {
+        personal: PersonalData.identifying
+    }
 }
 ```
 

@@ -89,6 +89,7 @@ impl ReleaseSeed {
                 hosts: Vec::new(),
                 changing_calls: Vec::new(),
                 personal_data: Vec::new(),
+                not_personal: Vec::new(),
                 erasure: false,
                 storable_types: Vec::new(),
                 failures: Vec::new(),

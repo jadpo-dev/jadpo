@@ -4365,7 +4365,9 @@ record. Its values may use only parameters, constants
 fields, so no increment is ever lost.
 
 The statement is `UPDATE "video" SET "view_count" = ("view_count" + $1), ...`,
-and no row is `VideoNotFound`.
+and no row is `VideoNotFound`. A count or a sum of other records that
+only their writes change needs no counter at all: the runtime keeps it
+([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)).
 
 The database works a stored field out only with `+` and `-`, which give
 the same result in SQL as in Jadpo (`+` joining text is written `||`).
@@ -4525,6 +4527,13 @@ test "a product that isn't there is not found, not out of stock" {
   the entity names its rules, a guarded transition's `when:` first. Its arm is
   in the write's `conflict:` block, keyed by the rule
   ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
+- **A total's bound** refuses a write to the records it counts in its
+  statement too: the database moves the total as the statement adds,
+  changes or removes them, and the check holding its bound refuses the
+  statement that would pass it, the second of two racing writes waiting
+  for the first. Its arm is in the write's `conflict:` block, keyed by
+  the total, `Appeal.pledged: TargetReached`
+  ([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)).
 
 ### Which isolation level an action runs at
 

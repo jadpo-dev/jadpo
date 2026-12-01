@@ -2338,6 +2338,12 @@ impl Lower<'_> {
                                 entity: holder,
                                 name,
                             } => crate::graph::rule_key(self.names, holder, name),
+                            // A total's bound, keyed by its field (chunk
+                            // Q17).
+                            Breach::Total {
+                                entity: holder,
+                                field,
+                            } => field_key(self.names, holder, std::slice::from_ref(field)),
                         };
                         if let Some(key) = arm.member_key() {
                             let names: Vec<ast::Name> = key.names().collect();

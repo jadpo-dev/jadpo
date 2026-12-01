@@ -1,0 +1,5 @@
+/// The book is lent to someone else.
+type OnLoan = Failure {
+    kind: FailureKind.conflict
+    message: "That book is on loan."
+}

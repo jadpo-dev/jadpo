@@ -1463,6 +1463,7 @@ fn change_name(change: jadpo_registry::protocol::Change) -> &'static str {
         Change::NewFailure => "new_failure",
         Change::NewHost => "new_host",
         Change::PersonalDataSent => "personal_data_sent",
+        Change::MarkedNotPersonal => "marked_not_personal",
         Change::BehaviourChanged => "behaviour_changed",
     }
 }

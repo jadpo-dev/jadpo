@@ -4,11 +4,15 @@
 public type StreamedChatCompletionRequest = Object {
     model: Text {
         max_length: 200
+        personal: none
     }
     messages: List<ChatCompletionMessage>
     max_completion_tokens: Int {
         min: 1
         max: 1000000
+        personal: none
     }
-    stream: Bool
+    stream: Bool {
+        personal: none
+    }
 }

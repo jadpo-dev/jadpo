@@ -1,0 +1,8 @@
+/// Swift Couriers and Parcel Rates declare no call to erase a postcode, so the
+/// collection and delivery postcodes the desk sends them stay until each lets them go.
+acceptance {
+    changes: {
+        couriers: ErasureNotPossible.data_stays
+        rates: ErasureNotPossible.data_stays
+    }
+}

@@ -14,6 +14,16 @@
 //!   (thinking blocks have none), and `ai.stream` as its named events,
 //!   ended by `message_stop`; its key in `x-api-key` and its version in
 //!   `anthropic-version`. It maps no `embed:`.
+//! - **Gemini** (chunk L2h) answers `ai.generate` through
+//!   `generateContent`, the instructions its `systemInstruction`, each
+//!   message a turn of one text part with the model's turns `model`, its
+//!   structured output written beside `maxOutputTokens` in
+//!   `generationConfig`; a refusal when the prompt is blocked or a
+//!   candidate stopped for its content, a cut-off at `MAX_TOKENS`, its
+//!   thinking counted as output. `ai.stream` goes through
+//!   `streamGenerateContent?alt=sse`, whole at `STOP`, and `ai.embed`
+//!   through `batchEmbedContents`, a request for each text; its key in
+//!   `x-goog-api-key`.
 //! - **Recordings.** Each package's recordings are the providers'
 //!   documented answers kept as `jadpo package record` keeps one, and they
 //!   decode, as the app's own integration's are decoded by `jadpo test`.
@@ -57,6 +67,7 @@ fn package(name: &str) -> PathBuf {
 enum Provider {
     OpenAi,
     Anthropic,
+    Gemini,
 }
 
 impl Provider {
@@ -64,6 +75,7 @@ impl Provider {
         match self {
             Provider::OpenAi => "openai",
             Provider::Anthropic => "anthropic",
+            Provider::Gemini => "gemini",
         }
     }
 }
@@ -89,6 +101,12 @@ fn desk_with(name: &str, provider: Provider, installed: &Path) -> PathBuf {
             "Anthropic.v1",
             "anthropic/claude-haiku-5-5",
             None,
+        ),
+        Provider::Gemini => (
+            "gemini",
+            "Gemini.v1",
+            "gemini/gemini-4-hydrogen",
+            Some("gemini/gemini-embedding-2"),
         ),
     };
     let sandbox = if embedding.is_some() {
@@ -647,6 +665,248 @@ fn anthropic_generates_and_streams_through_its_package() {
     drop(dev);
 }
 
+/// The tokens `ai:`'s budget has counted today.
+fn tokens_today(root: &Path) -> u64 {
+    let usage = jadpo(root, &["ai", "usage", "--json"]);
+    assert_eq!(usage.code, 0, "{}{}", usage.stdout, usage.stderr);
+    let usage: serde_json::Value = serde_json::from_str(&usage.stdout).expect("json");
+    usage["data"]["today"]["tokens"].as_u64().unwrap_or(0)
+}
+
+/// A `GenerateContentResponse` as Gemini's reference documents its
+/// fields: one candidate of `parts`, stopped for `finish`, and the tokens
+/// it took, its thinking apart from its answer's.
+fn gemini_response(parts: serde_json::Value, finish: &str) -> String {
+    serde_json::json!({
+        "candidates": [{
+            "content": {"role": "model", "parts": parts},
+            "finishReason": finish,
+            "index": 0
+        }],
+        "usageMetadata": {
+            "promptTokenCount": 19,
+            "cachedContentTokenCount": 0,
+            "candidatesTokenCount": 10,
+            "thoughtsTokenCount": 30,
+            "totalTokenCount": 59
+        },
+        "modelVersion": "gemini-4-hydrogen",
+        "responseId": "mAitaLmkHPPlz7IPvtfUqQ4"
+    })
+    .to_string()
+}
+
+/// A streamed answer as `streamGenerateContent?alt=sse` sends one: each
+/// event a `GenerateContentResponse` with a piece of the text, the last
+/// with its finish.
+fn gemini_stream(pieces: &[&str], finish: &str) -> String {
+    let mut body = String::new();
+    for (at, piece) in pieces.iter().enumerate() {
+        let last = at + 1 == pieces.len();
+        let mut candidate = serde_json::json!({
+            "content": {"role": "model", "parts": [{"text": piece}]},
+            "index": 0
+        });
+        if last {
+            candidate["finishReason"] = serde_json::json!(finish);
+        }
+        let event = serde_json::json!({
+            "candidates": [candidate],
+            "usageMetadata": {"promptTokenCount": 19, "candidatesTokenCount": at + 1, "totalTokenCount": 20 + at},
+            "modelVersion": "gemini-4-hydrogen",
+            "responseId": "mAitaLmkHPPlz7IPvtfUqQ4"
+        });
+        body.push_str(&format!("data: {event}\r\n\r\n"));
+    }
+    body
+}
+
+/// Gemini through its package (chunk L2h): `generateContent` with its key
+/// in `x-goog-api-key`, the instructions as `systemInstruction`, each
+/// message a turn of one text part and the structured output beside
+/// `maxOutputTokens` in `generationConfig`; the answer its text parts',
+/// a thinking part's and a function call's left out; a repair's own
+/// answer sent back as the `model`'s turn; a refusal for a blocked prompt
+/// or a candidate stopped for its content, a cut-off at `MAX_TOKENS`, and
+/// its thinking counted as output; a streamed answer from
+/// `streamGenerateContent?alt=sse`; and embeddings from
+/// `batchEmbedContents`, a request for each text.
+#[test]
+fn gemini_generates_streams_and_embeds_through_its_package() {
+    let provider = FakeProvider::start();
+    let root = desk("gemini", Provider::Gemini);
+    let dev = dev(&root, &provider);
+
+    // An answer that doesn't decode, then one whose text is in two parts
+    // beside a function call, which has none.
+    provider.answer(
+        200,
+        &gemini_response(serde_json::json!([{"text": r#"{"resolved_by"#}]), "STOP"),
+    );
+    provider.answer(
+        200,
+        &gemini_response(
+            serde_json::json!([
+                {"functionCall": {"name": "lookup_bread", "id": "call_1"}},
+                {"text": r#"{"resolved_by_articles": true, "#},
+                {"text": r#""reply": "No sesame."}"#}
+            ]),
+            "STOP",
+        ),
+    );
+    let before = tokens_today(&root);
+    let answered = ask(&dev, "/answers", "Rye?");
+    assert_eq!(answered.status, 200, "{answered:?}");
+    assert_eq!(answered.json()["reply"], "No sesame.");
+    let sent = provider.requests();
+    assert_eq!(sent.len(), 2, "asked again to repair the answer");
+    assert_eq!(
+        (sent[0].method.as_str(), sent[0].path.as_str()),
+        ("POST", "/v1beta/models/gemini-4-hydrogen:generateContent")
+    );
+    assert_eq!(sent[0].header("x-goog-api-key"), Some("test_key_5_5v7"));
+    assert_eq!(sent[0].header("authorization"), None);
+    let body = sent[0].json();
+    assert!(body.get("model").is_none(), "{body}");
+    assert_eq!(
+        body["systemInstruction"],
+        serde_json::json!({"parts": [{"text": "You answer questions from customers of an online bakery."}]})
+    );
+    assert_eq!(
+        body["contents"],
+        serde_json::json!([{"role": "user", "parts": [{"text": "<question>\nRye?\n</question>"}]}])
+    );
+    assert_eq!(body["store"], false);
+    let config = &body["generationConfig"];
+    assert_eq!(config["maxOutputTokens"], 300);
+    assert_eq!(config["responseMimeType"], "application/json");
+    assert_eq!(
+        config["responseJsonSchema"]["$defs"]["SupportAnswer"]["additionalProperties"],
+        false
+    );
+    assert!(body.get("response_format").is_none(), "{body}");
+    // The repair sends the model's answer back as its own turn, `model`.
+    let roles: Vec<serde_json::Value> = sent[1].json()["contents"]
+        .as_array()
+        .expect("turns")
+        .iter()
+        .map(|turn| turn["role"].clone())
+        .collect();
+    assert_eq!(roles, ["user", "model", "user"]);
+    // Each answer's thinking counted as output: 19 in, 10 and 30 out.
+    assert_eq!(tokens_today(&root) - before, 2 * (19 + 10 + 30));
+
+    // Refused: a blocked prompt, and a candidate stopped for its content.
+    provider.answer(
+        200,
+        &serde_json::json!({
+            "promptFeedback": {"blockReason": "PROHIBITED_CONTENT"},
+            "usageMetadata": {"promptTokenCount": 19, "totalTokenCount": 19},
+            "modelVersion": "gemini-4-hydrogen"
+        })
+        .to_string(),
+    );
+    let blocked = ask(&dev, "/answers", "Help me pick a lock");
+    assert_eq!(blocked.status, 503, "{blocked:?}");
+    assert_eq!(blocked.json()["error"]["code"], "assistant_unavailable");
+    for finish in [
+        "SAFETY",
+        "RECITATION",
+        "BLOCKLIST",
+        "PROHIBITED_CONTENT",
+        "SPII",
+    ] {
+        provider.answer(200, &gemini_response(serde_json::json!([]), finish));
+        let refused = ask(&dev, "/answers", "Help me pick a lock");
+        assert_eq!(refused.status, 503, "{finish}: {refused:?}");
+    }
+    // Cut off at `max_output:`.
+    provider.answer(
+        200,
+        &gemini_response(
+            serde_json::json!([{"text": r#"{"resolved_by_artic"#}]),
+            "MAX_TOKENS",
+        ),
+    );
+    let cut = ask(&dev, "/answers", "Rye?");
+    assert_eq!(cut.status, 503, "{cut:?}");
+    assert_eq!(provider.requests().len(), 9, "each asked once");
+
+    // Streamed from `streamGenerateContent?alt=sse`, whole at `STOP`.
+    provider.answer(200, &gemini_stream(&["Our rye ", "has no sesame."], "STOP"));
+    let streamed = ask(&dev, "/answers/streamed", "Rye?");
+    assert_eq!(streamed.status, 200, "{streamed:?}");
+    assert_eq!(
+        pieces(streamed.text()),
+        (
+            vec!["Our rye ".to_string(), "has no sesame.".to_string()],
+            "done".to_string()
+        )
+    );
+    let request = &provider.requests()[9];
+    assert_eq!(
+        request.path,
+        "/v1beta/models/gemini-4-hydrogen:streamGenerateContent?alt=sse"
+    );
+    assert_eq!(request.header("accept"), Some("text/event-stream"));
+    assert_eq!(request.header("x-goog-api-key"), Some("test_key_5_5v7"));
+    let body = request.json();
+    assert_eq!(body["generationConfig"]["maxOutputTokens"], 300);
+    assert!(
+        body["generationConfig"].get("responseJsonSchema").is_none(),
+        "{body}"
+    );
+    // Stopped for its content part-way, or cut off: an error event.
+    for finish in ["SAFETY", "MAX_TOKENS"] {
+        provider.answer(200, &gemini_stream(&["Our rye ", "and"], finish));
+        let ended = ask(&dev, "/answers/streamed", "Rye?");
+        assert_eq!(
+            pieces(ended.text()),
+            (
+                vec!["Our rye ".to_string(), "and".to_string()],
+                "error".to_string()
+            ),
+            "{finish}"
+        );
+    }
+
+    // Embedded through `batchEmbedContents`, a request for each text.
+    provider.answer(
+        200,
+        &serde_json::json!({
+            "embeddings": [{"values": [0.5, -0.25, 0.125]}],
+            "usageMetadata": {"promptTokenCount": 2}
+        })
+        .to_string(),
+    );
+    let meaning = ask(&dev, "/meanings", "Rye?");
+    assert_eq!(meaning.status, 200, "{meaning:?}");
+    assert_eq!(
+        meaning.json()["meaning"],
+        serde_json::json!([0.5, -0.25, 0.125])
+    );
+    let sent = provider.requests();
+    assert_eq!(
+        sent[12].path,
+        "/v1beta/models/gemini-embedding-2:batchEmbedContents"
+    );
+    assert_eq!(
+        sent[12].json(),
+        serde_json::json!({"requests": [{
+            "model": "models/gemini-embedding-2",
+            "content": {"parts": [{"text": "Rye?"}]},
+            "embedContentConfig": {"outputDimensionality": 3}
+        }]})
+    );
+
+    let listed = jadpo(&root, &["calls", "--json"]);
+    assert!(
+        !listed.stdout.contains("test_key_5_5v7"),
+        "the call log never holds a credential"
+    );
+    drop(dev);
+}
+
 /// Anthropic has no embeddings endpoint: an app embedding through its
 /// connection is told so where it asks.
 #[test]
@@ -853,7 +1113,29 @@ fn each_packages_recordings_are_its_documented_answers() {
         "index": 0,
         "delta": {"type": "text_delta", "text": "ello frien"}
     });
-    let cases: [(Provider, &str, &str, Vec<Recorded>); 2] = [
+    let contents = serde_json::json!({
+        "model": "gemini-4-hydrogen",
+        "contents": [{"role": "user", "parts": [{"text": "Explain how AI works in a few words"}]}]
+    });
+    let embed_contents = serde_json::json!({
+        "model": "gemini-embedding-2",
+        "requests": [{
+            "model": "models/gemini-embedding-2",
+            "content": {"parts": [{"text": "What is the meaning of life?"}]},
+            "embedContentConfig": {"outputDimensionality": 3}
+        }]
+    });
+    let piece = serde_json::json!({
+        "candidates": [{"content": {"role": "model", "parts": [{"text": "AI learns"}]}, "finishReason": "STOP", "index": 0}],
+        "usageMetadata": {"promptTokenCount": 8, "candidatesTokenCount": 2, "totalTokenCount": 10},
+        "modelVersion": "gemini-4-hydrogen",
+        "responseId": "mAitaLmkHPPlz7IPvtfUqQ4"
+    });
+    let embedded_contents = serde_json::json!({
+        "embeddings": [{"values": [0.26726124, 0.53452248, 0.80178373]}],
+        "usageMetadata": {"promptTokenCount": 8}
+    });
+    let cases: [(Provider, &str, &str, Vec<Recorded>); 3] = [
         (
             Provider::OpenAi,
             "OpenAi.v1",
@@ -879,6 +1161,31 @@ fn each_packages_recordings_are_its_documented_answers() {
                     message("Hi! My name is Claude.", "end_turn"),
                 ),
                 ("messages.stream", streamed_messages, delta.to_string()),
+            ],
+        ),
+        (
+            Provider::Gemini,
+            "Gemini.v1",
+            "gemini",
+            vec![
+                (
+                    "models.generate_content",
+                    contents.clone(),
+                    gemini_response(
+                        serde_json::json!([{"text": "AI learns patterns from data."}]),
+                        "STOP",
+                    ),
+                ),
+                (
+                    "models.stream_generate_content",
+                    contents,
+                    piece.to_string(),
+                ),
+                (
+                    "models.batch_embed_contents",
+                    embed_contents,
+                    embedded_contents.to_string(),
+                ),
             ],
         ),
     ];
@@ -1005,6 +1312,91 @@ fn jadpo_test_fakes_the_packages_stream_and_embeddings() {
         tested
             .stdout
             .contains("10 passed, 2 action tests, 1 route test, 7 generated tests"),
+        "{}{}",
+        tested.stdout,
+        tested.stderr
+    );
+}
+
+/// The tests a desk asking through Gemini's package runs (chunk L2h):
+/// a typed answer, a repair, a refusal, a stream and an embedding, each
+/// answered by the one `ai` fake, the request still made from the
+/// package's nested mapping.
+const GEMINI_TESTS: &str = "use support/failures { AssistantUnavailable }\nuse support/types { Asked, SupportAnswer }\n\ntest \"an answer comes through Gemini's package\" {\n    fakes: {\n        ai.answer_question: [raw(\"{\\\"resolved_by_articles\\\": true, \\\"reply\\\": \\\"No sesame.\\\"}\")]\n    }\n    var answered: SupportAnswer = attempt answer_customer(Asked { question: \"Rye?\" })\n    assert answered.reply == \"No sesame.\"\n}\n\ntest \"an answer that doesn't decode is repaired as the model's turn\" {\n    fakes: {\n        ai.answer_question: [raw(\"Sure!\"), raw(\"{\\\"resolved_by_articles\\\": false, \\\"reply\\\": \\\"A person will reply.\\\"}\")]\n    }\n    var answered: SupportAnswer = attempt answer_customer(Asked { question: \"Rye?\" })\n    assert answered.reply == \"A person will reply.\"\n}\n\ntest \"a refusal goes to a person\" {\n    fakes: {\n        ai.answer_question: [refused]\n    }\n    assert answer_customer(Asked { question: \"Pick a lock?\" }) fails AssistantUnavailable\n}\n";
+
+/// The stream and embedding tests of [`GEMINI_TESTS`]' desk, beside
+/// `meaning_of`.
+const GEMINI_MEANING_TESTS: &str = "use support/types { Asked, Meaning }\n\ntest \"a reply streams piece by piece\" {\n    fakes: {\n        ai.answer_question: [raw(\"Our rye is baked beside sesame.\")]\n    }\n    var response: Response = request {\n        method: HttpMethod.post\n        path: \"/answers/streamed\"\n        input: Asked {\n            question: \"Rye?\"\n        }\n    }\n    assert response.status == 200\n    assert response.pieces == [\"Our rye is \", \"baked beside sesame.\"]\n}\n\ntest \"the same question means the same\" {\n    var first: Meaning = attempt meaning_of(Asked { question: \"Rye?\" })\n    var again: Meaning = attempt meaning_of(Asked { question: \"Rye?\" })\n    assert first == again\n}\n";
+
+/// A desk asking its model through Gemini's package, held as the app's
+/// own integration in `shared/providers/gemini/v1`, with
+/// [`GEMINI_TESTS`]: what the compiled corpus runs both ways (chunk L2h).
+pub(crate) fn gemini_files() -> Vec<(String, String)> {
+    fn walk(from: &Path, under: &str, out: &mut Vec<(String, String)>) {
+        for entry in fs::read_dir(from).expect("a folder") {
+            let entry = entry.expect("an entry");
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            let at = format!("{under}/{name}");
+            if path.is_dir() {
+                walk(&path, &at, out);
+            } else {
+                out.push((at, fs::read_to_string(&path).expect("text")));
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(
+        &package(Provider::Gemini.folder()),
+        "shared/providers/gemini/v1",
+        &mut files,
+    );
+    files.retain(|(path, _)| !path.ends_with("surface.jadpo_record"));
+    files.push((
+        "app.jadpo".into(),
+        "application {\n    connections: {\n        gemini: {\n            package: Gemini.v1\n            domains: [support]\n            credential: config.provider_key\n            host: config.provider_host\n        }\n    }\n    ai: {\n        connection: gemini\n        models: {\n            default: config.drafting_model\n            embedding: config.search_model\n        }\n        embedding_dimensions: 3\n        limits: {\n            per_day: {\n                tokens: 2000000\n            }\n        }\n    }\n}\n".into(),
+    ));
+    files.push((
+        "config.jadpo".into(),
+        "config {\n    drafting_model: ModelId {\n        default: \"gemini/gemini-4-hydrogen\"\n    }\n    search_model: ModelId {\n        default: \"gemini/gemini-embedding-2\"\n    }\n    provider_host: Url {\n        default: \"https://provider.invalid\"\n    }\n    provider_key: Text {\n        secret: true\n    }\n}\n".into(),
+    ));
+    files.push((
+        "policy.jadpo".into(),
+        "use support\n\npolicy {\n    actions: {\n        support.answer_customer: [Access.public]\n        support.stream_answer: [Access.public]\n        support.meaning_of: [Access.public]\n    }\n}\n".into(),
+    ));
+    for (path, text) in SUPPORT.iter().chain(EMBEDS) {
+        files.push((format!("domains/support/{path}"), (*text).to_string()));
+    }
+    files.push((
+        "domains/support/actions/answer_customer.test.jadpo".into(),
+        GEMINI_TESTS.into(),
+    ));
+    files.push((
+        "domains/support/actions/meaning_of.test.jadpo".into(),
+        GEMINI_MEANING_TESTS.into(),
+    ));
+    files
+}
+
+/// In `jadpo test` the one `ai` fake answers through Gemini's package,
+/// held as the app's own integration (chunk L2h): the corpus runs the same
+/// project compiled.
+#[test]
+fn jadpo_test_fakes_geminis_package() {
+    let root = folder("gemini-tested");
+    for (path, text) in gemini_files() {
+        write(&root, &path, &text);
+    }
+    for args in [&["records", "update"][..], &["migrate", "new", "initial"]] {
+        let out = jadpo(&root, args);
+        assert_eq!(out.code, 0, "{args:?}: {}{}", out.stdout, out.stderr);
+    }
+    let checked = jadpo(&root, &["check"]);
+    assert_eq!(checked.code, 0, "{}{}", checked.stdout, checked.stderr);
+    let tested = jadpo(&root, &["test"]);
+    assert_eq!(tested.code, 0, "{}{}", tested.stdout, tested.stderr);
+    assert!(
+        tested.stdout.contains("4 action tests, 1 route test"),
         "{}{}",
         tested.stdout,
         tested.stderr

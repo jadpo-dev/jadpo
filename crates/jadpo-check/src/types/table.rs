@@ -622,9 +622,11 @@ impl TypeTable {
         let placeholder = |raw: &RawField| FieldDef {
             // A record's version is kept by Jadpo as a generated field is
             // (area 6, "A change made from an old copy"; chunk Q16).
+            // A total is kept by the runtime from the records it counts
+            // (area 5, "Totals the runtime keeps"; chunk Q17).
             generated: matches!(
                 &raw.source,
-                Source::Written { settings, ty } if settings.iter().any(|(key, _)| key == "generated")
+                Source::Written { settings, ty } if settings.iter().any(|(key, _)| key == "generated" || key == "total")
                     || matches!(ty, TypeRef::Path(names, args)
                         if args.is_empty() && names.len() == 1
                             && names[0] == jadpo_std::Builtin::RecordVersion.name())

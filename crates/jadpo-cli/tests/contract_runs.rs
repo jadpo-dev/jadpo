@@ -107,7 +107,7 @@ fn desk(name: &str, sandbox: &str, cancels: bool) -> PathBuf {
     write(
         &root,
         &format!("{home}/types/create_booking.jadpo"),
-        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode\n}\n",
+        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n}\n",
     );
     write(
         &root,
@@ -138,7 +138,7 @@ fn desk(name: &str, sandbox: &str, cancels: bool) -> PathBuf {
         write(
             &root,
             &format!("{home}/types/cancel_booking.jadpo"),
-            "/// Which booking to cancel.\npublic type CancelBooking = Object {\n    id: BookingId\n}\n",
+            "/// Which booking to cancel.\npublic type CancelBooking = Object {\n    id: BookingId {\n        personal: none\n    }\n}\n",
         );
         write(
             &root,
@@ -373,12 +373,12 @@ fn mail_desk(name: &str, sandbox: &str) -> PathBuf {
     write(
         &root,
         &format!("{home}/types/outgoing_message.jadpo"),
-        "/// One email to send.\npublic type OutgoingMessage = Object {\n    sender: Text {\n        personal: PersonalData.contact\n    }\n    recipient: Text {\n        personal: PersonalData.contact\n    }\n    subject: Text {\n        personal: PersonalData.identifying\n    }\n    html: Text? {\n        personal: PersonalData.identifying\n    }\n    text: Text? {\n        personal: PersonalData.identifying\n    }\n    stream: Text\n    files: List<OutgoingFile>\n}\n",
+        "/// One email to send.\npublic type OutgoingMessage = Object {\n    sender: Text {\n        personal: PersonalData.contact\n    }\n    recipient: Text {\n        personal: PersonalData.contact\n    }\n    subject: Text {\n        personal: PersonalData.identifying\n    }\n    html: Text? {\n        personal: PersonalData.identifying\n    }\n    text: Text? {\n        personal: PersonalData.identifying\n    }\n    stream: Text {\n        personal: none\n    }\n    files: List<OutgoingFile>\n}\n",
     );
     write(
         &root,
         &format!("{home}/types/outgoing_file.jadpo"),
-        "/// One file sent with an email.\npublic type OutgoingFile = Object {\n    name: Text\n    data: Bytes\n}\n",
+        "/// One file sent with an email.\npublic type OutgoingFile = Object {\n    name: Text {\n        personal: PersonalData.identifying\n    }\n    data: Bytes {\n        personal: PersonalData.identifying\n    }\n}\n",
     );
     write(
         &root,

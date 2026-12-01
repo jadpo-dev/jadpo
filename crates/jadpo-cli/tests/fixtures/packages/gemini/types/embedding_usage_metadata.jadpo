@@ -1,0 +1,6 @@
+/// The tokens embedding the texts took.
+public type EmbeddingUsageMetadata = Object {
+    prompt_token_count: TokenCount? {
+        wire_name: "promptTokenCount"
+    }
+}

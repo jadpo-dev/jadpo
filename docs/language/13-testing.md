@@ -696,6 +696,7 @@ public type ReminderMessage = Object {
     to: Email
     todo_title: Text {
         max_length: 200
+        personal: PersonalData.identifying
     }
 }
 ```
@@ -1366,7 +1367,9 @@ public type BookingId = Text {
 ```jadpo check project=fakes-in-tests file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -2535,7 +2538,9 @@ rather than listed. A failed test's `failure` has its `code` and `help`, its
 `subscriber`, `attempt` and `attempts`), `ran`, `clock` and `fakes`, what
 the report shows as `what ran`, `clock` and `fakes`, each line of `ran`
 whole and every line kept, and the `rerun` command, which works from where
-the command ran. A fault with the same kind, reason and
+the command ran. `counts.paths` counts the paths through the app the
+tests' requests took, and `--full` lists them in `paths`
+([Coverage by path](17-debugging-and-review.md#coverage-by-path)). A fault with the same kind, reason and
 next step as an earlier test's has `sameAs`, that test's `order`, in place
 of its `reason`, `next` and `stack`. `--full` lists every test, gives each
 fault whole, and keeps the fields that are `null` or empty. Part of the

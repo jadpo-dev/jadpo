@@ -129,7 +129,7 @@ provider {{
         ),
         (
             "shared/providers/acme_pay/v1/types/customer_request.jadpo",
-            "/// Who a customer is.\npublic type CustomerRequest = Object {\n    reference: Reference\n}\n"
+            "/// Who a customer is.\npublic type CustomerRequest = Object {\n    reference: Reference {\n        personal: none\n    }\n}\n"
                 .to_string(),
         ),
         (
@@ -139,7 +139,7 @@ provider {{
         ),
         (
             "shared/providers/acme_pay/v1/types/subscription_request.jadpo",
-            "/// A customer's subscription to a plan.\npublic type SubscriptionRequest = Object {\n    customer: Reference\n    plan: Reference\n}\n"
+            "/// A customer's subscription to a plan.\npublic type SubscriptionRequest = Object {\n    customer: Reference {\n        personal: none\n    }\n    plan: Reference {\n        personal: none\n    }\n}\n"
                 .to_string(),
         ),
         (
@@ -149,7 +149,7 @@ provider {{
         ),
         (
             "shared/providers/acme_pay/v1/types/notice_request.jadpo",
-            "/// A notice to a customer.\npublic type NoticeRequest = Object {\n    to: Reference\n}\n"
+            "/// A notice to a customer.\npublic type NoticeRequest = Object {\n    to: Reference {\n        personal: none\n    }\n}\n"
                 .to_string(),
         ),
         (

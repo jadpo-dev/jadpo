@@ -3402,7 +3402,12 @@ fn match_arm(p: &mut Parser<'_>) {
             .next("Write the arm's result after `->`");
         p.push_error(error);
     } else if STATEMENT_KEYWORDS.contains(&p.current()) && !keyword_qualifier(p, 0) {
-        let pattern = p.text()[pattern_start as usize..pattern_end as usize].to_string();
+        // An arm with no pattern before its `->` ends before it starts.
+        let pattern = p
+            .text()
+            .get(pattern_start as usize..pattern_end.max(pattern_start) as usize)
+            .unwrap_or_default()
+            .to_string();
         statement_arm(p, &pattern);
     } else {
         expr(p);

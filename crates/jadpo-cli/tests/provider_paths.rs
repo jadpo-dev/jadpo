@@ -85,6 +85,7 @@ provider {{
 public type StatementLookup = Object {
     account_id: AccountRef {
         wire_name: "accountId"
+        personal: PersonalData.identifying
     }
 }
 "#

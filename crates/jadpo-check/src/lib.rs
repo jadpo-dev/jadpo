@@ -56,6 +56,7 @@ mod not_value;
 pub mod outgoing;
 pub mod own_sources;
 pub mod package_code;
+pub mod package_labels;
 pub mod packages;
 pub mod personal_data;
 pub mod personal_held;
@@ -95,6 +96,7 @@ pub mod types;
 mod usage;
 mod visibility;
 pub mod webhooks;
+pub mod xml_replies;
 
 pub use failures::{
     DECLARABLE_KINDS, FailureInfo, FailureTable, MEMBERS as FAILURE_MEMBERS, failure_problems,
@@ -299,6 +301,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             );
             out.extend(config::use_problems(db, project, file).iter().cloned());
             out.extend(types::type_problems(db, project, file).iter().cloned());
+            out.extend(
+                package_labels::unlabelled_problems(db, project, file)
+                    .iter()
+                    .cloned(),
+            );
             out.extend(
                 constants::constant_problems(db, project, file)
                     .iter()

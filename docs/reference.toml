@@ -151,6 +151,7 @@ topics = [
   "time-and-calendar-additions",
   "recurrences-and-opening-hours",
   "calendar-events",
+  "calendar-files",
 ]
 
 [[group.page.section.section]]
@@ -690,7 +691,7 @@ details = [
   "following-personal-data",
   "embeddings-and-recordings",
   "a-package-filling-ai",
-  "streams-embeddings-and-the-openai-and-anthropic-packages",
+  "streams-embeddings-and-the-model-packages",
   "the-conformance-suite",
 ]
 built = [
@@ -704,7 +705,7 @@ status = [
   "16-built-in-services: The `telemetry:` section",
   "16-built-in-services: Path IDs",
 ]
-missing = "a webhook's request's path, path coverage, production path counts and metrics for each flag value's path"
+missing = "a webhook's request's path, production path counts and metrics for each flag value's path"
 topics = [
   "monitoring-thresholds",
   "telemetry",
@@ -991,7 +992,7 @@ title = "Commands for making and publishing packages"
 [[group.page.section]]
 id = "commands-for-services-calls-email-and-stored-data"
 title = "Commands for services, calls, email and stored data"
-commands = ["flags", "calls", "trace", "incident", "path", "traces", "metrics", "logs", "email", "files", "batches", "runs", "manifest"]
+commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "metrics", "logs", "email", "files", "batches", "runs", "manifest"]
 
 [[group.page.section]]
 id = "commands-for-debugging-editors-and-help"
@@ -1048,9 +1049,11 @@ status = [
   "17-debugging-and-review: Mapped `.jadpo` stacks",
   "17-debugging-and-review: The developer console",
   "17-debugging-and-review: `jadpo traces`, `metrics` and `logs`",
-  "17-debugging-and-review: `jadpo watch`; path coverage, production counts in review, `jadpo replay` and query cost",
+  "17-debugging-and-review: Path coverage in `jadpo test`",
+  "17-debugging-and-review: Recording failing requests and `jadpo replay`",
+  "17-debugging-and-review: `jadpo watch`; production counts in review and query cost",
 ]
-missing = "jadpo incident, trace, watch, replay and mcp"
+missing = "jadpo incident, trace, watch and mcp"
 topics = [
   "debugging-and-review",
   "errors-point-at-the-jadpo-line",
@@ -1126,11 +1129,11 @@ how-the-registry-commands-work = [
   "11-integrations: The `jadpo` tool's side of the public registry",
   "11-integrations: The registry at jadpo.dev",
 ]
-watching-code-run-jadpo-watch = ["17-debugging-and-review: `jadpo watch`; path coverage, production counts in review, `jadpo replay` and query cost"]
+watching-code-run-jadpo-watch = ["17-debugging-and-review: `jadpo watch`; production counts in review and query cost"]
 traces-metrics-and-logs-in-development = ["17-debugging-and-review: `jadpo traces`, `metrics` and `logs`"]
 production-incidents-after-the-code-has-changed = ["17-debugging-and-review: Mapped `.jadpo` stacks"]
 the-developer-console-and-mcp = ["17-debugging-and-review: The developer console"]
-what-the-graph-and-production-evidence-add = ["17-debugging-and-review: `jadpo watch`; path coverage, production counts in review, `jadpo replay` and query cost"]
+what-the-graph-and-production-evidence-add = ["17-debugging-and-review: Path coverage in `jadpo test`", "17-debugging-and-review: Recording failing requests and `jadpo replay`", "17-debugging-and-review: `jadpo watch`; production counts in review and query cost"]
 
 # A topic whose first sentence doesn't say what it is, or runs too long for a row.
 [topic_summary]
