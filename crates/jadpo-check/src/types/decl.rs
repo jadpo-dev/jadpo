@@ -784,14 +784,16 @@ impl Decls<'_> {
                 && longitude_named(&field.name)
                 && built_on(field, &[Prim::Int, Prim::Decimal])
         });
-        // The fields already marked `personal:`, which say what they hold.
+        // The fields already marked `personal:` with a category, which say
+        // what they hold; `personal: none` says a field holds none, which
+        // its name may question.
         let marked: Vec<&str> = lines
             .iter()
             .filter_map(|line| match line {
                 Line::Field { name, settings, .. }
-                    if settings
-                        .iter()
-                        .any(|(key, _)| key == crate::ai_personal::PERSONAL) =>
+                    if settings.iter().any(|(key, value)| {
+                        key == crate::ai_personal::PERSONAL && *value != Const::None
+                    }) =>
                 {
                     Some(name.as_str())
                 }
@@ -1593,11 +1595,18 @@ impl Decls<'_> {
                 );
                 continue;
             }
-            if field.is_some_and(|field| field.later)
+            if let Some(later) = field.filter(|field| field.later)
                 && LATER_FIELD_SETTINGS.contains(&key.as_str())
             {
                 // Read for what reaches a model (area 21; chunk 5.5v5b).
-                if let Some(problem) = crate::ai_personal::mark_problem(&key, &value, value_span) {
+                // `personal: none` labels only what a package sends (area
+                // 15, "What a package sends"; chunk K8).
+                let problem = if key == crate::ai_personal::PERSONAL && value == Const::None {
+                    crate::ai_personal::none_problem(value_span, &later.ty, false, None)
+                } else {
+                    crate::ai_personal::mark_problem(&key, &value, value_span)
+                };
+                if let Some(problem) = problem {
                     self.out.push(problem);
                 }
                 continue;
@@ -1609,7 +1618,21 @@ impl Decls<'_> {
             if let Some(field) = field
                 && key == crate::ai_personal::PERSONAL
             {
-                if field.marked {
+                if field.marked && value == Const::None {
+                    // A package's field that never holds personal data
+                    // (area 15, "What a package sends"; chunk K8), unless
+                    // its type always may.
+                    let standard =
+                        crate::ai_personal::standard_personal(self.table, &field.declared);
+                    if let Some(problem) = crate::ai_personal::none_problem(
+                        value_span,
+                        &field.ty,
+                        true,
+                        standard.first().map(|(name, _)| name.as_str()),
+                    ) {
+                        self.out.push(problem);
+                    }
+                } else if field.marked {
                     if let Some(problem) =
                         crate::ai_personal::mark_problem(&key, &value, value_span)
                     {

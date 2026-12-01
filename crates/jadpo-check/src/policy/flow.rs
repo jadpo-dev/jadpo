@@ -725,6 +725,11 @@ struct Summary {
     /// The parts of its parameters that leave through a connection,
     /// followed where it is called, as [`Summary::prompted`] is.
     left_params: BTreeSet<(exits::Exit, usize, Vec<String>, bool)>,
+    /// The parts of its parameters given to a field a package labels
+    /// `personal: none`, checked where it is called against what is passed,
+    /// as [`Summary::prompted`] is (area 15, "What a package sends";
+    /// chunk K8).
+    unmarked: BTreeSet<(usize, Vec<String>, exits::Unmarked)>,
 }
 
 /// The summary of a callable nothing resolves to.
@@ -742,6 +747,7 @@ static NOTHING: Summary = Summary {
     prompted: BTreeSet::new(),
     left: BTreeSet::new(),
     left_params: BTreeSet::new(),
+    unmarked: BTreeSet::new(),
 };
 
 impl Summary {
@@ -777,6 +783,7 @@ impl Summary {
         self.prompted.extend(other.prompted.iter().cloned());
         self.left.extend(other.left.iter().cloned());
         self.left_params.extend(other.left_params.iter().cloned());
+        self.unmarked.extend(other.unmarked.iter().cloned());
         self
     }
 
@@ -847,6 +854,14 @@ impl Summary {
                 .map(|(exit, at, mut path, answered)| {
                     path.truncate(DEPTH);
                     (exit, at, path, answered)
+                })
+                .collect(),
+            unmarked: self
+                .unmarked
+                .into_iter()
+                .map(|(at, mut path, into)| {
+                    path.truncate(DEPTH);
+                    (at, path, into)
                 })
                 .collect(),
         }
@@ -1003,10 +1018,17 @@ pub fn flow_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnosti
 
 /// What reaches a model from the actions and functions in `file` that
 /// `ai: { personal_data: }` doesn't allow (area 21, "Personal data sent
-/// to a model"; chunk 5.5v5b): the walk again, in [`models`]' mode.
+/// to a model"; chunk 5.5v5b): the walk again, in [`models`]' mode. The
+/// same walk finds personal data given to a field a package labels
+/// `personal: none` (area 15, "What a package sends"; chunk K8).
 #[salsa::tracked(returns(ref))]
 pub fn model_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic> {
-    if !crate::ai::settings(db, project).written || !super::policy_clean(db, project) {
+    let models = crate::ai::settings(db, project).written;
+    let none_written = crate::ai_personal::marks(db, project)
+        .fields
+        .values()
+        .any(|mark| mark.none);
+    if !(models || none_written) || !super::policy_clean(db, project) {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -1019,10 +1041,14 @@ pub fn model_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
             continue;
         }
         if let Some((_, problems)) = walked(db, project, callable, true) {
-            out.extend(problems);
+            out.extend(problems.into_iter().filter(|problem| {
+                models || problem.rule.id == rule::DATA_PERSONAL_INTO_UNMARKED.id
+            }));
         }
     }
-    out.extend(models::subscriber_problems(db, project, file));
+    if models {
+        out.extend(models::subscriber_problems(db, project, file));
+    }
     out.dedup();
     out
 }
@@ -1551,6 +1577,7 @@ impl<'a> Flow<'a> {
         walk.prompted.clear();
         walk.left.clear();
         walk.left_params.clear();
+        walk.unmarked.clear();
         walk.pc.clear();
         walk.guarded.clear();
         walk.found.clear();
@@ -1588,6 +1615,7 @@ impl<'a> Flow<'a> {
             prompted: walk.prompted,
             left: walk.left,
             left_params: walk.left_params,
+            unmarked: walk.unmarked,
         };
         let problems = if self.personal {
             walk.exposures
@@ -1731,6 +1759,9 @@ struct Walk<'b> {
     left: BTreeSet<exits::Left>,
     /// The parts of its parameters that do ([`Summary::left_params`]).
     left_params: BTreeSet<(exits::Exit, usize, Vec<String>, bool)>,
+    /// The parts of its parameters given to a field labelled `personal:
+    /// none` ([`Summary::unmarked`]).
+    unmarked: BTreeSet<(usize, Vec<String>, exits::Unmarked)>,
     /// What reaches a model that `ai:` doesn't allow ([`models`]).
     exposures: Vec<Diagnostic>,
     /// Where each value is and what it holds, once reported.
@@ -1801,6 +1832,7 @@ impl<'b> Walk<'b> {
             prompted: BTreeSet::new(),
             left: BTreeSet::new(),
             left_params: BTreeSet::new(),
+            unmarked: BTreeSet::new(),
             exposures: Vec::new(),
             exposed: BTreeSet::new(),
         }
@@ -3437,6 +3469,7 @@ impl Walk<'_> {
         if self.personal {
             self.passed_to_model(flow, key.name(), &summary.prompted, args, provs);
             self.passed_out(flow, summary, provs);
+            self.passed_unmarked(flow, key.name(), &summary.unmarked, args, provs);
         }
         for store in &summary.stores {
             self.passed_store(flow, site, key.name(), store, args, provs);

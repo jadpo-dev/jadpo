@@ -520,6 +520,17 @@ pub struct PersonalDataFact {
     pub decided_only: bool,
 }
 
+/// A field labelled `personal: none` and a host it reaches (area 15,
+/// "What a package sends").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotPersonalFact {
+    pub field: String,
+    pub host: String,
+    /// The operation that sends it.
+    pub operation: String,
+}
+
 /// An operation or function and the failures it can give.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -551,6 +562,8 @@ pub struct Facts {
     /// The operations that change something at the provider.
     pub changing_calls: Vec<String>,
     pub personal_data: Vec<PersonalDataFact>,
+    /// Each field labelled `personal: none`, for each host it reaches.
+    pub not_personal: Vec<NotPersonalFact>,
     pub erasure: bool,
     /// Types an app may store.
     pub storable_types: Vec<String>,
@@ -571,6 +584,7 @@ pub enum Change {
     NewFailure,
     NewHost,
     PersonalDataSent,
+    MarkedNotPersonal,
     BehaviourChanged,
 }
 
@@ -582,6 +596,7 @@ impl Change {
         "new_failure",
         "new_host",
         "personal_data_sent",
+        "marked_not_personal",
         "behaviour_changed",
     ];
 }

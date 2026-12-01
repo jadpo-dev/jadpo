@@ -48,7 +48,8 @@ fn package(request: &str) -> Vec<(String, String)> {
     ]
 }
 
-const PLAIN_REQUEST: &str = "    name: Words\n";
+const PLAIN_REQUEST: &str =
+    "    name: Words {\n        personal: PersonalData.identifying\n    }\n";
 
 const WORDING: (&str, &str) = (
     "domains/billing/libraries/wording.jadpo",
@@ -117,9 +118,23 @@ fn problems(db: &Database, project: jadpo_db::Project) -> Vec<String> {
         .collect()
 }
 
+/// The package's own label on the field every call here sends: it counts
+/// for every row that sends it (area 15, "What a package sends"), which
+/// [`a_package_type_s_mark_counts_whatever_is_passed`] shows, and the other
+/// tests leave it out to show what the app's own values add.
+const LABEL: &str = "AcmePay.CustomerRequest.name";
+
 /// Each row of what leaves, as `connection holder through`, and what only
-/// decided what was sent marked `decided`.
+/// decided what was sent marked `decided`, but the package's own label.
 fn rows(db: &Database, project: jadpo_db::Project) -> Vec<String> {
+    all_rows(db, project)
+        .into_iter()
+        .filter(|row| row.split(' ').nth(1) != Some(LABEL))
+        .collect()
+}
+
+/// Each row of what leaves, the package's own label among them.
+fn all_rows(db: &Database, project: jadpo_db::Project) -> Vec<String> {
     personal_data::sent(db, project)
         .iter()
         .map(|sent| {
@@ -282,8 +297,10 @@ const MARKED_REQUEST: &str =
 #[test]
 fn a_package_type_s_mark_counts_whatever_is_passed() {
     let body = send(&create("user.plan"));
+    let (db, project) = checked(MARKED_REQUEST, &[(SEND, &body)]);
+    assert_eq!(problems(&db, project), Vec::<String>::new());
     assert_eq!(
-        reach(MARKED_REQUEST, &[(SEND, &body)]),
+        all_rows(&db, project),
         ["pay AcmePay.CustomerRequest.name customers.create"]
     );
 }
@@ -364,8 +381,10 @@ fn a_package_action_sends_what_it_is_passed() {
     // A package's marks come with it, its own operation's too.
     let plain =
         send("    return pay.start(AcmePay.CustomerRequest {\n        name: user.plan\n    })");
+    let (db, project) = checked(MARKED_REQUEST, &[START, (SEND, &plain)]);
+    assert_eq!(problems(&db, project), Vec::<String>::new());
     assert_eq!(
-        reach(MARKED_REQUEST, &[START, (SEND, &plain)]),
+        all_rows(&db, project),
         [
             "pay AcmePay.CustomerRequest.name customers.create",
             "pay AcmePay.CustomerRequest.name start"
@@ -451,7 +470,7 @@ fn a_query_s_output_is_followed_to_its_fields() {
     assert_eq!(check("notes"), ["pay User.notes customers.create"]);
 }
 
-const PHONE_REQUEST: &str = "    name: Words\n    phone: PhoneNumber\n";
+const PHONE_REQUEST: &str = "    name: Words {\n        personal: PersonalData.identifying\n    }\n    phone: PhoneNumber\n";
 
 /// A standard type that is personal data keeps its category through a
 /// local variable and text made from it.
@@ -472,7 +491,7 @@ fn a_standard_type_is_followed_through_text_made_from_it() {
 /// named. The report reads as written (chunk A20).
 #[test]
 fn an_email_address_is_personal_data_with_no_mark() {
-    const REQUEST: &str = "    name: Words\n    address: Email\n";
+    const REQUEST: &str = "    name: Words {\n        personal: PersonalData.identifying\n    }\n    address: Email\n";
     let invite = "use app { pay }\nuse shared/providers/acme_pay\n\n/// Invites someone.\naction invite(address: Email) -> AcmePay.CustomerReply {\n    return pay.customers.create(AcmePay.CustomerRequest {\n        name: \"x\"\n        address: address\n    })\n}\n";
     assert_eq!(
         reach(REQUEST, &[("domains/billing/actions/invite.jadpo", invite)]),
@@ -591,7 +610,7 @@ fn the_caller_s_subject_counts_as_its_field() {
     let principal = "use billing/entities { User }\n\napplication {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        pay: {\n            package: AcmePay.v1\n            domains: [billing]\n            credential: config.pay_api_key\n            environment: config.pay_environment\n        }\n    }\n    events: {\n        store: main\n    }\n}\n\nprincipal {\n    user: {\n        subject: User.email\n    }\n}\n";
     let tell = "use app { pay }\nuse shared/providers/acme_pay\n\n/// Tells Acme Pay who is calling.\naction tell(caller: Principal.user) -> AcmePay.CustomerReply {\n    return pay.customers.create(AcmePay.CustomerRequest {\n        name: \"x\"\n        who: caller.subject\n    })\n}\n";
     let (db, project) = checked(
-        "    name: Words\n    who: Email\n",
+        "    name: Words {\n        personal: none\n    }\n    who: Email\n",
         &[
             ("app.jadpo", principal),
             ("domains/billing/actions/tell.jadpo", tell),
@@ -874,7 +893,10 @@ fn a_package_type_s_mark_is_checked_where_it_is_written() {
         ]
     );
     // `to_models:` stays an entity's and an event's.
-    let (db, project) = checked("    name: Words {\n        to_models: false\n    }\n", &[]);
+    let (db, project) = checked(
+        "    name: Words {\n        personal: none\n        to_models: false\n    }\n",
+        &[],
+    );
     assert_eq!(
         problems(&db, project),
         [
@@ -940,6 +962,7 @@ fn a_package_s_own_facts_come_from_its_types_and_actions() {
     let lines: Vec<String> = sends
         .iter()
         .map(|send| format!("{} {}", send.operation, send.holder.key()))
+        .filter(|line| !line.ends_with(LABEL))
         .collect();
     assert_eq!(lines, ["customers.create AcmePay.CustomerReply.contact"]);
 }
@@ -947,7 +970,7 @@ fn a_package_s_own_facts_come_from_its_types_and_actions() {
 /// A package with no marks and no personal type sends nothing to report.
 #[test]
 fn a_package_with_no_personal_data_has_no_facts() {
-    let (db, project) = checked(PLAIN_REQUEST, &[]);
+    let (db, project) = checked("    name: Words {\n        personal: none\n    }\n", &[]);
     let (_, sends) = personal_data::package_sends(&db, project, HOME);
     assert!(sends.is_empty());
 }
@@ -1007,7 +1030,7 @@ fn a_magic_link_s_own_sender_is_followed() {
     let app = format!("use billing/entities {{ User }}\nuse billing\n\n{app}");
     let sender = "use app { pay }\nuse shared/providers/acme_pay\n\n/// Sends a sign-in link through Acme Pay.\naction send_link(request: MagicLinkRequest) -> Unit {\n    var made: AcmePay.CustomerReply = pay.customers.create(AcmePay.CustomerRequest {\n        name: \"x\"\n        who: request.address\n    })\n    assert made.id == made.id\n}\n";
     let (db, project) = checked(
-        "    name: Words\n    who: Email\n",
+        "    name: Words {\n        personal: none\n    }\n    who: Email\n",
         &[
             ("app.jadpo", app.as_str()),
             ("config.jadpo", config),
@@ -1070,6 +1093,7 @@ fn a_package_s_subscriber_goes_through_each_connection_to_it() {
     let lines: Vec<String> = sends
         .iter()
         .map(|send| format!("{} {}", send.operation, send.holder.key()))
+        .filter(|line| !line.ends_with(LABEL))
         .collect();
     assert_eq!(lines, ["customers.look_up AcmePay.CustomerSeen.contact"]);
 }

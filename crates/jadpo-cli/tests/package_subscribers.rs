@@ -60,7 +60,7 @@ fn files(sandbox: &str) -> Vec<(String, String)> {
         ),
         package(
             "types/subscription_asked.jadpo",
-            "/// Which subscription to look up.\ntype SubscriptionAsked = Object {\n    id: Reference\n}\n",
+            "/// Which subscription to look up.\ntype SubscriptionAsked = Object {\n    id: Reference {\n        personal: none\n    }\n}\n",
         ),
         package(
             "types/subscription.jadpo",

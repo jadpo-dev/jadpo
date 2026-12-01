@@ -57,7 +57,9 @@ public resource parcels {
 ```jadpo check project=e72c-domain file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    parcel_id: Text
+    parcel_id: Text {
+        personal: none
+    }
 }
 ```
 
@@ -187,7 +189,9 @@ public resource parcels {
 ```jadpo check project=e72c-domain-listed file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    parcel_id: Text
+    parcel_id: Text {
+        personal: none
+    }
 }
 ```
 
@@ -302,7 +306,9 @@ public resource parcels {
 ```jadpo check project=e72c-domain-public file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    parcel_id: Text
+    parcel_id: Text {
+        personal: none
+    }
 }
 ```
 

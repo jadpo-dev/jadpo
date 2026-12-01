@@ -3,13 +3,18 @@
 public type StreamedMessageRequest = Object {
     model: Text {
         max_length: 200
+        personal: none
     }
     max_tokens: Int {
         min: 1
         max: 1000000
+        personal: none
     }
-    decline package.standard_candidate: "What an app sends a model is checked where it is written, against `ai: { personal_data: }`, so this field adds no mark"
-    system: Text
+    system: Text {
+        personal: PersonalData.identifying
+    }
     messages: List<MessageParam>
-    stream: Bool
+    stream: Bool {
+        personal: none
+    }
 }

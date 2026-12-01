@@ -101,6 +101,7 @@ mod passkeys;
 mod paths;
 mod people_places;
 mod percentages;
+mod personal_labels;
 mod personal_reach;
 mod personal_unread;
 mod persons;
