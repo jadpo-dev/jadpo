@@ -451,8 +451,7 @@ work below (Richard, 2026-11-08).
       "How a package provides a capability"; area 16, "The score's checks".
       Two kinds of mail through two connections; the unsubscribe check, with
       bulk mail.
-    - [ ] **L2f A provider's own DNS records** `opus · high`: area 16, "`jadpo
-      email check-domain`".
+    - [x] **L2f A provider's own DNS records**: area 16, "`jadpo email check-domain`", and its notes' decision "A mail provider's own DNS records"; area 11, "How a package provides a capability"; area 14, "`jadpo email`".
     - [ ] **L2g Kafka as a built-in driver** `opus · high`: area 11, "Queues".
     - [ ] **L2h Gemini's envelope** `opus · high`: area 21, "A package filling
       `ai`".

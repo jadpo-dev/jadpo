@@ -6223,6 +6223,15 @@ provide email {
     limits: {
         attachments: 10mb
     }
+    domain: {
+        dkim: {
+            selectors: ["*pm"]
+        }
+        return_path: {
+            at: "pm-bounces"
+            cname: "pm.mtasv.net"
+        }
+    }
 }
 ```
 
@@ -6245,6 +6254,21 @@ provide email {
   `limits: { attachments: }`, the total size the provider accepts. A
   provider that can't send attachments stays a package, but can't be the
   email connection.
+- **The records a mail provider needs.** `domain:` in `provide email`
+  declares what the provider needs in the sending domain's DNS, so
+  `jadpo email check-domain` checks those and names the record to add
+  ([`jadpo email check-domain`](16-built-in-services.md#jadpo-email-check-domain)):
+  `spf: { at: include: }`, the SPF record at `at:` under the domain, or
+  the domain itself, and the provider's include; `dkim: { selectors:
+  cname: }`, the selectors it signs with and, when it keeps the keys, the
+  name each selector's `CNAME` points to; and `return_path: { at: }`
+  with `mx:` or `cname:`, where its bounces go. Names are text, `at:` the
+  labels before the domain (`"send"` is `send.<domain>`); in a selector
+  and a name a record points to, `*` stands for what differs by account
+  or region, as Postmark's `*pm` selectors and Resend's
+  `feedback-smtp.*.amazonses.com` do. Each part may be left out; a
+  package with no `domain:` gets the generic checks. Anything else, or a
+  name that isn't one, is `package.provider_invalid`.
 - **Emails without an idempotency key.** Postmark, SES, SendGrid and
   Mailgun take no idempotency key, so an email whose sending ends in
   `outcome_unknown` is parked rather than sent again
