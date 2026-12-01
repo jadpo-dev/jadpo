@@ -333,17 +333,7 @@ work below (Richard, 2026-11-08).
    - [x] **K5 Types from recordings and recipes' tests**: area 11, "Recordings" and "Package subscribers and recipes in `sample/`"; area 14, "`jadpo package record`"; and the notes for area 11.
    - [x] **K6 What's left of `ai`**: area 21, "Keeping prompts and answers" and "Streams, embeddings and the OpenAI and Anthropic packages"; and the notes for area 21.
    - [x] **K7 What a package reads, and `jadpo package outdated`**: area 11, "What package code may do" and its notes, "What `package.reads_app` covers, as built" to "Planning a downgrade"; area 18, "Which packages have a newer release"; area 14, "Commands for packages" and "Commands for making and publishing packages".
-   - [ ] **K8 Personal-data labels on what a package sends** `opus · high`
-     after K7: area 15, "What a package sends" and "What the compiler
-     checks"; area 11, "Shape and name detection", "How the surface and
-     the publishing bar work" and "How a release's facts, change record
-     and fingerprints are worked out". `personal: none`,
-     `package.personal_unlabelled` at the bar and in an app's own
-     integration, `data.personal_into_unmarked`, the facts and change
-     record, and every package in this repository's examples and fixtures
-     labelled. Done when an unlabelled sent field fails `jadpo package
-     check`, and an app sending an `Email` into a `none` field is refused
-     naming its host.
+   - [x] **K8 Personal-data labels on what a package sends**: area 15, "What a package sends" and "What the compiler checks", and its notes, "Personal-data labels on what a package sends, as built"; area 11, "How a release's facts, change record and fingerprints are worked out".
 6. Product work: the developer console and MCP, acting as an OAuth
    provider, D1 (area 5, "Actions on D1", with `jadpo sql` for SQLite) and
    row-level security (opt-in, design notes for area 6). The console holds
@@ -454,9 +444,7 @@ work below (Richard, 2026-11-08).
     - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".
     - [x] **L2a Age ratings, sizes and symbologies**: area 19, "Age ratings", "Sizes" and "Barcodes, amounts and ratings", and its notes' decisions "More age-rating bodies", "More size systems" and "More symbologies".
     - [x] **L2b Legacy encodings in the file readers**: area 19, "A file in a legacy encoding", and its notes' decision "Legacy encodings in the file readers"; area 12, "Encodings"; compiler-runtime, "Legacy encodings".
-    - [ ] **L2c A calendar file's writer** `opus · high`: area 19, "Calendar
-      events" and "Storing an event". RFC 5545's line folding and carriage
-      returns, and `UID` and `DTSTAMP` from the app's own identity and times.
+    - [x] **L2c A calendar file's writer**: area 19, "Calendar files", and its notes' decisions "A calendar file's writer" and "A calendar file's zones".
     - [ ] **L2d An XML byte format** `opus · high`: area 11, "Webhooks that
       need a reply". Twilio's TwiML replies.
     - [ ] **L2e Two kinds of mail, and bulk mail** `opus · high`: area 11,

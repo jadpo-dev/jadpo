@@ -170,7 +170,9 @@ public resource bookings {
 ```jadpo check project=pieces-fit file=shared/providers/acme_couriers/v1/types/create_booking.jadpo
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -2028,7 +2030,7 @@ The verifier works out a release's **facts** from the compiled graph:
 | Who publishes it | `publisher:` in `package.jadpo` |
 | Each host, and the operations that reach it | `provider.jadpo` and each operation |
 | Which calls change something at the provider | Each operation |
-| Which personal data reaches which host | `personal:` marking followed to each operation that sends it ([Personal data](15-personal-data.md)) |
+| Which personal data reaches which host, and which fields never hold any | `personal:` marking followed to each operation that sends it, and each field labelled `personal: none` ([What a package sends](15-personal-data.md#what-a-package-sends)) |
 | Whether it declares an `erasure:` call | `provider.jadpo` ([Erasure at providers](15-personal-data.md#erasure-at-providers)) |
 | Types an app may store | Its library types |
 | Failures, per operation and function | The surface |
@@ -2065,8 +2067,9 @@ The verifier works out a release's **facts** from the compiled graph:
 
 `CHANGELOG.md` is written from the release's **change record**. Each entry
 names a declaration and what happened to it: added, removed, retyped, a new
-failure, a new host, personal data sent somewhere new, or its behaviour
-changed. The author writes only why.
+failure, a new host, personal data sent somewhere new, a field's label moved
+from a category to `personal: none`, or its behaviour changed. The author
+writes only why.
 
 - **Behaviour the types don't show.** The verifier runs the previous
   release's examples and tests against the new code. Each one that now
@@ -2233,7 +2236,8 @@ it can send makes a release live.
   which only a release that failed can have.
   A change record's entry is its `declaration`, its `kind` (`function`,
   `type`, `provider`), `change` (`added`, `removed`, `retyped`,
-  `new_failure`, `new_host`, `personal_data_sent`, `behaviour_changed`),
+  `new_failure`, `new_host`, `personal_data_sent`, `marked_not_personal`,
+  `behaviour_changed`),
   `detail` and `why`.
 - **A release refused for its publisher** is `failed` with a bar row whose
   `check` is `publisher` and whose `detail` says why, which `jadpo package
@@ -2523,7 +2527,9 @@ public resource bookings {
 ```jadpo check project=connecting-one file=shared/providers/acme_couriers/v1/types/create_booking.jadpo
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -2702,8 +2708,12 @@ public resource bookings {
 ```jadpo check project=p71c-connect file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
-    slot: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
+    slot: Text {
+        personal: none
+    }
 }
 ```
 
@@ -2750,8 +2760,12 @@ public resource postings {
 ```jadpo check project=p71c-connect file=shared/providers/ledger/v1/types/new_posting.jadpo hidden
 /// An amount to record.
 public type NewPosting = Object {
-    reference: Text
-    pence: Int
+    reference: Text {
+        personal: none
+    }
+    pence: Int {
+        personal: none
+    }
 }
 ```
 
@@ -3071,10 +3085,12 @@ public type TemplatedEmail = Object {
     }
     template_alias: Text {
         wire_name: "TemplateAlias"
+        personal: none
     }
     /// What the template's placeholders read.
     template_model: AnyObject {
         wire_name: "TemplateModel"
+        personal: PersonalData.identifying
     }
 }
 ```
@@ -3369,9 +3385,12 @@ provider {
 ```jadpo check project=p72c-call file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
     slot_id: SlotId {
         wire_name: "slotId"
+        personal: none
     }
 }
 ```
@@ -3531,7 +3550,9 @@ public resource parcels {
 ```jadpo check project=p72c2-retry file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    id: ParcelRef
+    id: ParcelRef {
+        personal: none
+    }
 }
 ```
 
@@ -3931,7 +3952,9 @@ public resource parcels {
 ```jadpo check project=p72c2-wire file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    id: ParcelRef
+    id: ParcelRef {
+        personal: none
+    }
 }
 ```
 
@@ -4123,7 +4146,9 @@ provider {
 ```jadpo check project=p72e-parts file=shared/providers/tidepay/v1/types/charge_lookup.jadpo hidden
 /// Which charge.
 public type ChargeLookup = Object {
-    id: ChargeId
+    id: ChargeId {
+        personal: none
+    }
 }
 ```
 
@@ -4357,7 +4382,9 @@ public type Postcode = Text {
 ```jadpo check project=p72f-failures file=shared/providers/postcodes_io/v1/types/postcode_lookup.jadpo hidden
 /// Which postcode to look up.
 public type PostcodeLookup = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -4519,7 +4546,9 @@ provider {
 ```jadpo check project=p76-actions file=shared/providers/acme_pay/v1/types/pay_request.jadpo hidden
 /// What each call takes.
 public type PayRequest = Object {
-    reference: Reference
+    reference: Reference {
+        personal: none
+    }
 }
 ```
 
@@ -4714,7 +4743,9 @@ public type Reference = Text {
 ```jadpo check project=p76b-subscribers file=shared/providers/acme_pay/v1/types/subscription_asked.jadpo hidden
 /// Which subscription to look up.
 type SubscriptionAsked = Object {
-    id: Reference
+    id: Reference {
+        personal: none
+    }
 }
 ```
 
@@ -6486,7 +6517,9 @@ public type BookingId = Text {
 ```jadpo check project=e72d-development file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 
@@ -6972,7 +7005,8 @@ bar, and what `jadpo package verify --json` writes.
 > service Jadpo runs" and "the address its connection gives" where it names
 > none. Each marked field is listed for each host it reaches, with its
 > operation and categories, and `decided_only` when the value only decides
-> what is sent. `storable_types` are every public type of a library
+> what is sent; `not_personal` lists each field labelled `personal: none`
+> the same way, with its operation. `storable_types` are every public type of a library
 > package, and of a provider's only the plain values, never an object or
 > an enum. `standard_candidates` are `package.standard_candidate`'s
 > findings on the package's types, which a package that compiles has
@@ -6989,7 +7023,10 @@ bar, and what `jadpo package verify --json` writes.
 > to an entry's facts one `retyped`, whose `detail` says what it says now
 > and what it said (`max_length: 30, was max_length: 20`). Descriptions,
 > files, sources and recordings alone aren't changes. Comparing the two
-> releases' facts gives `personal_data_sent`, once per field and host. A
+> releases' facts gives `personal_data_sent`, once per field and host, and
+> `marked_not_personal`, once per field, where a field the last release
+> sent with a category is now labelled `none` (`Customer.notes, was
+> health`). A
 > last release this Jadpo can't compile has no facts, so everything now
 > sent counts as new. `jadpo package check` writes `CHANGELOG.md`'s list
 > from these entries, a line each, and a first release's list is "first
@@ -9181,8 +9218,12 @@ public resource bookings {
 ```jadpo check project=p71-own file=shared/providers/acme_couriers/v1/types/create_booking.jadpo
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
-    slot: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
+    slot: Text {
+        personal: none
+    }
 }
 ```
 

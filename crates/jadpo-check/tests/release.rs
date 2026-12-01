@@ -71,7 +71,7 @@ fn provider() -> Vec<(&'static str, &'static str)> {
         ),
         (
             "shared/providers/acme_pay/v1/types/customer.jadpo",
-            "/// A customer to create.\npublic type Customer = Object {\n    id: CustomerId\n    notes: Text {\n        personal: PersonalData.health\n    }\n    decline package.standard_candidate: \"A sequence number, not a time\"\n    created: Int\n}\n",
+            "/// A customer to create.\npublic type Customer = Object {\n    id: CustomerId {\n        personal: none\n    }\n    notes: Text {\n        personal: PersonalData.health\n    }\n    decline package.standard_candidate: \"A sequence number, not a time\"\n    created: Int {\n        personal: none\n    }\n}\n",
         ),
         (
             "shared/providers/acme_pay/v1/failures/card_declined.jadpo",
@@ -385,6 +385,89 @@ fn personal_data_sent_somewhere_new_is_recorded_once_per_field_and_host() {
     // A release whose facts can't be read is taken to have sent nothing, so
     // nothing is hidden by a compiler that can no longer read it.
     assert_eq!(release::personal_data_changes(None, &now).len(), 2);
+}
+
+/// Each field labelled `personal: none` is listed for each host it reaches,
+/// beside the marked ones (area 15, "What a package sends"; chunk K8).
+#[test]
+fn fields_labelled_none_are_listed_for_each_host_they_reach() {
+    let facts = facts_of(&provider(), &[], PAY);
+    let rows: Vec<(&str, &str, &str)> = facts
+        .not_personal
+        .iter()
+        .map(|sent| {
+            (
+                sent.operation.as_str(),
+                sent.field.as_str(),
+                sent.host.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "customers.create",
+                "Customer.created",
+                "https://api.acme-pay.example"
+            ),
+            (
+                "customers.create",
+                "Customer.created",
+                "https://sandbox.acme-pay.example"
+            ),
+            (
+                "customers.create",
+                "Customer.id",
+                "https://api.acme-pay.example"
+            ),
+            (
+                "customers.create",
+                "Customer.id",
+                "https://sandbox.acme-pay.example"
+            ),
+        ]
+    );
+}
+
+/// A field the last release marked with a category, now labelled
+/// `personal: none`, is in the change record once.
+#[test]
+fn a_label_moved_from_a_category_to_none_is_recorded() {
+    let earlier = facts_of(&provider(), &[], PAY);
+    let files = provider();
+    let customer = files
+        .iter()
+        .find(|(path, _)| path.ends_with("types/customer.jadpo"))
+        .map(|(_, text)| text.replace("personal: PersonalData.health", "personal: none"))
+        .expect("the customer");
+    let now = facts_of(
+        &with(
+            &files,
+            "shared/providers/acme_pay/v1/types/customer.jadpo",
+            &customer,
+        ),
+        &[],
+        PAY,
+    );
+    let found = release::personal_data_changes(Some(&earlier), &now);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].declaration, "customers.create");
+    assert_eq!(found[0].change, Change::MarkedNotPersonal);
+    assert_eq!(
+        found[0].detail.as_deref(),
+        Some("Customer.notes, was health")
+    );
+    assert_eq!(
+        found[0].line(),
+        "marked not personal by operation `customers.create`: Customer.notes, was health"
+    );
+    // A first release has nothing to move from.
+    assert!(
+        release::personal_data_changes(None, &now)
+            .iter()
+            .all(|entry| entry.change != Change::MarkedNotPersonal)
+    );
 }
 
 #[test]

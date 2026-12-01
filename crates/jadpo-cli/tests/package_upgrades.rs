@@ -28,7 +28,7 @@ const PACKAGE: &[(&str, &str)] = &[
     ),
     (
         "types/customer_request.jadpo",
-        "/// A customer to create.\npublic type CustomerRequest = Object {\n    /// Their name.\n    name: Words\n}\n",
+        "/// A customer to create.\npublic type CustomerRequest = Object {\n    /// Their name.\n    name: Words {\n        personal: PersonalData.identifying\n    }\n}\n",
     ),
     (
         "types/customer_reply.jadpo",
@@ -73,6 +73,13 @@ fn installed(name: &str) -> (tempdir::Dir, PathBuf, PathBuf) {
     );
     let added = jadpo(&app, &["package", "add", "../acme_pay"]);
     assert_eq!(added.code, 0, "{}{}", added.stdout, added.stderr);
+    // Acme Pay keeps the names it is sent, which its package labels as
+    // personal data (area 15, "What a package sends").
+    write(
+        &app,
+        "acceptances/20261101T1200_names_at_acme_pay.jadpo",
+        "/// Acme Pay must keep customers' names for seven years for tax.\nacceptance {\n    changes: {\n        pay: ErasureNotPossible.data_stays\n    }\n}\n",
+    );
     let updated = jadpo(&app, &["records", "update"]);
     assert_eq!(updated.code, 0, "{}{}", updated.stdout, updated.stderr);
     let checked = jadpo(&app, &["check"]);
@@ -331,10 +338,10 @@ fn check_passes_once_a_person_gives_the_reason_and_the_report_says_it_plainly() 
     let folder = app.join("acceptances");
     let file = fs::read_dir(&folder)
         .expect("the folder")
-        .next()
-        .expect("a draft")
-        .expect("entry")
-        .path();
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.to_string_lossy().contains("upgrade_acme_pay"))
+        .expect("a draft");
     let text = fs::read_to_string(&file).expect("read");
     fs::write(
         &file,

@@ -696,6 +696,7 @@ public type ReminderMessage = Object {
     to: Email
     todo_title: Text {
         max_length: 200
+        personal: PersonalData.identifying
     }
 }
 ```
@@ -1366,7 +1367,9 @@ public type BookingId = Text {
 ```jadpo check project=fakes-in-tests file=shared/providers/acme_couriers/v1/types/create_booking.jadpo hidden
 /// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Postcode
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
 }
 ```
 

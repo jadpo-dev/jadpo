@@ -96,6 +96,7 @@ provide ai {
 public type MessageParam = Object {
     role: Text {
         max_length: 20
+        personal: none
     }
     content: Text {
         personal: PersonalData.identifying
@@ -108,10 +109,12 @@ public type MessageParam = Object {
 public type MessageRequest = Object {
     model: Text {
         max_length: 200
+        personal: none
     }
     max_tokens: Int {
         min: 1
         max: 1000000
+        personal: none
     }
     system: Text {
         personal: PersonalData.identifying
@@ -359,6 +362,7 @@ public resource messages {
 public type MessageParam = Object {
     role: Text {
         max_length: 20
+        personal: none
     }
     content: Text {
         personal: PersonalData.identifying
@@ -371,10 +375,12 @@ public type MessageParam = Object {
 public type MessageRequest = Object {
     model: Text {
         max_length: 200
+        personal: none
     }
     max_tokens: Int {
         min: 1
         max: 1000000
+        personal: none
     }
     system: Text {
         personal: PersonalData.identifying

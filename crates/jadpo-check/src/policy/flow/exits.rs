@@ -44,7 +44,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_db::{Db, Project};
-use jadpo_graph::body::{Body, Callee, OWN_CONNECTION, SiteId};
+use jadpo_graph::body::{Body, Callee, Expr, Node, OWN_CONNECTION, SiteId};
 use jadpo_graph::{Key, Kind, TypeRef};
 use jadpo_std::files::FilesOp;
 use jadpo_std::http::PrincipalKind;
@@ -143,6 +143,18 @@ impl Exit {
     }
 }
 
+/// A field a package labels `personal: none`, and the operation that sends
+/// it (area 15, "What a package sends"; chunk K8).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Unmarked {
+    /// The type it is a field of, as the tables know it:
+    /// `Tidepay.ChargeRequest`.
+    pub host: String,
+    pub field: String,
+    /// `charges.create`.
+    pub operation: String,
+}
+
 /// How a holder of personal data is in what leaves: only as what decided
 /// it, rather than in it, and only as what a provider's answer may hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -237,6 +249,164 @@ impl Walk<'_> {
         }
     }
 
+    /// A call of a provider's `operation` with `args`, each holding
+    /// `provs`: each part given to a field its package labels `personal:
+    /// none` holds no personal data (`data.personal_into_unmarked`), and a
+    /// parameter's part there is checked where the body is called.
+    fn given_to_unmarked(
+        &mut self,
+        flow: &Flow<'_>,
+        operation: &str,
+        args: &[Option<SiteId>],
+        provs: &[Prov],
+    ) {
+        if !self.report {
+            return;
+        }
+        let marks = ai_personal::marks(flow.db, flow.project);
+        for (at, arg) in args.iter().enumerate() {
+            let Some(arg) = arg else {
+                continue;
+            };
+            let Some(ty) = ty_of(self.value_type(*arg)) else {
+                continue;
+            };
+            for sent in ai_personal::sent_fields(&flow.lookup, marks, &ty) {
+                if sent.label != ai_personal::Label::None {
+                    continue;
+                }
+                let span = self.span(self.part_site(*arg, &sent.path));
+                let prov = provs.get(at).map(|p| p.at(&sent.path)).unwrap_or_default();
+                let into = Unmarked {
+                    host: sent.host,
+                    field: sent.field,
+                    operation: operation.to_string(),
+                };
+                self.given_unmarked(flow, &span, &prov, &into, None);
+            }
+        }
+    }
+
+    /// Where the part `path` of the value at `site` is written, when it is
+    /// built there field by field; `site` itself otherwise.
+    fn part_site(&self, mut site: SiteId, path: &[String]) -> SiteId {
+        for name in path {
+            let Node::Expr(Expr::Build { fields, .. }) = &self.body.site(site).node else {
+                break;
+            };
+            match fields
+                .iter()
+                .find(|(key, _)| super::field_name(key) == *name)
+            {
+                Some((_, at)) => site = *at,
+                None => break,
+            }
+        }
+        site
+    }
+
+    /// A call of `callee`, which gives the parts `unmarked` names of what
+    /// it is passed to a field labelled `personal: none`.
+    pub(super) fn passed_unmarked(
+        &mut self,
+        flow: &Flow<'_>,
+        callee: &str,
+        unmarked: &BTreeSet<(usize, Vec<String>, Unmarked)>,
+        args: &[Option<SiteId>],
+        provs: &[Prov],
+    ) {
+        if !self.report {
+            return;
+        }
+        for (at, path, into) in unmarked {
+            let Some(Some(arg)) = args.get(*at) else {
+                continue;
+            };
+            let prov = provs.get(*at).map(|p| p.at(path)).unwrap_or_default();
+            let span = self.span(*arg);
+            self.given_unmarked(flow, &span, &prov, into, Some(callee));
+        }
+    }
+
+    /// `prov`, given at `at`, goes into `into`: each holder of personal
+    /// data in it is refused, what only decided it isn't, since it isn't
+    /// sent there. A parameter's part counts for what its type says it is
+    /// here, and is otherwise checked where the body is called.
+    fn given_unmarked(
+        &mut self,
+        flow: &Flow<'_>,
+        at: &jadpo_diag::Span,
+        prov: &Prov,
+        into: &Unmarked,
+        via: Option<&str>,
+    ) {
+        let marks = ai_personal::marks(flow.db, flow.project);
+        let mut given = Prov::default();
+        let mut params = Vec::new();
+        let mut found: BTreeMap<Holder, Holding> = BTreeMap::new();
+        for src in prov.flat() {
+            match shallow(src.clone()) {
+                Src::Decided(_) => {}
+                Src::Param(param, path) => params.push((param, path)),
+                Src::Declared { host, field } => {
+                    if let Some(holding) =
+                        ai_personal::field_holding(&flow.lookup, marks, &host, &field)
+                    {
+                        found
+                            .entry(Holder::Field { host, field })
+                            .or_insert(holding);
+                    }
+                }
+                _ => given.add(src),
+            }
+        }
+        let mut held = holders(flow, &given, |_, _| {});
+        held.fold_types();
+        for (holder, (holding, decided)) in held.0 {
+            if !decided {
+                found.entry(holder).or_insert(holding);
+            }
+        }
+        for (param, path) in params {
+            let declared = self
+                .body
+                .params
+                .get(param)
+                .and_then(|local| ty_of(&self.body.local(*local).ty))
+                .map(|ty| part_of(flow, ty, &path));
+            let mut typed = BTreeMap::new();
+            if let Some(ty) = &declared {
+                ai_personal::deep(&flow.lookup, marks, ty, &mut typed, &mut BTreeSet::new());
+            }
+            typed.retain(|_, holding: &mut Holding| !holding.categories.is_empty());
+            if typed.is_empty() {
+                self.unmarked.insert((param, path, into.clone()));
+            }
+            for (holder, holding) in typed {
+                found.entry(holder).or_insert(holding);
+            }
+        }
+        for (holder, holding) in found {
+            if holding.categories.is_empty() {
+                continue;
+            }
+            let key = format!("{}.{} {}", into.host, into.field, holder.key());
+            if !self.exposed.insert((at.start, at.end, key)) {
+                continue;
+            }
+            let hosts = unmarked_hosts(flow, &into.host);
+            let problem = into_unmarked_problem(
+                &holder,
+                &holding,
+                into,
+                &hosts,
+                via.map(|callee| (self.name.as_str(), callee)),
+                at,
+            );
+            self.exposures.push(problem);
+        }
+    }
+
     /// A value at `site` whose type is a marked field's counts as that
     /// field, wherever it came from.
     pub(super) fn typed_as_field(&mut self, flow: &Flow<'_>, site: SiteId, prov: &mut Prov) {
@@ -304,6 +474,7 @@ impl Walk<'_> {
                     &all,
                     &declared,
                 );
+                self.given_to_unmarked(flow, operation, args, provs);
             }
             Callee::PackageAction { connection, action } => {
                 let declared = declared();
@@ -328,6 +499,7 @@ impl Walk<'_> {
                     let prov = self.with_pc(prov);
                     self.sends_as(flow, &exit.on(connection), &prov, &[], *answered);
                 }
+                self.passed_unmarked(flow, action.name(), &summary.unmarked, args, provs);
             }
             Callee::Files {
                 connection,
@@ -935,4 +1107,80 @@ pub fn package_left<'db>(db: &'db dyn Db, project: Project, folder: Name<'db>) -
     }
     out.retain(|(exit, _, _)| exit.connection != FAILURE_CONTEXT);
     out
+}
+
+/// The hosts the package declaring `host`, a type as the tables know it
+/// (`Tidepay.ChargeRequest`), sends to.
+fn unmarked_hosts(flow: &Flow<'_>, host: &str) -> Vec<String> {
+    let Some((through, _)) = host.rsplit_once('.') else {
+        return Vec::new();
+    };
+    crate::surface::homes(flow.db, flow.project)
+        .values()
+        .find(|home| home.through == through)
+        .map(|home| crate::personal_data::package_hosts(flow.db, flow.project, &home.folder))
+        .unwrap_or_default()
+}
+
+/// `data.personal_into_unmarked`: `holder` is given to `into`, a field
+/// its package labels `personal: none`, here or in `via`'s callee.
+fn into_unmarked_problem(
+    holder: &Holder,
+    holding: &Holding,
+    into: &Unmarked,
+    hosts: &[String],
+    via: Option<(&str, &str)>,
+    at: &jadpo_diag::Span,
+) -> jadpo_diag::Diagnostic {
+    let (package, host) = into.host.rsplit_once('.').unwrap_or(("", &into.host));
+    let package = package.split('.').next().unwrap_or(package);
+    let field = &into.field;
+    let to = match hosts.first() {
+        Some(first) => format!(" to {first}"),
+        None => String::new(),
+    };
+    let categories = crate::and_list(
+        &holding
+            .categories
+            .keys()
+            .map(|category| format!("`{}.{category}`", jadpo_std::ai::PERSONAL_DATA_ENUM))
+            .collect::<Vec<_>>(),
+    );
+    let passed = match via {
+        Some((_, callee)) => format!(
+            " It is passed to `{}`, which gives it to the field.",
+            callee.rsplit('.').next().unwrap_or(callee)
+        ),
+        None => String::new(),
+    };
+    let mut problem = jadpo_diag::Diagnostic::new(
+        &jadpo_diag::rule::DATA_PERSONAL_INTO_UNMARKED,
+        format!(
+            "{} is sent into `{host}.{field}`, which `{package}` labels `personal: none`",
+            capitalised(&holder.named())
+        ),
+    )
+    .at(
+        at.clone(),
+        format!("personal data into `{field}`, sent to {}", hosts.first().map_or("its provider", String::as_str)),
+    )
+    .reason(format!(
+        "`{package}`'s `{}` sends `{field}`{to}, and the package labels it `personal: none`: the provider treats what it holds as never being personal data, so it may keep, log or show it without the care personal data needs, and erasing someone may not reach it. {} is personal data, {categories}.{passed}",
+        into.operation,
+        capitalised(&holder.named()),
+    ));
+    problem = problem.next(format!(
+        "Send something that isn't personal data in `{field}`, or send the value through a field the package labels with a category"
+    ));
+    problem
+}
+
+/// `text` with its first letter upper case: `` an `Email` `` starts a
+/// sentence as `` An `Email` ``.
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }

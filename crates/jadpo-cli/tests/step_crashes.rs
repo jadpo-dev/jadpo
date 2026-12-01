@@ -86,8 +86,8 @@ fn project(name: &str, fresh: bool) -> PathBuf {
                 "    reference: random.token()\n",
             )
             .replace(
-                "public type CustomerRequest = Object {\n    reference: Reference\n",
-                "public type CustomerRequest = Object {\n    reference: Text\n",
+                "public type CustomerRequest = Object {\n    reference: Reference {\n",
+                "public type CustomerRequest = Object {\n    reference: Text {\n",
             )
         } else {
             text

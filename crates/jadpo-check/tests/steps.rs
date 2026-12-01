@@ -68,7 +68,7 @@ fn package() -> Vec<(String, String)> {
         ),
         (
             "shared/providers/acme_pay/v1/types/pay_request.jadpo".to_string(),
-            "/// What each call takes.\npublic type PayRequest = Object {\n    reference: Reference\n}\n".to_string(),
+            "/// What each call takes.\npublic type PayRequest = Object {\n    reference: Reference {\n        personal: none\n    }\n}\n".to_string(),
         ),
         (
             "shared/providers/acme_pay/v1/types/pay_reply.jadpo".to_string(),
@@ -367,7 +367,7 @@ fn members(input: &str, keys: &str) -> (String, String) {
 /// the page before.
 const MEMBER_PAGE: (&str, &str) = (
     "shared/providers/acme_pay/v1/types/member_page.jadpo",
-    "/// Which members to list, after which page.\npublic type MemberPage = Object {\n    reference: Reference\n    after: PageCursor?\n}\n",
+    "/// Which members to list, after which page.\npublic type MemberPage = Object {\n    reference: Reference {\n        personal: none\n    }\n    after: PageCursor? {\n        personal: none\n    }\n}\n",
 );
 
 /// Area 12 lets `batches.each` walk a provider's list operation by
