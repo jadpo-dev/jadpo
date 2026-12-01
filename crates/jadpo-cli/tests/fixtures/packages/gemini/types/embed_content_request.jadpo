@@ -1,0 +1,12 @@
+/// One text to embed: the model, by its resource name `models/<model>`,
+/// the text, and how it is embedded.
+public type EmbedContentRequest = Object {
+    model: Text {
+        max_length: 220
+        personal: none
+    }
+    content: RequestContent
+    embed_content_config: EmbedContentConfig? {
+        wire_name: "embedContentConfig"
+    }
+}

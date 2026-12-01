@@ -1,0 +1,4 @@
+/// One text's embedding.
+public type ContentEmbedding = Object {
+    values: EmbeddingVector
+}

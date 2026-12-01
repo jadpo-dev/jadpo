@@ -1,0 +1,6 @@
+/// A part of a turn as it is sent: its text.
+public type RequestPart = Object {
+    text: Text {
+        personal: PersonalData.identifying
+    }
+}
