@@ -321,7 +321,7 @@ fn production(out: &mut String, report: &Report) {
     let _ = writeln!(out, "## What production uses\n");
     let _ = writeln!(
         out,
-        "From the production path counts given: the change {}. A path is touched when a declaration it ran, its route, an action or function it entered or a query it called, changed or went.\n",
+        "From the production path counts given: the change {}. A path is touched when a declaration it ran changed or went: its route, or an action, function or query it called.\n",
         traffic.said()
     );
     if traffic.touched.is_empty() {

@@ -73,11 +73,17 @@ Then run the command again:
 jadpo test --production paths.json
 ```
 
+The run then lists the paths production took that no test takes, and
+those it hasn't used for 90 days.
+
 **If the file was saved elsewhere**, give its path, or pipe it in:
 
 ```sh
 pbpaste | jadpo test --production -
 ```
+
+The counts are read from standard input as from a file, and the run
+goes on as with one.
 
 ## Related
 

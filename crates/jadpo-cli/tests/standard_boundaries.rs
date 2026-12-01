@@ -621,6 +621,18 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "writes a captured test's values as Jadpo source, an instant or a date as its text and an id as its quoted text, which the test reads back through the contract, and reads an event's time to use it as the test's clock (chunk E0c)",
     ),
     (
+        "crates/jadpo-graph/src/production.rs",
+        "reads the times production path counts were taken over, a file a monitoring tool exports and never an app's value, and writes the day they end on in a report (chunk E1c)",
+    ),
+    (
+        "crates/jadpo-cli/src/production.rs",
+        "writes the times production path counts were taken over, and when a path was last seen, into `jadpo test`'s report, which is read and never read back as data (chunk E1c)",
+    ),
+    (
+        "crates/jadpo-check/src/approval/evidence.rs",
+        "writes the times production path counts were taken over into the approval report, which is read and never read back as data (chunk E1c)",
+    ),
+    (
         "crates/jadpo-runtime/src/recording.rs",
         "writes a failing request's clock as its recording's `at`, as `jadpo dev` writes a kept request's, which `jadpo replay` reads back as the test's `clock:` (chunk E1b)",
     ),

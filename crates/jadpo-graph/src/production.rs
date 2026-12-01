@@ -146,7 +146,7 @@ pub fn read(text: &str) -> Result<Counts, Unread> {
     if text.len() > MOST_BYTES {
         return Err(unread(
             "",
-            format!("it is larger than {} MB", MOST_BYTES / (1024 * 1024)),
+            format!("it is over {} MB", MOST_BYTES / (1024 * 1024)),
         ));
     }
     let value = crate::json::parse(text).map_err(|problem| {
@@ -554,7 +554,12 @@ mod tests {
             "to"
         );
         let large = "x".repeat(MOST_BYTES + 1);
-        assert!(read(&large).expect_err("refused").why.contains("larger"));
+        assert!(
+            read(&large)
+                .expect_err("refused")
+                .why
+                .contains("over 16 MB")
+        );
     }
 
     #[test]
