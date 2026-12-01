@@ -177,9 +177,7 @@ pub(crate) async fn answer(
             release(database, &key, &at).await;
             let mut response = failure(INTERNAL_FAULT, request_id, None);
             response.fault = Some(ctx.fault(
-                crate::FaultKind::Provider(format!(
-                    "the reply can't be written as XML: `{rule}`"
-                )),
+                crate::FaultKind::Provider(format!("the reply can't be written as XML: `{rule}`")),
                 crate::Frame::ENTRY,
             ));
             return response;

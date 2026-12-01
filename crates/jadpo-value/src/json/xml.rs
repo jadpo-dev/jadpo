@@ -48,7 +48,12 @@ enum Place {
 impl Codecs<'_> {
     /// `value`, of codec `id`'s object type, as an XML document whose root
     /// element is `root`; the rule broken when it can't be written.
-    pub fn write_xml(&self, id: CodecId, root: &str, value: &Value) -> Result<String, &'static str> {
+    pub fn write_xml(
+        &self,
+        id: CodecId,
+        root: &str,
+        value: &Value,
+    ) -> Result<String, &'static str> {
         let mut out = String::from(XML_DECLARATION);
         self.xml_element(id, root, value, &mut out)?;
         Ok(out)
@@ -108,7 +113,12 @@ impl Codecs<'_> {
 
     /// A value of an enum codec carrying fields as the element its
     /// variant's spelling names.
-    fn xml_variant(&self, id: CodecId, value: &Value, out: &mut String) -> Result<(), &'static str> {
+    fn xml_variant(
+        &self,
+        id: CodecId,
+        value: &Value,
+        out: &mut String,
+    ) -> Result<(), &'static str> {
         let (Some(Codec::Enum { variants, .. }), Value::Variant(variant)) = (self.codec(id), value)
         else {
             return match self.codec(id) {
@@ -213,7 +223,12 @@ impl Codecs<'_> {
     }
 
     /// `<name>text</name>`, a list's single item.
-    fn xml_text_element(&self, name: &str, text: &str, out: &mut String) -> Result<(), &'static str> {
+    fn xml_text_element(
+        &self,
+        name: &str,
+        text: &str,
+        out: &mut String,
+    ) -> Result<(), &'static str> {
         if !xml_name(name) {
             return Err("xml_name");
         }
@@ -300,17 +315,25 @@ mod tests {
             escaped("a\" onload=\"x", true).as_deref(),
             Ok("a&quot; onload=&quot;x")
         );
-        assert_eq!(escaped("a\tb\nc\rd", true).as_deref(), Ok("a&#9;b&#10;c&#13;d"));
+        assert_eq!(
+            escaped("a\tb\nc\rd", true).as_deref(),
+            Ok("a&#9;b&#10;c&#13;d")
+        );
         assert_eq!(escaped("a\tb\nc\rd", false).as_deref(), Ok("a\tb\nc&#13;d"));
     }
 
     #[test]
     fn a_character_xml_cannot_carry_is_refused() {
-        for bad in ["\u{0}", "a\u{8}b", "\u{b}", "\u{1f}", "\u{fffe}", "\u{ffff}"] {
+        for bad in [
+            "\u{0}", "a\u{8}b", "\u{b}", "\u{1f}", "\u{fffe}", "\u{ffff}",
+        ] {
             assert_eq!(escaped(bad, false), Err("xml_character"), "{bad:?}");
             assert_eq!(escaped(bad, true), Err("xml_character"), "{bad:?}");
         }
-        assert_eq!(escaped("caf\u{e9} \u{1f600}", false).as_deref(), Ok("caf\u{e9} \u{1f600}"));
+        assert_eq!(
+            escaped("caf\u{e9} \u{1f600}", false).as_deref(),
+            Ok("caf\u{e9} \u{1f600}")
+        );
     }
 
     #[test]
@@ -319,7 +342,9 @@ mod tests {
         for good in ["Response", "Say", "numDigits", "_a", "a-b.c", "Xm"] {
             assert!(xml_name(good), "{good}");
         }
-        for bad in ["", "1a", "a b", "a:b", "xml", "XmlThing", "xMLa", "<a", "a\"", "-a"] {
+        for bad in [
+            "", "1a", "a b", "a:b", "xml", "XmlThing", "xMLa", "<a", "a\"", "-a",
+        ] {
             assert!(!xml_name(bad), "{bad}");
         }
     }

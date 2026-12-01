@@ -1275,8 +1275,7 @@ fn a_reply_xml_cannot_carry_is_a_fault() {
 
 /// As [`check_with`], over the TwiML help desk with `changes` made.
 fn check_twiml(name: &str, changes: &[(&str, &str)]) -> Vec<String> {
-    let root =
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("webhooks-l2d-check-{name}"));
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("webhooks-l2d-check-{name}"));
     let _ = fs::remove_dir_all(&root);
     for (path, text) in twiml_files() {
         if changes.iter().all(|(changed, _)| *changed != path) {
@@ -1324,6 +1323,19 @@ fn replies_in_xml_are_checked() {
         .map(|(_, text)| text)
         .expect("provider");
     let json_provider = provider.replace("        reply_format: ReplyFormat.xml\n", "");
+    const ACTION: &str = "domains/support/actions/answer_call.jadpo";
+    let action = twiml_files()
+        .into_iter()
+        .find(|(path, _)| path == ACTION)
+        .map(|(_, text)| text)
+        .expect("action");
+    // The action giving a field the case adds to the reply as `none`.
+    let giving = |field: &str| {
+        action.replace(
+            "    return AcmeVoice.CallReply {\n",
+            &format!("    return AcmeVoice.CallReply {{\n        {field}: none\n"),
+        )
+    };
     let cases: Vec<(&str, Vec<(&str, String)>, Vec<&str>)> = vec![
         (
             "format",
@@ -1364,24 +1376,27 @@ fn replies_in_xml_are_checked() {
             "text-beside-elements",
             vec![(
                 REPLY,
-                TWIML_REPLY.replace("    verbs: List<Verb>\n", "    note: Text {\n        wire: Wire.xml_text\n    }\n    verbs: List<Verb>\n"),
-            )],
+                TWIML_REPLY.replace("    verbs: List<Verb>\n", "    note: Text? {\n        wire: Wire.xml_text\n    }\n    verbs: List<Verb>\n"),
+            ),
+            (ACTION, giving("note"))],
             vec!["package.wire_invalid: `CallReply` has both text, `note`, and elements, `verbs`"],
         ),
         (
             "map",
             vec![(
                 REPLY,
-                TWIML_REPLY.replace("    verbs: List<Verb>\n", "    verbs: List<Verb>\n    extra: Map<Text, Text>\n"),
-            )],
+                TWIML_REPLY.replace("    verbs: List<Verb>\n", "    verbs: List<Verb>\n    extra: Map<Text, Text>?\n"),
+            ),
+            (ACTION, giving("extra"))],
             vec!["package.wire_invalid: `CallReply.extra` is a map, which a reply written as XML has no place for"],
         ),
         (
             "list-of-lists",
             vec![(
                 REPLY,
-                TWIML_REPLY.replace("    verbs: List<Verb>\n", "    verbs: List<Verb>\n    rows: List<List<Text>>\n"),
-            )],
+                TWIML_REPLY.replace("    verbs: List<Verb>\n", "    verbs: List<Verb>\n    rows: List<List<Text>>?\n"),
+            ),
+            (ACTION, giving("rows"))],
             vec!["package.wire_invalid: `CallReply.rows` is a list of lists, which a reply written as XML has no place for"],
         ),
         (

@@ -517,11 +517,14 @@ pub fn package_events(db: &dyn Db, project: Project) -> PackageEvents {
                     .into_iter()
                     .find(|(key, _)| name_text(key).as_deref() == Some(crate::types::REPLY))
                     .and_then(|(_, member)| member.value())
-                    .map_or_else(|| name_span.clone(), |value| node_span(&path, value.syntax()));
+                    .map_or_else(
+                        || name_span.clone(),
+                        |value| node_span(&path, value.syntax()),
+                    );
+                // Its problems are the reply type's, so the event is still
+                // the connection's to answer: `replies:` naming it says
+                // nothing more.
                 let checked = crate::xml_replies::check(db, project, home, canonical, at);
-                if !checked.problems.is_empty() {
-                    clean = false;
-                }
                 out.problems.extend(checked.problems);
                 xml_roots.insert(canonical.clone());
                 xml_reached.extend(checked.reached);

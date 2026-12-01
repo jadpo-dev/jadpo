@@ -1089,7 +1089,6 @@ pub fn xml_name(name: &str) -> bool {
             .is_some_and(|start| start.eq_ignore_ascii_case("xml"))
 }
 
-
 /// `address` when a call may be sent to it (area 11, question 9): HTTPS,
 /// or plain HTTP to this machine, which is how a test reaches its server;
 /// a host and an optional port and path, with no credentials, query or

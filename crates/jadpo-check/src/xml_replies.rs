@@ -100,13 +100,7 @@ fn own_wire_name(path: &str, decl: &ast::TypeDecl) -> Option<(Option<String>, Sp
 
 /// Holds reply type `reply` of package `home`, whose event's `reply:` is
 /// at `at`, to what an XML reply can write.
-pub fn check(
-    db: &dyn Db,
-    project: Project,
-    home: &PackageHome,
-    reply: &str,
-    at: Span,
-) -> Checked {
+pub fn check(db: &dyn Db, project: Project, home: &PackageHome, reply: &str, at: Span) -> Checked {
     let table = type_table(db, project);
     let decls = decls(db, project, home);
     let short = reply.rsplit('.').next().unwrap_or(reply).to_string();
@@ -116,13 +110,20 @@ pub fn check(
         at: at.clone(),
         out: Checked::default(),
     };
-    let (root, root_at) = match decls.get(reply).and_then(|(path, decl)| own_wire_name(path, decl)) {
+    let (root, root_at) = match decls
+        .get(reply)
+        .and_then(|(path, decl)| own_wire_name(path, decl))
+    {
         Some((Some(text), span)) => (text, span),
         Some((None, span)) => (String::new(), span),
         None => (short.clone(), at),
     };
     if !xml_name(&root) {
-        walk.out.problems.push(not_a_name(&root, &format!("`{short}`'s root element"), root_at));
+        walk.out.problems.push(not_a_name(
+            &root,
+            &format!("`{short}`'s root element"),
+            root_at,
+        ));
     }
     walk.out.root = root;
     walk.object(reply);
@@ -224,7 +225,10 @@ impl Walk<'_> {
         let variants = self.table.variants(name).unwrap_or_default().to_vec();
         let short = name.rsplit('.').next().unwrap_or(name).to_string();
         for variant in &variants {
-            let spelled = variant.wire_name.clone().unwrap_or_else(|| variant.name.clone());
+            let spelled = variant
+                .wire_name
+                .clone()
+                .unwrap_or_else(|| variant.name.clone());
             if !xml_name(&spelled) {
                 let at = self.span(name, &[&variant.name]);
                 self.out.problems.push(not_a_name(
@@ -254,13 +258,14 @@ impl Walk<'_> {
         for field in fields {
             let path: Vec<&str> = variant.into_iter().chain([field.name.as_str()]).collect();
             let at = self.span(host, &path);
-            let spelled = field.wire_name.clone().unwrap_or_else(|| field.name.clone());
+            let spelled = field
+                .wire_name
+                .clone()
+                .unwrap_or_else(|| field.name.clone());
             let shown = format!("`{owner}.{}`", field.name);
             let kind = self.kind(&field.declared, 0);
             match &field.coding {
-                Some(crate::types::WrittenCoding::Encoding(encoding))
-                    if encoding == XML_TEXT =>
-                {
+                Some(crate::types::WrittenCoding::Encoding(encoding)) if encoding == XML_TEXT => {
                     if !matches!(kind, Kind::Single) {
                         self.out.problems.push(invalid(
                             format!("{shown} is an element's text but isn't one value"),
@@ -269,6 +274,9 @@ impl Walk<'_> {
                             "An element's text is one value: text, a number, true or false, or an enum's variant without fields.",
                             "Mark a field holding one value with `wire: Wire.xml_text`, and make this one an element",
                         ));
+                        // What it holds is still the reply's, so nothing in
+                        // it is told it is outside one.
+                        self.reach(&kind);
                     } else if let Some(first) = &text {
                         self.out.problems.push(invalid(
                             format!("{shown} and `{owner}.{first}` are both the element's text"),
@@ -319,7 +327,9 @@ impl Walk<'_> {
                         }
                         Kind::Variants(name) => self.variants(&name),
                         Kind::Items(_) => self.unplaced(&shown, "a list of lists", at),
-                        Kind::Unplaced(what) => self.unplaced(&shown, &format!("a list of {what}"), at),
+                        Kind::Unplaced(what) => {
+                            self.unplaced(&shown, &format!("a list of {what}"), at)
+                        }
                     }
                 }
                 Kind::Unplaced(what) => self.unplaced(&shown, &what, at),
@@ -335,6 +345,16 @@ impl Walk<'_> {
                 "A reply written as XML gives an element either its text or child elements, never both, so what it holds is never mixed.",
                 "Make the text a child element of its own, or move the elements to another type",
             ));
+        }
+    }
+
+    /// Walks the types `kind` holds, as their own elements.
+    fn reach(&mut self, kind: &Kind) {
+        match kind {
+            Kind::Object(name) => self.object(name),
+            Kind::Variants(name) => self.variants(name),
+            Kind::Items(item) => self.reach(item),
+            Kind::Single | Kind::Unplaced(_) => {}
         }
     }
 
@@ -387,13 +407,19 @@ pub fn stray(
     let mut homes: BTreeMap<String, PackageHome> = BTreeMap::new();
     for &file in project.files(db) {
         if let Ownership::Package(home) = &jadpo_db::location(db, project, file).ownership {
-            homes.entry(home.folder.clone()).or_insert_with(|| home.clone());
+            homes
+                .entry(home.folder.clone())
+                .or_insert_with(|| home.clone());
         }
     }
     let mut out = Vec::new();
     for home in homes.values() {
         for (canonical, (path, decl)) in decls(db, project, home) {
-            let short = canonical.rsplit('.').next().unwrap_or(&canonical).to_string();
+            let short = canonical
+                .rsplit('.')
+                .next()
+                .unwrap_or(&canonical)
+                .to_string();
             if table.base(&canonical) == Some(FieldsBase::Object)
                 && !roots.contains(&canonical)
                 && let Some((_, at)) = own_wire_name(&path, &decl)
