@@ -776,7 +776,7 @@ jadpo test
 
 ```text
 checked: 20 files in 0.1 s
-tested: 14 passed, 2 action tests, 2 route tests, 10 generated tests in 1.0 s
+tested: 14 passed, 2 action tests, 2 route tests, 10 generated tests, 2 paths in 1.0 s
 ```
 
 `jadpo dev` serves it, but until you add a way to sign in, every request

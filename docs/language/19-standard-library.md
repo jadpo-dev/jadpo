@@ -7927,9 +7927,7 @@ OpenAPI describes a secret value as a `writeOnly` string, and a
 as it is typed.
 
 > No operation reads a `OneTimeCode` yet: `crypto.verify_totp` is not built
-> ([What is built](#what-is-built)). `jadpo replay`, which the recordings above
-> are for, isn't built; when it is, it keeps out the draws a secret value
-> was made from.
+> ([What is built](#what-is-built)).
 
 ## Security records
 <!-- topic: security-records -->
@@ -8447,9 +8445,11 @@ defect where it runs, as overflow is. The checker proves a code's
 `length` from 4 to 32 and a sample's `count` not negative, as it does
 `temporal.occurrences`' `count` and `list.slice`'s.
 
-> Not built yet: `jadpo replay` itself
-> ([Debugging](17-debugging-and-review.md)). Since the
-> recorded bytes can hold tokens, nothing writes them out until it is.
+A deployment that records its failing requests logs each one's tape with
+the rest of its recording, and `jadpo replay` gives the bytes back to the
+request it replays, once its route is found, so what a test makes before
+it draws as a test does
+([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)).
 
 ## Encodings
 <!-- topic: encodings -->
@@ -13636,7 +13636,6 @@ what Jadpo took from each, is in the
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Not built yet: the migration checks those values and refuses while one is stored |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Not built yet: its migration asks for the `backfill:` any column changing type takes |
 | A backfill of a new required amount of money | Not built yet: `toolchain.not_built_yet` names it |
-| `jadpo replay` | Not built yet: it waits on [Debugging](17-debugging-and-review.md) |
 | What [Personal data](15-personal-data.md) does with each standard type's personal data category | Partly built: a field of such a type is hashed in logs and histories, and its reads are recorded when its category is sensitive ([What is built: Personal data](15-personal-data.md#what-is-built)). Not built yet: keeping it out of caches, which wait on the Redis driver |
 | The rest of geospatial and AI | Partly built: [What is built: Geospatial](20-geospatial.md#what-is-built) and [What is built: AI](21-ai.md#what-is-built) say which parts |
 

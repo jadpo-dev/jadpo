@@ -156,6 +156,7 @@ pub mod receiving;
 pub mod record;
 #[cfg(feature = "testing")]
 pub mod recorded;
+pub mod recording;
 pub mod redis;
 mod report;
 pub mod rows;

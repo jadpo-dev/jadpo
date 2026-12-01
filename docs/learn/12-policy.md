@@ -224,7 +224,7 @@ jadpo test
 ```
 
 ```text
-tested: 22 passed, 3 action tests, 6 route tests, 13 generated tests in 1.1 s
+tested: 22 passed, 3 action tests, 6 route tests, 13 generated tests, 9 paths in 1.1 s
 ```
 
 ## The permissions report
