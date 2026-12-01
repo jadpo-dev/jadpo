@@ -78,6 +78,28 @@ pub(crate) fn test_values(prepared: &Prepared) -> Option<jadpo_runtime::config::
         .ok()
 }
 
+/// The settings a run with `seed` reads: as [`test_values`], its
+/// throwaway secrets drawn from the seed rather than at random, so a run
+/// repeated with its seed, or on another executor, signs with the same keys
+/// (a bulk email's unsubscribe link among what they sign; chunk L2e). They
+/// are still worth nothing outside a test run.
+pub(crate) fn seeded_values(
+    prepared: &Prepared,
+    seed: u64,
+) -> Option<jadpo_runtime::config::ConfigValues> {
+    let drawn = std::cell::Cell::new(0u64);
+    prepared
+        .config(&NO_VARIABLES, Mode::Test, &|bytes: &mut [u8]| {
+            let mut hasher = blake3::Hasher::new_derive_key("jadpo 2026-12-01 test run secrets");
+            hasher.update(&seed.to_le_bytes());
+            hasher.update(&drawn.get().to_le_bytes());
+            drawn.set(drawn.get() + 1);
+            hasher.finalize_xof().fill(bytes);
+            true
+        })
+        .ok()
+}
+
 /// What makes a thread's executor when tests run on one other than the
 /// interpreter (compiled code, chunk 8.1f), given the settings a test run
 /// reads.
@@ -102,7 +124,7 @@ pub(crate) fn run_all(
     // contract run's connections, theirs from the environment.
     let settings = match contract {
         Some(contract) => Some(contract.values.clone()),
-        None => test_values(prepared),
+        None => seeded_values(prepared, rerun.seed),
     };
     let sandbox = contract.map(|contract| (contract.settings.as_slice(), contract.reports));
     if let Some(make) = maker {
