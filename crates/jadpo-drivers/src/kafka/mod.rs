@@ -234,7 +234,7 @@ impl Conn {
             .map_err(|_| Error::Lost)?;
         let size = usize::try_from(i32::from_be_bytes(size))
             .map_err(|_| Error::Unreadable("an answer of negative size"))?;
-        if size < 4 || size > 256 * 1024 * 1024 {
+        if !(4..=256 * 1024 * 1024).contains(&size) {
             return Err(Error::Unreadable("an answer of impossible size"));
         }
         let mut answer = vec![0u8; size];

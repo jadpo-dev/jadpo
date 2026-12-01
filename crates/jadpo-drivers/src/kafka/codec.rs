@@ -166,6 +166,8 @@ pub fn compress(compression: Compression, bytes: &[u8]) -> Vec<u8> {
 
 /// CRC-32 (IEEE), gzip's.
 fn crc32(bytes: &[u8]) -> u32 {
+    // `n` stays below 256, the table's length.
+    #[allow(clippy::indexing_slicing)]
     const TABLE: [u32; 256] = {
         let mut table = [0u32; 256];
         let mut n = 0;

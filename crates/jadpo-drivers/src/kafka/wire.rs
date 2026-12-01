@@ -1140,6 +1140,8 @@ pub fn committed(
 
 /// CRC-32C (Castagnoli), what a batch's CRC is.
 pub fn crc32c(bytes: &[u8]) -> u32 {
+    // `n` stays below 256, the table's length.
+    #[allow(clippy::indexing_slicing)]
     const TABLE: [u32; 256] = {
         let mut table = [0u32; 256];
         let mut n = 0;
@@ -1175,21 +1177,15 @@ pub fn murmur2(data: &[u8]) -> i32 {
     const R: u32 = 24;
     let len = data.len();
     let mut h: u32 = SEED ^ (len as u32);
-    let mut chunks = data.chunks_exact(4);
-    for chunk in &mut chunks {
-        let mut k = u32::from_le_bytes([
-            chunk.first().copied().unwrap_or(0),
-            chunk.get(1).copied().unwrap_or(0),
-            chunk.get(2).copied().unwrap_or(0),
-            chunk.get(3).copied().unwrap_or(0),
-        ]);
+    let (chunks, tail) = data.as_chunks::<4>();
+    for chunk in chunks {
+        let mut k = u32::from_le_bytes(*chunk);
         k = k.wrapping_mul(M);
         k ^= k >> R;
         k = k.wrapping_mul(M);
         h = h.wrapping_mul(M);
         h ^= k;
     }
-    let tail = chunks.remainder();
     if tail.len() >= 3 {
         h ^= u32::from(tail.get(2).copied().unwrap_or(0)) << 16;
     }

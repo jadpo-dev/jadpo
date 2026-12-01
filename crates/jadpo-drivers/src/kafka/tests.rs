@@ -345,8 +345,7 @@ fn each_connection_is_secured_as_its_settings_say() {
         );
         let answer = on_one_thread(async || driver.call(&publish_call("a")).await);
         assert_eq!(answer, Answer::Value(jadpo_value::Value::Unit));
-        let upgrades = host.upgrades.borrow().clone();
-        upgrades
+        host.upgrades.borrow().clone()
     };
     assert_eq!(
         remote(Security::Roots),
