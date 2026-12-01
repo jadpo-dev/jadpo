@@ -397,18 +397,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q14 Rules across an entity's fields**: area 5, "Rules across an entity's fields", and its notes, "Rules across an entity's fields, as built"; area 6, "When a write is refused" and "A one-step update that refuses"; area 2, "Rules across fields"; area 15, "What erasure reaches"; compiler-runtime §2.6, "The runtime".
     - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
     - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
-    - [ ] **Q17 Totals the runtime keeps** `opus · xhigh` after Q14 and Q15:
-      area 5, "Totals the runtime keeps"; area 6, "Counters and other
-      one-step updates" and "A one-step update that refuses"; area 9,
-      "What else shows a field"; area 18, "Acceptances". `total: count(...)`
-      and `sum(...)` with a condition, kept in each counted record's write
-      (old values read in its statement, as Q15 reads them), a bound on the
-      total's type refusing the write, cascades, purges and erasure kept,
-      queries ordering by it, its proof as a stored copy, and its migration
-      and the next working it out. Done when the page's cheer count holds
-      through a create, a move, a delete, a cascade, a purge and an erasure
-      on both executors, a bound refuses the second of two racing creates,
-      and a public count over private cheers needs its acceptance.
+    - [x] **Q17 Totals the runtime keeps**: area 5, "Totals the runtime keeps", and its notes, "Totals the runtime keeps, as built"; area 6, "A one-step update that refuses"; area 9, "What else shows a field"; area 18, "Acceptances"; compiler-runtime §2.6, "The runtime"; `docs/errors/data.total_invalid.md` and `docs/errors/data.total_type.md`.
 11. Background work and tests (areas 12 and 13), added by the audit of
     2026-11-08.
     - [x] **J3 Delivery and operator gaps**: area 12, "How long between tries", "Running background work" and "Watching schedules", and its notes; `cli.signal_handler_failed`'s page.

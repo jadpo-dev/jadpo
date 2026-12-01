@@ -137,6 +137,32 @@ pub struct Column {
     /// moves it on as any change does. A snapshot written before chunk Q16
     /// has none.
     pub version: bool,
+    /// What it totals, when it holds a total the database keeps (area 5,
+    /// "Totals the runtime keeps"; chunk Q17): a trigger on the counted
+    /// table moves it by each record a statement adds, removes or changes
+    /// there.
+    pub total: Option<TotalHeld>,
+    /// The value a row written without it starts with, as SQL: a total's 0,
+    /// and the currency of an amount of money a total holds, so a server
+    /// still on the build before can add a record (chunk Q17).
+    pub default: Option<String>,
+}
+
+/// A total as a column holds it (chunk Q17): how many rows of the counted
+/// table refer to the row, or what one of their columns adds up to, of the
+/// rows a condition holds of.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TotalHeld {
+    /// As written: `count(Cheer.story_id)`.
+    pub written: String,
+    /// The counted table.
+    pub counted: String,
+    /// Its column naming the row the total is kept on.
+    pub reference: String,
+    /// For a sum, the column it adds up; for a count, none.
+    pub part: Option<String>,
+    /// The condition a counted row meets, as SQL over its own columns.
+    pub condition: Option<String>,
 }
 
 /// What a column's field allows beyond its column type: an enum's
@@ -637,6 +663,24 @@ impl Table {
             if let Some(generated) = &column.generated {
                 entry.set("generated", generated);
             }
+            // Written only for a total, so older snapshots stay canonical
+            // (chunk Q17).
+            if let Some(total) = &column.total {
+                let mut held = Value::object();
+                held.set("written", &total.written);
+                held.set("counted", &total.counted);
+                held.set("reference", &total.reference);
+                if let Some(part) = &total.part {
+                    held.set("part", part);
+                }
+                if let Some(condition) = &total.condition {
+                    held.set("where", condition);
+                }
+                entry.set("total", held);
+            }
+            if let Some(default) = &column.default {
+                entry.set("default", default);
+            }
             columns.set(name, entry);
         }
         value.set("columns", columns);
@@ -776,6 +820,20 @@ impl Table {
                         .map(String::from),
                     generated: entry
                         .get("generated")
+                        .and_then(Value::as_str)
+                        .map(String::from),
+                    total: match entry.get("total") {
+                        Some(held) => Some(TotalHeld {
+                            written: text_of(held, "written")?,
+                            counted: text_of(held, "counted")?,
+                            reference: text_of(held, "reference")?,
+                            part: held.get("part").and_then(Value::as_str).map(String::from),
+                            condition: held.get("where").and_then(Value::as_str).map(String::from),
+                        }),
+                        None => None,
+                    },
+                    default: entry
+                        .get("default")
                         .and_then(Value::as_str)
                         .map(String::from),
                 },
@@ -1488,6 +1546,8 @@ mod tests {
                 allows: None,
                 comment: None,
                 generated: None,
+                total: None,
+                default: None,
             },
         );
         if extra {
@@ -1504,6 +1564,8 @@ mod tests {
                     allows: None,
                     comment: None,
                     generated: None,
+                    total: None,
+                    default: None,
                 },
             );
         }

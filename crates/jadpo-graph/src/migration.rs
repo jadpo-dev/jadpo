@@ -15,7 +15,7 @@ use jadpo_std::Num;
 use jadpo_sql::table;
 
 use crate::schema::{
-    Allows, Bounds, Change, Check, Column, Holds, Schema, Store, Table, Unique, changes,
+    Allows, Bounds, Change, Check, Column, Holds, Schema, Store, Table, TotalHeld, Unique, changes,
 };
 
 /// A decision a change needs before its SQL can be written.
@@ -626,6 +626,11 @@ pub fn decisions_needed(before: &Schema, after: &Schema) -> Vec<Needed> {
             // A record's version starts at 1, with nothing to decide (area
             // 6, "A change made from an old copy"; chunk Q16).
             None if now.version => continue,
+            // A total starts at 0, and is worked out from the records it
+            // counts; so does its currency's column, at its one currency
+            // (area 5, "Totals the runtime keeps"; chunk Q17).
+            None if now.default.is_some() && !now.retired => continue,
+            Some(was) if now.total.is_some() && !now.retired && was.total != now.total => continue,
             None if converts && !now.sealed => NeededKind::Backfill,
             None if !now.nullable && !now.sealed => NeededKind::Backfill,
             Some(was) if !was.retired && now.retired && retyped(old, new, &field) => continue,
@@ -788,6 +793,13 @@ pub fn rules_check_name(table: &str, column: &str) -> String {
     crate::schema::object_name(&[table, column], "rules")
 }
 
+/// The name of the check holding the bound of the total the column
+/// `column` of `table` keeps (chunk Q17): `project_todo_count_total`, so a
+/// write it refuses is told from a check Jadpo should have kept to.
+pub fn total_check_name(table: &str, column: &str) -> String {
+    crate::schema::object_name(&[table, column], jadpo_std::write::TOTAL_CHECK_SUFFIX)
+}
+
 /// What SQL can test of what `column` allows, by its type (area 5, "A
 /// field's rules in the database"; chunk Q3c): a text's variants and
 /// lengths, a number's bounds, bytes' lengths. Never a pattern, since
@@ -892,7 +904,13 @@ fn set_rules_checks(latest: &Schema, out: &mut Schema) {
                 if taken.contains(column_name) {
                     continue;
                 }
-                let name = rules_check_name(table_name, column_name);
+                // A total's bound refuses a write to another record, the
+                // one it counts, which maps it (chunk Q17).
+                let name = if column.total.is_some() {
+                    total_check_name(table_name, column_name)
+                } else {
+                    rules_check_name(table_name, column_name)
+                };
                 if column.retired {
                     if let Some(check) = was
                         .and_then(|t| t.checks.get(&name))
@@ -1216,6 +1234,20 @@ pub fn migration_sql(
                     });
                     continue;
                 }
+                // A total, which the rows there hold as 0 until it is
+                // worked out below, and a row a server on the build before
+                // adds holds as 0 too (chunk Q17).
+                if let Some(default) = col.default.as_deref().filter(|_| !col.retired) {
+                    plan.columns.push(Statement {
+                        sql: table::add_column(
+                            table,
+                            column,
+                            &format!("{} NOT NULL DEFAULT {default}", col.sql_type),
+                        ),
+                        does: "add column",
+                    });
+                    continue;
+                }
                 plan.columns.push(Statement {
                     sql: table::add_column(
                         table,
@@ -1309,6 +1341,21 @@ pub fn migration_sql(
                     plan.columns.push(Statement {
                         sql: table::comment_on_column(table, column, now.comment.as_deref()),
                         does: "comment on column",
+                    });
+                }
+                // A field that becomes a total, or stops being one (chunk
+                // Q17): a row added without it starts at 0, or at nothing.
+                if was.default != now.default {
+                    plan.columns.push(Statement {
+                        sql: match &now.default {
+                            Some(default) => table::set_default(table, column, default),
+                            None => table::drop_default(table, column),
+                        },
+                        does: if now.default.is_some() {
+                            "set default"
+                        } else {
+                            "drop default"
+                        },
                     });
                 }
                 // Stored values would have to be sealed or opened one by
@@ -1706,6 +1753,92 @@ pub fn migration_sql(
             }
         }
     }
+    // Each total the database keeps (area 5, "Totals the runtime keeps";
+    // chunk Q17): a function on each counted table, run by its three
+    // triggers after each statement, made again whenever what it keeps
+    // changes, and each total new or changed worked out from the records
+    // there, with the counted table locked against writes, so no record
+    // is written between the count and the trigger that keeps it.
+    let stores: BTreeSet<&String> = before.stores.keys().chain(after.stores.keys()).collect();
+    for store in stores {
+        let had = totals_kept(before, store);
+        let has = totals_kept(after, store);
+        if had == has {
+            continue;
+        }
+        let plan = plans.entry(store.clone()).or_default();
+        for (counted, kept) in &has {
+            let was = had.get(counted);
+            if was == Some(kept) {
+                continue;
+            }
+            let existed = table_in(before, store, counted).is_some();
+            let function = totals_function(counted);
+            let mut statements = Vec::new();
+            if existed {
+                statements.push(Statement {
+                    sql: table::lock_against_writes(counted),
+                    does: "lock against writes",
+                });
+            }
+            let held: Vec<jadpo_sql::totals::Kept<'_>> = kept.iter().map(kept_of).collect();
+            statements.push(Statement {
+                sql: jadpo_sql::totals::create_function(&function, &held),
+                does: "create the function that keeps its totals",
+            });
+            if was.is_none() {
+                for sql in jadpo_sql::totals::create_triggers(counted, &function) {
+                    statements.push(Statement {
+                        sql,
+                        does: "keep its totals after each statement",
+                    });
+                }
+            }
+            // Each total new or changed, worked out from the rows there.
+            for (total, (parent, column, total_held)) in held.iter().zip(kept) {
+                let same = was.is_some_and(|was| {
+                    was.iter()
+                        .any(|(p, c, h)| p == parent && c == column && h == total_held)
+                });
+                if same || !existed {
+                    continue;
+                }
+                if let Some(breaks) = total_breaks(after, store, counted, total, total_held) {
+                    statements.push(breaks);
+                }
+                statements.push(Statement {
+                    sql: jadpo_sql::totals::work_out(counted, total),
+                    does: "work the total out from the records there",
+                });
+                // A field that was optional, now a total: every row holds
+                // one once it is worked out.
+                if table_in(before, store, parent)
+                    .and_then(|t| t.columns.get(column))
+                    .is_some_and(|was| was.nullable)
+                {
+                    statements.push(Statement {
+                        sql: table::set_not_null(parent, column),
+                        does: "require a value",
+                    });
+                }
+            }
+            if existed {
+                plan.totals_locked.extend(statements);
+            } else {
+                plan.totals.extend(statements);
+            }
+        }
+        // A table no total counts any more: its function goes, with the
+        // triggers that run it.
+        for counted in had.keys() {
+            if !has.contains_key(counted) {
+                plan.totals.push(Statement {
+                    sql: jadpo_sql::totals::drop_function(&totals_function(counted)),
+                    does: "drop the function that kept its totals",
+                });
+            }
+        }
+    }
     let mut out = Sql::default();
     for (store, mut plan) in plans {
         // An extension the store's columns need now and didn't before,
@@ -1727,6 +1860,13 @@ pub fn migration_sql(
         // goes in that step too, after the proof, so a migration refused
         // there has lost nothing.
         let mut proofs = std::mem::take(&mut plan.proofs);
+        let mut totals_locked = std::mem::take(&mut plan.totals_locked);
+        if let Some(first) = totals_locked.first_mut() {
+            first.sql = table::in_a_step(
+                "keep each total of a table there before, working it out with the table locked against writes",
+                &first.sql,
+            );
+        }
         if let Some(first) = proofs.first_mut() {
             first.sql = table::in_a_step(
                 "check every stored value keeps its field's rules, locking out neither reads nor writes",
@@ -1750,7 +1890,9 @@ pub fn migration_sql(
             .chain(plan.references)
             .chain(plan.indexes)
             .chain(plan.files)
+            .chain(plan.totals)
             .chain(plan.releases)
+            .chain(totals_locked)
             .chain(proofs)
             .chain(plan.removals)
             .collect();
@@ -1759,6 +1901,105 @@ pub fn migration_sql(
         }
     }
     Ok(out)
+}
+
+/// Each total `schema` keeps in `store` (chunk Q17), by the table it
+/// counts, each with the table and column it is kept in, in the order of
+/// those tables' names and their columns': a retired column's too, which
+/// a server still on the build before reads, until it is dropped. Only a
+/// total whose table and counted table are both there.
+pub fn totals_kept(
+    schema: &Schema,
+    store: &str,
+) -> BTreeMap<String, Vec<(String, String, TotalHeld)>> {
+    let mut out: BTreeMap<String, Vec<(String, String, TotalHeld)>> = BTreeMap::new();
+    let Some(held) = schema.stores.get(store) else {
+        return out;
+    };
+    for (name, table) in &held.tables {
+        if !matches!(table.holds, Holds::Entity(_)) {
+            continue;
+        }
+        for (column_name, column) in &table.columns {
+            let Some(total) = &column.total else {
+                continue;
+            };
+            if !held.tables.contains_key(&total.counted) {
+                continue;
+            }
+            out.entry(total.counted.clone()).or_default().push((
+                name.clone(),
+                column_name.clone(),
+                total.clone(),
+            ));
+        }
+    }
+    out
+}
+
+/// The function keeping the totals that count `counted`.
+pub fn totals_function(counted: &str) -> String {
+    crate::schema::object_name(&["jadpo", counted], "totals")
+}
+
+fn kept_of((table, column, total): &(String, String, TotalHeld)) -> jadpo_sql::totals::Kept<'_> {
+    jadpo_sql::totals::Kept {
+        table,
+        column,
+        reference: &total.reference,
+        part: total.part.as_deref(),
+        condition: total.condition.as_deref(),
+    }
+}
+
+/// How many rows of a total's table would hold one past its bound once
+/// worked out, before it is (chunk Q17): a migration is refused while any
+/// would, by count, never a value.
+fn total_breaks(
+    schema: &Schema,
+    store: &str,
+    counted: &str,
+    total: &jadpo_sql::totals::Kept<'_>,
+    held: &TotalHeld,
+) -> Option<Statement> {
+    let table = table_in(schema, store, total.table)?;
+    let check = table
+        .checks
+        .values()
+        .find(|check| check.column == total.column && check.rules.is_some())?;
+    let bounds = check.rules.clone().unwrap_or_default();
+    // A count is never below 0, so only its `max:` can be passed; a sum's
+    // `min:` can be too.
+    if bounds.max.is_none() && (bounds.min.is_none() || total.part.is_none()) {
+        return None;
+    }
+    let keeps = table::keeps(
+        "total",
+        &table::Allowed {
+            values: &[],
+            min: bounds.min.as_deref(),
+            max: bounds.max.as_deref(),
+            min_length: None,
+            max_length: None,
+            bytes: false,
+        },
+    );
+    let field = table
+        .columns
+        .get(total.column)
+        .and_then(|c| c.field.as_deref())
+        .unwrap_or(total.column);
+    Some(Statement {
+        sql: format!(
+            "{}{}.{field}: total `{}`, {}\n{}",
+            jadpo_std::migration::BREAKS_MARKER,
+            entity_of(Some(table)),
+            held.written,
+            check.written(),
+            jadpo_sql::totals::count_breaking(counted, total, &keeps)
+        ),
+        does: "count stored records whose total would break its bound",
+    })
 }
 
 /// The columns of each entity table of `store` in `schema` whose rows
@@ -1867,6 +2108,12 @@ struct Plan {
     indexes: Vec<Statement>,
     /// What counts the holders of each stored file (chunk B3).
     files: Vec<Statement>,
+    /// The function and triggers keeping the totals of a table this
+    /// migration makes, which holds no row yet (chunk Q17).
+    totals: Vec<Statement>,
+    /// Those of a table there before, each made and its totals worked out
+    /// with the table locked against writes, in a step of their own.
+    totals_locked: Vec<Statement>,
     /// What a drop lets go of, once the triggers that would count it again
     /// are made (chunk V3).
     releases: Vec<Statement>,
@@ -2441,7 +2688,14 @@ fn create_table(name: &str, def: &Table) -> String {
             (
                 column,
                 def.nullable,
-                table::generated_type(&def.sql_type, def.generated.as_deref()),
+                match &def.default {
+                    // A total starts at 0 (chunk Q17).
+                    Some(default) => format!(
+                        "{} DEFAULT {default}",
+                        table::generated_type(&def.sql_type, def.generated.as_deref())
+                    ),
+                    None => table::generated_type(&def.sql_type, def.generated.as_deref()),
+                },
             )
         })
         .collect();
@@ -2494,6 +2748,8 @@ mod tests {
                     allows: None,
                     comment: None,
                     generated: None,
+                    total: None,
+                    default: None,
                 },
             );
         }
@@ -3134,6 +3390,8 @@ mod tests {
                     allows: None,
                     comment: None,
                     generated: Some(expression.into()),
+                    total: None,
+                    default: None,
                 },
             );
             table.indexes.insert(

@@ -580,6 +580,14 @@ pub fn erasure_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagno
         ));
         out.extend(removal_problems(db, project, entity, &read.spans));
         out.extend(erased_rule_problems(entity, erasures, &marked));
+        out.extend(erased_total_problems(
+            db,
+            project,
+            entity,
+            &read.spans,
+            erasures,
+            &marked,
+        ));
         // Each marked field reported once, however many references
         // anonymise the record.
         let mut cleared: BTreeSet<String> = BTreeSet::new();
@@ -758,6 +766,61 @@ fn erased_rule_problems(
             ))
             .next(format!(
                 "Check `{field}` where it is written, in the `Input` the write takes, rather than in a rule on `{name}`"
+            )),
+        );
+    }
+    out
+}
+
+/// A total with a bound that counts `entity`'s records and tests or sums
+/// a field erasure or retention clears (area 5, "Totals the runtime
+/// keeps"; chunk Q17): clearing it could add a record to the total and take
+/// it past its bound, which would refuse an erasure that must always
+/// succeed.
+fn erased_total_problems(
+    db: &dyn Db,
+    project: Project,
+    entity: &EntityModel,
+    spans: &crate::data::EntitySpans,
+    erasures: &Erasures,
+    marked: &dyn Fn(&str) -> bool,
+) -> Vec<Diagnostic> {
+    let totals = crate::data::totals::totals(db, project);
+    let limited: Vec<&crate::data::totals::Total> =
+        crate::data::totals::counting(totals, &entity.name)
+            .filter(|total| total.limited)
+            .collect();
+    if limited.is_empty() {
+        return Vec::new();
+    }
+    let cleared = erased_fields(entity, erasures, marked);
+    let mut out = Vec::new();
+    for total in limited {
+        let Some(field) = total
+            .reads
+            .iter()
+            .chain(total.summed.iter())
+            .find(|field| cleared.contains(*field))
+        else {
+            continue;
+        };
+        let name = &entity.name;
+        out.push(
+            Diagnostic::new(
+                &rule::DATA_TOTAL_INVALID,
+                format!(
+                    "`{}.{}` has a bound and reads `{name}.{field}`, which erasure or retention clears",
+                    total.entity, total.field
+                ),
+            )
+            .at(spans.name.clone(), format!("`{field}` is cleared"))
+            .reason(format!(
+                "Erasing a person or a field's `retention:` clears `{name}.{field}` without any write of yours, which could add a `{name}` to `{}.{}` and take it past its bound; erasing a person must always succeed, so a total with a bound reads only fields they leave as they are.",
+                total.entity, total.field
+            ))
+            .next(format!(
+                "Test another field in `{}.{}`'s condition, or remove its type's bound",
+                total.entity, total.field
             )),
         );
     }
