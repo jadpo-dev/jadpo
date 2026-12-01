@@ -299,11 +299,8 @@ impl Reader {
             }
         };
         let at = |path: &str| crate::provider::at_path(&json, path);
-        if let Some(piece) = at(&mapped.pieces.join("."))
-            .and_then(serde_json::Value::as_str)
-            .filter(|piece| !piece.is_empty())
-        {
-            out.push_back(Said::Piece(piece.to_string()));
+        if let Some(piece) = text_at(&json, &mapped.pieces).filter(|piece| !piece.is_empty()) {
+            out.push_back(Said::Piece(piece));
         }
         let refused = mapped.refused_when.iter().any(|marker| match marker {
             AiMarker::Holds(path) => at(&path.join(".")).is_some_and(|found| match found {
@@ -332,6 +329,28 @@ impl Reader {
             self.ended = true;
             out.push_back(said);
         }
+    }
+}
+
+/// The text at `path` in an event as sent, by spellings on the wire, a
+/// list's item by number and [`jadpo_std::ai::EACH`] every item's, their
+/// texts joined and the items with none left out (chunk L2h: Gemini's
+/// `candidates.0.content.parts.*.text`).
+fn text_at(json: &serde_json::Value, path: &[String]) -> Option<String> {
+    let Some((step, rest)) = path.split_first() else {
+        return json.as_str().map(str::to_string);
+    };
+    match json {
+        serde_json::Value::Array(items) if step == jadpo_std::ai::EACH => {
+            let texts: Vec<String> = items
+                .iter()
+                .filter_map(|item| text_at(item, rest))
+                .collect();
+            (!texts.is_empty()).then(|| texts.concat())
+        }
+        serde_json::Value::Array(items) => text_at(items.get(step.parse::<usize>().ok()?)?, rest),
+        serde_json::Value::Object(members) => text_at(members.get(step)?, rest),
+        _ => None,
     }
 }
 

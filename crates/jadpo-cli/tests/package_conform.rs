@@ -55,6 +55,12 @@ fn app(test: &str, name: &str, from: &Path, ai: bool) -> PathBuf {
             "openai/gpt-6-luna",
             Some("openai/text-embedding-3-small"),
         ),
+        "gemini" => (
+            "gemini",
+            "Gemini.v1",
+            "gemini/gemini-4-hydrogen",
+            Some("gemini/gemini-embedding-2"),
+        ),
         _ => (
             "anthropic",
             "Anthropic.v1",
@@ -220,6 +226,31 @@ fn anthropic_conforms_and_skips_the_embedding_it_declares_it_has_none_of() {
         ),
         "{}",
         plain.stdout
+    );
+}
+
+/// Gemini's package (chunk L2h) conforms: its nested request, its
+/// envelope in `generationConfig`, a refusal at each of its six marks,
+/// its stream whole at `STOP`, its embeddings through a request for each
+/// text, and its usage with its thinking added to its output.
+#[test]
+fn gemini_conforms_against_its_recordings_and_a_local_fake() {
+    let root = app("gemini", "gemini", &package("gemini"), true);
+    let out = jadpo(&root, &["package", "conform", "gemini", "ai"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "Conformance suite\n  \
+         typed answer  passed                        decodes as ConformanceAnswer\n  \
+         refusal       passed                        refused, for each of its 6 marks\n  \
+         cut-off       passed                        over_budget at max_output: 16\n  \
+         stream        passed                        3 pieces, then whole\n  \
+         embedding     passed                        256 numbers, as declared\n  \
+         usage         passed                        12 in, 7 out, 3 cached\n\
+         \n\
+         ai conforms: Gemini.v1, 6 passed, its recordings and a local fake\n\
+         \n\
+         next: jadpo package conform gemini ai --live  runs it against the provider's API with the app's key\n",
     );
 }
 

@@ -156,6 +156,15 @@ pub struct WebhookReach {
     /// `request_id_header:`, the header each delivery carries the
     /// provider's request ID in (chunk O2).
     pub request_id_header: Option<String>,
+    /// `reply_format:`'s format after `ReplyFormat.`, `xml` (chunk L2d).
+    pub reply_format: Option<String>,
+}
+
+impl WebhookReach {
+    /// Whether its provider takes replies written as XML (chunk L2d).
+    pub fn replies_in_xml(&self) -> bool {
+        self.reply_format.as_deref() == Some("xml")
+    }
 }
 
 /// A provider's `idempotency:` (area 11, "How the API is reached"): what
@@ -622,6 +631,15 @@ pub fn reach(db: &dyn Db, project: Project, home: &PackageHome) -> Option<Reach>
                         Some("occurred_at") => webhooks.occurred_at = text_of(&inner),
                         Some("request_id_header") => {
                             webhooks.request_id_header = text_of(&inner);
+                        }
+                        Some("reply_format") => {
+                            webhooks.reply_format = inner.value().map(|value| {
+                                let written = tree::written(value.syntax());
+                                written
+                                    .strip_prefix("ReplyFormat.")
+                                    .unwrap_or(&written)
+                                    .to_string()
+                            });
                         }
                         Some("handshake") => {
                             webhooks.handshake = inner.value().map(|value| {

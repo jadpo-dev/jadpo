@@ -103,6 +103,10 @@ pub(crate) enum Breach {
     /// prove: `Booking.ends_after_start` (area 5, "Rules across an
     /// entity's fields"; chunk Q14).
     Rule { entity: String, name: String },
+    /// A total's bound, which a record added to what it counts can pass:
+    /// `Project.todo_count` (area 5, "Totals the runtime keeps"; chunk
+    /// Q17). Its entity is the one the total is kept on.
+    Total { entity: String, field: String },
 }
 
 impl Breach {
@@ -114,6 +118,7 @@ impl Breach {
             Breach::Transition { entity, name } => format!("{entity}.{name}"),
             Breach::Version { entity, field } => format!("{entity}.{field}"),
             Breach::Rule { entity, name } => format!("{entity}.{name}"),
+            Breach::Total { entity, field } => format!("{entity}.{field}"),
         }
     }
 
@@ -124,7 +129,7 @@ impl Breach {
             | Breach::Reference { entity, .. }
             | Breach::Transition { entity, .. }
             | Breach::Version { entity, .. } => entity,
-            Breach::Rule { entity, .. } => entity,
+            Breach::Rule { entity, .. } | Breach::Total { entity, .. } => entity,
         }
     }
 }
@@ -756,6 +761,40 @@ impl Body<'_> {
             &written,
         );
         breakable.extend(rule_breaches);
+        // A total whose condition the write's fixed values make false
+        // leaves the record out, so the write can only take it off (area 5,
+        // "Totals the runtime keeps"; chunk Q17): withdrawing a pledge, or
+        // a soft delete a total leaves out, takes no arm.
+        let fixed: BTreeMap<String, Fixed> = match transition.as_deref() {
+            Some(name) => rules
+                .transition(name)
+                .map(|t| {
+                    t.values
+                        .iter()
+                        .filter_map(|(field, value)| Some((field.clone(), Fixed::of_value(value)?)))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            None => given_set
+                .iter()
+                .filter_map(|(field, value)| Some((field.clone(), Fixed::of_expr(value)?)))
+                .collect(),
+        };
+        breakable.retain(|breach| {
+            let Breach::Total {
+                entity: holder,
+                field,
+            } = breach
+            else {
+                return true;
+            };
+            !rules
+                .counted_in
+                .iter()
+                .find(|total| total.entity == *holder && total.field == *field)
+                .and_then(|total| total.condition.as_ref())
+                .is_some_and(|condition| surely_false(condition, &fixed))
+        });
         if let Some(field) = expected.clone() {
             breakable.push(Breach::Version {
                 entity: entity.to_string(),
@@ -1574,6 +1613,24 @@ impl Body<'_> {
         written: &str,
         from: &str,
     ) {
+        let total = self
+            .writes
+            .write_rules(entity)
+            .is_some_and(|rules| rules.totals.iter().any(|t| t == field));
+        if total {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::DATA_SET_GENERATED_FIELD,
+                    format!("`{written}` sets `{field}`, which the runtime keeps"),
+                )
+                .at(span, "a total")
+                .reason(format!(
+                    "`{entity}.{field}` is a total: the database keeps it from the records it counts, in the same statement as each write to them, and a new record starts at 0; code never assigns it."
+                ))
+                .next(format!("Remove `{field}` from {from}")),
+            );
+            return;
+        }
         let why = if field == "id" {
             format!(
                 "`{entity}.id` is generated when the record is created and never supplied by callers."
@@ -2822,6 +2879,9 @@ impl Body<'_> {
             let across = breakable
                 .iter()
                 .find(|rule| matches!(rule, Breach::Rule { .. }) && !first.contains_key(rule));
+            let total = breakable
+                .iter()
+                .find(|rule| matches!(rule, Breach::Total { .. }) && !first.contains_key(rule));
             let why = match (transition, op) {
                 _ if version.is_some() && unmapped.len() == 1 => format!(
                     "`{written}` is refused when the stored version isn't the one `expected_version:` gives, as when someone else changed the record since it was read"
@@ -2831,6 +2891,10 @@ impl Body<'_> {
                     rule.written()
                 ),
                 (None, _) if across.is_some() => "A write is refused when the record it would store breaks a rule across its fields, which nothing it gives proves".to_string(),
+                (None, _) if total.is_some() && unmapped.len() == 1 => format!(
+                    "`{written}` is refused when it would take `{}` past the bound its type sets, however many requests add records at once",
+                    total.map(Breach::written).unwrap_or_default()
+                ),
                 (None, WriteOp::Delete) => "A delete is refused while a `restricted` reference points at the record, or at one its delete cascades to".to_string(),
                 _ => "A write is refused when it would give two records the same values a unique rule covers".to_string(),
             };
@@ -2882,6 +2946,12 @@ impl Body<'_> {
                 name: name.to_string(),
             });
         }
+        if rules.limited.iter().any(|field| field == name) {
+            return Some(Breach::Total {
+                entity: holder.to_string(),
+                field: name.to_string(),
+            });
+        }
         rules.reference(name).map(|_| Breach::Reference {
             entity: holder.to_string(),
             field: name.to_string(),
@@ -2924,7 +2994,7 @@ impl Body<'_> {
         )
         .at(arm.key_span.clone(), "not a rule")
         .reason(format!(
-            "A `conflict:` arm is keyed by the rule the store refuses, written `Entity.name`: a field with `unique: true`, a rule named in `unique:`, a rule across the entity's fields, a `restricted` reference that refuses a delete, or a lifecycle transition whose `when:` can refuse it. {rules_line}{}",
+            "A `conflict:` arm is keyed by the rule the store refuses, written `Entity.name`: a field with `unique: true`, a rule named in `unique:`, a rule across the entity's fields, a `restricted` reference that refuses a delete, a lifecycle transition whose `when:` can refuse it, or a total whose type has a bound. {rules_line}{}",
             did_you_mean(near.as_deref())
         ));
         self.out.push(match near {
@@ -3020,6 +3090,38 @@ impl Body<'_> {
             ) => format!(
                 "Deleting a `{entity}` is refused only by a `restricted` reference to it, or to a record its delete cascades to; `{holder}.{field}` isn't one."
             ),
+            (
+                Breach::Total {
+                    entity: holder,
+                    field,
+                },
+                WriteOp::Delete,
+            ) => format!(
+                "A delete takes a record off `{holder}.{field}`, and every record it counts adds to it alike, so taking one off never passes its bound."
+            ),
+            (
+                Breach::Total {
+                    entity: holder,
+                    field,
+                },
+                _,
+            ) => {
+                let counts = self.writes.write_rules(entity).is_some_and(|rules| {
+                    rules
+                        .counted_in
+                        .iter()
+                        .any(|total| total.entity == *holder && total.field == *field)
+                });
+                if counts {
+                    format!(
+                        "`{written}` never adds a `{entity}` to `{holder}.{field}`: it changes none of the fields that could, or the values it gives leave the record out of what the total counts, so it never passes its bound."
+                    )
+                } else {
+                    format!(
+                        "`{holder}.{field}` doesn't count `{entity}` records with a bound, so `{written}` never passes it."
+                    )
+                }
+            }
             (Breach::Unique { .. }, WriteOp::Delete) => {
                 "A delete removes a record, so it never breaks a unique rule.".to_string()
             }
@@ -3055,6 +3157,80 @@ impl Body<'_> {
     }
 }
 
+/// A value a write gives a field, as far as a total's condition is
+/// decided by it (chunk Q17).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Fixed {
+    /// `none`.
+    None,
+    /// Some value that isn't `none`, such as `clock.now`.
+    Some,
+    Bool(bool),
+    /// An enum's variant, by name.
+    Variant(String),
+}
+
+impl Fixed {
+    fn of_expr(expr: &Expr) -> Option<Fixed> {
+        use crate::types::Const;
+        match Const::from_expr(expr) {
+            Const::None => Some(Fixed::None),
+            Const::Bool(value) => Some(Fixed::Bool(value)),
+            Const::Path(path) if path.len() == 2 && path[0] == "clock" && path[1] == "now" => {
+                Some(Fixed::Some)
+            }
+            Const::Path(path) if path.len() == 2 => Some(Fixed::Variant(path[1].clone())),
+            Const::Number { .. } | Const::Str(_) | Const::Duration(_) => Some(Fixed::Some),
+            _ => None,
+        }
+    }
+
+    fn of_value(value: &crate::data::queries::Value) -> Option<Fixed> {
+        use crate::data::queries::Value;
+        match value {
+            Value::Literal(jadpo_std::Literal::None) => Some(Fixed::None),
+            Value::Literal(jadpo_std::Literal::Bool(value)) => Some(Fixed::Bool(*value)),
+            Value::Literal(_) | Value::Now => Some(Fixed::Some),
+            Value::Variant { variant, .. } => Some(Fixed::Variant(variant.clone())),
+            _ => None,
+        }
+    }
+}
+
+/// Whether `condition` is false of every record holding the values `fixed`
+/// gives: one part of an `and`, or every part of an `or`, false; a test of
+/// `none`, a `Bool` or a variant against the value given.
+fn surely_false(
+    condition: &crate::data::queries::Condition,
+    fixed: &BTreeMap<String, Fixed>,
+) -> bool {
+    use crate::data::queries::{Compare, Condition, Value};
+    match condition {
+        Condition::And(parts) => parts.iter().any(|part| surely_false(part, fixed)),
+        Condition::Or(parts) => parts.iter().all(|part| surely_false(part, fixed)),
+        Condition::IsNone { field, negated } => match fixed.get(field) {
+            Some(Fixed::None) => *negated,
+            Some(_) => !*negated,
+            None => false,
+        },
+        Condition::Compare {
+            field,
+            op: op @ (Compare::Equal | Compare::NotEqual),
+            value,
+        } => {
+            let equal = match (fixed.get(field), value) {
+                (Some(Fixed::Bool(given)), Value::Literal(jadpo_std::Literal::Bool(tested))) => {
+                    given == tested
+                }
+                (Some(Fixed::Variant(given)), Value::Variant { variant, .. }) => given == variant,
+                _ => return false,
+            };
+            if *op == Compare::Equal { !equal } else { equal }
+        }
+        _ => false,
+    }
+}
+
 /// The rules a write can break (area 6, "When a write is refused"): a
 /// create, every unique rule; an update, each unique rule over a field it
 /// sets; a delete, each reference that refuses it.
@@ -3087,6 +3263,20 @@ pub(crate) fn breakable(
                 name: rule.name.clone(),
                 field: rule.field,
             })
+            // A total with a bound counting the record: a create adds it,
+            // and a change to what moves a record into it may (chunk Q17).
+            .chain(
+                rules
+                    .counted_in
+                    .iter()
+                    .filter(|total| {
+                        op == WriteOp::Create || total.moved_by.iter().any(|f| sets.contains(f))
+                    })
+                    .map(|total| Breach::Total {
+                        entity: total.entity.clone(),
+                        field: total.field.clone(),
+                    }),
+            )
             .collect(),
         WriteOp::Delete => rules
             .restricting

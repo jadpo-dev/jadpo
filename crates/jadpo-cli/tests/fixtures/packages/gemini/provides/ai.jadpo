@@ -1,0 +1,134 @@
+/// Gemini fills `ai`: `generate` through `generateContent`, the
+/// instructions as its system instruction, each message a turn of one
+/// text part (the model's turns `model`), the structured output in
+/// `generationConfig`, the answer every text part's text, a refusal when
+/// the prompt is blocked or a candidate is stopped for its content, a
+/// cut-off at `MAX_TOKENS`; `stream` as the same request streamed, each
+/// event a piece of the answer, whole at `STOP`; and `embed` through
+/// `batchEmbedContents`, a request for each text at the dimensions `ai:`
+/// asks for. Gemini's models think by default, and their thinking is
+/// billed as output, so it counts as output. The request asks Google to
+/// keep nothing.
+provide ai {
+    generate: {
+        call: models.generate_content
+        input: {
+            model: request.model
+            system_instruction: {
+                parts: {
+                    text: request.instructions
+                }
+            }
+            contents: {
+                each: request.messages
+                as: {
+                    role: item.role
+                    parts: {
+                        text: item.content
+                    }
+                }
+            }
+            generation_config: {
+                max_output_tokens: request.max_output
+            }
+            store: false
+        }
+        answer: response.candidates.first.content.parts.text
+        refused_when: {
+            holds: response.prompt_feedback.block_reason
+            path: "candidates.0.finishReason"
+            equals: ["SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"]
+        }
+        cut_off_when: {
+            path: "candidates.0.finishReason"
+            equals: "MAX_TOKENS"
+        }
+        usage: {
+            input: response.usage_metadata.prompt_token_count
+            output: [response.usage_metadata.candidates_token_count, response.usage_metadata.thoughts_token_count]
+            cached: response.usage_metadata.cached_content_token_count
+        }
+        schema: {
+            mode: AiSchema.strict_subset
+            at: "generationConfig"
+            envelope: AiEnvelope.gemini
+        }
+    }
+    stream: {
+        call: models.stream_generate_content
+        input: {
+            model: request.model
+            system_instruction: {
+                parts: {
+                    text: request.instructions
+                }
+            }
+            contents: {
+                each: request.messages
+                as: {
+                    role: item.role
+                    parts: {
+                        text: item.content
+                    }
+                }
+            }
+            generation_config: {
+                max_output_tokens: request.max_output
+            }
+            store: false
+        }
+        pieces: event.candidates.first.content.parts.text
+        refused_when: {
+            holds: event.prompt_feedback.block_reason
+            path: "candidates.0.finishReason"
+            equals: ["SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII"]
+        }
+        cut_off_when: {
+            path: "candidates.0.finishReason"
+            equals: "MAX_TOKENS"
+        }
+        done_when: {
+            path: "candidates.0.finishReason"
+            equals: "STOP"
+        }
+        usage: {
+            input: event.usage_metadata.prompt_token_count
+            output: [event.usage_metadata.candidates_token_count, event.usage_metadata.thoughts_token_count]
+            cached: event.usage_metadata.cached_content_token_count
+        }
+    }
+    embed: {
+        call: models.batch_embed_contents
+        input: {
+            model: request.model
+            requests: {
+                each: request.texts
+                as: {
+                    model: {
+                        prefix: "models/"
+                        of: request.model
+                    }
+                    content: {
+                        parts: {
+                            text: item
+                        }
+                    }
+                    embed_content_config: {
+                        output_dimensionality: request.dimensions
+                    }
+                }
+            }
+        }
+        vectors: response.embeddings
+        vector: item.values
+        batch: 100
+        usage: {
+            input: response.usage_metadata.prompt_token_count
+            output: 0
+        }
+    }
+    models: {
+        context: models.context_windows
+        prices: models.prices
+    }
+}

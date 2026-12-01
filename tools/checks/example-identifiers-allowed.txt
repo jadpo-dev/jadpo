@@ -691,6 +691,15 @@ version
 # shop, whose products each have one (chunk Q15)
 category
 categories
+
+# Ordinary English and programming vocabulary: an HTTP method's verb, a
+# terminal spinner's message and a pause between retries, beside area 11's
+# TwiML, whose verbs include `<Say>` and `<Pause>` (chunk L2d)
+pause
+say
+verb
+verbs
+
 # Kafka's protocol words (area 11, "The Kafka driver"; chunk L2g): a
 # partition's leader and a consumer group's leader, and the heartbeat a
 # group's member sends

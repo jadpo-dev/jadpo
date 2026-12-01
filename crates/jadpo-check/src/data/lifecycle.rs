@@ -145,6 +145,7 @@ pub(super) fn read(
         path,
         entity,
         out,
+        total: false,
     };
     let sections = reader.sections(
         member.block(),
@@ -249,6 +250,29 @@ pub(super) fn read(
     })
 }
 
+/// A total's condition (area 5, "Totals the runtime keeps"; chunk Q17):
+/// written as a lifecycle's `when:` is, on the fields of `counted`, the
+/// records it counts, each named with that entity, `Cheer.loud == true`.
+/// Whether it reads `clock.now`, which a total can't, is the caller's to
+/// say.
+pub fn total_condition(
+    lookup: &dyn TypeView,
+    path: &str,
+    counted: &EntityModel,
+    expr: &Expr,
+    out: &mut Vec<Diagnostic>,
+) -> Option<Condition> {
+    let mut reader = Reader {
+        lookup,
+        settings: &|_| None,
+        path,
+        entity: counted,
+        out,
+        total: true,
+    };
+    reader.condition(expr)
+}
+
 struct Reader<'a, 'o> {
     lookup: &'a dyn TypeView,
     /// The settings `config { }` declares (area 10).
@@ -256,11 +280,24 @@ struct Reader<'a, 'o> {
     path: &'a str,
     entity: &'a EntityModel,
     out: &'o mut Vec<Diagnostic>,
+    /// Whether it reads a total's condition (area 5, "Totals the runtime
+    /// keeps"; chunk Q17): about the counted record, whose fields it names
+    /// with its entity, `Cheer.loud`, since it is written on another.
+    total: bool,
 }
 
 impl<'a> Reader<'a, '_> {
     fn span(&self, node: &impl AstNode) -> Span {
         node_span(self.path, node.syntax())
+    }
+
+    /// What its condition is, as a reason calls it.
+    fn noun(&self) -> &'static str {
+        if self.total {
+            "A total's condition"
+        } else {
+            "A lifecycle condition"
+        }
     }
 
     /// The sections of a block, each once and only those in `known`, by
@@ -399,7 +436,7 @@ impl<'a> Reader<'a, '_> {
                         let Some(compare) = compare_of(token) else {
                             self.unsupported(
                                 &expr,
-                                format!("`{token}` isn't one of a lifecycle condition's operators: it compares a field with `==`, `!=`, `<`, `<=`, `>` or `>=`, and joins comparisons with `and` and `or`."),
+                                format!("`{token}` isn't one of {} operators: it compares a field with `==`, `!=`, `<`, `<=`, `>` or `>=`, and joins comparisons with `and` and `or`.", if self.total { "a total's condition's" } else { "a lifecycle condition's" }),
                                 "Compare a field with `==`, `!=`, `<`, `<=`, `>` or `>=`".to_string(),
                             );
                             return None;
@@ -449,7 +486,7 @@ impl<'a> Reader<'a, '_> {
             Expr::PrefixExpr(prefix) if prefix.op().is_some_and(|op| op.text() == "not") => {
                 self.unsupported(
                     &expr,
-                    "A lifecycle condition compares the record's fields with `==`, `!=`, `<`, `<=`, `>` and `>=`, `none` checks and `clock.now`, joined with `and` and `or` (area 5); `not` is written as the opposite comparison.".to_string(),
+                    format!("{} compares the record's fields with `==`, `!=`, `<`, `<=`, `>` and `>=`, `none` checks and `clock.now`, joined with `and` and `or` (area 5); `not` is written as the opposite comparison.", self.noun()),
                     "Write the opposite comparison instead of `not`".to_string(),
                 );
                 None
@@ -464,7 +501,10 @@ impl<'a> Reader<'a, '_> {
                         format!("Write `{} == true`", field.name),
                     ),
                     None => (
-                        "A lifecycle condition compares one of the record's own fields with a value.".to_string(),
+                        format!(
+                            "{} compares one of the record's own fields with a value.",
+                            self.noun()
+                        ),
                         format!("Compare a field of `{}` with a value", self.entity.name),
                     ),
                 };
@@ -483,12 +523,40 @@ impl<'a> Reader<'a, '_> {
         {
             self.unsupported(
                 whole,
-                "A lifecycle condition compares the record's fields with `==`, `!=`, `<`, `<=`, `>` and `>=`, `none` checks and `clock.now`, joined with `and` and `or` (area 5).".to_string(),
+                format!("{} compares the record's fields with `==`, `!=`, `<`, `<=`, `>` and `>=`, `none` checks and `clock.now`, joined with `and` and `or` (area 5).", self.noun()),
                 "Write the test as comparisons joined with `or`".to_string(),
             );
             return None;
         }
         match dotted(&lhs) {
+            // A total's condition names the counted record's fields with
+            // its entity, `Cheer.loud`, as the total names its reference.
+            Some((first, rest))
+                if self.total
+                    && rest.len() == 1
+                    && tree::name_ref_text(&first).as_deref() == Some(entity.name.as_str()) =>
+            {
+                let name = tree::name_ref_text(&rest[0])?;
+                self.field_named(&name, &self.span(&rest[0]))
+            }
+            Some((first, rest)) if rest.is_empty() && self.total => {
+                let name = tree::name_ref_text(&first)?;
+                let span = self.span(&first);
+                let written = format!("{}.{name}", entity.name);
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::DATA_LIFECYCLE_CONDITION,
+                        format!("`{name}` is written bare in a total's condition"),
+                    )
+                    .at(span.clone(), "which record's?")
+                    .reason(format!(
+                        "A total is written on one entity and its condition tests the records it counts, so it names their fields with their entity: `{written}`."
+                    ))
+                    .next(format!("Write `{written}`"))
+                    .edit(span, written),
+                );
+                None
+            }
             Some((first, rest)) if rest.is_empty() => {
                 let name = tree::name_ref_text(&first)?;
                 self.field_named(&name, &self.span(&first))
@@ -520,12 +588,14 @@ impl<'a> Reader<'a, '_> {
                 let head = tree::name_ref_text(&first).unwrap_or_default();
                 let reason = if starts_upper(&head) {
                     format!(
-                        "A lifecycle condition can't mention other records: it tests `{}`'s own fields, so it can become part of every statement's `WHERE` and an index. Who may see another record is policy (area 9).",
+                        "{} can't mention other records: it tests `{}`'s own fields, so it can become part of every statement's `WHERE` and an index. Who may see another record is policy (area 9).",
+                        self.noun(),
                         entity.name
                     )
                 } else {
                     format!(
-                        "A lifecycle condition tests `{}`'s own fields, never who is asking or anything else: that is policy (area 9).",
+                        "{} tests `{}`'s own fields, never who is asking or anything else: that is policy (area 9).",
+                        self.noun(),
                         entity.name
                     )
                 };
@@ -542,7 +612,8 @@ impl<'a> Reader<'a, '_> {
                         .to_string()
                 } else {
                     format!(
-                        "A lifecycle condition compares one of `{}`'s own fields, on the left, with a value.",
+                        "{} compares one of `{}`'s own fields, on the left, with a value.",
+                        self.noun(),
                         entity.name
                     )
                 };
@@ -586,10 +657,21 @@ impl<'a> Reader<'a, '_> {
         )
         .at(span.clone(), "not declared")
         .reason(format!(
-            "A lifecycle names the fields of the record it is written in, and `{}`'s fields are {}.{}",
+            "{} names the fields of the record {}, and `{}`'s fields are {}.{}",
+            if self.total {
+                "A total's condition"
+            } else {
+                "A lifecycle"
+            },
+            if self.total {
+                "it counts"
+            } else {
+                "it is written in"
+            },
             entity.name,
             crate::and_list(&listed),
-            near.map(|n| format!(" Did you mean `{n}`?")).unwrap_or_default()
+            near.map(|n| format!(" Did you mean `{n}`?"))
+                .unwrap_or_default()
         ));
         self.out.push(match near {
             Some(near) => problem
@@ -605,7 +687,10 @@ impl<'a> Reader<'a, '_> {
         self.out.push(
             Diagnostic::new(
                 &rule::DATA_LIFECYCLE_CONDITION,
-                format!("`{written}` isn't a condition a lifecycle can use"),
+                format!(
+                    "`{written}` isn't a condition {} can use",
+                    if self.total { "a total" } else { "a lifecycle" }
+                ),
             )
             .at(self.span(expr), "not a test of the record's own fields")
             .reason(reason)
@@ -784,7 +869,10 @@ impl<'a> Reader<'a, '_> {
                         "A transition sets each field to a fixed value ({fixed}), the same every time it runs; copying one field into another isn't one."
                     )
                 } else {
-                    "A lifecycle condition compares a field with a fixed value; comparing two fields of a record can't be served by an index.".to_string()
+                    format!(
+                        "{} compares a field with a fixed value; comparing two fields of a record can't be served by an index.",
+                        self.noun()
+                    )
                 },
             )
         } else if set {
@@ -798,11 +886,19 @@ impl<'a> Reader<'a, '_> {
         } else {
             (
                 format!(
-                    "`{}` isn't something a lifecycle condition can compare with",
-                    shown(expr.syntax())
+                    "`{}` isn't something {} can compare with",
+                    shown(expr.syntax()),
+                    if self.total {
+                        "a total's condition"
+                    } else {
+                        "a lifecycle condition"
+                    }
                 ),
                 "from outside the record",
-                "A lifecycle condition compares the record's own fields with fixed values: a literal, an enum value or `clock.now`. It never mentions other records or who is asking, which is policy (area 9), so it can join every statement's `WHERE` and an index.".to_string(),
+                format!(
+                    "{} compares the record's own fields with fixed values: a literal, an enum value or `clock.now`. It never mentions other records or who is asking, which is policy (area 9), so it can join every statement's `WHERE` and an index.",
+                    self.noun()
+                ),
             )
         };
         let rule = if set {
@@ -869,6 +965,23 @@ impl<'a> Reader<'a, '_> {
                 continue;
             };
             let field = field.clone();
+            // A total is kept by the runtime, from the records it counts
+            // (chunk Q17).
+            if field.total.is_some() {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::DATA_SET_GENERATED_FIELD,
+                        format!("`{word}:` sets `{}`, which the runtime keeps", field.name),
+                    )
+                    .at(span, "a total")
+                    .reason(format!(
+                        "`{}.{}` is a total the runtime keeps from the records it counts, in the same transaction as each write to them; nothing assigns it.",
+                        self.entity.name, field.name
+                    ))
+                    .next(format!("Remove `{}` from `{word}:`", field.name)),
+                );
+                continue;
+            }
             if field.name == "id" || field.generated.is_some() {
                 let why = if field.name == "id" {
                     format!(

@@ -270,6 +270,7 @@ pub(crate) fn plan(
                             } else {
                                 ty
                             }),
+                            xml: event.reply_xml.clone(),
                         })
                     }),
                 })

@@ -97,6 +97,7 @@ pub mod types;
 mod usage;
 mod visibility;
 pub mod webhooks;
+pub mod xml_replies;
 
 pub use failures::{
     DECLARABLE_KINDS, FailureInfo, FailureTable, MEMBERS as FAILURE_MEMBERS, failure_problems,

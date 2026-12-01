@@ -1,0 +1,7 @@
+/// A function the model asks to call. The `ai` capability declares no
+/// tools, so none is expected; a part holding one has no text and is
+/// passed over.
+public type FunctionCall = Object {
+    name: Text
+    id: Text?
+}
