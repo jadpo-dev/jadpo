@@ -1145,3 +1145,312 @@ fn a_reply_holding_a_file_sends_its_bytes() {
         assert_eq!(again.body, response.body);
     });
 }
+
+/// The help desk with Acme Voice taking its replies as TwiML (area 11,
+/// "Replies in XML"; chunk L2d): its reply a `<Response>` of verbs, a
+/// `<Say>` holding words and the caller's number, a `<Pause>` and a
+/// `<Hangup>`.
+fn twiml_files() -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = FILES
+        .iter()
+        .map(|(path, text)| (path.to_string(), text.to_string()))
+        .collect();
+    for (path, text) in &mut files {
+        match path.as_str() {
+            "shared/providers/acme_voice/v1/provider.jadpo" => {
+                *text = text.replace(
+                    "        event_type: \"CallStatus\"\n",
+                    "        event_type: \"CallStatus\"\n        reply_format: ReplyFormat.xml\n",
+                );
+            }
+            "shared/providers/acme_voice/v1/types/call_reply.jadpo" => {
+                *text = TWIML_REPLY.to_string();
+            }
+            "domains/support/actions/answer_call.jadpo" => {
+                *text = text.replace(
+                    "    return AcmeVoice.CallReply {\n        say: \"Thanks for calling.\"\n        hang_up: call.caller != \"\"\n    }\n",
+                    "    return AcmeVoice.CallReply {\n        verbs: [\n            AcmeVoice.Verb.say {\n                words: text.join([\"Thanks for calling,\", call.caller], \" \")\n                voice: call.caller\n            },\n            AcmeVoice.Verb.pause {\n                length: 1\n            },\n            AcmeVoice.Verb.hangup\n        ]\n    }\n",
+                );
+            }
+            _ => {}
+        }
+    }
+    files.push((
+        "shared/providers/acme_voice/v1/types/verb.jadpo".to_string(),
+        TWIML_VERB.to_string(),
+    ));
+    files
+}
+
+const TWIML_REPLY: &str = "/// TwiML for a call.\npublic type CallReply = Object {\n    wire_name: \"Response\"\n    verbs: List<Verb>\n}\n";
+
+const TWIML_VERB: &str = "/// One TwiML verb.\npublic type Verb = Enum {\n    say: {\n        wire_name: \"Say\"\n        words: Text {\n            wire: Wire.xml_text\n        }\n        voice: Text?\n    }\n    pause: {\n        wire_name: \"Pause\"\n        length: Int?\n    }\n    hangup: {\n        wire_name: \"Hangup\"\n    }\n}\n";
+
+/// A call ringing from `from`, every byte of the form but letters and
+/// digits percent-encoded, signed as Twilio signs over what it decodes to.
+fn ringing_from(sid: &str, from: &str) -> Request {
+    let encode = |value: &str| -> String {
+        value
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect()
+    };
+    let mut request = ringing(sid, "+447700900123", VOICE_TOKEN);
+    let members = [("CallSid", sid), ("CallStatus", "ringing"), ("From", from)];
+    request.body = members
+        .iter()
+        .map(|(name, value)| format!("{name}={}", encode(value)))
+        .collect::<Vec<_>>()
+        .join("&")
+        .into_bytes();
+    let mut signed = String::from("https://desk.example/webhooks/voice");
+    let mut sorted = members.to_vec();
+    sorted.sort();
+    for (name, value) in sorted {
+        signed.push_str(name);
+        signed.push_str(value);
+    }
+    let mac = hmac(
+        openssl::hash::MessageDigest::sha1(),
+        VOICE_TOKEN.as_bytes(),
+        signed.as_bytes(),
+    );
+    for (name, value) in &mut request.headers {
+        if name == "x-twilio-signature" {
+            *value = jadpo_value::encoding::to_base64(&mac);
+        }
+    }
+    request
+}
+
+/// A ringing call is answered with TwiML as `text/xml`: the declaration,
+/// then `<Response>` and its verbs in order, compact, as Twilio's own
+/// libraries write it; a repeat with the same document. What the caller
+/// sends can't add markup: their number is escaped in the element's text
+/// and in the attribute alike.
+#[test]
+fn a_reply_its_provider_takes_as_xml_is_written_as_twiml() {
+    let Some(loaded) = load_with("reply-twiml", &twiml_files()) else {
+        return;
+    };
+    let harness = Harness::postgres(&loaded.url).at(T0).random_from(0);
+    let program = &loaded.program;
+    let runtime = Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let first = ringing_from("CA300", "+447700900123");
+        let (response, _) = send(&harness, program, &first).await;
+        let sent = String::from_utf8(response.body.clone()).expect("UTF-8");
+        assert_eq!(response.status, 200, "{sent}");
+        assert_eq!(response.header("content-type"), Some("text/xml"));
+        assert_eq!(
+            sent,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Say voice=\"+447700900123\">Thanks for calling, +447700900123</Say><Pause length=\"1\"/><Hangup/></Response>"
+        );
+        // Twilio asks again: the document kept, as XML.
+        harness.advance(5_000);
+        let (again, _) = send(&harness, program, &first).await;
+        assert_eq!(again.status, 200);
+        assert_eq!(again.header("content-type"), Some("text/xml"));
+        assert_eq!(again.body, response.body);
+        assert_eq!(count(&harness, "call").await, 1);
+
+        // A caller's number made of markup stays text.
+        let hostile = "\"/><Dial>+15550100</Dial><Say a=\"&amp;\r";
+        let (response, _) = send(&harness, program, &ringing_from("CA301", hostile)).await;
+        let sent = String::from_utf8(response.body.clone()).expect("UTF-8");
+        assert_eq!(response.status, 200, "{sent}");
+        assert_eq!(
+            sent,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Say voice=\"&quot;/&gt;&lt;Dial&gt;+15550100&lt;/Dial&gt;&lt;Say a=&quot;&amp;amp;&#13;\">Thanks for calling, \"/&gt;&lt;Dial&gt;+15550100&lt;/Dial&gt;&lt;Say a=\"&amp;amp;&#13;</Say><Pause length=\"1\"/><Hangup/></Response>"
+        );
+        assert!(!sent.contains("<Dial>"), "{sent}");
+        assert!(!sent.contains("<!"), "{sent}");
+    });
+}
+
+/// A value holding a character XML can't carry is a fault, never sent
+/// with the character dropped: the claim is given back and nothing kept,
+/// so the action's writes stand but no reply does.
+#[test]
+fn a_reply_xml_cannot_carry_is_a_fault() {
+    let Some(loaded) = load_with("reply-twiml-fault", &twiml_files()) else {
+        return;
+    };
+    let harness = Harness::postgres(&loaded.url).at(T0).random_from(0);
+    let program = &loaded.program;
+    let runtime = Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let (response, _) = send(&harness, program, &ringing_from("CA400", "+44\u{1}7700")).await;
+        assert_eq!(
+            response.status,
+            500,
+            "{}",
+            String::from_utf8_lossy(&response.body)
+        );
+        assert!(response.fault.is_some());
+        assert!(!String::from_utf8_lossy(&response.body).contains("7700"));
+        assert_eq!(count(&harness, "jadpo_received_events").await, 0);
+    });
+}
+
+/// As [`check_with`], over the TwiML help desk with `changes` made.
+fn check_twiml(name: &str, changes: &[(&str, &str)]) -> Vec<String> {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("webhooks-l2d-check-{name}"));
+    let _ = fs::remove_dir_all(&root);
+    for (path, text) in twiml_files() {
+        if changes.iter().all(|(changed, _)| *changed != path) {
+            write(&root, &path, &text);
+        }
+    }
+    for (path, text) in changes {
+        write(&root, path, text);
+    }
+    jadpo(&root, &["records", "update"]);
+    let out = jadpo(&root, &["check", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(&out.stdout)
+        .unwrap_or_else(|_| panic!("JSON: {}{}", out.stdout, out.stderr));
+    report["diagnostics"]
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .map(|d| {
+                    format!(
+                        "{}: {}",
+                        d["rule"].as_str().unwrap_or_default(),
+                        d["message"].as_str().unwrap_or_default()
+                    )
+                })
+                .filter(|line| !line.starts_with("migration.") && !line.starts_with("record."))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A reply its provider takes as XML is held to what XML can say: a
+/// format that is one, spellings that are XML names, one text per element
+/// and never beside elements, no map or list of lists, nothing sent by
+/// the package's own functions; and `Wire.xml_text` and an object's own
+/// `wire_name:` nowhere else.
+#[test]
+fn replies_in_xml_are_checked() {
+    const PROVIDER: &str = "shared/providers/acme_voice/v1/provider.jadpo";
+    const REPLY: &str = "shared/providers/acme_voice/v1/types/call_reply.jadpo";
+    const VERB: &str = "shared/providers/acme_voice/v1/types/verb.jadpo";
+    assert_eq!(check_twiml("clean", &[]), Vec::<String>::new());
+    let provider = twiml_files()
+        .into_iter()
+        .find(|(path, _)| path == PROVIDER)
+        .map(|(_, text)| text)
+        .expect("provider");
+    let json_provider = provider.replace("        reply_format: ReplyFormat.xml\n", "");
+    const ACTION: &str = "domains/support/actions/answer_call.jadpo";
+    let action = twiml_files()
+        .into_iter()
+        .find(|(path, _)| path == ACTION)
+        .map(|(_, text)| text)
+        .expect("action");
+    // The action giving a field the case adds to the reply as `none`.
+    let giving = |field: &str| {
+        action.replace(
+            "    return AcmeVoice.CallReply {\n",
+            &format!("    return AcmeVoice.CallReply {{\n        {field}: none\n"),
+        )
+    };
+    let cases: Vec<ReplyCase> = vec![
+        (
+            "format",
+            vec![(PROVIDER, provider.replace("ReplyFormat.xml", "ReplyFormat.soap"))],
+            vec![
+                "package.provider_invalid: `ReplyFormat.soap` isn't a reply format",
+                "package.wire_name_invalid: `CallReply`'s own `wire_name:` names no reply's root element",
+                "package.wire_invalid: `Verb.say.words` is an element's text outside a reply written as XML",
+            ],
+        ),
+        (
+            "root-name",
+            vec![(REPLY, TWIML_REPLY.replace("\"Response\"", "\"xml-response\""))],
+            vec!["package.wire_name_invalid: `CallReply`'s root element, `xml-response`, isn't an XML name"],
+        ),
+        (
+            "attribute-name",
+            vec![(
+                VERB,
+                TWIML_VERB.replace("        voice: Text?\n", "        voice: Text? {\n            wire_name: \"the voice\"\n        }\n"),
+            )],
+            vec!["package.wire_name_invalid: `Verb.say.voice`'s attribute, `the voice`, isn't an XML name"],
+        ),
+        (
+            "variant-name",
+            vec![(VERB, TWIML_VERB.replace("\"Pause\"", "\"a:Pause\""))],
+            vec!["package.wire_name_invalid: `Verb.pause`'s element, `a:Pause`, isn't an XML name"],
+        ),
+        (
+            "two-texts",
+            vec![(
+                VERB,
+                TWIML_VERB.replace("        voice: Text?\n", "        voice: Text? {\n            wire: Wire.xml_text\n        }\n"),
+            )],
+            vec!["package.wire_invalid: `Verb.say.voice` and `Verb.say.words` are both the element's text"],
+        ),
+        (
+            "text-beside-elements",
+            vec![(
+                REPLY,
+                TWIML_REPLY.replace("    verbs: List<Verb>\n", "    note: Text? {\n        wire: Wire.xml_text\n    }\n    verbs: List<Verb>\n"),
+            ),
+            (ACTION, giving("note"))],
+            vec!["package.wire_invalid: `CallReply` has both text, `note`, and elements, `verbs`"],
+        ),
+        (
+            "map",
+            vec![(
+                REPLY,
+                TWIML_REPLY.replace("    verbs: List<Verb>\n", "    verbs: List<Verb>\n    extra: Map<Text, Text>?\n"),
+            ),
+            (ACTION, giving("extra"))],
+            vec!["package.wire_invalid: `CallReply.extra` is a map, which a reply written as XML has no place for"],
+        ),
+        (
+            "list-of-lists",
+            vec![(
+                REPLY,
+                TWIML_REPLY.replace("    verbs: List<Verb>\n", "    verbs: List<Verb>\n    rows: List<List<Text>>?\n"),
+            ),
+            (ACTION, giving("rows"))],
+            vec!["package.wire_invalid: `CallReply.rows` is a list of lists, which a reply written as XML has no place for"],
+        ),
+        (
+            "text-not-one-value",
+            vec![(
+                REPLY,
+                TWIML_REPLY.replace("    verbs: List<Verb>\n", "    verbs: List<Verb> {\n        wire: Wire.xml_text\n    }\n"),
+            )],
+            vec!["package.wire_invalid: `CallReply.verbs` is an element's text but isn't one value"],
+        ),
+        (
+            "json-reply",
+            vec![(PROVIDER, json_provider)],
+            vec![
+                "package.wire_name_invalid: `CallReply`'s own `wire_name:` names no reply's root element",
+                "package.wire_invalid: `Verb.say.words` is an element's text outside a reply written as XML",
+            ],
+        ),
+    ];
+    for (name, changes, expected) in cases {
+        let changes: Vec<(&str, &str)> = changes
+            .iter()
+            .map(|(path, text)| (*path, text.as_str()))
+            .collect();
+        let mut found = check_twiml(name, &changes);
+        found.sort();
+        let mut expected: Vec<String> = expected.iter().map(|line| line.to_string()).collect();
+        expected.sort();
+        assert_eq!(found, expected, "{name}");
+    }
+}

@@ -2634,7 +2634,8 @@ pub static COMMANDS: &[Command] = &[
                       `clear` empties the inbox. A health score is an early indication only: it \
                       can't predict whether any provider puts a mail in the inbox. `check-domain` \
                       reads the sending domain's SPF, DKIM (with `--selector`) and DMARC records, \
-                      the domain given or `email: { from: }`'s. The inbox keeps the last 200 mails \
+                      the domain given or `email: { from: }`'s, and the records the email \
+                      connection's mail package says its provider needs. The inbox keeps the last 200 mails \
                       in build/dev/, which is never committed.",
         arguments: &[
             Argument {
@@ -2672,7 +2673,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--selector",
                 value: Some("name"),
-                description: "The DKIM selector check-domain reads",
+                description: "A DKIM selector check-domain reads",
                 values: &[],
             },
         ],
@@ -2690,8 +2691,8 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo email open mail_3 1",
             },
             Example {
-                description: "Check the sending domain's records",
-                command: "jadpo email check-domain --selector resend",
+                description: "Check the sending domain's records, the provider's own included",
+                command: "jadpo email check-domain",
             },
         ],
         arguments_rule: &rule::CLI_EMAIL_ARGUMENTS,

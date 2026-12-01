@@ -159,6 +159,7 @@ mod text_formats;
 mod text_search;
 mod time;
 mod tokens;
+mod totals;
 mod translation_exchange;
 mod translation_failures;
 mod translation_jadpo;
