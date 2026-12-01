@@ -1546,7 +1546,10 @@ fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
 /// compiled, the lobby of `path_ids.rs` sends each request's path and
 /// key on its root span, and `jadpo path` draws each against the
 /// deployable's build what it draws against `jadpo dev`'s, the same way
-/// with the same key.
+/// with the same key. Set to record its failing requests (area 17,
+/// "Replaying a production request"; chunk E1b), it logs the refusal of
+/// nobody as `request.recorded`, and not the welcomes, and `jadpo replay`
+/// runs that request on this machine with the same status, code and path.
 #[test]
 fn a_deployable_s_paths_draw_as_jadpo_dev_s_do() {
     let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -1568,6 +1571,7 @@ fn a_deployable_s_paths_draw_as_jadpo_dev_s_do() {
             ("HOST", "127.0.0.1"),
             ("PORT", "0"),
             ("COLLECTOR", collector.address.as_str()),
+            (jadpo_runtime::recording::VARIABLE, "true"),
         ],
     );
     let started = next(&lines, 60);
@@ -1630,6 +1634,29 @@ fn a_deployable_s_paths_draw_as_jadpo_dev_s_do() {
         let document: Value = serde_json::from_str(&out).expect("JSON");
         assert_eq!(document["data"]["key"], key.as_str(), "{out}");
     }
+    // The refusal of nobody alone is recorded, and replays as it went.
+    let mut logged = Vec::new();
+    while let Ok(event) = lines.recv_timeout(Duration::from_secs(2)) {
+        logged.push(event);
+    }
+    let recorded: Vec<&Value> = logged
+        .iter()
+        .filter(|event| event["event"] == "request.recorded")
+        .collect();
+    assert_eq!(recorded.len(), 1, "{logged:#?}");
+    assert_eq!(recorded[0]["request_id"], ids[2].as_str(), "{logged:#?}");
+    assert_eq!(recorded[0]["build"], build.as_str(), "{logged:#?}");
+    let log: String = logged.iter().map(|event| format!("{event}\n")).collect();
+    fs::write(root.join("production.log"), log).expect("the log");
+    let (code, out, err) = super::path_ids::jadpo(&root, &["replay", "production.log", "--json"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let document: Value = serde_json::from_str(&out).expect("JSON");
+    assert_eq!(document["data"]["same"], true, "{out}");
+    assert_eq!(
+        document["data"]["replayed"]["key"],
+        paths[2].1.as_str(),
+        "{out}"
+    );
     let stopped = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()

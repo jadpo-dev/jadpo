@@ -644,7 +644,8 @@ clock, new identity, flag read), which replay, `why` and coverage need.
 Queries are declarative nodes, not bodies. Executors walk the structured
 body, and each way through it is numbered from the same structure
 ("Path numbers" below), which a request's path is written from (§2.6,
-"Request paths"); branch coverage and review paths are not built yet.
+"Request paths") and `jadpo test` counts its paths by; branch coverage
+and review paths are not built yet.
 
 Typed bodies (`jadpo_graph::body`) cover functions, actions,
 fixtures, library functions, tests and seeds: one salsa query per callable
@@ -3358,6 +3359,26 @@ from the manifest's own JSON. Proved by `crates/jadpo-check/tests/flows.rs`,
 every way of a body drawn back from its number, and by
 `crates/jadpo-cli/tests/path_ids.rs` and `deployable.rs`, each request's
 path drawn from `jadpo dev` and a native deployable alike.
+
+**Path coverage and recorded requests** (area 17, "Coverage by path" and
+"Replaying a production request"; chunk E1b). A test's context keeps each
+request its routes answer with its path, status and code
+(`Ctx::keep_requests`, `path_ids::RequestRun`), which `test_run::Ran`
+hands to `jadpo-test`, whose `Run::paths` counts each route and key once
+for the footer, `--full` and `--json`. A deployment whose environment sets
+`JADPO_RECORD_FAILING_REQUESTS=true` (`recording::wanted`, read once per
+`Worker`) keeps a timeline and a tape of random bytes for each request
+(`recording::start`) and logs `request.recorded` for one a route answered
+with a failure, a fault or a 5xx (`recording::finish`): its values tagged
+as `jadpo dev`'s kept requests are, but each field and placeholder the
+plan's `RouteTable::personal` names as holding personal data written as
+the log's keyed hash. `jadpo replay` writes the test `jadpo test new
+--from` would from it (`capture::replaying`) and runs it through
+`jadpo_test::Options::replay`: the project loaded with the test beside its
+files (`jadpo_db::load_with`), no record of the run written, and the
+recorded bytes given by `Ctx::replay_random_on_request` once the request's
+route is found. Proved by `crates/jadpo-cli/tests/path_coverage.rs` and
+`replay.rs`, and in `deployable.rs` from a native deployable.
 
 **The request guarantees,** in the same component. A body
 over `BODY_LIMIT` (1 MB) is 413 before routing; the native host stops
@@ -6159,6 +6180,19 @@ system and keeps its reply. A test reaches a server on its own machine in
 AWS's place through `Outward::reaching`, built only with
 `jadpo-host-native`'s `test-outbound` feature, given to the harness with
 `Harness::outbound`.
+
+**Replies in XML** (area 11). `webhooks: { reply_format: ReplyFormat.xml }`
+(`connections::WebhookReach::reply_format`) gives each `WebhookReply` its
+root element's name, `xml`; `jadpo_check::xml_replies::check` holds the
+reply type to what XML can say and `stray` refuses `Wire.xml_text`
+(`WireEncoding::XmlText`, the contract's on JSON) and an object's own
+`wire_name:` where no XML reply reaches. `Codecs::write_xml`
+(`jadpo_value::json`'s `xml` module) walks the same codecs as the JSON
+writer, writing each single value through it, so spellings and built-in
+encodings match, and escapes every value; a value XML can't carry is a
+`FaultKind::Provider`, its claim given back. `jadpo_std::provider::xml_name`
+is the name rule both use. Nothing reads XML. Live tests in
+`crates/jadpo-cli/tests/webhook_replies.rs`.
 
 **Publishing events outward** (area 12, "Where events travel"; area 16,
 "Outgoing webhooks"). `jadpo_check::published` reads each connection

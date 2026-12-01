@@ -419,6 +419,25 @@ fn unserved(host: &dyn Host, failure: (u16, &str, &str)) -> Response {
 pub struct Worker {
     answered: Cell<u64>,
     ready: health::Readiness,
+    /// Whether the deployment records its failing requests (area 17,
+    /// "Replaying a production request"; chunk E1b), read from its
+    /// environment once: `None` until then.
+    records: Cell<Option<bool>>,
+}
+
+impl Worker {
+    /// Whether the deployment `host` serves records its failing requests,
+    /// read from its environment the first time it is asked.
+    fn records(&self, host: &dyn Host) -> bool {
+        match self.records.get() {
+            Some(records) => records,
+            None => {
+                let records = crate::recording::wanted(host);
+                self.records.set(Some(records));
+                records
+            }
+        }
+    }
 }
 
 /// Answers `request` as a deployable does: in a context of its own on
@@ -459,6 +478,11 @@ pub async fn serve_request(
         clock: Clock::fixed(now),
     };
     let mut ctx = Ctx::of(executor, host, env);
+    // What replaying it needs, kept when the deployment records its
+    // failing requests (chunk E1b).
+    if worker.records(host) {
+        crate::recording::start(&mut ctx);
+    }
     let id = request_id(&ctx, answered);
     let mut response =
         answer_request(app, executor, &mut ctx, request, &id, Some(&worker.ready)).await;
@@ -467,7 +491,10 @@ pub async fn serve_request(
     response.steps = ctx.take_steps(0);
     response.spans = ctx.take_spans();
     response.recorded = ctx.take_recorded();
-    if ctx.watching() {
+    if ctx.recorded_run().is_some() {
+        crate::recording::finish(&ctx, app, host, &id, &response);
+    }
+    if ctx.watching() && host.keeps_timelines() {
         hand_on_timeline(&ctx, host, &id, response.path());
     }
     response
@@ -591,6 +618,7 @@ fn record_route_path(ctx: &mut Ctx<'_>, app: &App<'_>, number: u32, route: &Rout
     };
     let routes = u32::try_from(app.table.routes.len()).unwrap_or(u32::MAX);
     ctx.record_path(number, routes, &route.key, root);
+    ctx.request_found();
 }
 
 /// Writes the path of the request being answered, once its action has
@@ -611,7 +639,7 @@ fn path_answered(ctx: &mut Ctx<'_>, response: &mut Response) {
         response.outside.get_or_insert_with(Box::default).path = Some(*path);
     }
     if let Some(route) = &response.route {
-        ctx.keep_request_path(route);
+        ctx.keep_request_path(route, response.status, response.code.as_deref());
     }
 }
 

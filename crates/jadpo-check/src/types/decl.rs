@@ -2183,6 +2183,9 @@ impl Decls<'_> {
             WireEncoding::Base64 => representation == Some(Prim::Text),
             WireEncoding::JsonText => true,
             WireEncoding::MinorUnits => prim == Some(Prim::Money),
+            // Where it may be, and on what, is a reply written as XML's to
+            // say (`crate::xml_replies`; chunk L2d).
+            WireEncoding::XmlText => true,
         };
         let shown = field.declared.to_string();
         if !fits {

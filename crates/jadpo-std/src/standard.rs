@@ -20,6 +20,7 @@ pub mod across;
 pub mod addresses_data;
 pub mod ai;
 pub mod banks;
+pub mod calendar_file;
 pub mod card_types;
 pub mod certificates;
 mod codes;

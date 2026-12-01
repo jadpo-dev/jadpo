@@ -35,6 +35,7 @@ pub fn json(run: &Run) -> Json {
         )
     };
     let repeats = run.fault_repeats();
+    let paths = run.paths();
     let document = Json::object([
         (
             "seed",
@@ -65,7 +66,35 @@ pub fn json(run: &Run) -> Json {
                         Json::Null
                     },
                 ),
+                (
+                    "paths",
+                    if run.full || !paths.is_empty() {
+                        paths.len().into()
+                    } else {
+                        Json::Null
+                    },
+                ),
             ]),
+        ),
+        // Each path the tests took, with `--full` (area 17, "Coverage by
+        // path"; chunk E1b).
+        (
+            "paths",
+            if run.full {
+                Json::array(paths.iter().map(|path| {
+                    Json::object([
+                        ("route", Json::from(path.route.as_str())),
+                        ("path", Json::from(path.path.as_str())),
+                        ("key", Json::from(path.key.as_str())),
+                        ("status", Json::Int(i64::from(path.status))),
+                        ("code", path.code.as_deref().map_or(Json::Null, Json::from)),
+                        ("tests", Json::array(path.tests.iter().map(Json::from))),
+                        ("requests", path.requests.into()),
+                    ])
+                }))
+            } else {
+                Json::Null
+            },
         ),
         (
             "tests",
@@ -552,7 +581,11 @@ pub fn schema() -> Json {
                 ),
                 (
                     "counts",
-                    "total, ran, passed, failed, totalByKind and ranByKind for pure, action, route and schedule, and generated, how many that ran the compiler generated for the project's routes and person entities (each counted with its kind too)",
+                    "total, ran, passed, failed, totalByKind and ranByKind for pure, action, route and schedule, generated, how many that ran the compiler generated for the project's routes and person entities (each counted with its kind too), and paths, how many ways through the app the requests the tests sent took",
+                ),
+                (
+                    "paths",
+                    "With --full: each path the tests' requests took, once, by route and then by number, { route, path (its number, which jadpo path dev <path> draws), key (pk_ and 16 hex digits, the same in any build), status and code (how the first request that took it was answered), tests (the sentence of each test that took it, in the order they ran), requests (how many took it) }",
                 ),
                 (
                     "tests",

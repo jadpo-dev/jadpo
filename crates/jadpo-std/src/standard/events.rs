@@ -388,7 +388,7 @@ fn read_zoned_line(line: &str, name: &str) -> Option<(u32, LocalAt)> {
 
 /// A text value as RFC 5545 writes one (3.3.11): `\`, `;` and `,` after a
 /// `\`, and a line feed as `\n`.
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
