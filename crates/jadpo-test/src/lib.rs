@@ -181,6 +181,23 @@ pub struct Options {
     /// unscripted calls sent to its sandbox with the connection's settings
     /// read from these variables (chunk K4c).
     pub contract: Option<Arc<contract::Contract>>,
+    /// `jadpo replay`: the test that replays a production request, run
+    /// beside the project's files without writing it or anything else
+    /// (area 17, "Replaying a production request"; chunk E1b).
+    pub replay: Option<Arc<Replay>>,
+}
+
+/// A production request `jadpo replay` runs as a test that no file holds
+/// (area 17, "Replaying a production request"; chunk E1b).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Replay {
+    /// Each file it adds to the project's or puts in place of one, by its
+    /// path relative to the root: the route's test file with the test
+    /// that replays the request, and any fixture file it needs.
+    pub files: Vec<(String, String)>,
+    /// The random bytes the request drew in production, which it draws
+    /// again from once its route is found.
+    pub random: Vec<u8>,
 }
 
 /// What `--affected` measures a change against (area 14, "What
@@ -285,9 +302,85 @@ impl StaleRecording {
     }
 }
 
+/// One path the run's tests took through the app (area 17, "Coverage by
+/// path"; chunk E1b): a route's request that went that way, with how it
+/// was answered and the tests that sent one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PathRan {
+    /// `POST /lobby`.
+    pub route: String,
+    /// Its number, in decimal, which `jadpo path dev <path>` draws.
+    pub path: String,
+    /// `pk_` and sixteen hex digits, the same in any build.
+    pub key: String,
+    /// How the first request that took it was answered.
+    pub status: u16,
+    pub code: Option<String>,
+    /// Each test that sent a request this way, by its sentence, in the
+    /// order they ran.
+    pub tests: Vec<String>,
+    /// How many requests took it.
+    pub requests: usize,
+}
+
+impl PathRan {
+    /// How it was answered: `200`, or `409 todo_mutation_conflict`.
+    pub fn answer(&self) -> String {
+        match &self.code {
+            Some(code) => format!("{} {code}", self.status),
+            None => self.status.to_string(),
+        }
+    }
+}
+
 impl Run {
     pub fn total(&self) -> usize {
         self.total.values().sum()
+    }
+
+    /// Each path the tests that ran took, once, by route and then by
+    /// number (area 17, "Coverage by path"; chunk E1b).
+    pub fn paths(&self) -> Vec<PathRan> {
+        let mut out: Vec<PathRan> = Vec::new();
+        // A generated test's answer is given in place of what its route
+        // runs, so it takes no way through the app's code.
+        for result in self
+            .results
+            .iter()
+            .filter(|result| !result.test.generated())
+        {
+            for request in &result.requests {
+                match out
+                    .iter_mut()
+                    .find(|seen| seen.route == request.route && seen.key == request.id.key)
+                {
+                    Some(seen) => {
+                        seen.requests += 1;
+                        if !seen.tests.contains(&result.test.name) {
+                            seen.tests.push(result.test.name.clone());
+                        }
+                    }
+                    None => out.push(PathRan {
+                        route: request.route.clone(),
+                        path: request.id.path.clone(),
+                        key: request.id.key.clone(),
+                        status: request.status,
+                        code: request.code.clone(),
+                        tests: vec![result.test.name.clone()],
+                        requests: 1,
+                    }),
+                }
+            }
+        }
+        // A number can pass 64 bits, so a shorter one is the smaller.
+        out.sort_by(|a, b| {
+            (a.route.as_str(), a.path.len(), a.path.as_str()).cmp(&(
+                b.route.as_str(),
+                b.path.len(),
+                b.path.as_str(),
+            ))
+        });
+        out
     }
 
     pub fn failed(&self) -> usize {
@@ -365,6 +458,9 @@ pub struct TestResult {
     pub failure: Option<Box<TestFailure>>,
     /// What it did, when the run kept records ([`Options::record`]).
     pub record: Option<TestRecord>,
+    /// Each request its routes answered, with the path it took and how it
+    /// was answered, in order (area 17, "Coverage by path"; chunk E1b).
+    pub requests: Vec<jadpo_runtime::path_ids::RequestRun>,
 }
 
 /// Runs what `options` asks for.
@@ -432,7 +528,10 @@ fn execute(
     started: Instant,
     maker: Option<run::Maker<'_>>,
 ) -> Ran {
-    let loaded = jadpo_db::load(&target.folder);
+    let loaded = match &options.replay {
+        Some(replay) => jadpo_db::load_with(&target.folder, &replay.files),
+        None => jadpo_db::load(&target.folder),
+    };
     if options.ci {
         let refused = jadpo_check::packages::links_refused(&loaded.db, loaded.project);
         if !refused.is_empty() {
@@ -711,6 +810,7 @@ pub(crate) fn choose_and_run(
         seed,
         project: loaded.root.clone(),
         keep_trace: options.keep_failed,
+        random: options.replay.as_ref().map(|replay| replay.random.clone()),
     };
     // Only tests that call actions, queries or fixtures use a store.
     let users = ordered
@@ -761,18 +861,20 @@ pub(crate) fn choose_and_run(
     let results: Vec<TestResult> = ordered
         .into_iter()
         .zip(failures)
-        .map(|(test, ((failure, record), to_sandbox))| {
+        .map(|(test, ((failure, record), to_sandbox, requests))| {
             sent.extend(to_sandbox.sent);
             shaped.extend(to_sandbox.undecodable);
             TestResult {
                 test,
                 failure,
                 record,
+                requests,
             }
         })
         .collect();
-    // A contract run is not the run `--failed` reruns.
-    if project && options.contract.is_none() {
+    // A contract run is not the run `--failed` reruns, nor is a replay,
+    // which writes nothing (chunk E1b).
+    if project && options.contract.is_none() && options.replay.is_none() {
         record::write(&loaded.root, tests, &results);
     }
     let contract = scope.map(|scope| contract::ContractRun {
@@ -834,6 +936,9 @@ pub(crate) struct Rerun {
     /// Whether a failed test's trace is kept for `jadpo trace`
     /// (`--keep-failed`; area 13; chunk E0).
     pub keep_trace: bool,
+    /// For a production request `jadpo replay` replays, the random bytes
+    /// its recording gave it (area 17; chunk E1b).
+    pub random: Option<Vec<u8>>,
 }
 
 impl Rerun {
@@ -1001,6 +1106,7 @@ mod a_person_tests {
                 what_ran: crate::what_ran::WhatRan::default(),
             })),
             record: None,
+            requests: Vec::new(),
         }
     }
 

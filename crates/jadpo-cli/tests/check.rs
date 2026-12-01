@@ -360,7 +360,7 @@ fn a_cap_on_calls_from_workers_is_said_to_count_per_instance() {
         ),
         (
             "shared/providers/acme_pdf/v1/types/sheet.jadpo",
-            "/// A sheet.\npublic type Sheet = Object {\n    text: PageText\n}\n",
+            "/// A sheet.\npublic type Sheet = Object {\n    text: PageText {\n        personal: PersonalData.identifying\n    }\n}\n",
         ),
         (
             "shared/providers/acme_pdf/v1/resources/documents.jadpo",

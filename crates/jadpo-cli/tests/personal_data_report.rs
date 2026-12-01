@@ -28,7 +28,7 @@ const PACKAGE: &[(&str, &str)] = &[
     ),
     (
         "types/customer_request.jadpo",
-        "/// A customer to create.\npublic type CustomerRequest = Object {\n    /// Their name.\n    name: Words\n    /// Their account's own notes.\n    notes: Words {\n        personal: PersonalData.health\n    }\n}\n",
+        "/// A customer to create.\npublic type CustomerRequest = Object {\n    /// Their name.\n    name: Words {\n        personal: PersonalData.identifying\n    }\n    /// Their account's own notes.\n    notes: Words {\n        personal: PersonalData.health\n    }\n}\n",
     ),
     (
         "types/customer_reply.jadpo",
@@ -126,6 +126,7 @@ Each connection a field marked `personal:`, or a value of a standard type that i
 
 | Personal data | Category | Sent by | How |
 |---|---|---|---|
+| `AcmePay.CustomerRequest.name` | `identifying` | operation `customers.create` | sent |
 | `AcmePay.CustomerRequest.notes` | `health`, sensitive | operation `customers.create` | sent |
 | `User.display_name` | `identifying` | operation `customers.create` | sent |
 
@@ -160,7 +161,9 @@ This is not legal advice. A privacy professional reviews this report.
         "https://api.acme-pay.example"
     );
     assert_eq!(connection["hosts"][0]["when"]["is"], "live");
-    let first = &connection["sent"][0];
+    // The package's own label on `name` comes first, then `notes`.
+    assert_eq!(connection["sent"][0]["field"], "name");
+    let first = &connection["sent"][1];
     assert_eq!(first["host"], "AcmePay.CustomerRequest");
     assert_eq!(first["field"], "notes");
     assert_eq!(first["categories"][0], "health");
@@ -360,6 +363,7 @@ fn package_check_shows_what_a_package_sends() {
             "Personal data sent
   to https://api.acme-pay.example
   to https://sandbox.acme-pay.example
+  customers.create  CustomerRequest.name   identifying
   customers.create  CustomerRequest.notes  health, sensitive
 
 Publishing bar
@@ -372,9 +376,9 @@ Publishing bar
     let json: serde_json::Value = serde_json::from_str(&json.stdout).expect("JSON");
     let facts = &json["data"]["personal_data"];
     assert_eq!(facts["hosts"][1], "https://sandbox.acme-pay.example");
-    assert_eq!(facts["sends"][0]["operation"], "customers.create");
-    assert_eq!(facts["sends"][0]["host"], "AcmePay.CustomerRequest");
-    assert_eq!(facts["sends"][0]["field"], "notes");
-    assert_eq!(facts["sends"][0]["categories"][0], "health");
-    assert_eq!(facts["sends"][0]["decided_only"], false);
+    assert_eq!(facts["sends"][1]["operation"], "customers.create");
+    assert_eq!(facts["sends"][1]["host"], "AcmePay.CustomerRequest");
+    assert_eq!(facts["sends"][1]["field"], "notes");
+    assert_eq!(facts["sends"][1]["categories"][0], "health");
+    assert_eq!(facts["sends"][1]["decided_only"], false);
 }

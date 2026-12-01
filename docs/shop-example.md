@@ -200,7 +200,9 @@ provider {
 ```jadpo check project=homepage file=shared/providers/acme_pay/v1/types/charge_request.jadpo
 /// What a charge takes: pence.
 public type ChargeRequest = Object {
-    amount_minor: Int
+    amount_minor: Int {
+        personal: none
+    }
 }
 ```
 

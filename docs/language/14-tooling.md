@@ -261,6 +261,10 @@ failure's report and turn watching on and off
 `--keep-failed` keeps a failed test's database and its trace, and names
 both in the report; `jadpo trace <id>` shows the trace.
 
+The footer counts the paths through the app the tests' requests took,
+and `--full` lists them under each route
+([Coverage by path](17-debugging-and-review.md#coverage-by-path)).
+
 `jadpo test --kind contract` runs the tests that reach a provider
 operation against the provider's sandbox, as a scheduled job runs it:
 each call their `fakes:` doesn't script goes through the connection,
@@ -1987,15 +1991,22 @@ Changes since 2.0.0
 
 When the package compiles and sends personal data, a section before the bar
 says where: each host, then each operation with what it sends and its
-category ([Where personal data goes](15-personal-data.md#where-personal-data-goes)).
-`--json` gives the same as `personal_data`, `null` for a package with errors:
+category ([Where personal data goes](15-personal-data.md#where-personal-data-goes)),
+then each field it labels `personal: none`
+([What a package sends](15-personal-data.md#what-a-package-sends)).
+`--json` gives the same as `personal_data`, `null` for a package with errors,
+the `none` fields as its `not_personal`:
 
 ```text
 Personal data sent
   to https://api.acme-pay.example
   to https://sandbox.acme-pay.example
   customers.create  CustomerRequest.notes  health, sensitive
+  customers.create  CustomerRequest.plan   personal: none
 ```
+
+A field an operation sends with no label fails the `compiles` row
+([`package.personal_unlabelled`](../errors/package.personal_unlabelled.md)).
 
 ### `jadpo package publish`
 
@@ -2085,6 +2096,7 @@ the files it keeps, and check a deploy before it happens.
 | `jadpo calls` | The development call log |
 | `jadpo trace` | What one request did, or a failed test's kept trace |
 | `jadpo path` | The way a request went, drawn from its path |
+| `jadpo replay` | Runs a failing request a deployment recorded, on your machine |
 | `jadpo traces` | The requests `jadpo dev` traced |
 | `jadpo metrics` | The metrics of those requests, added up |
 | `jadpo logs` | The events the app logged under `jadpo dev` |
@@ -2197,6 +2209,30 @@ each frame returned or stopped, each with its line of source. `--json`
 gives the same as a tree. A build this source doesn't make, or a number
 that isn't one of its paths, is
 [`cli.path_arguments`](../errors/cli.path_arguments.md).
+
+### `jadpo replay`
+
+Runs on your machine a failing request a deployment recorded, and says
+whether it gets the same results: the same status, code and path
+([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)).
+A deployment that sets `JADPO_RECORD_FAILING_REQUESTS=true` logs each
+failing request as a `request.recorded` event. `jadpo replay <file>`
+reads that event from a file of the deployment's log, and `jadpo replay
+-` from standard input; `--request <id>` names one of several by any
+start of its request id. It runs the request as the route test `jadpo
+test new --from` would write, which it never saves: the records it read
+made in a throwaway database of the test run's, its provider calls
+answered by fakes, its clock and random bytes as recorded, and its
+personal data given generated values. Nothing reaches production or a
+provider, and nothing is written in the project. When the tests need a
+database and none can be had, it is
+[`test.database_unavailable`](../errors/test.database_unavailable.md), as
+for `jadpo test`. Results that differ are
+[`replay.differed`](../errors/replay.differed.md); a log that can't be
+read, holds no recording or doesn't hold the one named is
+[`cli.replay_arguments`](../errors/cli.replay_arguments.md). `--json`
+gives the `recorded` and `replayed` results, whether they are the `same`,
+what `differs`, and what the replay gave the request.
 
 ### `jadpo traces`, `jadpo metrics` and `jadpo logs`
 
@@ -2471,7 +2507,7 @@ now ([Production incidents](17-debugging-and-review.md#production-incidents-afte
 Not built yet: the debugging commands of [Debugging and
 review](17-debugging-and-review.md), which are proposed there:
 `jadpo watch`,
-`jadpo console`, `jadpo mcp` and `jadpo replay`;
+`jadpo console` and `jadpo mcp`;
 and `jadpo privacy requests` ([Personal data](15-personal-data.md)).
 
 ## Formatting
@@ -3999,6 +4035,9 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
 - `telemetry.unsent_in_memory`, when the folder its telemetry would wait
   in while the collector can't be reached can't be used, with why
   ([When the collector can't be reached](16-built-in-services.md#when-the-collector-cant-be-reached));
+- `request.recorded`, a failing request's recording, once
+  `JADPO_RECORD_FAILING_REQUESTS=true` asks for them
+  ([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request));
 - `runtime.started`, with the address, workers, `trigger` (`native` or
   `external`), each connection whose driver wasn't built (`unbuilt`) and where
   the log's hashes get their key (`log_hash_key`, `variable` or

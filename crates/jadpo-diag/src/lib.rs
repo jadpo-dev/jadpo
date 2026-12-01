@@ -238,6 +238,8 @@ rules! {
         "A `jadpo records` command names an action other than `update`";
     CLI_RENAME_ARGUMENTS: "cli.rename_arguments", area 14, Error, Agent,
         "A `jadpo rename` command names a declaration or field the project doesn't have, one it doesn't rename, or a new name that is taken or isn't one";
+    CLI_REPLAY_ARGUMENTS: "cli.replay_arguments", area 14, Error, Agent,
+        "A `jadpo replay` command is given no file of a production log, one that can't be read or holds no recording, or a request the file doesn't hold";
     CLI_ROUTES_ARGUMENTS: "cli.routes_arguments", area 14, Error, Agent,
         "A `jadpo routes` command is given an argument, which it doesn't take";
     CLI_RUNS_ARGUMENTS: "cli.runs_arguments", area 14, Error, Agent,
@@ -462,6 +464,8 @@ rules! {
         "A `when_supplied:` block sets a field that the patch or another of its entries already sets";
     DATA_PERSON_REMOVAL_ACROSS_STORES: "data.person_removal_across_stores", area 15, Error, Human,
         "Something other than erasure would remove a person another store refers to, and nothing would apply what that reference's `erase:` says";
+    DATA_PERSONAL_INTO_UNMARKED: "data.personal_into_unmarked", area 15, Declinable, Human,
+        "Code sends personal data into a field a package labels `personal: none`, which says the field never holds any";
     DATA_PERSONAL_UNREACHABLE: "data.personal_unreachable", area 15, Error, Human,
         "A field marked as personal data is on an entity erasing a person never reaches, so it could never be found";
     DATA_PERSONAL_UNREAD: "data.personal_unread", area 15, Declinable, Agent,
@@ -792,6 +796,8 @@ rules! {
         "A provider package's operation holds something it can't, or lacks something it needs";
     PACKAGE_OWN_SOURCE_INVALID: "package.own_source_invalid", area 11, Error, Agent,
         "Application's `packages:` lists your company's git locations wrongly";
+    PACKAGE_PERSONAL_UNLABELLED: "package.personal_unlabelled", area 15, Error, Agent,
+        "A field a provider package sends carries no personal-data label: a category, a standard type that is personal data, or `personal: none`";
     PACKAGE_PROVIDER_INVALID: "package.provider_invalid", area 11, Error, Agent,
         "A provider file holds something it can't, or lacks `protocol:`";
     PACKAGE_PROVIDER_MISSING: "package.provider_missing", area 11, Error, Agent,
@@ -1010,6 +1016,8 @@ rules! {
         "A recording was refused before anything was sent, because its connection would call a live API or has nothing set for its sandbox, its package is installed, or there is nothing to ask its prompt with";
     REGISTRY_UNREACHABLE: "registry.unreachable", area 14, Error, Human,
         "The registry couldn't be reached, or answered in a way that can't be read";
+    REPLAY_DIFFERED: "replay.differed", area 14, Error, Agent,
+        "A request `jadpo replay` replayed was answered with another status or code, or took another path, than its recording kept";
     ROUTE_API_UNKNOWN: "route.api_unknown", area 7, Error, Agent,
         "A route group names an API the application doesn't declare";
     ROUTE_ARGUMENT_INVALID: "route.argument_invalid", area 7, Error, Agent,
@@ -2161,6 +2169,7 @@ mod tests {
             [
                 "connection.memory_cache",
                 "constant.similar_exists",
+                "data.personal_into_unmarked",
                 "data.personal_unread",
                 "email.field_unused",
                 "email.health_problem",

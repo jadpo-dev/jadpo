@@ -55,6 +55,10 @@ pub struct Harness<D = jadpo_host_native::Postgres> {
     slots: jadpo_runtime::slots::Slots,
     /// The development call log, when the test gives one (chunk 7.5f).
     call_log: Option<std::rc::Rc<dyn jadpo_runtime::call_log::CallLog>>,
+    /// Its environment's variables, which a test sets (chunk E1b).
+    variables: Vec<(String, String)>,
+    /// Each event the runtime logged on it, in order.
+    logged: RefCell<Vec<(String, serde_json::Map<String, serde_json::Value>)>>,
 }
 
 impl<D> std::fmt::Debug for Harness<D> {
@@ -99,7 +103,30 @@ impl<D: Database> Harness<D> {
             outbound: None,
             call_log: None,
             slots: jadpo_runtime::slots::Slots::new(),
+            variables: Vec::new(),
+            logged: RefCell::new(Vec::new()),
         }
+    }
+
+    /// Gives its environment the variable `name` with `value`, as a
+    /// deployment's (chunk E1b).
+    pub fn variable(mut self, name: &str, value: &str) -> Harness<D> {
+        self.variables.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// Each event the runtime logged on it, in order, each as a deployable
+    /// logs it: its fields with `event` among them.
+    pub fn logged(&self) -> Vec<serde_json::Value> {
+        self.logged
+            .borrow()
+            .iter()
+            .map(|(event, fields)| {
+                let mut line = fields.clone();
+                line.insert("event".to_string(), serde_json::Value::from(event.as_str()));
+                serde_json::Value::Object(line)
+            })
+            .collect()
     }
 
     /// Gives it `outbound` for what the runtime fetches on its own
@@ -263,6 +290,17 @@ impl std::future::Future for Later {
 impl<D: Database> Host for Harness<D> {
     fn database(&self, _store: &str) -> Option<&dyn Database> {
         Some(&self.database)
+    }
+
+    fn variable(&self, name: &str) -> Option<String> {
+        self.variables
+            .iter()
+            .find(|(variable, _)| variable == name)
+            .map(|(_, value)| value.clone())
+    }
+
+    fn log(&self, event: &str, fields: serde_json::Map<String, serde_json::Value>) {
+        self.logged.borrow_mut().push((event.to_string(), fields));
     }
 
     fn outbound(&self) -> Option<&dyn jadpo_runtime::Outbound> {
