@@ -132,6 +132,26 @@ pub fn served_by(db: &dyn Db, project: Project, api: &str) -> Option<Served> {
         .find(|served| served.api == api)
 }
 
+/// The API a bulk email's unsubscribe route belongs to (area 16, "Bulk
+/// mail"; chunk L2e): the first that accepts browser sessions, whose
+/// origin its links name, when `email: { bulk: }` is written.
+pub fn unsubscribe_api(db: &dyn Db, project: Project) -> Option<String> {
+    crate::emails::settings(db, project).bulk.as_ref()?;
+    browser_api(db, project)
+}
+
+/// The first API that accepts browser sessions.
+fn browser_api(db: &dyn Db, project: Project) -> Option<String> {
+    super::api_table(db, project)
+        .apis
+        .iter()
+        .find(|api| {
+            super::apis::accepted_methods(db, project, &api.name)
+                .contains(&jadpo_std::AuthenticationMethod::BrowserSession)
+        })
+        .map(|api| api.name.clone())
+}
+
 /// The API the routes `sign_in:` generates belong to (area 8, "Passkeys"
 /// and "Magic links"): the first that accepts browser sessions, when
 /// passkeys, magic links or sign-in providers are declared.

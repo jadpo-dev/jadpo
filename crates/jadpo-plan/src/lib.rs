@@ -186,7 +186,9 @@ fn event_types(graph: &jadpo_graph::Graph) -> Vec<Key> {
                 && matches!(
                     node.detail,
                     jadpo_graph::Detail::Type {
-                        base: jadpo_graph::Base::Event | jadpo_graph::Base::EmailMessage,
+                        base: jadpo_graph::Base::Event
+                            | jadpo_graph::Base::EmailMessage
+                            | jadpo_graph::Base::BulkEmailMessage,
                         ..
                     }
                 )
@@ -1863,6 +1865,18 @@ impl Plan {
         json.events = events;
         let mut routes =
             routes::table(db, project, &mut types, &callable_number, &queries, pruning);
+        // A bulk email's unsubscribe checks its token against the key
+        // `bulk: { signing_key: }` reads (chunk L2e).
+        let unsubscribe_key = jadpo_check::emails::settings(db, project)
+            .bulk
+            .as_ref()
+            .and_then(|bulk| bulk.signing_key.as_deref())
+            .and_then(&setting_number);
+        for route in &mut routes.routes {
+            if let jadpo_std::http::Run::Unsubscribe { key, .. } = &mut route.run {
+                *key = unsubscribe_key;
+            }
+        }
         // `GET <prefix>/flags` answers a tenant's flags only to its
         // members (chunk B17).
         if jadpo_check::flags::flags(db, project)

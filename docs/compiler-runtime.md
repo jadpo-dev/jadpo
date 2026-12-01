@@ -3741,6 +3741,28 @@ its output joined unescaped; `emails::include_cycles` refuses a cycle.
 `Effect::SentEmails` answers from the email connection's
 `Capability::caught()` as `SentEmail` records (`email::sent_email`).
 
+**Bulk mail** (area 16, "Bulk mail"; chunk L2e). `BulkEmailMessage` is
+read as `Base::EmailMessage` everywhere but the graph, whose
+`Base::BulkEmailMessage` keeps the kind in a type's identity;
+`emails::EmailFacts::bulk` says which an email is, and a bulk email's
+template host gives `unsubscribe_link` after its fields.
+`emails::settings` reads `email: { bulk: }` into `emails::Bulk`, and the
+plan carries it as `EmailsPlan::bulk` (`BulkPlan`: connection, sender,
+package, store, key and origin settings, page), each bulk email's
+subscriber targeting its connection; `EmailsPlan::package_of` picks a
+connection's package and `connections()` both, which a test's host, `jadpo
+dev` and a seed catch. `email::message` checks `jadpo_unsubscribes` in the
+bulk store, mints the token (`http::unsubscribe::token`: the address
+digest and its HMAC under the key ring), renders with the link and adds
+`list_unsubscribe` and `list_unsubscribe_post` to the message, which the
+SMTP driver writes as headers and a mapping gives as message parts.
+`Run::Unsubscribe` answers `POST /email/unsubscribe`
+(`http::unsubscribe::answer`) in the first API that accepts browser
+sessions. `bulk_sends::sent_in_bulk` walks each body for an emit of a
+transactional email in a loop, or in an action a batch's `each:` calls,
+whose fields read nothing that varies by item. The health score's
+`Check::Unsubscribe` reads the headers the dev inbox keeps.
+
 **The app's own magic-link routes.** `MagicLink::
 generate_routes` is read, and `Identity::magic_link_routes` is what the
 generated routes, the API record, OpenAPI and `jadpo routes` list.

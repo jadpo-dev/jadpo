@@ -114,6 +114,7 @@ pub fn record_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
                         privacy_entries(path, *self_service)
                     }
                     Generating::Provider(name) => provider_entries(name),
+                    Generating::Unsubscribe => vec![unsubscribe_entry()],
                     Generating::OpenApi(served) => vec![openapi_entry(served)],
                     Generating::Flags(served) => vec![flags_entry(db, project, served)],
                     Generating::Webhook(webhook) => vec![webhook_entry(webhook)],
@@ -176,6 +177,25 @@ fn order_of(method: jadpo_std::HttpMethod) -> usize {
 
 /// The generated `POST /auth/exchange` (area 8, "Ways to sign in"), as
 /// its record lists it: the runtime's, for services.
+/// A bulk email's one-click unsubscribe (area 16, "Bulk mail"; chunk
+/// L2e), as the record lists it: anyone may post it, its token in the
+/// query or the body.
+fn unsubscribe_entry() -> Generated {
+    let path = format!("/{}", jadpo_std::email::UNSUBSCRIBE_PATH.join("/"));
+    Generated {
+        entry: Entry::new(format!("POST {path}"))
+            .with("generated unsubscribe")
+            .with("authentication none")
+            .with(format!(
+                "input {} (body)",
+                jadpo_std::email::EMAIL_UNSUBSCRIBE
+            ))
+            .with("status 204"),
+        at: (path, order_of(jadpo_std::HttpMethod::Post)),
+        sections: Vec::new(),
+    }
+}
+
 fn exchange_entry() -> Generated {
     let path = format!("/{}", jadpo_std::http::EXCHANGE_PATH.join("/"));
     let token = jadpo_std::http::EXCHANGED_TOKEN;

@@ -295,7 +295,7 @@ fn a_mail_the_app_sends_in_dev_is_caught_listed_shown_opened_and_cleared() {
     assert_eq!(page.status, 200);
     assert!(page.body().contains("Welcome, Ada"), "{}", page.body());
     assert!(
-        page.body().contains("Health: all 7 checks pass"),
+        page.body().contains("Health: all 8 checks pass"),
         "{}",
         page.body()
     );

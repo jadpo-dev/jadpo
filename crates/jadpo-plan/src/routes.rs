@@ -599,6 +599,47 @@ pub(crate) fn table(
             });
         }
     }
+    // A bulk email's unsubscribe (area 16, "Bulk mail"; chunk L2e), in the
+    // first API that accepts browser sessions, whose origin its links
+    // name; its key's setting is numbered once the table is made.
+    if let Some(bulk) = &jadpo_check::emails::settings(db, project).bulk
+        && let Some(store) = &bulk.store
+        && let Some(api) = passkey_api
+        && serving(&out.apis[api].name)
+    {
+        let segments: Vec<String> = jadpo_std::email::UNSUBSCRIBE_PATH
+            .iter()
+            .map(|text| text.to_string())
+            .collect();
+        out.routes.push(RoutePlan {
+            key: format!("route POST /{}", segments.join("/")),
+            method: jadpo_std::HttpMethod::Post,
+            segments: segments.into_iter().map(Segment::Fixed).collect(),
+            api: api as u32,
+            input: None,
+            output: None,
+            status: jadpo_std::SuccessStatus::NoContent,
+            deadline_ms: jadpo_std::http::DEFAULT_DEADLINE_MS,
+            run: Run::Unsubscribe {
+                store: store.clone(),
+                key: None,
+            },
+            settle: None,
+            stream: false,
+            sends: None,
+            links: false,
+            immutable: false,
+            cache: None,
+            keys: None,
+            args: Vec::new(),
+            authentication: jadpo_std::http::Authentication::Public,
+            caller: None,
+            confirm: false,
+            rate_limit: None,
+            file: "generated".to_string(),
+            line: 0,
+        });
+    }
     // Each API's own OpenAPI document (area 7, "OpenAPI"), as `jadpo
     // check` writes it to `build/openapi/<api>.json`.
     let served = jadpo_check::routes::served::served(db, project);

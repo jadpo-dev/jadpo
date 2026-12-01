@@ -29,8 +29,10 @@ pub const SENT_EMAIL: &str = "SentEmail";
 /// template), every link in it, each attachment's file name, and, for the
 /// sign-in email, the link's token and the code it carries (`none` for
 /// any other), which a route test posts to the confirmation (area 8, "In
-/// development and tests").
-pub const SENT_EMAIL_FIELDS: [&str; 10] = [
+/// development and tests"); the address check's token; and a bulk email's
+/// unsubscribe token, which a route test posts to `POST
+/// /email/unsubscribe` (chunk L2e).
+pub const SENT_EMAIL_FIELDS: [&str; 11] = [
     "to",
     "from",
     "subject",
@@ -41,6 +43,7 @@ pub const SENT_EMAIL_FIELDS: [&str; 10] = [
     "sign_in_token",
     "sign_in_code",
     "privacy_token",
+    "unsubscribe_token",
 ];
 
 /// The fields a caught sign-in email's message carries beside its parts,
@@ -61,6 +64,40 @@ pub const MESSAGE_FIELDS: [&str; 6] = ["from", "to", "subject", "html", "text", 
 
 /// The type name the message's record carries.
 pub const MESSAGE: &str = "EmailMessage";
+
+/// The base a bulk email's type is declared on (area 16, "Bulk mail";
+/// chunk L2e): `type WeeklyDigest = BulkEmailMessage { ... }`. Every rule
+/// of an email holds for it; it goes through `email: { bulk: }`'s
+/// connection, carries a one-click unsubscribe, and isn't sent to an
+/// address that unsubscribed.
+pub const BULK_MESSAGE: &str = "BulkEmailMessage";
+
+/// The two parts of a bulk email's message beside [`MESSAGE_FIELDS`]: its
+/// `List-Unsubscribe` header's value, `<https://.../email/unsubscribe?token=...>`,
+/// and its `List-Unsubscribe-Post` header's, [`ONE_CLICK`] (RFC 8058).
+/// A transactional email's message has neither.
+pub const LIST_UNSUBSCRIBE: &str = "list_unsubscribe";
+pub const LIST_UNSUBSCRIBE_POST: &str = "list_unsubscribe_post";
+
+/// `List-Unsubscribe-Post`'s one value (RFC 8058, section 3.1).
+pub const ONE_CLICK: &str = "List-Unsubscribe=One-Click";
+
+/// The name a bulk email's templates read its unsubscribe link by: the
+/// frontend's page `bulk: { link: }` names, at the browser origin, with
+/// the link's token.
+pub const UNSUBSCRIBE_LINK: &str = "unsubscribe_link";
+
+/// The frontend's page an unsubscribe link opens when `bulk: { link: }`
+/// names none.
+pub const UNSUBSCRIBE_PAGE: &str = "/unsubscribe";
+
+/// The generated route a one-click unsubscribe posts to, and the page's
+/// own post: `POST /email/unsubscribe`, the token in its query or in a
+/// JSON body.
+pub const UNSUBSCRIBE_PATH: [&str; 2] = ["email", "unsubscribe"];
+
+/// What a route test sends that route, as the API record names it.
+pub const EMAIL_UNSUBSCRIBE: &str = "EmailUnsubscribe";
 
 /// One attachment's fields: its file name, its media type and its bytes.
 pub const ATTACHMENT_FIELDS: [&str; 3] = ["name", "content_type", "content"];
@@ -101,6 +138,33 @@ pub struct EmailsPlan {
     /// How the mail package `connection` names sends a message, when it
     /// is a package's (`provides/email.jadpo`; chunk 7.3c).
     pub package: Option<PackageEmail>,
+    /// How bulk mail is sent, when `email: { bulk: }` says (chunk L2e).
+    #[serde(default)]
+    pub bulk: Option<BulkPlan>,
+}
+
+/// `email: { bulk: }` (area 16, "Bulk mail"; chunk L2e): the connection
+/// every bulk email goes through, who it is from, where the addresses that
+/// unsubscribed are kept, the key its links are signed with, and where its
+/// links point.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BulkPlan {
+    pub connection: String,
+    /// `bulk: { from: }`, or `email: { from: }`'s when it gives none.
+    pub from: Option<Sender>,
+    /// How the mail package `connection` names sends a message, when it
+    /// is a package's.
+    pub package: Option<PackageEmail>,
+    /// The database `jadpo_unsubscribes` is kept in.
+    pub store: String,
+    /// The number of the `SigningKey` setting `signing_key:` reads.
+    pub key: Option<u32>,
+    /// The number of the `Url` setting the browser session's `origin:`
+    /// reads: where both links point.
+    pub origin: Option<u32>,
+    /// The frontend's page the visible link opens: `/unsubscribe` unless
+    /// `link:` says.
+    pub link: String,
 }
 
 /// A mail package's `provide email` (area 11, "How a package provides
@@ -150,6 +214,24 @@ impl EmailsPlan {
     pub fn email(&self, key: &str) -> Option<&EmailPlan> {
         self.emails.iter().find(|email| email.key == key)
     }
+
+    /// The connections mail goes through: `email:`'s, then bulk mail's.
+    pub fn connections(&self) -> impl Iterator<Item = &str> {
+        self.connection
+            .as_deref()
+            .into_iter()
+            .chain(self.bulk.as_ref().map(|bulk| bulk.connection.as_str()))
+    }
+
+    /// How the mail package `connection` sends a message, when it is a
+    /// package's: `email:`'s or bulk mail's.
+    pub fn package_of(&self, connection: &str) -> Option<&PackageEmail> {
+        match &self.bulk {
+            Some(bulk) if bulk.connection == connection => bulk.package.as_ref(),
+            _ if self.connection.as_deref() == Some(connection) => self.package.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 /// Where `email: { from: }` comes from.
@@ -179,6 +261,11 @@ pub struct EmailPlan {
     pub subject: Option<TranslationEntry>,
     /// Its `File` fields, each an attachment, in order.
     pub attachments: Vec<String>,
+    /// Whether it is bulk mail (`BulkEmailMessage`; chunk L2e): its
+    /// templates are given its unsubscribe link after its fields, as
+    /// [`UNSUBSCRIBE_LINK`].
+    #[serde(default)]
+    pub bulk: bool,
     /// For one of Jadpo's own emails (area 16, "Built-in emails"), how
     /// Jadpo writes it; `None` for the application's.
     pub builtin: Option<BuiltinEmail>,

@@ -33,9 +33,21 @@ use crate::types::{Const, Prim, Ty, TypeView, type_table};
 /// each of which `send:` gives somewhere.
 pub const MESSAGE_PARTS: [&str; 5] = ["from", "to", "subject", "html", "text"];
 
+/// A bulk email's unsubscribe headers (chunk L2e), which a mapping may
+/// give and must, to send bulk mail: `none` on every other email.
+pub const HEADER_PARTS: [&str; 2] = [
+    jadpo_std::email::LIST_UNSUBSCRIBE,
+    jadpo_std::email::LIST_UNSUBSCRIBE_POST,
+];
+
 /// The parts of the message that may be `none`: an email without that
-/// template.
-pub const MAYBE_NONE: [&str; 2] = ["html", "text"];
+/// template, and the unsubscribe headers of one that isn't bulk mail.
+pub const MAYBE_NONE: [&str; 4] = [
+    "html",
+    "text",
+    jadpo_std::email::LIST_UNSUBSCRIBE,
+    jadpo_std::email::LIST_UNSUBSCRIBE_POST,
+];
 
 /// The parts of each attachment `as:` may give, and those it must.
 pub const ATTACHMENT_PARTS: [&str; 3] = ["name", "content", "content_type"];
@@ -83,6 +95,9 @@ pub struct Mapping {
     pub failures: Vec<(String, String)>,
     /// The total size of attachments the provider accepts, in bytes.
     pub attachments: u64,
+    /// Whether it gives both of a bulk email's unsubscribe headers, so the
+    /// connection can send bulk mail (chunk L2e).
+    pub headers: bool,
 }
 
 /// Every provider package's `provide email`, by its folder, and the
@@ -415,12 +430,18 @@ impl Reader<'_> {
             Some(failures) => self.failures(failures, &operation)?,
             None => Vec::new(),
         };
+        let headers = HEADER_PARTS.iter().all(|part| {
+            given
+                .iter()
+                .any(|mapped| *mapped == Mapped::Message(part.to_string()))
+        });
         Some(Mapping {
             operation: written,
             input,
             receipt,
             failures,
             attachments: 0,
+            headers,
         })
     }
 
@@ -518,15 +539,20 @@ impl Reader<'_> {
                 ("settings", [setting], _) if self.settings.contains(setting) => {
                     return Some(Mapped::Setting(setting.clone()));
                 }
-                ("message", [part], Within::Message) if MESSAGE_PARTS.contains(&part.as_str()) => (
-                    Mapped::Message(part.clone()),
-                    if part == "from" || part == "to" {
-                        Prim::Email
-                    } else {
-                        Prim::Text
-                    },
-                    MAYBE_NONE.contains(&part.as_str()),
-                ),
+                ("message", [part], Within::Message)
+                    if MESSAGE_PARTS.contains(&part.as_str())
+                        || HEADER_PARTS.contains(&part.as_str()) =>
+                {
+                    (
+                        Mapped::Message(part.clone()),
+                        if part == "from" || part == "to" {
+                            Prim::Email
+                        } else {
+                            Prim::Text
+                        },
+                        MAYBE_NONE.contains(&part.as_str()),
+                    )
+                }
                 ("item", [part], Within::Attachment)
                     if ATTACHMENT_PARTS.contains(&part.as_str()) =>
                 {
@@ -587,10 +613,16 @@ impl Reader<'_> {
                     self.span(&value),
                     format!("`{written}` may be `none`, and `{name}` can't be"),
                     "may be `none`",
-                    format!(
-                        "Make `{name}` optional in the package's input, `{name}: Text?`, since an email may have no {} template",
-                        if written.ends_with("html") { "`.html`" } else { "`.txt`" }
-                    ),
+                    if written.ends_with("html") || written.ends_with("text") {
+                        format!(
+                            "Make `{name}` optional in the package's input, `{name}: Text?`, since an email may have no {} template",
+                            if written.ends_with("html") { "`.html`" } else { "`.txt`" }
+                        )
+                    } else {
+                        format!(
+                            "Make `{name}` optional in the package's input, `{name}: Text?`, since only bulk mail has an unsubscribe header"
+                        )
+                    },
                 );
                 return None;
             }

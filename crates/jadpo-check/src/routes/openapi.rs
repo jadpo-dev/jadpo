@@ -233,11 +233,14 @@ pub fn document(
     let providers: &[crate::sign_in_providers::Provider] =
         if here { &identity.providers } else { &[] };
     let webhooks = crate::webhooks::declared_in(db, project, api);
+    // A bulk email's unsubscribe (chunk L2e).
+    let unsubscribe = super::served::unsubscribe_api(db, project).as_deref() == Some(api);
     if routes.is_empty()
         && passkeys.is_none()
         && magic_links.is_none()
         && providers.is_empty()
         && webhooks.is_empty()
+        && !unsubscribe
     {
         return None;
     }
@@ -384,6 +387,17 @@ pub fn document(
             );
             entry.set(&step.method().word().to_ascii_lowercase(), operation);
         }
+    }
+    if unsubscribe {
+        let entry = paths
+            .entry(format!("/{}", jadpo_std::email::UNSUBSCRIBE_PATH.join("/")))
+            .or_insert_with(Value::object);
+        let mut operation = unsubscribe_operation(&mut failure_schemas);
+        operation.set(
+            "x-jadpo-rate-limit",
+            limit_extension(&generated(jadpo_std::http::Authentication::Public)),
+        );
+        entry.set("post", operation);
     }
     let privacy = crate::privacy::privacy(db, project);
     if privacy.routes() && signs_in {
@@ -1503,6 +1517,68 @@ fn provider_operation(
             );
         }
     }
+    out.set("responses", responses);
+    out
+}
+
+/// A bulk email's one-click unsubscribe (area 16, "Bulk mail"; chunk L2e):
+/// the token in the query, as RFC 8058's `List-Unsubscribe` posts it, or
+/// in a JSON body, as the frontend's page does.
+fn unsubscribe_operation(failure_schemas: &mut BTreeMap<String, Value>) -> Value {
+    let mut out = Value::object();
+    out.set("operationId", "post_unsubscribe");
+    out.set(
+        "description",
+        "Stops the application's bulk mail to the address an unsubscribe link's token names. Its token is in the query, as a mail reader's one-click unsubscribe posts it (RFC 8058), or in a JSON body, as the frontend's page posts it.",
+    );
+    out.set("x-jadpo-generated", true);
+    out.set("x-jadpo-changes", true);
+    out.set("security", Vec::<Value>::new());
+    let mut token = Value::object();
+    token.set("type", "string");
+    token.set("description", "The unsubscribe link's token.");
+    let mut parameter = Value::object();
+    parameter.set("name", "token");
+    parameter.set("in", "query");
+    parameter.set("required", false);
+    parameter.set("schema", token.clone());
+    out.set("parameters", vec![parameter]);
+    let mut properties = Value::object();
+    properties.set("token", token);
+    let mut schema = Value::object();
+    schema.set("type", "object");
+    schema.set("properties", properties);
+    schema.set("additionalProperties", false);
+    let mut json = Value::object();
+    json.set("schema", schema);
+    let mut content = Value::object();
+    content.set("application/json", json);
+    let mut request = Value::object();
+    request.set("required", false);
+    request.set("content", content);
+    out.set("requestBody", request);
+    let mut responses = Value::object();
+    responses.set("204", response("The address gets no more bulk mail.", None));
+    failure_schemas.insert(
+        "UnsubscribeLinkInvalid".to_string(),
+        envelope(
+            "unsubscribe_link_invalid",
+            "The token isn't one this application's bulk mail carries.",
+            None,
+        ),
+    );
+    responses.set(
+        "404",
+        response(
+            "Fails with `unsubscribe_link_invalid`.",
+            Some(reference("UnsubscribeLinkInvalid")),
+        ),
+    );
+    responses.set("400", shared_response("InvalidRequest"));
+    responses.set("413", shared_response("RequestTooLarge"));
+    responses.set("429", shared_response("RateLimited"));
+    responses.set("500", shared_response("InternalFault"));
+    responses.set("504", shared_response("DeadlineExceeded"));
     out.set("responses", responses);
     out
 }

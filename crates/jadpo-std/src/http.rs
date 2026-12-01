@@ -236,6 +236,12 @@ pub enum Run {
     /// One of the routes `privacy:` generates (area 15, "Data requests"),
     /// which the runtime answers itself.
     Privacy(PrivacyStep),
+    /// `POST /email/unsubscribe` (area 16, "Bulk mail"; chunk L2e): a bulk
+    /// email's one-click unsubscribe, which the runtime answers itself,
+    /// keeping the address its token names in `store`'s
+    /// `jadpo_unsubscribes`; the token is checked against the
+    /// `SigningKey` setting numbered `key`.
+    Unsubscribe { store: String, key: Option<u32> },
     /// `GET <prefix>/openapi.json` (area 7, "OpenAPI"): the API's own
     /// OpenAPI document, its text as `jadpo check` writes it, which the
     /// runtime answers with as it is.
@@ -1050,6 +1056,9 @@ pub fn test_built_fields(name: &str) -> Option<&'static [&'static str]> {
         PRIVACY_CONFIRMATION => Some(&["token", "kind"]),
         PRIVACY_CANCELLATION => Some(&["token"]),
         PRIVACY_DOWNLOAD => Some(&["token"]),
+        // What a route test sends a bulk email's unsubscribe (area 16,
+        // "Bulk mail"; chunk L2e).
+        crate::email::EMAIL_UNSUBSCRIBE => Some(&["token"]),
         // What a route test sends the generated magic-link routes (area 8,
         // "In development and tests").
         MAGIC_LINK_ASK => Some(&["address", "return_to", "locale"]),
@@ -1082,6 +1091,7 @@ pub fn magic_link_input(name: &str) -> bool {
             | PRIVACY_CONFIRMATION
             | PRIVACY_CANCELLATION
             | PRIVACY_DOWNLOAD
+            | crate::email::EMAIL_UNSUBSCRIBE
     )
 }
 

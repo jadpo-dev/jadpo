@@ -582,6 +582,8 @@ rules! {
         "An email template includes a partial that doesn't exist, can't be reached from it, or is given the wrong fields";
     EMAIL_SENT_CONTEXT: "email.sent_context", area 16, Error, Agent,
         "Code outside a test reads `email.sent`";
+    EMAIL_SENT_IN_BULK: "email.sent_in_bulk", area 16, Declinable, Agent,
+        "A transactional email is sent to each item of a loop or a batch with the same words for everyone, as bulk mail is, without bulk mail's unsubscribe";
     EMAIL_SETTINGS_INVALID: "email.settings_invalid", area 16, Error, Agent,
         "An application's `email:` or `display_name:` setting is invalid";
     EMAIL_TEMPLATE_MISSING: "email.template_missing", area 16, Error, Agent,
@@ -590,6 +592,8 @@ rules! {
         "An email template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
     EMAIL_TEMPLATE_VALUE_INVALID: "email.template_value_invalid", area 16, Error, Agent,
         "An email template writes out a value that isn't text, a number or an enum with wording, such as a date";
+    EMAIL_UNSUBSCRIBE_MISSING: "email.unsubscribe_missing", area 16, Error, Agent,
+        "A bulk email's template doesn't write its unsubscribe link";
     EVENT_EMIT_INVALID: "event.emit_invalid", area 12, Error, Agent,
         "Something other than an action emits, or what is emitted isn't an event or an email";
     EVENT_SETTINGS_INVALID: "event.settings_invalid", area 12, Error, Agent,

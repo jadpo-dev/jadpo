@@ -125,7 +125,9 @@ impl Base {
             "Output" => Base::Output,
             "Failure" => Base::Failure,
             "Event" => Base::Event,
-            "EmailMessage" => Base::EmailMessage,
+            // A bulk email is an email (area 16, "Bulk mail"; chunk L2e):
+            // which kind it is is read from what it is written on.
+            "EmailMessage" | "BulkEmailMessage" => Base::EmailMessage,
             "EmailPartial" => Base::EmailPartial,
             "Message" => Base::Message,
             "Prompt" => Base::Prompt,

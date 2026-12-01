@@ -36,8 +36,12 @@ use crate::types::{Def, Prim, Ty, TypeRef, TypeView};
 pub const LAYOUT_HTML: &str = "shared/emails/layout.html";
 pub const LAYOUT_TEXT: &str = "shared/emails/layout.txt";
 
-/// The keys `email:` takes.
-const EMAIL_KEYS: [&str; 2] = ["connection", "from"];
+/// The keys `email:` takes, and those it must.
+const EMAIL_KEYS: [&str; 3] = ["connection", "from", "bulk"];
+const EMAIL_NEEDED: [&str; 2] = ["connection", "from"];
+
+/// The keys `email: { bulk: }` takes (area 16, "Bulk mail"; chunk L2e).
+const BULK_KEYS: [&str; 5] = ["connection", "from", "store", "signing_key", "link"];
 
 /// The keys a connection with `driver: Driver.smtp` takes.
 const SMTP_KEYS: [&str; 4] = ["driver", "host", "port", "credential"];
@@ -61,7 +65,29 @@ pub struct Settings {
     pub display_name: Option<String>,
     /// Whether `email:` is written at all.
     pub written: bool,
+    /// `email: { bulk: }`, when it is written (chunk L2e).
+    pub bulk: Option<Bulk>,
     pub problems: Vec<Diagnostic>,
+}
+
+/// `email: { bulk: { connection: from: store: signing_key: link: } }`
+/// (area 16, "Bulk mail"; chunk L2e): how bulk mail is sent, and how its
+/// unsubscribes are kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bulk {
+    /// The connection every bulk email goes through.
+    pub connection: Option<String>,
+    /// Who bulk mail is from: `email: { from: }`'s when it gives none.
+    pub from: Option<Sender>,
+    /// The database the unsubscribes are kept in: the only one when it
+    /// names none.
+    pub store: Option<String>,
+    /// The `SigningKey` setting its links are signed with.
+    pub signing_key: Option<String>,
+    /// The frontend's page its visible link opens.
+    pub link: String,
+    /// Where `bulk:` is written.
+    pub span: Span,
 }
 
 /// Where an SMTP server's name comes from.
@@ -117,6 +143,8 @@ pub struct EmailFacts {
     /// and where it is written (chunk 7.3c): for a field of several, the
     /// most its files hold in all.
     pub attachment_sizes: Vec<(String, Option<u64>, Span)>,
+    /// Whether it is bulk mail, a `BulkEmailMessage` (chunk L2e).
+    pub bulk: bool,
 }
 
 impl EmailFacts {
@@ -321,6 +349,58 @@ pub fn written_connection(db: &dyn Db, project: Project) -> Option<String> {
         .map(|value| tree::written(value.syntax()))
 }
 
+/// The connection `email: { bulk: { connection: } }` names, as written,
+/// read from the syntax alone, as [`written_connection`] is (chunk L2e).
+pub fn written_bulk_connection(db: &dyn Db, project: Project) -> Option<String> {
+    application(db, project)
+        .into_iter()
+        .filter(|(_, key, _)| name_text(key).as_deref() == Some("email"))
+        .flat_map(|(_, _, member)| tree::members(member.block()))
+        .filter(|(key, _)| name_text(key).as_deref() == Some("bulk"))
+        .flat_map(|(_, member)| tree::members(member.block()))
+        .find(|(key, _)| name_text(key).as_deref() == Some("connection"))
+        .and_then(|(_, member)| member.value())
+        .map(|value| tree::written(value.syntax()))
+}
+
+/// The connection an email whose type's identity key is `event` goes
+/// through: `bulk:`'s for bulk mail, `email:`'s for the rest.
+pub fn connection_of(db: &dyn Db, project: Project, event: &Key) -> Option<String> {
+    let settings = settings(db, project);
+    if bulk_keys(db, project).contains(event) {
+        settings.bulk.as_ref()?.connection.clone()
+    } else {
+        settings.connection.clone()
+    }
+}
+
+/// The database `email: { bulk: }` keeps its unsubscribes in, read from
+/// the syntax and the connections alone, so the schema can ask it (chunk
+/// L2e): its `store:`, or the only database.
+pub fn bulk_store(db: &dyn Db, project: Project) -> Option<String> {
+    let bulk = application(db, project)
+        .into_iter()
+        .filter(|(_, key, _)| name_text(key).as_deref() == Some("email"))
+        .flat_map(|(_, _, member)| tree::members(member.block()))
+        .find(|(key, _)| name_text(key).as_deref() == Some("bulk"))?
+        .1;
+    let connections = crate::data::connections(db, project);
+    let written = tree::members(bulk.block())
+        .into_iter()
+        .find(|(key, _)| name_text(key).as_deref() == Some("store"))
+        .and_then(|(_, member)| member.value())
+        .map(|value| tree::written(value.syntax()));
+    match written {
+        Some(store) => {
+            (connections.kind(&store) == Some(ConnectionKind::Postgres)).then_some(store)
+        }
+        None => match connections.databases().as_slice() {
+            [only] => Some(only.clone()),
+            _ => None,
+        },
+    }
+}
+
 /// `application { email: display_name: }`.
 #[salsa::tracked(returns(ref))]
 pub fn settings(db: &dyn Db, project: Project) -> Settings {
@@ -371,6 +451,17 @@ pub fn settings(db: &dyn Db, project: Project) -> Settings {
                         continue;
                     }
                     given.insert(name.clone());
+                    if name == "bulk" {
+                        out.bulk = Some(bulk(
+                            db,
+                            project,
+                            &path,
+                            &setting,
+                            &entry,
+                            &mut out.problems,
+                        ));
+                        continue;
+                    }
                     let Some(value) = entry.value() else { continue };
                     if name == "connection" {
                         let written = tree::written(value.syntax());
@@ -429,36 +520,9 @@ pub fn settings(db: &dyn Db, project: Project) -> Settings {
                     }
                     // `from:`: an `Email` setting, or an address written
                     // out on one line.
-                    let headline = "`from:` must be the address every email is from";
-                    let reason = "`from:` is the address every email is from: an `Email` setting, `config.<name>`, or an address written out, `\"sender@example.test\"`.";
-                    match (reads(&value), literal_text(&value)) {
-                        (Some(field), _) => match config(db, project).setting(&field) {
-                            Some(setting) if lookup.base_prim(&setting.ty) == Some(Prim::Email) => {
-                                out.from = Some(Sender::Setting(field));
-                            }
-                            Some(setting) => out.problems.push(
-                                settings_invalid(headline, span, &format!("`{field}` is `{}`", setting.ty))
-                                    .reason(reason)
-                                    .next(format!("Declare `{field}: Email` in `config.jadpo`")),
-                            ),
-                            // An unknown setting is reported where it is read.
-                            None => {}
-                        },
-                        (None, Some(address))
-                            if address.split('@').count() == 2
-                                && address.split('@').all(|part| !part.is_empty())
-                                && !address.chars().any(|c| c.is_control() || c.is_whitespace()) =>
-                        {
-                            out.from = Some(Sender::Address(address));
-                        }
-                        _ => out.problems.push(
-                            settings_invalid(headline, span, "not an address")
-                                .reason(reason)
-                                .next("Write `from: config.mail_sender`, declaring `mail_sender: Email` in `config.jadpo`"),
-                        ),
-                    }
+                    out.from = sender(db, project, &lookup, &value, span, &mut out.problems);
                 }
-                for needed in EMAIL_KEYS {
+                for needed in EMAIL_NEEDED {
                     if !given.contains(needed) {
                         out.problems.push(
                             settings_invalid(format!("`email:` has no `{needed}:`"), node_span(&path, key.syntax()), "incomplete")
@@ -467,8 +531,251 @@ pub fn settings(db: &dyn Db, project: Project) -> Settings {
                         );
                     }
                 }
+                // Bulk mail goes through a connection of its own, so its
+                // reputation and its provider's stream stay apart from the
+                // mail a person waits for (chunk L2e).
+                if let Some(bulk) = &mut out.bulk
+                    && bulk.connection.is_some()
+                    && bulk.connection == out.connection
+                {
+                    let shared = bulk.connection.take().unwrap_or_default();
+                    out.problems.push(
+                        settings_invalid(format!("Bulk mail goes through `{shared}`, as every other email does"), bulk.span.clone(), "the same connection")
+                            .reason("Bulk mail goes through a connection of its own, so complaints about a newsletter never hold up a sign-in link or a receipt, and a provider's separate stream or account for bulk mail can be used; `bulk: { connection: }` names the one `email: { connection: }` does.")
+                            .next("Declare a second connection for bulk mail in `connections:`, and name it in `bulk: { connection: }`"),
+                    );
+                }
             }
             _ => {}
+        }
+    }
+    out
+}
+
+/// `from:`'s address: an `Email` setting, or an address written out on
+/// one line.
+fn sender(
+    db: &dyn Db,
+    project: Project,
+    lookup: &Lookup<'_>,
+    value: &ast::Expr,
+    span: Span,
+    problems: &mut Vec<Diagnostic>,
+) -> Option<Sender> {
+    let headline = "`from:` must be the address every email is from";
+    let reason = "`from:` is the address every email is from: an `Email` setting, `config.<name>`, or an address written out, `\"sender@example.test\"`.";
+    match (reads(value), literal_text(value)) {
+        (Some(field), _) => match config(db, project).setting(&field) {
+            Some(setting) if lookup.base_prim(&setting.ty) == Some(Prim::Email) => {
+                Some(Sender::Setting(field))
+            }
+            Some(setting) => {
+                problems.push(
+                    settings_invalid(headline, span, &format!("`{field}` is `{}`", setting.ty))
+                        .reason(reason)
+                        .next(format!("Declare `{field}: Email` in `config.jadpo`")),
+                );
+                None
+            }
+            // An unknown setting is reported where it is read.
+            None => None,
+        },
+        (None, Some(address))
+            if address.split('@').count() == 2
+                && address.split('@').all(|part| !part.is_empty())
+                && !address.chars().any(|c| c.is_control() || c.is_whitespace()) =>
+        {
+            Some(Sender::Address(address))
+        }
+        _ => {
+            problems.push(
+                settings_invalid(headline, span, "not an address")
+                    .reason(reason)
+                    .next("Write `from: config.mail_sender`, declaring `mail_sender: Email` in `config.jadpo`"),
+            );
+            None
+        }
+    }
+}
+
+/// `email: { bulk: { } }` (area 16, "Bulk mail"; chunk L2e): its
+/// connection, which sends email and isn't `email:`'s own, and can send
+/// the unsubscribe headers; who it is from; the database its unsubscribes
+/// are kept in; the `SigningKey` its links are signed with; and the page
+/// its visible link opens.
+fn bulk(
+    db: &dyn Db,
+    project: Project,
+    path: &str,
+    key: &ast::Name,
+    member: &ast::Member,
+    problems: &mut Vec<Diagnostic>,
+) -> Bulk {
+    let span = node_span(path, key.syntax());
+    let mut out = Bulk {
+        connection: None,
+        from: None,
+        store: None,
+        signing_key: None,
+        link: jadpo_std::email::UNSUBSCRIBE_PAGE.to_string(),
+        span: span.clone(),
+    };
+    let shape = "`bulk:` says how bulk mail is sent: `connection:`, a connection of its own that sends email, `store:`, the database the addresses that unsubscribed are kept in, `signing_key:`, the `SigningKey` setting its unsubscribe links are signed with, and, if they differ from the defaults, `from:` and `link:`, the frontend's page its visible unsubscribe link opens.";
+    let Some(block) = member.block() else {
+        problems.push(
+            settings_invalid("`bulk:` holds no block", span, "not a block")
+                .reason(shape)
+                .next(
+                    "Write `bulk: { connection: newsletter  signing_key: config.unsubscribe_key }`",
+                ),
+        );
+        return out;
+    };
+    let connections = crate::data::connections(db, project);
+    let lookup = Lookup::new(db, project);
+    let mut given = BTreeSet::new();
+    for (setting, entry) in tree::members(Some(block)) {
+        let name = name_text(&setting).unwrap_or_default();
+        let at = entry.value().map_or_else(
+            || node_span(path, entry.syntax()),
+            |value| node_span(path, value.syntax()),
+        );
+        if !BULK_KEYS.contains(&name.as_str()) {
+            problems.push(
+                settings_invalid(
+                    format!("`{name}` isn't a setting of `bulk:`"),
+                    node_span(path, setting.syntax()),
+                    "not a setting",
+                )
+                .reason(shape)
+                .next(format!("Remove `{name}:`")),
+            );
+            continue;
+        }
+        given.insert(name.clone());
+        let Some(value) = entry.value() else { continue };
+        match name.as_str() {
+            "connection" => {
+                let written = tree::written(value.syntax());
+                let found = connections.kind(&written);
+                let mapping = (found == Some(ConnectionKind::Package))
+                    .then(|| crate::mail::mapping_of(db, project, &written))
+                    .flatten();
+                let broken = found == Some(ConnectionKind::Package)
+                    && mapping.is_none()
+                    && crate::connections::package_connections(db, project)
+                        .connections
+                        .iter()
+                        .find(|known| known.name == written)
+                        .is_some_and(|known| {
+                            crate::mail::mappings(db, project).broken.contains(&known.folder)
+                        });
+                match (found, mapping) {
+                    (Some(ConnectionKind::Smtp), _) => out.connection = Some(written),
+                    (Some(ConnectionKind::Package), Some(mapping)) if mapping.headers => {
+                        out.connection = Some(written);
+                    }
+                    (Some(ConnectionKind::Package), Some(_)) => problems.push(
+                        settings_invalid(format!("`{written}` can't send the unsubscribe headers"), at, "no `List-Unsubscribe`")
+                            .reason(format!("Every bulk email carries a one-click unsubscribe, the `List-Unsubscribe` and `List-Unsubscribe-Post` headers (RFC 8058), which `{written}`'s package doesn't map in its `provides/email.jadpo`."))
+                            .next("Map `message.list_unsubscribe` and `message.list_unsubscribe_post` to the headers in the package's `provides/email.jadpo`, or name a connection with `driver: Driver.smtp`"),
+                    ),
+                    // A mail package whose mapping doesn't read is
+                    // reported there.
+                    (Some(ConnectionKind::Package), None) if broken => {}
+                    (found, _) => {
+                        let what = match found {
+                            Some(ConnectionKind::Package) => format!(
+                                "`{written}` is a connection to a package with no `provides/email.jadpo`"
+                            ),
+                            Some(_) => format!("`{written}` is a connection that sends no email"),
+                            None => format!("`{written}` is no connection"),
+                        };
+                        problems.push(
+                            settings_invalid(format!("`connection: {written}` sends no email"), at, "not an email connection")
+                                .reason(format!("`bulk: {{ connection: }}` names the connection bulk mail goes through: one with `driver: Driver.smtp`, or to a mail package that maps `send` in its `provides/email.jadpo`; {what}."))
+                                .next("Declare a connection for bulk mail in `connections:`, and name it here"),
+                        );
+                    }
+                }
+            }
+            "from" => out.from = sender(db, project, &lookup, &value, at, problems),
+            "store" => {
+                let written = tree::written(value.syntax());
+                if connections.kind(&written) == Some(ConnectionKind::Postgres) {
+                    out.store = Some(written);
+                } else {
+                    let databases = connections.databases();
+                    problems.push(
+                        settings_invalid(format!("`store: {written}` isn't a database"), at, "not a database")
+                            .reason("The addresses that unsubscribed from bulk mail are kept in a database, so every server honours each one.")
+                            .next(match databases.first() {
+                                Some(first) => format!("Write `store: {first}`, naming a database connection"),
+                                None => "Add a PostgreSQL connection under `connections:` in `app.jadpo`, and name it here".to_string(),
+                            }),
+                    );
+                }
+            }
+            "signing_key" => match reads(&value) {
+                Some(field) => match config(db, project).setting(&field) {
+                    Some(setting) if lookup.base_prim(&setting.ty) == Some(Prim::SigningKey) => {
+                        out.signing_key = Some(field);
+                    }
+                    Some(setting) => problems.push(
+                        settings_invalid("`signing_key:` must read a `SigningKey` setting", at, &format!("`{field}` is `{}`", setting.ty))
+                            .reason("Each unsubscribe link is signed with the key `signing_key:` reads, so a link names only the address it was sent to and can't be made for another.")
+                            .next(format!("Declare `{field}: SigningKey` in `config.jadpo`")),
+                    ),
+                    // An unknown setting is reported where it is read.
+                    None => {}
+                },
+                None => problems.push(
+                    settings_invalid("`signing_key:` must read a `SigningKey` setting", at, "not a setting")
+                        .reason("Each unsubscribe link is signed with the key `signing_key:` reads, so a link names only the address it was sent to and can't be made for another.")
+                        .next("Write `signing_key: config.unsubscribe_key`, declaring `unsubscribe_key: SigningKey` in `config.jadpo`"),
+                ),
+            },
+            _ => match literal_text(&value).filter(|text| {
+                crate::identity::site_path(text) && !text.contains(['?', '#'])
+            }) {
+                Some(text) => out.link = text,
+                None => problems.push(
+                    settings_invalid("`link:` must be a page on your site, written as a path", at, "not a path")
+                        .reason("`link:` is the frontend's page a bulk email's unsubscribe link opens, at the browser origin, with the link's token: a path starting with `/`, with no query.")
+                        .next("Write a path such as \"/unsubscribe\""),
+                ),
+            },
+        }
+    }
+    for needed in ["connection", "signing_key"] {
+        if !given.contains(needed) {
+            problems.push(
+                settings_invalid(
+                    format!("`bulk:` has no `{needed}:`"),
+                    span.clone(),
+                    "incomplete",
+                )
+                .reason(shape)
+                .next(format!("Add `{needed}:` to `bulk:`")),
+            );
+        }
+    }
+    // The only database, when it names none, as `flags:` takes it.
+    if !given.contains("store") {
+        match connections.databases().as_slice() {
+            [only] => out.store = Some(only.clone()),
+            databases => problems.push(
+                settings_invalid("`bulk:` doesn't say where unsubscribes are kept", span.clone(), "no `store:`")
+                    .reason(if databases.is_empty() {
+                        "The addresses that unsubscribed from bulk mail are kept in a database, so every server honours each one, and this application has none.".to_string()
+                    } else {
+                        format!("The addresses that unsubscribed from bulk mail are kept in a database, so every server honours each one; this application has {}.", crate::and_list(&databases.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>()))
+                    })
+                    .next(match databases.first() {
+                        Some(first) => format!("Add `store: {first}` to `bulk:`"),
+                        None => "Add a PostgreSQL connection under `connections:` in `app.jadpo`".to_string(),
+                    }),
+            ),
         }
     }
     out
@@ -861,6 +1168,9 @@ pub fn analysis(db: &dyn Db, project: Project) -> Analysis {
             attachments,
             unattached: unattached_fields,
             attachment_sizes,
+            bulk: decl
+                .base()
+                .is_some_and(|base| tree::written(base.syntax()) == jadpo_std::email::BULK_MESSAGE),
         });
     }
     out.layout_html = exists(LAYOUT_HTML).then(|| LAYOUT_HTML.to_string());
@@ -959,10 +1269,21 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
         });
     }
     let email = analysis.email_of(path)?;
+    // A bulk email's templates are given its unsubscribe link after its
+    // fields (chunk L2e).
+    let mut names = email.fields.clone();
+    if email.bulk {
+        let lookup = Lookup::new(db, project);
+        names.push((
+            jadpo_std::email::UNSUBSCRIBE_LINK.to_string(),
+            lookup.resolve_std(&TypeRef::Path(vec!["Url".to_string()], Vec::new())),
+            email.name_span.clone(),
+        ));
+    }
     Some(TemplateHost {
         host: Host::Email(email.canonical.clone()),
         html,
-        names: email.fields.clone(),
+        names,
         ownership: email.ownership.clone(),
         label: format!("email {} {kind}", email_name(email)),
     })
@@ -1029,6 +1350,9 @@ pub fn email_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
     }
     out.extend(unused_fields(db, project));
+    out.extend(unsubscribe_missing(db, project));
+    out.extend(bulk_origin(db, project));
+    out.extend(crate::bulk_sends::sent_in_bulk(db, project));
     out.extend(unused_partial_fields(db, project));
     out.extend(crate::mail::attachment_problems(db, project));
     out.extend(include_cycles(db, project));
@@ -1255,12 +1579,141 @@ fn unused_fields(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     out
 }
 
+/// `semantic.auth_setting_required`: `bulk:` with no browser session's
+/// origin for its links to name (chunk L2e), as `privacy:`'s need one.
+fn bulk_origin(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let Some(bulk) = &settings(db, project).bulk else {
+        return Vec::new();
+    };
+    let identity = crate::identity::identity(db, project);
+    if identity
+        .method(jadpo_std::AuthenticationMethod::BrowserSession)
+        .and_then(|method| method.origin.as_ref())
+        .is_some()
+    {
+        return Vec::new();
+    }
+    vec![
+        Diagnostic::new(
+            &rule::SEMANTIC_AUTH_SETTING_REQUIRED,
+            "`bulk:` needs a browser session's origin",
+        )
+        .at(bulk.span.clone(), "no origin for its links")
+        .reason("Each bulk email's unsubscribe links, the one-click one in its headers and the one its templates show, point at the browser origin, which `browser_session: { origin: }` gives: the first posts to `POST /email/unsubscribe` there, and the second opens your frontend's page.")
+        .next("Add `browser_session: { cookie: \"<name>\"  origin: config.<setting> }` to `authentication { }`"),
+    ]
+}
+
+/// `email.unsubscribe_missing`: a bulk email's template that doesn't
+/// write `{{ unsubscribe_link }}` (chunk L2e). Each part of a bulk email
+/// shows the reader a way out, as well as its headers' one-click
+/// unsubscribe.
+fn unsubscribe_missing(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for email in analysis(db, project)
+        .emails
+        .iter()
+        .filter(|email| email.bulk)
+    {
+        for path in email.templates() {
+            let checked = crate::types::template_body(db, project, Name::new(db, path.clone()));
+            if !checked.problems.is_empty() {
+                continue;
+            }
+            let reads = crate::types::template_reads(&checked.body);
+            if reads.contains(jadpo_std::email::UNSUBSCRIBE_LINK) {
+                continue;
+            }
+            let file = path.rsplit('/').next().unwrap_or(path);
+            let html = path.ends_with(".html");
+            out.push(
+                Diagnostic::new(
+                    &rule::EMAIL_UNSUBSCRIBE_MISSING,
+                    format!("`{}`'s `{file}` has no unsubscribe link", email.type_name),
+                )
+                .at(email.name_span.clone(), format!("nothing in {file} to unsubscribe with"))
+                .reason(format!(
+                    "`{}` is bulk mail, so every part of it shows its reader a way to stop it, beside the one-click unsubscribe in its headers: mail providers ask bulk senders for both, and a reader who can't find one marks the mail as spam.",
+                    email.type_name
+                ))
+                .next(if html {
+                    format!("Write `<a href=\"{{{{ unsubscribe_link }}}}\">Unsubscribe</a>` in `{file}`")
+                } else {
+                    format!("Write `Unsubscribe: {{{{ unsubscribe_link }}}}` in `{file}`")
+                }),
+            );
+        }
+    }
+    out
+}
+
+/// Whether the email the checker's tables call `canonical` is bulk mail.
+pub fn is_bulk(db: &dyn Db, project: Project, canonical: &str) -> bool {
+    analysis(db, project)
+        .emails
+        .iter()
+        .any(|email| email.bulk && email.canonical == canonical)
+}
+
+/// The identity keys of every bulk email type.
+pub fn bulk_keys(db: &dyn Db, project: Project) -> BTreeSet<Key> {
+    let lookup = Lookup::new(db, project);
+    analysis(db, project)
+        .emails
+        .iter()
+        .filter(|email| email.bulk)
+        .filter_map(|email| crate::graph::declaration_key(&lookup, &email.canonical))
+        .collect()
+}
+
+/// `email.connection_required` for bulk mail: a bulk email is emitted, and
+/// `email:` has no `bulk:` to send it through.
+fn unsent_bulk(db: &dyn Db, project: Project, settings: &Settings) -> Vec<Diagnostic> {
+    if settings.bulk.is_some() {
+        return Vec::new();
+    }
+    let keys = bulk_keys(db, project);
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    for &file in project.files(db) {
+        for callable in crate::types::callables_of(db, file) {
+            let checked = crate::types::typed_body(db, project, callable);
+            for (fact, (start, end)) in crate::types::facts_at(&checked.body) {
+                let crate::types::Fact::Emits(event) = fact else {
+                    continue;
+                };
+                if !keys.contains(&event) {
+                    continue;
+                }
+                let name = event
+                    .name()
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                return vec![
+                    Diagnostic::new(
+                        &rule::EMAIL_CONNECTION_REQUIRED,
+                        format!("`{name}` is bulk mail, and nothing sends bulk mail"),
+                    )
+                    .at(Span::new(file.path(db), start, end), "no bulk mail connection")
+                    .reason("Bulk mail goes through a connection of its own, which `email: { bulk: { connection: } }` names, with a one-click unsubscribe signed with the key its `signing_key:` reads; `email:` has no `bulk:`.")
+                    .next("Declare a second connection for bulk mail in `connections:`, and add `bulk: { connection: <its name>  signing_key: config.unsubscribe_key }` to `email:`"),
+                ];
+            }
+        }
+    }
+    Vec::new()
+}
+
 /// `email.connection_required`: an action emits an email, and
-/// `application { }` names no connection to send it through.
+/// `application { }` names no connection to send it through; or a bulk
+/// email, and `email:` names no `bulk:` connection (chunk L2e).
 fn unsent(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     let settings = settings(db, project);
     if settings.written {
-        return Vec::new();
+        return unsent_bulk(db, project, settings);
     }
     let keys = email_keys(db, project);
     if keys.is_empty() {

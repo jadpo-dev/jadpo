@@ -445,10 +445,7 @@ work below (Richard, 2026-11-08).
     - [x] **L2c A calendar file's writer**: area 19, "Calendar files", and its notes' decisions "A calendar file's writer" and "A calendar file's zones".
     - [ ] **L2d An XML byte format** `opus · high`: area 11, "Webhooks that
       need a reply". Twilio's TwiML replies.
-    - [ ] **L2e Two kinds of mail, and bulk mail** `opus · high`: area 11,
-      "How a package provides a capability"; area 16, "The score's checks".
-      Two kinds of mail through two connections; the unsubscribe check, with
-      bulk mail.
+    - [x] **L2e Two kinds of mail, and bulk mail**: area 16, "Bulk mail" and "The score's checks", and its notes' decisions of 2026-12-01; area 11, "How a package provides a capability"; area 15, "What erasure reaches"; compiler-runtime, "Bulk mail".
     - [ ] **L2f A provider's own DNS records** `opus · high`: area 16, "`jadpo
       email check-domain`".
     - [ ] **L2g Kafka as a built-in driver** `opus · high`: area 11, "Queues".

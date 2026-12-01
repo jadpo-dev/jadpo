@@ -562,7 +562,8 @@ impl Walk<'_> {
         if flow.lookup.base(event.name()) != Some(FieldsBase::EmailMessage) {
             return;
         }
-        if let Some(connection) = &crate::emails::settings(flow.db, flow.project).connection {
+        // Bulk mail goes out through `bulk:`'s connection (chunk L2e).
+        if let Some(connection) = &crate::emails::connection_of(flow.db, flow.project, event) {
             let prov = self.with_pc(prov.clone());
             let name = event.name().rsplit('.').next().unwrap_or_default();
             self.sends(

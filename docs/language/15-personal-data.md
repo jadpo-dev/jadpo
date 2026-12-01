@@ -1492,6 +1492,10 @@ A subscriber to it in an app with no person is
   `jadpo_flag_changes`, where a flag named them, with the erasure or
   straight after it when the flags are in another store
   ([The log](16-built-in-services.md#the-log)).
+- **Unsubscribes from bulk mail** stay. `jadpo_unsubscribes` holds only a
+  digest of each address that unsubscribed, never the address, and keeping
+  it is what stops an erased person who said no from being mailed again
+  ([Bulk mail and personal data](16-built-in-services.md#bulk-mail-and-personal-data)).
 - **OAuth grants**, the permissions a person gave your app to act for them
   at a provider, are deleted with the person or record that owns them
   ([OAuth grants](11-integrations.md#oauth-grants)).

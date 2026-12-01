@@ -20,6 +20,7 @@ pub mod approval;
 pub mod assets;
 pub mod batches;
 pub mod born_names;
+mod bulk_sends;
 pub mod caches;
 mod case;
 pub mod client_address;
