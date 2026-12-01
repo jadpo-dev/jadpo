@@ -240,6 +240,16 @@ p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 # a run never holds more than it reads. The gzip members around the
 # deflate data (RFC 1952) and their CRC-32 are jadpo-runtime's own.
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+# The compression codecs a Kafka producer may write a record batch in
+# (area 11, "The Kafka driver"; chunk L2g; jadpo-drivers' `kafka` only):
+# gzip through miniz_oxide above, and Snappy, LZ4's frame format and
+# Zstandard through these three, each pure Rust, permissively licensed
+# (BSD-3-Clause, MIT, MIT) and fuzzed by their authors. A consumer that
+# couldn't read one would stall its partition. The double writes batches
+# in each, so the encoders come too.
+snap = { version = "=1.1.2", default-features = false }
+lz4_flex = { version = "=0.14.2", default-features = false, features = ["frame", "safe-decode", "safe-encode"] }
+ruzstd = { version = "=0.9.1", default-features = false, features = ["hash", "std"] }
 # The legacy encodings a file reader's `encoding:` declares (area 19,
 # "`csv`"; chunk L2b): encoding_rs, Firefox's decoder, (Apache-2.0 OR MIT)
 # AND BSD-3-Clause, whose tables are the WHATWG Encoding Standard's

@@ -796,6 +796,7 @@ title = "Receiving from outside"
 topics = [
   "receiving-from-outside",
   "the-cloudflare-queues-driver",
+  "the-kafka-driver",
 ]
 details = [
   "how-webhooks-are-received",

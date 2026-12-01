@@ -3542,6 +3542,8 @@ action ship_parcel(tracking_code: TrackingCode) -> Unit {
 Addresses your customers register are posted to the same way, each
 signed with its own secret, through the runtime's one network exception
 ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)).
+A connection with `driver: Driver.kafka` publishes each event to its topic
+instead, natively ([The Kafka driver](11-integrations.md#the-kafka-driver)).
 Publishing to Cloudflare Queues, SQS or Pub/Sub isn't built yet.
 
 ### Running background work
@@ -3765,8 +3767,9 @@ Which kind of connection reads which queue:
 - Anything that needs its own protocol or a platform binding is a
   built-in driver. Cloudflare Queues is a built-in driver on Workers, its
   consumer written into the Wrangler configuration, and a package (its
-  HTTP pull API) from a native server. Kafka is a built-in driver in a
-  later release.
+  HTTP pull API) from a native server. Kafka is a built-in driver on a
+  native server, read through a consumer group
+  ([The Kafka driver](11-integrations.md#the-kafka-driver)).
 
 The Cloudflare Queues driver
 ([A Workers deployable](14-tooling.md#a-workers-deployable)) is a
@@ -4246,7 +4249,7 @@ These limits may change once they have been measured on real runs.
 | Feature | Status |
 |---|---|
 | Everything else on this page | Built. |
-| Publishing chosen public events outward | Partly built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried; to Cloudflare Queues, SQS and Pub/Sub not built yet ([Publishing events outward](#publishing-events-outward)). |
+| Publishing chosen public events outward | Partly built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried; and to a Kafka topic through `Driver.kafka`, natively ([The Kafka driver](11-integrations.md#the-kafka-driver)); to Cloudflare Queues, SQS and Pub/Sub not built yet ([Publishing events outward](#publishing-events-outward)). |
 | `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Built, but for a `batches.each` whose `each:` action makes outside calls, which is `toolchain.not_built_yet` ([How a run is kept](#how-a-run-is-kept)). |
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Partly built: each step under its action in `jadpo trace`, with where its answer came from and its state. Not built yet: in `jadpo watch`. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Not built yet: waits for [telemetry](16-built-in-services.md). |

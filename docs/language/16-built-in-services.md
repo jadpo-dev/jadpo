@@ -41,8 +41,8 @@ capability the built-in services use, and the whole of its job:
 | `search` | Upsert, remove, and query by words with equality filters, returning ranked ids | PostgreSQL full-text search, built in; an engine's package |
 | `bot_check` | Check a token: pass or fail | A package (Turnstile, hCaptcha, reCAPTCHA) |
 | `scanning` | Scan an uploaded file: clean or infected | A ClamAV container package or a scanning API's package |
-| `publishing` | Deliver chosen events outward, and outgoing webhooks | `Driver.webhook`, one address; packages later ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)) |
-| `receiving` | Fetch messages from a queue, the inbound twin of `publishing` | Packages; a built-in driver for Cloudflare Queues on Workers ([Where events travel](12-jobs-and-events.md#where-events-travel)) |
+| `publishing` | Deliver chosen events outward, and outgoing webhooks | `Driver.webhook`, one address; `Driver.kafka`, a topic, natively; packages later ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)) |
+| `receiving` | Fetch messages from a queue, the inbound twin of `publishing` | Packages; built-in drivers for Cloudflare Queues on Workers and Kafka natively ([Where events travel](12-jobs-and-events.md#where-events-travel)) |
 
 [Capabilities](11-integrations.md#capabilities) lists the others, such as
 the database, the cache, schedules and `ai`, and what isn't a capability:
@@ -54,7 +54,8 @@ and a conformance suite that a package filling it must pass.
 
 The table gives each capability's whole job, and not all of it works yet.
 `documents`, `bot_check` and `scanning` aren't built, and `publishing` has
-only `Driver.webhook`, posting to one address
+only `Driver.webhook`, posting to one address, and `Driver.kafka`, writing
+to one topic
 ([What is built](#what-is-built)).
 
 ## Feature flags

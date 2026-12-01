@@ -4,6 +4,7 @@
 
 mod authority;
 mod fetch;
+mod kafka;
 mod redis_caches;
 mod redis_entities;
 mod redis_limits;

@@ -2405,6 +2405,47 @@ pub fn hosts(db: &dyn Db, project: Project, domains: bool) -> Vec<Row> {
             domains: publishing_domains,
         });
     }
+    // Each Kafka connection's brokers (area 11, "The Kafka driver"; chunk
+    // L2g), reached for the topic it receives, publishes to or both.
+    let received = crate::receiving::receiving(db, project);
+    for topic in &crate::kafka::kafka_connections(db, project).list {
+        let (host, setting) = match &topic.brokers {
+            Some(crate::kafka::KafkaText::Written(brokers)) => (format!("`{brokers}`"), None),
+            Some(crate::kafka::KafkaText::Setting(name)) => (
+                format!("the brokers in `config.{name}`"),
+                Some(name.clone()),
+            ),
+            None => continue,
+        };
+        let receives = received
+            .queues
+            .iter()
+            .any(|queue| queue.connection == topic.name);
+        let publishes = publishing
+            .list
+            .iter()
+            .any(|published| published.connection == topic.name);
+        let mut reached_for = match (receives, publishes) {
+            (true, true) => "receiving and publishing",
+            (false, true) => "publishing",
+            _ => "receiving",
+        }
+        .to_string();
+        if topic.tls == crate::databases::DatabaseTls::Off {
+            reached_for.push_str(", without TLS");
+        }
+        rows.push(Row {
+            connection: topic.name.clone(),
+            host,
+            address: None,
+            setting,
+            image: None,
+            registered: None,
+            when: None,
+            reached_for,
+            domains: Vec::new(),
+        });
+    }
     // The runtime-owned exception the addresses customers register are
     // reached through (area 16, "Outgoing webhooks"; chunk C1b), listed
     // once, by the domains whose events it delivers.

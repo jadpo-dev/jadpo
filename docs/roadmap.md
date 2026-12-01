@@ -1,6 +1,6 @@
 # Jadpo roadmap
 
-**Updated:** 2026-11-30. This page is the only list of outstanding work: the
+**Updated:** 2026-12-01. This page is the only list of outstanding work: the
 delivery plan for building Jadpo from the decided language, one chunk per
 session. Record language decisions on the [area pages](language/README.md)
 and process rules in [AGENTS.md](../AGENTS.md), not here. A finished chunk
@@ -453,7 +453,7 @@ work below (Richard, 2026-11-08).
       bulk mail.
     - [ ] **L2f A provider's own DNS records** `opus · high`: area 16, "`jadpo
       email check-domain`".
-    - [ ] **L2g Kafka as a built-in driver** `opus · high`: area 11, "Queues".
+    - [x] **L2g Kafka as a built-in driver**: area 11, "The Kafka driver" and "Queues", and its notes' decisions on Kafka; area 12, "Publishing events outward"; area 14, "Its target, checked".
     - [ ] **L2h Gemini's envelope** `opus · high`: area 21, "A package filling
       `ai`".
     - [x] **L3 Language questions the pages leave open**: each decision is written on its area page and as a row of its notes' Decisions: area 2, "A map literal"; area 5, "Rules across an entity's fields", "Totals the runtime keeps" and "What a change clears"; area 6, "A change made from an old copy"; area 7, "Conditional headers" and the notes' "A `GET` that counts what it serves"; area 4's notes, "A stream failing after its headers"; area 14, "Generated CI"; area 16, "A flag for each tenant", "Turning a limit off" and "What isn't built in"; area 11, "What package code may do" and "Names and publishers"; area 18, "Which packages have a newer release"; area 15, "What a package sends".

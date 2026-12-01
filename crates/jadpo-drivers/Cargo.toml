@@ -31,6 +31,23 @@ redis = ["dep:blake3"]
 # and a real server when the run has one: what tests reach Redis through.
 # Only tests turn it on, so no deployable or released `jadpo` holds it.
 redis-testing = ["redis"]
+# The Kafka driver (area 11, "The Kafka driver"; chunk L2g): Kafka's own
+# protocol over the host's `Transport`, a topic read through a consumer
+# group and published to, SASL's PLAIN and SCRAM, and each batch codec.
+kafka = [
+    "dep:jadpo-value",
+    "dep:hmac",
+    "dep:sha2",
+    "dep:miniz_oxide",
+    "dep:snap",
+    "dep:lz4_flex",
+    "dep:ruzstd",
+    "tokio/io-util",
+]
+# The in-process Kafka double, the same double on a port of this machine,
+# and a real broker when the run names one: what tests reach Kafka
+# through. Only tests turn it on.
+kafka-testing = ["kafka"]
 
 [dependencies]
 jadpo-runtime.workspace = true
@@ -43,6 +60,12 @@ serde_json = { workspace = true, optional = true }
 tokio.workspace = true
 tokio-postgres = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
+hmac = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+miniz_oxide = { workspace = true, optional = true }
+snap = { workspace = true, optional = true }
+lz4_flex = { workspace = true, optional = true }
+ruzstd = { workspace = true, optional = true }
 
 # In a browser or a Workers isolate, randomness (for SCRAM's nonce) comes
 # from JavaScript.

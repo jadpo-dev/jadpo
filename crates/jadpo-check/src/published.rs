@@ -5,7 +5,8 @@
 //! chooses the public events each connection publishes. The connection is
 //! one with `driver: Driver.webhook`, which names one address, `url:`, and
 //! the secret each delivery is signed with, `secret:`
-//! ([`webhook_connections`]). Each listed event is a `public` event of one
+//! ([`webhook_connections`]), or one with `driver: Driver.kafka`, which
+//! names a topic ([`crate::kafka`]; chunk L2g). Each listed event is a `public` event of one
 //! of the app's own domains, or the built-in `AuditEntryRecorded` while an
 //! entity keeps an audit trail; it holds no `File` or `FileContents`,
 //! whose store and key mean nothing outside the app; and each is named
@@ -306,7 +307,7 @@ impl Publishing {
     }
 }
 
-const REASON: &str = "`publishing:` names each connection with `driver: Driver.webhook` that events leave the app through, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.";
+const REASON: &str = "`publishing:` names each connection with `driver: Driver.webhook` or `driver: Driver.kafka` that events leave the app through, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.";
 
 /// The connections `publishing:` names, read.
 #[salsa::tracked(returns(ref))]
@@ -344,17 +345,19 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
                     continue;
                 };
                 let span = node_span(&found.path, name.syntax());
-                if !hooks.list.iter().any(|hook| hook.name == connection) {
+                if !hooks.list.iter().any(|hook| hook.name == connection)
+                    && kinds.kind(&connection) != Some(ConnectionKind::Kafka)
+                {
                     let next = match kinds.kind(&connection) {
                         None => format!(
                             "Add `{connection}` to `connections:` with `driver: Driver.webhook`, or name one that has it"
                         ),
-                        Some(_) => "Name a connection with `driver: Driver.webhook`".to_string(),
+                        Some(_) => "Name a connection with `driver: Driver.webhook` or `driver: Driver.kafka`".to_string(),
                     };
                     reader.invalid(
                         span,
                         format!("`{connection}` isn't a connection events are published through"),
-                        "not a webhook's connection",
+                        "not a publishing connection",
                         &next,
                     );
                     continue;

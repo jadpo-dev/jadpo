@@ -41,6 +41,7 @@ pub(crate) fn table(
     let limits = &jadpo_check::rate_limits::binding_connections(db, project).list;
     let packages = &jadpo_check::connections::package_connections(db, project).connections;
     let hooks = &jadpo_check::published::webhook_connections(db, project).list;
+    let kafka = jadpo_check::kafka::kafka_connections(db, project);
     let mut table: Vec<Connection> = kinds
         .iter()
         .filter(|(name, kind)| keeps(name, kind))
@@ -150,6 +151,41 @@ pub(crate) fn table(
                         },
                         secret: setting(hook.secret.as_deref()?)?,
                     })
+                }
+                ConnectionKind::Kafka => {
+                    let topic = kafka.named(name).filter(|topic| topic.complete)?;
+                    let said = |written: &jadpo_check::kafka::KafkaText| match written {
+                        jadpo_check::kafka::KafkaText::Setting(field) => {
+                            setting(field).map(jadpo_std::connections::Said::Setting)
+                        }
+                        jadpo_check::kafka::KafkaText::Written(text) => {
+                            Some(jadpo_std::connections::Said::Written(text.clone()))
+                        }
+                    };
+                    let credential = match &topic.credential {
+                        Some(credential) => Some(jadpo_std::kafka::KafkaCredential {
+                            mechanism: credential.mechanism,
+                            username: said(&credential.username)?,
+                            password: setting(&credential.password)?,
+                        }),
+                        None => None,
+                    };
+                    ConnectionDriver::Kafka(Box::new(jadpo_std::kafka::KafkaPlan {
+                        brokers: said(topic.brokers.as_ref()?)?,
+                        topic: said(topic.topic.as_ref()?)?,
+                        group: match &topic.group {
+                            Some(group) => Some(said(group)?),
+                            None => None,
+                        },
+                        credential,
+                        tls: match &topic.tls {
+                            jadpo_check::databases::DatabaseTls::Roots => DatabaseTls::Roots,
+                            jadpo_check::databases::DatabaseTls::Authority(field) => {
+                                DatabaseTls::Authority(setting(field)?)
+                            }
+                            jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
+                        },
+                    }))
                 }
                 // A sign-in provider is identity's, read by its settings'
                 // names (area 8, "Providers"; chunk A7b).

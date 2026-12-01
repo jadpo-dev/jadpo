@@ -707,6 +707,15 @@ pub trait Host {
         let _ = connection;
         None
     }
+
+    /// The consumer of the Kafka connection `connection`, a member of its
+    /// consumer group kept between ticks (area 11, "The Kafka driver";
+    /// chunk L2g): a native host's driver, or a test's. `None` on a host
+    /// that reads no topic, as `jadpo dev`'s.
+    fn consumer(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::receiving::Consumer>> {
+        let _ = connection;
+        None
+    }
 }
 
 /// A host borrowed is the host: what a wrapper such as
@@ -834,6 +843,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn records(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::redis::Records>> {
         (**self).records(connection)
+    }
+
+    fn consumer(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::receiving::Consumer>> {
+        (**self).consumer(connection)
     }
 }
 

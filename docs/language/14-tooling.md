@@ -4197,6 +4197,7 @@ services](11-integrations.md)):
 | Workers | The disk | `Driver.s3`, such as Cloudflare R2 |
 | Workers | A service Jadpo runs without `host:` | `host:`, with where it is hosted |
 | Workers | SMTP on port 25 | Port 587 |
+| Workers | Kafka, whose consumer stays in its group between reads | A native deployable, or a Cloudflare queue the topic is brought to |
 | Native | A Cloudflare queue, which only a Worker receives | A package over Cloudflare's HTTP pull API |
 | Native | Cloudflare's rate-limiting binding as the store of its rate limits | Redis |
 

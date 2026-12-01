@@ -1284,6 +1284,10 @@ impl<H: Host> Host for AtClock<H> {
     fn records(&self, connection: &str) -> Option<Rc<dyn crate::redis::Records>> {
         self.host.records(connection)
     }
+
+    fn consumer(&self, connection: &str) -> Option<Rc<dyn crate::receiving::Consumer>> {
+        self.host.consumer(connection)
+    }
 }
 
 #[cfg(test)]

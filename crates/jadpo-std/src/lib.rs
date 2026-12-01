@@ -81,6 +81,7 @@ pub mod geography;
 pub mod http;
 mod isolation;
 pub mod jadpo_text;
+pub mod kafka;
 mod literal;
 mod locale;
 pub mod migration;
@@ -128,8 +129,8 @@ pub use enums::{
     HttpMethod, Idempotency, IndexKind, InvalidDay, LOCALE, MembershipScope, MoneyDisplay,
     MoneyPrecision, MoneySign, Month, NormalForm, OnDelete, PrivacyRequestKind,
     PrivacyRequestSource, ProviderEnvironment, RateLimitKey, Rounding, RouteAuthentication,
-    ScheduleTrigger, SearchLanguage, SignInMethod, SignInRefusal, SuccessStatus, Tenancy,
-    TextDirection, TextEncoding, TextFormat, TranslationReview, Trigger, UuidVersion,
+    SaslMechanism, ScheduleTrigger, SearchLanguage, SignInMethod, SignInRefusal, SuccessStatus,
+    Tenancy, TextDirection, TextEncoding, TextFormat, TranslationReview, Trigger, UuidVersion,
     VectorDistance, Weekday, ZONE, enums, variant_ordinal,
 };
 pub use format::{BuiltinFormat, Component, FormatLength, FormatPart, TimeFormatSpec};
