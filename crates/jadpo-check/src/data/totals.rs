@@ -237,15 +237,27 @@ pub(super) fn written(
     } else {
         None
     };
-    let condition = args.get(fields).map(|expr| tree::written(expr.syntax()));
+    let condition = args.get(fields).map(|expr| on_one_line(expr.syntax()));
     Some(TotalModel {
         kind,
-        written: tree::written(value.syntax()),
+        written: on_one_line(value.syntax()),
         counted,
         reference,
         summed,
         condition,
     })
+}
+
+/// `node` as written, on one line: `count(Cheer.story_id, Cheer.loud ==
+/// true)`.
+fn on_one_line(node: &jadpo_syntax::SyntaxNode) -> String {
+    node.text()
+        .to_string()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace("( ", "(")
+        .replace(" )", ")")
 }
 
 /// Every total in the project, read against the entities it counts.

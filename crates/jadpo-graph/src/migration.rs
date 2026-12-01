@@ -1968,7 +1968,9 @@ fn total_breaks(
         .values()
         .find(|check| check.column == total.column && check.rules.is_some())?;
     let bounds = check.rules.clone().unwrap_or_default();
-    if bounds.min.is_none() && bounds.max.is_none() {
+    // A count is never below 0, so only its `max:` can be passed; a sum's
+    // `min:` can be too.
+    if bounds.max.is_none() && (bounds.min.is_none() || total.part.is_none()) {
         return None;
     }
     let keeps = table::keeps(

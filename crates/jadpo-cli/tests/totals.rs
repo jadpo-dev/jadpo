@@ -251,7 +251,7 @@ action add_reader(name: Reader.name) -> Reader {
 action cheer_story(
     story_id: Story.id,
     reader_id: Reader.id,
-    loud: Bool
+    loud: Cheer.loud
 ) fails StoryNotFound, ReaderNotFound -> Cheer {
     return attempt Cheer.create {
         set: {
@@ -312,11 +312,11 @@ action remove_reader(reader_id: Reader.id) fails ReaderNotFound -> Unit {
 ",
     ),
     (
-        "domains/news/actions/vote.jadpo",
+        "domains/news/actions/cast_vote.jadpo",
         "use news/entities { Story, StoryNotFound, Vote }
 
 /// Votes on a story.
-action vote(story_id: Story.id) fails StoryNotFound -> Vote {
+action cast_vote(story_id: Story.id) fails StoryNotFound -> Vote {
     return attempt Vote.create {
         set: {
             story_id: story_id
@@ -410,6 +410,9 @@ fn project(name: &str) -> PathBuf {
     root
 }
 
+/// A seed for each invocation, so each makes identities of its own.
+static SEEDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(7);
+
 /// Runs `action` with `args` on `host`, as one invocation.
 async fn call(
     program: &Program,
@@ -419,7 +422,7 @@ async fn call(
 ) -> Outcome {
     let id = program.plan().find(action).expect("the action");
     let env = Env {
-        seed: Some(7),
+        seed: Some(SEEDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
         clock: Clock::TEST,
     };
     let mut ctx = Ctx::of(program, host, env);
@@ -932,8 +935,8 @@ fn a_cascade_and_a_purge_take_their_records_off() {
         );
         // Two votes; one withdrawn, hidden but still counted until it is
         // purged.
-        let first = id_of(&ctx_call("vote", vec![tide.clone()]).await);
-        ctx_call("vote", vec![tide.clone()]).await;
+        let first = id_of(&ctx_call("cast_vote", vec![tide.clone()]).await);
+        ctx_call("cast_vote", vec![tide.clone()]).await;
         ctx_call("withdraw_vote", vec![first]).await;
         assert_eq!(
             rows(
@@ -1025,10 +1028,11 @@ entity Story {
 fn a_migration_works_a_total_out_from_the_records_there() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("totals-q17-migration");
     let _ = fs::remove_dir_all(&root);
-    for (path, text) in TYPES
-        .iter()
-        .filter(|(path, _)| !path.contains("todo_count") && !path.contains("project_full"))
-    {
+    for (path, text) in TYPES.iter().filter(|(path, _)| {
+        !path.contains("todo_count")
+            && !path.contains("project_full")
+            && !path.ends_with("/count.jadpo")
+    }) {
         write(&root, path, text);
     }
     write(&root, "domains/news/entities/story.jadpo", UNCOUNTED);
@@ -1092,6 +1096,11 @@ entity Story {
 }
 ";
     write(&root, "domains/news/entities/story.jadpo", counted);
+    write(
+        &root,
+        "domains/news/types/count.jadpo",
+        "/// How many of something.\ntype Count = Int {\n    min: 0\n}\n",
+    );
     ok(&jadpo(&root, &["migrate", "new", "count_cheers"]));
     let names = migrations(&root);
     assert_eq!(names.len(), 2, "{names:?}");
@@ -1100,7 +1109,7 @@ entity Story {
         "ALTER TABLE \"story\" ADD COLUMN \"cheers\" bigint NOT NULL DEFAULT 0;",
         "-- step: keep each total of a table there before, working it out with the table locked against writes\nLOCK TABLE \"cheer\" IN SHARE ROW EXCLUSIVE MODE;\nCREATE OR REPLACE FUNCTION \"jadpo_cheer_totals\"()",
         "CREATE TRIGGER \"jadpo_totals_insert\" AFTER INSERT ON \"cheer\" REFERENCING NEW TABLE AS \"jadpo new\" FOR EACH STATEMENT EXECUTE FUNCTION \"jadpo_cheer_totals\"();",
-        "UPDATE \"story\" AS \"jadpo total\" SET \"loud\" = coalesce((SELECT count(*) FROM \"cheer\" WHERE \"cheer\".\"story_id\" = \"jadpo total\".\"id\" AND (\"loud\" = true)), 0)",
+        "UPDATE \"story\" AS \"jadpo total\" SET \"loud\" = coalesce((SELECT count(*) FROM \"cheer\" WHERE \"cheer\".\"story_id\" = \"jadpo total\".\"id\" AND (\"loud\" = TRUE)), 0)",
     ] {
         assert!(added.contains(line), "{line}\n{added}");
     }
@@ -1188,6 +1197,12 @@ entity Story {
                 "    quiet: Few {\n        total: count(Cheer.story_id, Cheer.loud == false)\n    }\n\n    policy: {",
             ),
     );
+    // The actions that add and move cheers would map its bound; this
+    // build has none.
+    for action in ["cheer_story", "move_cheer"] {
+        fs::remove_file(root.join(format!("domains/news/actions/{action}.jadpo")))
+            .expect("removed");
+    }
     ok(&jadpo(&root, &["migrate", "new", "count_quiet"]));
     let refused = jadpo(&root, &["migrate", "apply", "--url", &url]);
     assert_ne!(refused.code, 0, "{}", refused.stdout);
