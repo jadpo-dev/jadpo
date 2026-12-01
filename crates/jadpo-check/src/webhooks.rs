@@ -90,6 +90,9 @@ pub struct WebhookModel {
     /// The app's action that answers each event needing a reply, by the
     /// event's key (chunk 7.7b).
     pub replies: Vec<(Key, Key)>,
+    /// Where its `secret:` is written, the file and its line: what a
+    /// request's path names as its route's place (chunk E1c).
+    pub place: (String, u32),
 }
 
 impl WebhookModel {
@@ -229,6 +232,10 @@ pub fn webhooks(db: &dyn Db, project: Project) -> Webhooks {
             store,
             events,
             replies,
+            place: (
+                path.clone(),
+                crate::events::location_line(db, project, path, *start),
+            ),
         });
     }
     out

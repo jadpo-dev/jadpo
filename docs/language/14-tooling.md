@@ -264,6 +264,11 @@ both in the report; `jadpo trace <id>` shows the trace.
 The footer counts the paths through the app the tests' requests took,
 and `--full` lists them under each route
 ([Coverage by path](17-debugging-and-review.md#coverage-by-path)).
+`--production <file>` reads production path counts exported from your
+monitoring tool, and lists the paths production took that no test
+takes, the busiest first, and those it hasn't used for 90 days, as
+candidates for removal; a file that isn't them is
+[`cli.production_counts`](../errors/cli.production_counts.md).
 
 `jadpo test --kind contract` runs the tests that reach a provider
 operation against the provider's sandbox, as a scheduled job runs it:
@@ -1464,7 +1469,13 @@ error shown), `cli.approval_arguments` for an argument, a `--before` git
 doesn't know or nothing to compare with, and `acceptance.base_missing` for
 a base the clone doesn't hold. With no before side, what
 [a first record holds](18-records-and-manifest.md#what-a-first-record-holds)
-is still written, as all the report holds.
+is still written, as all the report holds. The report says the queries
+the change adds to each route, schedule and subscriber, and with
+`--production <file>`, production path counts exported from your
+monitoring tool, how much of what production uses the change touches
+([Production in review](17-debugging-and-review.md#production-in-review));
+a file that isn't them is
+[`cli.production_counts`](../errors/cli.production_counts.md).
 
 ### `jadpo declines list` and `clear`
 
@@ -2241,8 +2252,8 @@ last 500 requests' worth in `build/dev/telemetry/`
 ([Traces, metrics and logs in development](17-debugging-and-review.md#traces-metrics-and-logs-in-development)).
 Each takes `--json` and the same filters, which choose requests:
 `--route`, `--action`, `--domain`, `--failure`, `--slower-than` and
-`--request`; `jadpo traces` and `jadpo logs` take `--path` too, a path's
-number or its key ([Path IDs](16-built-in-services.md#path-ids)).
+`--request` and `--path`, a path's number or its key ([Path
+IDs](16-built-in-services.md#path-ids)).
 `--follow` keeps printing as new ones arrive.
 
 - `jadpo traces` is a table of the requests, oldest first: each one's id,

@@ -1665,6 +1665,159 @@ fn a_deployable_s_paths_draw_as_jadpo_dev_s_do() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// A webhook's path on a native deployable (area 16, "Path IDs"; chunk
+/// E1c): compiled, the shop of `webhooks.rs` sends Acme Pay's signed
+/// payment and a forged one each on its payments connection's path, the
+/// runtime's own answer with none of the app's code, which `jadpo path`
+/// draws against the deployable's build as against `jadpo dev`'s, with
+/// the same key the interpreter gives there.
+#[test]
+fn a_deployable_s_webhook_carries_its_connections_path() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/webhook-paths");
+    let _ = fs::remove_dir_all(root.join("domains"));
+    for (path, text) in super::webhooks::files() {
+        let text = match path.as_str() {
+            // Its records' database named, which a deployable reads its
+            // address for, and its telemetry sent to the collector.
+            "app.jadpo" => text
+                .replacen(
+                    "application {\n",
+                    "application {\n    telemetry: {\n        endpoint: config.collector\n    }\n",
+                    1,
+                )
+                .replacen(
+                    "    connections: {\n",
+                    "    connections: {\n        main: {\n            driver: Driver.postgres\n            url: config.database_url\n        }\n",
+                    1,
+                ),
+            "config.jadpo" => text.replacen(
+                "config {\n",
+                "config {\n    collector: Url\n    database_url: PostgresUrl\n",
+                1,
+            ),
+            _ => text,
+        };
+        let at = root.join(&path);
+        fs::create_dir_all(at.parent().expect("a folder")).expect("folders");
+        if fs::read_to_string(&at).ok().as_deref() != Some(text.as_str()) {
+            fs::write(&at, text).expect("written");
+        }
+    }
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let binary = root.join("build/target/app/app");
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let connection = server.create_database("webhook_paths").expect("a database");
+    apply(&connection, &migrations(&root));
+    let url = as_url(&connection);
+    let collector = super::telemetry::Collector::start();
+    let (mut child, lines) = start(
+        &binary,
+        &[
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            ("DATABASE_URL", url.as_str()),
+            ("COLLECTOR", collector.address.as_str()),
+            ("PAYMENTS_KEY", "key_test"),
+            ("PAYMENTS_ENVIRONMENT", "sandbox"),
+            ("PAYMENTS_WEBHOOK_SECRET", super::webhooks::PAY_SECRET),
+            ("MAIL_KEY", "key_test"),
+            ("MAIL_ADDRESS", "https://mail.example"),
+            ("MAIL_WEBHOOK_SECRET", super::webhooks::MAIL_SECRET),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"]
+        .as_str()
+        .expect("its address")
+        .to_string();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let body = super::webhooks::payment("evt_native", "pi_native", now as i64);
+    let signed = |secret: &str| {
+        let mac = super::webhooks::hmac(secret.as_bytes(), format!("{now}.{body}").as_bytes());
+        format!("t={now},v1={}", super::webhooks::hex(&mac))
+    };
+    let mut ids = Vec::new();
+    for (secret, status) in [
+        (super::webhooks::PAY_SECRET, 204),
+        ("whsec_someone_else", 401),
+    ] {
+        let signature = signed(secret);
+        let (answered, head, _) = exchanged_with(
+            &address,
+            "POST",
+            "/webhooks/payments",
+            &[("Stripe-Signature", signature.as_str())],
+            &body,
+        );
+        assert_eq!(answered, status, "{head}");
+        let id = head
+            .lines()
+            .find_map(|line| {
+                let (header, value) = line.split_once(':')?;
+                header
+                    .eq_ignore_ascii_case("x-request-id")
+                    .then(|| value.trim().to_string())
+            })
+            .expect("a request id");
+        ids.push(id);
+    }
+    let received = collector.wait_for(|received| {
+        let payloads: Vec<Value> = received
+            .iter()
+            .filter(|one| one.path == "/v1/traces")
+            .filter_map(|one| serde_json::from_str(&one.body).ok())
+            .collect();
+        super::path_ids::roots(&payloads).len() >= 2
+    });
+    let payloads: Vec<Value> = received
+        .iter()
+        .filter(|one| one.path == "/v1/traces")
+        .filter_map(|one| serde_json::from_str(&one.body).ok())
+        .collect();
+    let build = payloads[0]["resourceSpans"][0]["resource"]["attributes"]
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|attribute| attribute["key"] == "jadpo.build")
+        })
+        .and_then(|attribute| attribute["value"]["stringValue"].as_str())
+        .expect("the build")
+        .to_string();
+    let paths = super::path_ids::paths_of(&super::path_ids::roots(&payloads), &ids);
+    // Kept or forged, the same way: the runtime's own answer.
+    assert_eq!(paths[0], paths[1]);
+    for build in [build.as_str(), "dev"] {
+        let (code, out, err) =
+            super::path_ids::jadpo(&root, &["path", build, &paths[0].0, "--json"]);
+        assert_eq!(code, 0, "{out}{err}");
+        let document: Value = serde_json::from_str(&out).expect("JSON");
+        assert_eq!(document["data"]["key"], paths[0].1.as_str(), "{out}");
+        assert_eq!(
+            document["data"]["route"]["id"], "route POST /webhooks/payments",
+            "{out}"
+        );
+    }
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// Two servers counting their rate limits in one Redis store (area 16,
 /// "Where the counts are kept"; chunk Q8): the requests of
 /// `route_limits.rs` sent to each in turn get the answers one server gives,

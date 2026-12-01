@@ -714,6 +714,10 @@ pub struct Plan {
     /// Each query and action `jadpo call` can run, in a plan built for it
     /// ([`Plan::for_calls`]).
     call_targets: Vec<CallTarget>,
+    /// Where each connection receiving webhooks writes its `secret:`, by
+    /// the connection's name: the place a webhook's request's path names
+    /// as its route's ([`Plan::control_flow`]; chunk E1c).
+    webhook_places: BTreeMap<String, (String, u32)>,
 }
 
 /// A query or action `jadpo call` can run (area 17; chunk E0d): what it
@@ -2289,6 +2293,11 @@ impl Plan {
             build,
             call_numbers,
             call_targets,
+            webhook_places: jadpo_check::webhooks::webhooks(db, project)
+                .routes
+                .iter()
+                .map(|route| (route.connection.clone(), route.place.clone()))
+                .collect(),
         }
     }
 
@@ -2458,25 +2467,10 @@ impl Plan {
     /// The control flow the paths of requests a program made from this
     /// plan takes decode against (area 16, "Path IDs"; chunk E1): its
     /// route table in order, each route's place and the action it runs,
-    /// and each callable's flow, by key.
+    /// then each webhook's places, a reply's with the action answering it
+    /// (chunk E1c), and each callable's flow, by key.
     pub fn control_flow(&self) -> jadpo_graph::manifest::ControlFlow {
-        let routes = self
-            .runtime()
-            .routes
-            .routes
-            .iter()
-            .map(|route| jadpo_graph::manifest::FlowRoute {
-                id: route.key.clone(),
-                file: route.file.clone(),
-                line: route.line,
-                runs: match route.run {
-                    jadpo_std::http::Run::Action(callable) => self
-                        .callable(callable)
-                        .map(|callable| callable.key.as_str().to_string()),
-                    _ => None,
-                },
-            })
-            .collect();
+        let routes = self.flow_routes();
         let key_of = |number: u32| {
             self.callable(number)
                 .map(|callable| callable.key.as_str().to_string())
@@ -2497,6 +2491,44 @@ impl Plan {
             })
             .collect();
         jadpo_graph::manifest::ControlFlow { routes, flows }
+    }
+
+    /// The route table a request's path names its route in: the routes in
+    /// order, then each webhook's places (chunk E1c), each with its place
+    /// in the source and the action it runs.
+    pub fn flow_routes(&self) -> Vec<jadpo_graph::manifest::FlowRoute> {
+        let mut routes: Vec<jadpo_graph::manifest::FlowRoute> = self
+            .runtime()
+            .routes
+            .routes
+            .iter()
+            .map(|route| jadpo_graph::manifest::FlowRoute {
+                id: route.key.clone(),
+                file: route.file.clone(),
+                line: route.line,
+                runs: match route.run {
+                    jadpo_std::http::Run::Action(callable) => self
+                        .callable(callable)
+                        .map(|callable| callable.key.as_str().to_string()),
+                    _ => None,
+                },
+            })
+            .collect();
+        let webhooks = &self.runtime().providers.webhooks;
+        for place in jadpo_std::path_ids::webhook_places(webhooks) {
+            let (file, line) = webhooks
+                .get(place.webhook)
+                .and_then(|webhook| self.webhook_places.get(&webhook.connection))
+                .cloned()
+                .unwrap_or_default();
+            routes.push(jadpo_graph::manifest::FlowRoute {
+                id: place.key,
+                file,
+                line,
+                runs: place.action.map(str::to_string),
+            });
+        }
+        routes
     }
 
     /// The number of the callable with key `key`.

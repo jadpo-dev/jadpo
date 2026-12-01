@@ -2540,7 +2540,9 @@ the report shows as `what ran`, `clock` and `fakes`, each line of `ran`
 whole and every line kept, and the `rerun` command, which works from where
 the command ran. `counts.paths` counts the paths through the app the
 tests' requests took, and `--full` lists them in `paths`
-([Coverage by path](17-debugging-and-review.md#coverage-by-path)). A fault with the same kind, reason and
+([Coverage by path](17-debugging-and-review.md#coverage-by-path)); with
+`--production <file>`, `production` holds the paths production took that
+no test takes and those it hasn't used for 90 days. A fault with the same kind, reason and
 next step as an earlier test's has `sameAs`, that test's `order`, in place
 of its `reason`, `next` and `stack`. `--full` lists every test, gives each
 fault whole, and keeps the fields that are `null` or empty. Part of the

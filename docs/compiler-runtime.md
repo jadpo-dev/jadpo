@@ -3354,6 +3354,30 @@ recorded bytes given by `Ctx::replay_random_on_request` once the request's
 route is found. Proved by `crates/jadpo-cli/tests/path_coverage.rs` and
 `replay.rs`, and in `deployable.rs` from a native deployable.
 
+**Webhook paths, per-path metrics and production counts** (area 16,
+"Path IDs"; area 17, "Coverage by path", "Production in review" and
+"Query cost of a change"; chunk E1c). A path's first digit is a place in
+the route table followed by the webhooks' places
+(`jadpo_std::path_ids::webhook_places`: one a connection, then one an
+action its `replies:` names), whose count the trie keeps
+(`Routes::path_places`); the HTTP component starts a webhook's path once
+its address is counted, and a reply's action restarts it at its own
+place, as its root, before it runs (`webhooks::replies`). The plan's
+`flow_routes` gives the same table to the manifest. The OTLP writer puts
+the request's path on `http.server.request.duration` beside its root
+span. `jadpo_graph::production` reads production path counts as
+untrusted data and places each counted key against a build's `Tables`
+(its control flow, and `jadpo dev`'s and each deployable's route
+tables), trying each number a key was counted under until one gives its
+key. `jadpo test --production` compares the placed paths with
+`Run::paths`; `jadpo approval` keeps the before side's tables and query
+report in `build/before/<commit>/` and `jadpo_check::approval::evidence`
+works out what a change touches, by the digests of what each path ran,
+and what it adds to each route's queries. Proved by
+`crates/jadpo-cli/tests/production_counts.rs`, `webhooks.rs`,
+`webhook_replies.rs` and `telemetry.rs`, the last from `jadpo dev` and a
+native deployable alike.
+
 **The request guarantees,** in the same component. A body
 over `BODY_LIMIT` (1 MB) is 413 before routing; the native host stops
 holding a body there and marks the request `too_large`. Health

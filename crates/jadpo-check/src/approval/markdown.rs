@@ -246,6 +246,9 @@ pub fn render(report: &Report) -> String {
         out.push('\n');
     }
 
+    production(&mut out, report);
+    queries(&mut out, report);
+
     let _ = writeln!(out, "## Other behaviour\n");
     for section in &report.other {
         other(&mut out, section);
@@ -307,6 +310,83 @@ pub fn render(report: &Report) -> String {
         out.pop();
     }
     out
+}
+
+/// How much of what production uses the change touches, when counts were
+/// given (chunk E1c).
+fn production(out: &mut String, report: &Report) {
+    let Some(traffic) = &report.traffic else {
+        return;
+    };
+    let _ = writeln!(out, "## What production uses\n");
+    let _ = writeln!(
+        out,
+        "From the production path counts given: the change {}. A path is touched when a declaration it ran, its route, an action or function it entered or a query it called, changed or went.\n",
+        traffic.said()
+    );
+    if traffic.touched.is_empty() {
+        return;
+    }
+    let _ = writeln!(out, "| Route | Path | Requests | Failed | Changed on it |");
+    let _ = writeln!(out, "|---|---|---|---|---|");
+    for path in &traffic.touched {
+        let changed: Vec<String> = path
+            .changed
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect();
+        let _ = writeln!(
+            out,
+            "| `{}` | {} `{}` | {} | {} | {} |",
+            path.route,
+            path.path,
+            path.key,
+            path.requests,
+            path.failed,
+            changed.join(", ")
+        );
+    }
+    out.push('\n');
+}
+
+/// The queries each route, schedule and subscriber sends that changed
+/// (chunk E1c).
+fn queries(out: &mut String, report: &Report) {
+    let _ = writeln!(out, "## Query cost\n");
+    if report.queries.is_empty() {
+        let _ = writeln!(
+            out,
+            "No route, schedule or subscriber sends more or fewer queries than before.\n"
+        );
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "The most queries one request or run sends, as the query report counts them on each side.\n"
+    );
+    let requests = report.traffic.is_some();
+    if requests {
+        let _ = writeln!(out, "| Runs | Before | After | Requests in production |");
+        let _ = writeln!(out, "|---|---|---|---|");
+    } else {
+        let _ = writeln!(out, "| Runs | Before | After |");
+        let _ = writeln!(out, "|---|---|---|");
+    }
+    for cost in &report.queries {
+        let shown = format!("`{}`", cost.shown());
+        match (requests, cost.requests) {
+            (true, Some(n)) if cost.runs == "route" => {
+                let _ = writeln!(out, "| {shown} | {} | {} | {n} |", cost.before, cost.after);
+            }
+            (true, _) => {
+                let _ = writeln!(out, "| {shown} | {} | {} | – |", cost.before, cost.after);
+            }
+            (false, _) => {
+                let _ = writeln!(out, "| {shown} | {} | {} |", cost.before, cost.after);
+            }
+        }
+    }
+    out.push('\n');
 }
 
 fn other(out: &mut String, section: &Section) {
