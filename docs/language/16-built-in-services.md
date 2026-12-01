@@ -4606,7 +4606,10 @@ use notes/entities { Member }
 use notes/failures { AlreadyAMember }
 
 /// Makes a member, who may ask for the news.
-action become_member(email: Member.email, wants_news: Member.wants_news) fails AlreadyAMember -> Member {
+action become_member(
+    email: Member.email,
+    wants_news: Member.wants_news
+) fails AlreadyAMember -> Member {
     return attempt Member.create {
         set: {
             email: email

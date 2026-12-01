@@ -2173,6 +2173,7 @@ mod tests {
                 "data.personal_unread",
                 "email.field_unused",
                 "email.health_problem",
+                "email.sent_in_bulk",
                 "library.similar_exists",
                 "package.standard_candidate",
                 "policy.call_ungranted",
