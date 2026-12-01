@@ -508,6 +508,10 @@ rules! {
         "A stored field, written `Entity.field`, is read anywhere but an update by `id` of that record";
     DATA_STORED_VALUE_UNPROVEN: "data.stored_value_unproven", area 6, Error, Human,
         "An update by `id` works out a new value from a stored field, and the value could break its type's rules, or it leaves a field an entity's rule reads as stored, and the database can't check the rule";
+    DATA_TOTAL_INVALID: "data.total_invalid", area 5, Error, Agent,
+        "A field's `total:` isn't a count or a sum of another entity's records that refer to its own, kept in the same domain and database";
+    DATA_TOTAL_TYPE: "data.total_type", area 5, Error, Agent,
+        "A total's type doesn't fit what it totals: a count is built on `Int` with `min: 0`, a sum on what it adds up, and either allows 0";
     DATA_UNIQUE_DECIMAL_PLACES: "data.unique_decimal_places", area 5, Error, Agent,
         "A unique rule covers a field kept as JSON that holds a percentage, or another value whose places its type doesn't fix, which its JSON can write two ways";
     DATA_UNIQUE_NULLABLE_FIELD: "data.unique_nullable_field", area 5, Error, Agent,

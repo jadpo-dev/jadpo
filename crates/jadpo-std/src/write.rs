@@ -397,6 +397,13 @@ pub struct FieldProbe {
     pub params: Vec<WriteParam>,
 }
 
+/// The suffix of the check holding a total's bound (area 5, "Totals the
+/// runtime keeps"; chunk Q17), `project_todo_count_total`: a write to a
+/// counted record that would take the total past it is refused by the
+/// database, a conflict its `conflict:` block maps, keyed by the total,
+/// where any other check broken is Jadpo's own mistake.
+pub const TOTAL_CHECK_SUFFIX: &str = "total";
+
 /// How many records one purge batch deletes at most (area 5: "in small
 /// audited batches"), each batch its own transaction.
 pub const PURGE_BATCH: u32 = 500;

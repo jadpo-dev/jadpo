@@ -224,6 +224,7 @@ mod test_command;
 mod thresholds;
 mod tick_deletes;
 mod token_subjects;
+mod totals;
 mod translation_exchange;
 mod translation_jadpo;
 mod translation_tooling;

@@ -42,6 +42,10 @@ pub(crate) struct Tables {
     tables: Vec<(String, String)>,
     /// Each entity's name, with the entities whose references point at it.
     referrers: BTreeMap<String, BTreeSet<String>>,
+    /// Each entity whose records a total counts, with the entities the
+    /// totals are kept on (area 5, "Totals the runtime keeps"; chunk Q17):
+    /// the database moves those as it changes these.
+    totalled: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Tables {
@@ -58,6 +62,13 @@ impl Tables {
                 }
             }
         }
+        let mut totalled: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for total in jadpo_check::data::totals::totals(db, project).iter() {
+            totalled
+                .entry(total.counted.clone())
+                .or_default()
+                .insert(total.entity.clone());
+        }
         Tables {
             tables: model
                 .entities
@@ -65,7 +76,23 @@ impl Tables {
                 .map(|entity| (entity.name.clone(), jadpo_sql::ident(&entity.table)))
                 .collect(),
             referrers,
+            totalled,
         }
+    }
+
+    /// The entities whose totals the database moves as it changes records
+    /// of `changed`, and of those, to the end (chunk Q17).
+    fn totals_of(&self, changed: &BTreeSet<String>) -> BTreeSet<String> {
+        let mut out: BTreeSet<String> = BTreeSet::new();
+        let mut pending: Vec<&String> = changed.iter().collect();
+        while let Some(entity) = pending.pop() {
+            for kept in self.totalled.get(entity).into_iter().flatten() {
+                if out.insert(kept.clone()) {
+                    pending.push(kept);
+                }
+            }
+        }
+        out
     }
 
     /// The entities whose tables `statements` name, in name order.
@@ -729,7 +756,7 @@ impl<'t> Caching<'t> {
             return self.everything();
         }
         let own = write.entity.as_str();
-        let reached: BTreeSet<String> = if write.op == WriteOp::Delete {
+        let mut reached: BTreeSet<String> = if write.op == WriteOp::Delete {
             let mut reached = self
                 .tables
                 .with_referrers(BTreeSet::from([own.to_string()]));
@@ -738,6 +765,16 @@ impl<'t> Caching<'t> {
         } else {
             BTreeSet::new()
         };
+        // The records whose totals count what it changes, and what its
+        // cascade does, whole: the database moves their totals itself
+        // (chunk Q17).
+        let mut changed = reached.clone();
+        changed.insert(own.to_string());
+        for kept in self.tables.totals_of(&changed) {
+            if kept != own {
+                reached.insert(kept);
+            }
+        }
         self.by_store
             .iter()
             .filter_map(|(store, read)| {
@@ -777,9 +814,12 @@ impl<'t> Caching<'t> {
         if self.by_store.is_empty() {
             return Vec::new();
         }
-        let changed = self
+        let mut changed = self
             .tables
             .with_referrers(BTreeSet::from([purge.entity.clone()]));
+        // And those whose totals count them (chunk Q17).
+        let totals = self.tables.totals_of(&changed);
+        changed.extend(totals);
         self.by_store
             .iter()
             .filter_map(|(store, read)| {

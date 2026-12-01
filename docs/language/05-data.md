@@ -681,59 +681,460 @@ WHERE "id" = $2
 ### Totals the runtime keeps
 
 A count or a sum of related records can be kept on the record they belong
-to, such as how many readers cheered a story, so a list shows it and is ordered by
-it without counting each time. The field says what it totals with
-`total:`, and Jadpo keeps it right on every write to the records it
+to, such as how many readers cheered a story, so a list shows it and is
+ordered by it without counting each time. The field says what it totals
+with `total:`, and Jadpo keeps it right on every write to the records it
 counts, in the same transaction:
 
-```jadpo fragment
-type CheerCount = Int {
-    min: 0
-}
+```jadpo check project=totals file=app.jadpo hidden
+use news/entities { Fan }
 
-entity Story {
-    id: Uuid
-    cheers: CheerCount {
-        total: count(Cheer.story_id)
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        erasures: {
+            driver: Driver.postgres
+        }
+    }
+    schedules: {
+        store: main
+    }
+    privacy: {
+        erasure_log: {
+            store: erasures
+        }
     }
 }
 
+principal {
+    user: {
+        subject: Fan.handle
+    }
+}
+
+authentication {
+    api_token: {}
+}
+```
+
+```jadpo check project=totals file=domains/news/types/handle.jadpo hidden
+/// The name a fan goes by.
+type Handle = Text {
+    max_length: 40
+}
+```
+
+```jadpo check project=totals file=domains/news/types/headline.jadpo hidden
+/// What a story is called.
+type Headline = Text {
+    max_length: 120
+}
+```
+
+```jadpo check project=totals file=domains/news/types/cheer_count.jadpo
+/// How many readers cheered a story.
+type CheerCount = Int {
+    min: 0
+}
+```
+
+```jadpo check project=totals file=domains/news/entities/fan.jadpo hidden
+use news/types { Handle }
+
+/// Someone who follows the news, who may erase only themselves.
+entity Fan {
+    id: Uuid
+    handle: Handle {
+        unique: true
+        personal: PersonalData.identifying
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+        delete: [id]
+    }
+
+    person: true
+}
+```
+
+```jadpo check project=totals file=domains/news/entities/story.jadpo migrate=initial
+use news/entities { Cheer }
+use news/types { CheerCount, Headline }
+
+/// A story anyone may read, with how many readers cheered it.
+entity Story {
+    id: Uuid
+    headline: Headline
+    cheers: CheerCount {
+        total: count(Cheer.story_id)
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=totals file=domains/news/entities/cheer.jadpo
+use news/entities { Fan, Story }
+
+/// A fan's cheer for a story, which only they may see.
 entity Cheer {
     id: Uuid
     story_id: Story.id {
         on_delete: OnDelete.cascade
     }
+    fan_id: Fan.id {
+        on_delete: OnDelete.cascade
+        erase: Erasure.deleted
+    }
+
+    policy: {
+        create: [fan_id]
+        read: [fan_id]
+        update: [fan_id]
+        delete: [fan_id]
+    }
+}
+```
+
+Each cheer is its reader's alone, and every reader of a story sees how
+many it has, so the count shows what the cheers' policy keeps from them.
+That is the editor's decision, made once in an acceptance (who may read
+a total is below):
+
+```jadpo check project=totals file=acceptances/20261130T0900_public_cheer_count.jadpo
+/// Sam Okafor (editor), in chat on 2026-11-30: "Show everyone how many cheers a story has; who cheered stays private."
+acceptance {
+    changes: {
+        "news.Cheer.story_id -> news.Story.cheers": PolicyChange.field_copied
+    }
+}
+```
+
+The actions write cheers as any action writes records, and none of them
+names the count:
+
+```jadpo check project=totals file=domains/news/actions/cheer_story.jadpo
+use news/entities { Cheer, Story, StoryNotFound }
+
+/// The caller cheers a story.
+action cheer_story(story_id: Story.id, me: Principal.user) fails StoryNotFound -> Cheer {
+    return attempt Cheer.create {
+        set: {
+            story_id: story_id
+            fan_id: me.id
+        }
+    }
+}
+```
+
+```jadpo check project=totals file=domains/news/actions/move_cheer.jadpo hidden
+use news/entities { Cheer, CheerNotFound, Story, StoryNotFound }
+
+/// Moves one of the caller's cheers to another story.
+action move_cheer(
+    cheer_id: Cheer.id,
+    story_id: Story.id,
+    me: Principal.user
+) fails CheerNotFound, StoryNotFound -> Cheer {
+    return attempt Cheer.update(cheer_id) {
+        set: {
+            story_id: story_id
+        }
+    }
+}
+```
+
+```jadpo check project=totals file=domains/news/actions/take_back.jadpo hidden
+use news/entities { Cheer, CheerNotFound }
+
+/// Takes one of the caller's cheers back.
+action take_back(cheer_id: Cheer.id, me: Principal.user) fails CheerNotFound -> Unit {
+    attempt Cheer.delete(cheer_id)
+}
+```
+
+```jadpo check project=totals file=domains/news/actions/stop_following.jadpo hidden
+use news/entities { Fan, FanNotFound }
+
+/// The caller stops following: their account goes, and their cheers with it.
+action stop_following(me: Principal.user) fails FanNotFound -> Unit {
+    attempt Fan.delete(me.id)
+}
+```
+
+```jadpo check project=totals file=domains/news/actions/forget_me.jadpo hidden
+use news/entities { Fan, FanNotFound }
+
+/// Erases the caller, and every cheer of theirs.
+action forget_me(me: Principal.user) fails FanNotFound -> Unit {
+    attempt Fan.erase(me.id)
+}
+```
+
+A query orders and filters by a total as by any field:
+
+```jadpo check project=totals file=domains/news/queries/most_cheered.jadpo
+use news/entities { Story }
+
+/// The stories readers cheered most.
+query most_cheered() -> List<Story> {
+    from: Story
+    order: [Story.cheers desc]
+    limit: 10
+}
+```
+
+This test runs on PostgreSQL, interpreted and compiled. The count holds
+through a create, a move, a delete, a cascade and an erasure:
+
+```jadpo check project=totals file=domains/news/actions/cheer_story.test.jadpo
+use news/entities { Cheer, Story }
+use news/actions { forget_me, move_cheer, stop_following, take_back }
+use news/queries { most_cheered }
+
+test "the cheer count holds through every write to the cheers" {
+    var ann: Principal.user = Principal.user(
+        make.Fan {
+            handle: "ann"
+        }
+    )
+    var cyd: Principal.user = Principal.user(
+        make.Fan {
+            handle: "cyd"
+        }
+    )
+    var harbour: Story = make.Story {
+        headline: "The harbour reopens"
+    }
+    var comet: Story = make.Story {
+        headline: "A comet returns"
+    }
+    attempt cheer_story(harbour.id, ann)
+    var cyds: Cheer = attempt cheer_story(harbour.id, cyd)
+    var anns: Cheer = attempt cheer_story(comet.id, ann)
+    var cheered_twice: Story = attempt Story.get(harbour.id)
+    assert cheered_twice.cheers == 2
+    assert list.map(most_cheered(), story -> story.cheers) == [2, 1]
+
+    // A move takes the cheer off one story and adds it to the other.
+    attempt move_cheer(cyds.id, comet.id, cyd)
+    var harbour_after: Story = attempt Story.get(harbour.id)
+    var comet_after: Story = attempt Story.get(comet.id)
+    assert harbour_after.cheers == 1
+    assert comet_after.cheers == 2
+
+    attempt take_back(anns.id, ann)
+    var one_left: Story = attempt Story.get(comet.id)
+    assert one_left.cheers == 1
+
+    // Cyd's account goes, and their cheer with it, by its cascade.
+    attempt stop_following(cyd)
+    var after_leaving: Story = attempt Story.get(comet.id)
+    assert after_leaving.cheers == 0
+
+    // Erasing Ann deletes her last cheer.
+    attempt forget_me(ann)
+    var ann_erased: Story = attempt Story.get(harbour.id)
+    assert ann_erased.cheers == 0
 }
 ```
 
 - **What it totals.** `count(Cheer.story_id)` counts the records whose
   reference names this one: a reference to this entity from another
-  entity of the same domain and store. `sum(Pledge.fund_id,
-  Pledge.amount)` adds up a field of those records: an `Int`, a `Decimal`
-  with a `scale:`, or an amount of money whose type fixes its currency.
-  Either takes a condition on the counted record's own stored fields last,
-  `count(Comment.story_id, Comment.hidden == false)`, written as a
-  lifecycle's `when:` is but without `clock.now`, since a total changes
-  only when a record does. It counts every linked record its condition
-  holds of, hidden ones included; a condition on the field a lifecycle
-  sets leaves those out.
+  entity of the same domain and store. `sum(Pledge.appeal_id,
+  Pledge.amount)` adds up a field of those records: a required `Int`, a
+  `Decimal` with a `scale:`, or an amount of money whose type fixes its
+  currency. Either takes a condition on the counted record's own stored
+  fields last, `count(Comment.story_id, Comment.hidden == false)`, written
+  as a lifecycle's `when:` is, each field named with its entity, but
+  without `clock.now`, since a total changes only when a record does, and
+  only as SQL can test it exactly. It counts every linked record its
+  condition holds of, hidden ones included; a condition on the field a
+  lifecycle sets leaves those out. Anything else is
+  [`data.total_invalid`](../errors/data.total_invalid.md).
 - **Its type.** A count's type is built on `Int` with `min: 0`, and a
-  sum's on the summed field's type. A bound on it is a limit: a write that
-  would take the total past it is refused, so "at most 100 todos in a
-  project" holds however many requests race. That write maps the refusal
-  in its `conflict:` block, keyed by the total, `Project.todo_count:
-  ProjectFull`; a write the declared ranges prove can't pass it needs no
-  arm.
-- **Kept in the same transaction.** Every write Jadpo makes to a counted
-  record changes the total in the same transaction, as a one-step update
-  ([Counters and other one-step updates](06-reads-and-writes.md#counters-and-other-one-step-updates)):
-  a create; an update or transition that changes its reference, its
-  summed field or what its condition reads, its old part taken off and
-  its new part added; a delete, a cascade, a purge and an erasure. So a
-  total never drifts, and two writes to one total race as two counters do.
-- **Code never sets it.** It is in no `set:`, `Input` or seed. It reads
-  as any field does, a query may order and filter by it, and an `Output`
-  may pick it.
+  sum's on what it adds up, the same `Int`, `Decimal` places or currency,
+  with bounds of its own; either allows 0, the total of nothing, and is
+  never `none` ([`data.total_type`](../errors/data.total_type.md)). A
+  bound on it is a limit: a write that would take the total past it is
+  refused, so "at most 100 todos in a project" holds however many
+  requests race. The write maps the refusal in its `conflict:` block,
+  keyed by the total, as here, where an appeal never raises more than its
+  target:
+
+```jadpo check project=totals-limit file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/types/appeal_name.jadpo hidden
+/// What an appeal is called.
+type AppealName = Text {
+    max_length: 80
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/types/pledge_amount.jadpo hidden
+/// What one supporter pledges: at least £1.
+type PledgeAmount = Money {
+    currency: Currency.gbp
+    min: 100
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/types/pledged.jadpo
+/// What an appeal has been pledged: never more than its target of £500.
+type Pledged = Money {
+    currency: Currency.gbp
+    min: 0
+    max: 50000
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/failures/target_reached.jadpo hidden
+/// The pledge would take the appeal past its target.
+type TargetReached = Failure {
+    kind: FailureKind.conflict
+    message: "That would take the appeal past its target."
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/entities/appeal.jadpo migrate=initial
+use appeals/entities { Pledge }
+use appeals/types { AppealName, Pledged }
+
+/// An appeal for money, with what its pledges still standing add up to.
+entity Appeal {
+    id: Uuid
+    name: AppealName
+    pledged: Pledged {
+        total: sum(Pledge.appeal_id, Pledge.amount, Pledge.withdrawn == false)
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/entities/pledge.jadpo hidden
+use appeals/entities { Appeal }
+use appeals/types { PledgeAmount }
+
+/// A pledge to an appeal, which its supporter may withdraw.
+entity Pledge {
+    id: Uuid
+    appeal_id: Appeal.id {
+        on_delete: OnDelete.cascade
+    }
+    amount: PledgeAmount
+    withdrawn: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/actions/make_pledge.jadpo
+use appeals/entities { Appeal, AppealNotFound, Pledge }
+use appeals/types { PledgeAmount }
+use appeals/failures { TargetReached }
+
+/// Pledges `amount` to an appeal, refused past its target.
+action make_pledge(
+    appeal_id: Appeal.id,
+    amount: PledgeAmount
+) fails AppealNotFound, TargetReached -> Pledge {
+    return attempt Pledge.create {
+        set: {
+            appeal_id: appeal_id
+            amount: amount
+            withdrawn: false
+        }
+        conflict: {
+            Appeal.pledged: TargetReached
+        }
+    }
+}
+```
+
+  A write the declared ranges and its own values prove can't pass the
+  bound needs no arm: a delete only takes a part off, since a total with
+  a bound adds parts of one sign, and withdrawing a pledge leaves it out
+  of what its condition counts:
+
+```jadpo check project=totals-limit file=domains/appeals/actions/withdraw_pledge.jadpo
+use appeals/entities { Pledge, PledgeNotFound }
+
+/// Withdraws a pledge, which no longer counts towards its appeal.
+action withdraw_pledge(pledge_id: Pledge.id) fails PledgeNotFound -> Pledge {
+    return attempt Pledge.update(pledge_id) {
+        set: {
+            withdrawn: true
+        }
+    }
+}
+```
+
+```jadpo check project=totals-limit file=domains/appeals/actions/make_pledge.test.jadpo
+use appeals/entities { Appeal, Pledge }
+use appeals/types { PledgeAmount }
+use appeals/failures { TargetReached }
+use appeals/actions { withdraw_pledge }
+
+test "pledges add up to the target and never past it" {
+    var roof: Appeal = make.Appeal {
+        name: "A new roof"
+    }
+    var first: Pledge = attempt make_pledge(
+        roof.id,
+        PledgeAmount(money.from_minor(30000, Currency.gbp))
+    )
+    attempt make_pledge(roof.id, PledgeAmount(money.from_minor(15000, Currency.gbp)))
+    var pledged_so_far: Appeal = attempt Appeal.get(roof.id)
+    assert pledged_so_far.pledged == money.from_minor(45000, Currency.gbp)
+    assert make_pledge(
+        roof.id,
+        PledgeAmount(money.from_minor(10000, Currency.gbp))
+    ) fails TargetReached
+    attempt withdraw_pledge(first.id)
+    attempt make_pledge(roof.id, PledgeAmount(money.from_minor(10000, Currency.gbp)))
+    var after: Appeal = attempt Appeal.get(roof.id)
+    assert after.pledged == money.from_minor(25000, Currency.gbp)
+}
+```
+
+- **Kept in the same transaction, by the database.** Every statement
+  that adds, removes or changes counted records moves the total by what
+  they add and take off before it ends: a create; an update or
+  transition that changes the reference, the summed field or what the
+  condition reads, its old part taken off and its new part added; a
+  delete, a cascade, a purge and an erasure. The database does it, with a
+  trigger on the counted table that runs after each statement, so what
+  the database changes by itself, a cascade among them, is kept as
+  anything Jadpo writes, and a total never drifts. Two writes to one
+  total race as two counters do: the second waits for the first, and a
+  bound refuses the one that would pass it, whichever comes second.
+- **Code never sets it.** It is in no `set:`, patch, lifecycle, data
+  builder or seed ([`data.set_generated_field`](../errors/data.set_generated_field.md)),
+  and a new record starts at 0. It reads as any field does, a query may
+  order and filter by it, and an `Output` may pick it. It is a field of
+  its own record without being a change to it: a total moving doesn't
+  move the record's `RecordVersion` or a field generated on change, and
+  isn't kept in its history. A rule across the entity's fields and a
+  unique rule don't read one, since a write to another record moves it;
+  its limit is its type's bound.
+
 - **Who may read it.** A total shows what it counts to everyone who may
   read its field, so it is proved as a stored copy is
   ([What else shows a field](09-policy.md#what-else-shows-a-field)):
@@ -743,17 +1144,18 @@ entity Cheer {
   `"news.Cheer.story_id -> news.Story.cheers": PolicyChange.field_copied`
   ([Acceptances](18-records-and-manifest.md#acceptances)), as for any
   copy: a public count of cheers that only their authors may read is that
-  approval.
-- **Added to stored records.** The migration that adds a total works it
-  out from the records there, and the next migration works it out again,
-  since a server still on the build before can change counted records in
-  between. Deploy the build that keeps it before making the next
-  migration, as for a refit.
+  approval, above. A field it tests or sums with a narrower `read:` of its
+  own needs its own, `"appeals.Pledge.amount -> appeals.Appeal.pledged"`.
+- **Added to stored records.** The migration that adds a total, or
+  changes what one counts, works it out from the records there, in a step
+  of its own with the counted table locked against writes, so no record
+  is written between the count and the trigger that keeps it from then
+  on; `jadpo migrate apply` is refused, by count, while a worked-out total
+  would pass its bound. A server still on the build before adds records
+  under the same trigger, and a record of the entity it is kept on starts
+  at 0, so nothing is left to work out again.
 - **Not across stores or domains**, and not on an entity in Redis. Count
   those with an event and a subscriber's counter.
-
-Not built yet: totals the runtime keeps. Until they are, keep a count
-with a counter update in each action that changes what it counts.
 
 ## Unique rules
 <!-- topic: unique-rules -->
@@ -4065,7 +4467,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | The check of every stored value on read | Built. |
 | `CHECK` constraints holding fields' rules in the database | Built: variants, bounds and lengths, widened at once and narrowed by the migration after a refit ([A field's rules in the database](#a-fields-rules-in-the-database)). |
 | Rules across an entity's fields | Partly built: an entity's `rule`, kept by every create, update, patch and transition, checked before the write or in its statement, mapped in `conflict:`, held by a `CHECK` constraint where it has an exact SQL form, and checked on read ([Rules across an entity's fields](#rules-across-an-entitys-fields)). Not built yet: a backfill worked out in Jadpo held to a rule, which only a rule's `CHECK` holds now. |
-| Totals the runtime keeps (`total:`) | Not built yet: a `count` or `sum` of related records kept on a field in the same transaction as each write to them, a bound on it refusing the write ([Totals the runtime keeps](#totals-the-runtime-keeps)). |
+| Totals the runtime keeps (`total:`) | Built: a `count` or `sum` of related records, with a condition, kept on a field by the database in the same statement as each write to them, cascades, purges and erasures among them, a bound on it refusing the write, proved as a stored copy, and worked out by the migration that adds it ([Totals the runtime keeps](#totals-the-runtime-keeps)). |
 | Standard types stored in named columns, and the standard collections | Built: each is stored, read back, and compared and ordered in a query as code compares and orders it. |
 | Manifest nodes | Built: a node for each entity's placement, unique rule, index and reference, with `references` edges between entities, one for each system table and migration snapshot, and one for each lifecycle and transition (`lifecycle Todo`, `transition Todo.delete`, with its `when:`, whether it can refuse a record and the fields it sets). |
 | Removing data | Built: retiring a field or an entity, moving an entity to another store and `--drop`, each needing its [acceptance](18-records-and-manifest.md#acceptances) ([Removing data](#removing-data)). Copying an entity's records to its new store is yours to do. |
