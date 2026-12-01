@@ -808,7 +808,7 @@ many it has, so the count shows what the cheers' policy keeps from them.
 That is the editor's decision, made once in an acceptance (who may read
 a total is below):
 
-```jadpo check project=totals file=acceptances/20261130T0900_public_cheer_count.jadpo migrate=initial
+```jadpo check project=totals file=acceptances/20261130T0900_public_cheer_count.jadpo
 /// Sam Okafor (editor), in chat on 2026-11-30: "Show everyone how many cheers a story has; who cheered stays private."
 acceptance {
     changes: {
@@ -880,7 +880,7 @@ action forget_me(me: Principal.user) fails FanNotFound -> Unit {
 
 A query orders and filters by a total as by any field:
 
-```jadpo check project=totals file=domains/news/queries/most_cheered.jadpo
+```jadpo check project=totals file=domains/news/queries/most_cheered.jadpo migrate=initial
 use news/entities { Story }
 
 /// The stories readers cheered most.
