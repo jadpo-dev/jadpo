@@ -5,7 +5,8 @@
 //! standards' known answers: XChaCha20-Poly1305's draft, RFC 4231's
 //! HMAC-SHA-256, RFC 8032's Ed25519 and OpenSSL's Argon2id, and a JWT
 //! `verify_jwt` checks (chunk 5.5r), and RFC 7515's RS256 and ES256 tokens
-//! (chunk 5.5r4); and a UK postcode's parts by Royal Mail's format.
+//! (chunk 5.5r4); a UK postcode's parts by Royal Mail's format; and a
+//! calendar file's bytes, its zone and its folded lines (chunk L2c).
 //! Shared by this example, which the gate runs
 //! under WebAssembly, and the native test
 //! (crates/jadpo-runtime/tests/formats.rs), so both targets are held to
@@ -423,6 +424,7 @@ pub fn mismatches() -> (Vec<String>, usize) {
     );
     crypto_checks(&mut expect);
     postal_checks(&mut expect);
+    calendar_checks(&mut expect);
     (wrong, count)
 }
 
@@ -664,6 +666,77 @@ fn postal_checks(expect: &mut impl FnMut(String, String, &str)) {
                 &refused,
             );
         }
+    }
+}
+
+/// A calendar file (area 19, "Calendar files"): a half-term walk and a
+/// weekly night shift in London, with London's `VTIMEZONE`, and a line
+/// folded before a character the 75th octet is part of, each through
+/// `jadpo_value::run` as both executors call it.
+/// A calendar file's events, each its UID and its text; the stamp; and
+/// the file's text.
+type CalendarFile = (
+    &'static [(&'static str, &'static str)],
+    &'static str,
+    &'static str,
+);
+
+const CALENDAR_FILES: &[CalendarFile] = &[
+    (
+        &[
+            (
+                "6f2d9c84-1e3b-4a7d-8c55-9b0e7a2f3d18",
+                "BEGIN:VEVENT\nDTSTART;TZID=Europe/London:20261024T220000\nDTEND;TZID=Europe/London:20261025T020000\nSUMMARY:Night shift\nDESCRIPTION:Keys at the front desk\\; sign in\\, then out\nRRULE:FREQ=WEEKLY;COUNT=4\nEND:VEVENT",
+            ),
+            (
+                "0b7c6f1e-5d0a-4c39-9a52-3f1d2e8a4b61",
+                "BEGIN:VEVENT\nDTSTART;VALUE=DATE:20261024\nDTEND;VALUE=DATE:20261027\nSUMMARY:Half-term walk\nLOCATION:Keswick\\, Cumbria\nEND:VEVENT",
+            ),
+        ],
+        "2026-10-20T18:00:00.750Z",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Jadpo//Jadpo//EN\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/London\r\nBEGIN:DAYLIGHT\r\nDTSTART:20260329T010000\r\nTZOFFSETFROM:+0000\r\nTZOFFSETTO:+0100\r\nTZNAME:BST\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nDTSTART:20261025T020000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0000\r\nTZNAME:GMT\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:0b7c6f1e-5d0a-4c39-9a52-3f1d2e8a4b61\r\nDTSTAMP:20261020T180000Z\r\nDTSTART;VALUE=DATE:20261024\r\nDTEND;VALUE=DATE:20261027\r\nSUMMARY:Half-term walk\r\nLOCATION:Keswick\\, Cumbria\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:6f2d9c84-1e3b-4a7d-8c55-9b0e7a2f3d18\r\nDTSTAMP:20261020T180000Z\r\nDTSTART;TZID=Europe/London:20261024T220000\r\nDTEND;TZID=Europe/London:20261025T020000\r\nSUMMARY:Night shift\r\nDESCRIPTION:Keys at the front desk\\; sign in\\, then out\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    ),
+    (
+        &[(
+            "9c1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6",
+            "BEGIN:VEVENT\nDTSTART;VALUE=DATE:20260801\nDTEND;VALUE=DATE:20260802\nSUMMARY:Lakeside tea\nDESCRIPTION:Tea on the terrace\\, then round the lake to the little old caf\u{e9} for cr\u{e8}me br\u{fb}l\u{e9}e and a long sit in the sun by the water\nEND:VEVENT",
+        )],
+        "2026-07-20T09:00:00Z",
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Jadpo//Jadpo//EN\r\nBEGIN:VEVENT\r\nUID:9c1e2f3a-4b5c-4d6e-8f70-81a2b3c4d5e6\r\nDTSTAMP:20260720T090000Z\r\nDTSTART;VALUE=DATE:20260801\r\nDTEND;VALUE=DATE:20260802\r\nSUMMARY:Lakeside tea\r\nDESCRIPTION:Tea on the terrace\\, then round the lake to the little old caf\r\n \u{e9} for cr\u{e8}me br\u{fb}l\u{e9}e and a long sit in the sun by the water\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    ),
+];
+
+/// Each of [`CALENDAR_FILES`]: its events read from their text, then
+/// written as a file.
+fn calendar_checks(expect: &mut impl FnMut(String, String, &str)) {
+    let none = &mut |_: &[Value]| None;
+    for (events, stamp, file) in CALENDAR_FILES {
+        let mut entries = std::collections::BTreeMap::new();
+        for (uid, text) in *events {
+            let parsed = run(
+                Op::TextParse,
+                &[
+                    Value::text(text),
+                    Value::text("CalendarEvent"),
+                    Value::None,
+                    Value::None,
+                ],
+                None,
+                none,
+            );
+            entries.insert(Value::Uuid(Rc::from(*uid)), parsed.unwrap_or(Value::None));
+        }
+        let at = Value::Instant(jadpo_std::instant_millis(stamp).unwrap_or(0));
+        let got = match run(
+            Op::IcalendarWrite,
+            &[Value::Map(Rc::new(entries)), at],
+            None,
+            none,
+        ) {
+            Ok(Value::Bytes(bytes)) => String::from_utf8_lossy(&bytes).to_string(),
+            other => format!("{other:?}"),
+        };
+        expect(format!("icalendar.write stamped {stamp}"), got, file);
     }
 }
 
