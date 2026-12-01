@@ -87,7 +87,7 @@ provider {
     ),
     (
         "shared/providers/acme_couriers/v1/types/create_booking.jadpo",
-        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode\n}\n",
+        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n}\n",
     ),
     (
         "shared/providers/acme_couriers/v1/types/booking.jadpo",

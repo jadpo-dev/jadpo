@@ -327,12 +327,12 @@ fn own_mail_app(test: &str, recorded: bool) -> PathBuf {
     write(
         &root,
         &format!("{home}/types/outgoing_message.jadpo"),
-        "/// One email to send.\npublic type OutgoingMessage = Object {\n    sender: Text {\n        personal: PersonalData.contact\n    }\n    recipient: Text {\n        personal: PersonalData.contact\n    }\n    subject: Text {\n        personal: PersonalData.identifying\n    }\n    html: Text? {\n        personal: PersonalData.identifying\n    }\n    text: Text? {\n        personal: PersonalData.identifying\n    }\n    stream: Text\n    files: List<OutgoingFile>\n}\n",
+        "/// One email to send.\npublic type OutgoingMessage = Object {\n    sender: Text {\n        personal: PersonalData.contact\n    }\n    recipient: Text {\n        personal: PersonalData.contact\n    }\n    subject: Text {\n        personal: PersonalData.identifying\n    }\n    html: Text? {\n        personal: PersonalData.identifying\n    }\n    text: Text? {\n        personal: PersonalData.identifying\n    }\n    stream: Text {\n        personal: none\n    }\n    files: List<OutgoingFile>\n}\n",
     );
     write(
         &root,
         &format!("{home}/types/outgoing_file.jadpo"),
-        "/// One file sent with an email.\npublic type OutgoingFile = Object {\n    name: Text\n    data: Bytes\n}\n",
+        "/// One file sent with an email.\npublic type OutgoingFile = Object {\n    name: Text {\n        personal: PersonalData.identifying\n    }\n    data: Bytes {\n        personal: PersonalData.identifying\n    }\n}\n",
     );
     write(
         &root,

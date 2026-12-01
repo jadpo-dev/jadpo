@@ -33,11 +33,11 @@ fn package(root: &Path, erasure: &str) {
         ),
         (
             "types/customer_request.jadpo",
-            "/// A customer to create.\npublic type CustomerRequest = Object {\n    /// Their name.\n    name: Words\n}\n".to_string(),
+            "/// A customer to create.\npublic type CustomerRequest = Object {\n    /// Their name.\n    name: Words {\n        personal: PersonalData.identifying\n    }\n}\n".to_string(),
         ),
         (
             "types/customer_key.jadpo",
-            "/// A customer to delete.\npublic type CustomerKey = Object {\n    /// Acme Pay's id for them.\n    id: CustomerId\n}\n".to_string(),
+            "/// A customer to delete.\npublic type CustomerKey = Object {\n    /// Acme Pay's id for them.\n    id: CustomerId {\n        personal: none\n    }\n}\n".to_string(),
         ),
         (
             "types/customer_reply.jadpo",
@@ -165,7 +165,7 @@ const NEEDS: &str = "pay: ErasureNotPossible.data_stays";
 #[test]
 fn a_first_commit_says_so_rather_than_passing_unseen() {
     let root = project("erasure-first", "user.display_name", "", "");
-    let said = "connection `pay` keeps `User.display_name` after a person is erased: `AcmePay.v1` declares no `erasure:`";
+    let said = "connection `pay` keeps `AcmePay.CustomerRequest.name` and `User.display_name` after a person is erased: `AcmePay.v1` declares no `erasure:`";
     let checked = jadpo(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}", checked.stdout);
     // The connection's hosts are someone else's, so they are said too.
@@ -234,7 +234,7 @@ fn a_connection_that_cannot_erase_needs_an_acceptance_with_a_reason() {
         "error: a connection that can't erase the personal data it receives needs a person: pay",
         "--> app.jadpo:6:9",
         "ErasureNotPossible.data_stays",
-        "connection `pay` keeps `User.display_name` after a person is erased: `AcmePay.v1` declares no `erasure:`",
+        "connection `pay` keeps `AcmePay.CustomerRequest.name` and `User.display_name` after a person is erased: `AcmePay.v1` declares no `erasure:`",
         "rule: acceptance.missing",
     ] {
         assert!(
@@ -330,7 +330,7 @@ fn a_standard_type_that_is_personal_data_needs_a_person_too() {
     write(
         &root,
         &format!("{HOME}/types/customer_request.jadpo"),
-        "/// A customer to create.\npublic type CustomerRequest = Object {\n    /// Their name.\n    name: Words\n    /// Their phone, when they gave one.\n    phone: PhoneNumber?\n}\n",
+        "/// A customer to create.\npublic type CustomerRequest = Object {\n    /// Their name.\n    name: Words {\n        personal: PersonalData.identifying\n    }\n    /// Their phone, when they gave one.\n    phone: PhoneNumber?\n}\n",
     );
     edit(
         &root,
@@ -343,7 +343,7 @@ fn a_standard_type_that_is_personal_data_needs_a_person_too() {
     assert!(
         checked
             .stdout
-            .contains("connection `pay` keeps a `PhoneNumber` after a person is erased"),
+            .contains("connection `pay` keeps `AcmePay.CustomerRequest.name` and a `PhoneNumber` after a person is erased"),
         "{}",
         checked.stdout
     );
@@ -539,6 +539,12 @@ fn the_apps_own_store_of_files_needs_no_acceptance() {
         "domains/billing/actions/keep.jadpo",
         "use app { papers }\nuse billing/entities { User, UserNotFound }\nuse billing/failures { NoRoom }\n\n/// Keeps a user's name as a file.\naction keep(user_id: User.id) fails UserNotFound, NoRoom -> File {\n    var user: User = attempt User.get(user_id)\n    return attempt papers.put(encoding.to_utf8(user.display_name), FileType.csv) {\n        storage_full: NoRoom\n    }\n}\n",
     );
+    // Acme Pay keeps the name its package says the request holds.
+    write(
+        &root,
+        "acceptances/20261104T1200_names_at_pay.jadpo",
+        "/// Acme Pay must keep customers' names for seven years for tax.\nacceptance {\n    changes: {\n        pay: ErasureNotPossible.data_stays\n    }\n}\n",
+    );
     assert_eq!(jadpo(&root, &["records", "update"]).code, 0);
     let checked = jadpo(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}", checked.stdout);
@@ -564,7 +570,7 @@ fn the_approval_report_shows_the_reports_difference() {
     let data = &document["data"];
     assert_eq!(
         data["decisions"][0]["said"],
-        "connection `pay` keeps `User.display_name` after a person is erased: `AcmePay.v1` declares no `erasure:`"
+        "connection `pay` keeps `AcmePay.CustomerRequest.name` and `User.display_name` after a person is erased: `AcmePay.v1` declares no `erasure:`"
     );
     assert_eq!(
         data["decisions"][0]["change"],
@@ -574,16 +580,15 @@ fn the_approval_report_shows_the_reports_difference() {
     let markdown = fs::read_to_string(root.join("build/review/approval.md")).expect("report");
     for words in [
         "### Personal data",
-        "`build/report/personal-data.md`: 1 entry added.",
-        "+ connection pay",
+        "`build/report/personal-data.md`: 1 entry changed.",
+        "  connection pay",
         "+ `User.display_name` (identifying): operation `customers.create`, sent",
-        "+ kept: `AcmePay.v1` declares no `erasure:`",
     ] {
         assert!(markdown.contains(words), "{words}\n{markdown}");
     }
     let terminal = jadpo(&root, &["approval"]);
     assert!(
-        terminal.stdout.contains("personal: 1 connection added"),
+        terminal.stdout.contains("personal: 1 connection changed"),
         "{}",
         terminal.stdout
     );

@@ -69,7 +69,7 @@ pub(crate) fn desk(name: &str, test: &str) -> PathBuf {
     write(
         &root,
         "shared/providers/acme_couriers/v1/types/create_booking.jadpo",
-        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode\n}\n",
+        "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n}\n",
     );
     write(
         &root,
@@ -331,7 +331,7 @@ fn a_secret_field_of_a_request_reads_as_redacted() {
     write(
         &root,
         "shared/providers/acme_couriers/v1/types/signed_booking.jadpo",
-        "/// A booking signed with the customer's key.\npublic type SignedBooking = Object {\n    postcode: Postcode\n    signing_key: ApiKey\n}\n",
+        "/// A booking signed with the customer's key.\npublic type SignedBooking = Object {\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n    signing_key: ApiKey {\n        personal: none\n    }\n}\n",
     );
     write(
         &root,

@@ -136,8 +136,12 @@ public type Booking = Object {
         "shared/providers/acme_couriers/v1/types/create_booking.jadpo",
         r#"/// What booking a collection takes.
 public type CreateBooking = Object {
-    postcode: Text
-    slot: Text
+    postcode: Text {
+        personal: PersonalData.contact
+    }
+    slot: Text {
+        personal: none
+    }
 }
 "#,
     ),
@@ -189,8 +193,12 @@ public type Posting = Object {
         "shared/providers/ledger/v1/types/new_posting.jadpo",
         r#"/// An amount to record.
 public type NewPosting = Object {
-    reference: Text
-    pence: Int
+    reference: Text {
+        personal: none
+    }
+    pence: Int {
+        personal: none
+    }
 }
 "#,
     ),

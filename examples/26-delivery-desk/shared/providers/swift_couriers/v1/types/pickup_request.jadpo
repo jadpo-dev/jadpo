@@ -1,5 +1,9 @@
 /// What booking a pickup takes.
 public type PickupRequest = Object {
-    postcode: Postcode
-    slot: Slot
+    postcode: Postcode {
+        personal: PersonalData.contact
+    }
+    slot: Slot {
+        personal: none
+    }
 }

@@ -236,6 +236,19 @@ pub(crate) fn import(call: &Call) -> Reply {
     }
     // What the app calls of it now, read from the project as it stands.
     let loaded = jadpo_db::load(&root);
+    // Each field it sends with no personal-data label, which the importer
+    // never guesses (area 15, "What a package sends"; chunk K8).
+    for ((host, field), (_, at)) in
+        jadpo_check::package_labels::unlabelled(&loaded.db, loaded.project)
+    {
+        if *at != folder {
+            continue;
+        }
+        findings.push(model::Finding {
+            at: format!("{}.{field}", host.rsplit('.').next().unwrap_or(host)),
+            next: "Check what the provider does with each field sent, then label it `personal: PersonalData.<category>`, or `personal: none` if it can never hold personal data".to_string(),
+        });
+    }
     let review = jadpo_check::review::review(&loaded.db, loaded.project)
         .iter()
         .find(|review| review.folder == folder)
