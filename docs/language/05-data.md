@@ -761,7 +761,7 @@ entity Fan {
 }
 ```
 
-```jadpo check project=totals file=domains/news/entities/story.jadpo migrate=initial
+```jadpo check project=totals file=domains/news/entities/story.jadpo
 use news/entities { Cheer }
 use news/types { CheerCount, Headline }
 
@@ -808,7 +808,7 @@ many it has, so the count shows what the cheers' policy keeps from them.
 That is the editor's decision, made once in an acceptance (who may read
 a total is below):
 
-```jadpo check project=totals file=acceptances/20261130T0900_public_cheer_count.jadpo
+```jadpo check project=totals file=acceptances/20261130T0900_public_cheer_count.jadpo migrate=initial
 /// Sam Okafor (editor), in chat on 2026-11-30: "Show everyone how many cheers a story has; who cheered stays private."
 acceptance {
     changes: {
@@ -1005,7 +1005,7 @@ type TargetReached = Failure {
 }
 ```
 
-```jadpo check project=totals-limit file=domains/appeals/entities/appeal.jadpo migrate=initial
+```jadpo check project=totals-limit file=domains/appeals/entities/appeal.jadpo
 use appeals/entities { Pledge }
 use appeals/types { AppealName, Pledged }
 
@@ -1024,7 +1024,7 @@ entity Appeal {
 }
 ```
 
-```jadpo check project=totals-limit file=domains/appeals/entities/pledge.jadpo hidden
+```jadpo check project=totals-limit file=domains/appeals/entities/pledge.jadpo hidden migrate=initial
 use appeals/entities { Appeal }
 use appeals/types { PledgeAmount }
 

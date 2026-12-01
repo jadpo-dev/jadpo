@@ -55,8 +55,8 @@ the fix itself.
 
 ## How to fix it
 
-**Say that a count is never below none**, and give it a `max:` if it has
-a limit:
+**If the total counts records**, say that it is never below none, and
+give it a `max:` if it has a limit. `main.jadpo` becomes:
 
 ```jadpo check project=e-total-type-fix
 type CheerCount = Int {
@@ -77,6 +77,9 @@ entity Cheer {
     }
 }
 ```
+
+`CheerCount` now holds any number of cheers from none up, as a count
+does.
 
 ## Related
 

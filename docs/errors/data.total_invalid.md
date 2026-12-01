@@ -69,7 +69,7 @@ the fix itself.
 ## How to fix it
 
 **If the story counts the cheers given to it**, count them through the
-cheer's reference to the story:
+cheer's reference to the story. `main.jadpo` becomes:
 
 ```jadpo check project=e-total-invalid-fix
 type CheerCount = Int {
@@ -98,10 +98,42 @@ entity Cheer {
 }
 ```
 
+Each story now holds how many cheers name it, kept as cheers are added,
+moved and removed.
+
 **If the reader counts the cheers they gave**, keep the total on
-`Reader`, `total: count(Cheer.reader_id)`. A count kept apart from what
-it counts, in another database or domain, or on an entity in Redis, is
-an event's and a subscriber's counter instead.
+`Reader` instead. `main.jadpo` becomes:
+
+```jadpo check project=e-total-invalid-fix-2
+type CheerCount = Int {
+    min: 0
+}
+
+entity Reader {
+    id: Uuid
+    cheers_given: CheerCount {
+        total: count(Cheer.reader_id)
+    }
+}
+
+entity Story {
+    id: Uuid
+}
+
+entity Cheer {
+    id: Uuid
+    story_id: Story.id {
+        on_delete: OnDelete.cascade
+    }
+    reader_id: Reader.id {
+        on_delete: OnDelete.cascade
+    }
+}
+```
+
+Each reader now holds how many cheers they gave. A count kept apart from
+what it counts, in another database or domain, or on an entity in Redis,
+is an event's and a subscriber's counter instead.
 
 ## Related
 
