@@ -2762,19 +2762,21 @@ fn ai_package(
             MappedInput::Model => AiInput::Model,
             MappedInput::MaxOutput => AiInput::MaxOutput,
             MappedInput::Instructions => AiInput::Instructions,
-            MappedInput::Role => AiInput::Role,
+            MappedInput::Role(renamed) => AiInput::Role(renamed.clone()),
             MappedInput::Content => AiInput::Content,
+            MappedInput::Item => AiInput::Item,
+            MappedInput::Object(parts) => AiInput::Object(members(parts, connection, number)?),
+            MappedInput::One(parts) => AiInput::One(members(parts, connection, number)?),
+            MappedInput::EachText(parts) => AiInput::EachText(members(parts, connection, number)?),
+            MappedInput::Prefixed(prefix, inner) => {
+                AiInput::Prefixed(prefix.clone(), Box::new(input(inner, connection, number)?))
+            }
             MappedInput::Texts => AiInput::Texts,
             MappedInput::Dimensions => AiInput::Dimensions,
             MappedInput::Text(text) => AiInput::Text(text.clone()),
             MappedInput::Int(n) => AiInput::Int(*n),
             MappedInput::Bool(flag) => AiInput::Bool(*flag),
-            MappedInput::Messages(parts) => AiInput::Messages(
-                parts
-                    .iter()
-                    .map(|(member, part)| Some((member.clone(), input(part, connection, number)?)))
-                    .collect::<Option<_>>()?,
-            ),
+            MappedInput::Messages(parts) => AiInput::Messages(members(parts, connection, number)?),
             MappedInput::Setting(setting) => match connection
                 .settings
                 .iter()
@@ -2789,12 +2791,17 @@ fn ai_package(
             },
         })
     }
-    let inputs = |given: &[(String, MappedInput)]| -> Option<Vec<(String, AiInput)>> {
-        given
+    fn members(
+        parts: &[(String, MappedInput)],
+        connection: &jadpo_check::connections::PackageConnection,
+        number: &dyn Fn(&str) -> Option<u32>,
+    ) -> Option<Vec<(String, AiInput)>> {
+        parts
             .iter()
-            .map(|(member, mapped)| Some((member.clone(), input(mapped, connection, number)?)))
+            .map(|(member, part)| Some((member.clone(), input(part, connection, number)?)))
             .collect()
-    };
+    }
+    let inputs = |given: &[(String, MappedInput)]| members(given, connection, number);
     let stream = match &mapping.stream {
         Some(stream) => Some(jadpo_std::ai::PackageStream {
             operation: stream.operation.clone(),
@@ -2821,6 +2828,7 @@ fn ai_package(
                 input: embed.usage.input.clone(),
                 output: embed.usage.output.clone(),
                 cached: embed.usage.cached.clone(),
+                output_also: embed.usage.output_also.clone(),
             }),
         }),
         None => None,
@@ -2837,6 +2845,7 @@ fn ai_package(
             input: mapping.usage.input.clone(),
             output: mapping.usage.output.clone(),
             cached: mapping.usage.cached.clone(),
+            output_also: mapping.usage.output_also.clone(),
         }),
         schema_at: mapping.schema_at.clone(),
         envelope: mapping.envelope,

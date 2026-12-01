@@ -1,0 +1,9 @@
+/// What embedding several texts takes: the model, in the path, and a
+/// request for each text, each naming the same model.
+public type BatchEmbedContentsRequest = Object {
+    model: Text {
+        max_length: 200
+        personal: none
+    }
+    requests: List<EmbedContentRequest>
+}

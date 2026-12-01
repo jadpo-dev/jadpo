@@ -691,7 +691,7 @@ details = [
   "following-personal-data",
   "embeddings-and-recordings",
   "a-package-filling-ai",
-  "streams-embeddings-and-the-openai-and-anthropic-packages",
+  "streams-embeddings-and-the-model-packages",
   "the-conformance-suite",
 ]
 built = [

@@ -298,8 +298,9 @@ pub(crate) fn put(json: &mut J, steps: &[Step], value: &J) -> bool {
     put_in(json, steps, value, false)
 }
 
-/// [`put`], the last member made where it is missing: a field a provider
-/// leaves out until it has something to say, as a refusal.
+/// [`put`], the members on its way made where they are missing: a field
+/// a provider leaves out until it has something to say, as a refusal,
+/// and the object holding it (Gemini's `promptFeedback`; chunk L2h).
 pub(crate) fn put_new(json: &mut J, steps: &[Step], value: &J) -> bool {
     put_in(json, steps, value, true)
 }
@@ -317,6 +318,10 @@ fn put_in(json: &mut J, steps: &[Step], value: &J, make: bool) -> bool {
                 }
                 members.insert(name.clone(), value.clone());
                 return true;
+            }
+            if make && !members.contains_key(name) && matches!(rest.first(), Some(Step::Member(_)))
+            {
+                members.insert(name.clone(), J::Object(serde_json::Map::new()));
             }
             match members.get_mut(name) {
                 Some(inner) => put_in(inner, rest, value, make),

@@ -1,0 +1,11 @@
+/// How the model answers: the most tokens it may answer with. The
+/// structured output's `responseMimeType` and `responseJsonSchema` are
+/// written beside it by Jadpo, as the `ai` capability's mode says.
+public type GenerationConfig = Object {
+    max_output_tokens: Int {
+        min: 1
+        max: 1048576
+        wire_name: "maxOutputTokens"
+        personal: none
+    }
+}

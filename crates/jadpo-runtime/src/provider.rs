@@ -1310,7 +1310,9 @@ pub(crate) enum Unready {
 }
 
 /// `value` written at `place`, dotted, in `members`, each object on the
-/// way made where it isn't there.
+/// way made where it isn't there; an object's members written beside
+/// those of an object already there (chunk L2h: Gemini's envelope in the
+/// `generationConfig` its mapping writes).
 fn add_at(
     members: &mut serde_json::Map<String, serde_json::Value>,
     place: &str,
@@ -1333,7 +1335,14 @@ fn add_at(
         };
         at = inner;
     }
-    at.insert(last.to_string(), value);
+    match (at.get_mut(last), value) {
+        (Some(serde_json::Value::Object(there)), serde_json::Value::Object(added)) => {
+            there.extend(added);
+        }
+        (_, value) => {
+            at.insert(last.to_string(), value);
+        }
+    }
 }
 
 /// The request the operation numbered `number` sends with `input`,
@@ -1809,7 +1818,8 @@ fn address_and_body(
             }
         }
         if !query.is_empty() {
-            url.push('?');
+            // After a path's own fixed query, as `&` (chunk L2h).
+            url.push(if url.contains('?') { '&' } else { '?' });
             url.push_str(&query.join("&"));
         }
         Body::None
