@@ -1887,6 +1887,8 @@ mod tests {
     /// `Counter.update(id) { set: { count: Counter.count + n } }`.
     fn counting() -> WritePlan {
         WritePlan {
+            entity: "Counter".into(),
+            apart: Vec::new(),
             store: "counts".into(),
             op: WriteOp::Update,
             sql: String::new(),

@@ -3094,6 +3094,9 @@ report because a reviewer reads them together.
   read sits in a loop, so a request never sends more. Writes aren't
   counted. It is where a threshold's `queries:` starts
   ([Setting and changing them](16-built-in-services.md#setting-and-changing-them)).
+  For each cached query it lists what its entries are kept apart by, and
+  the entities whose every change clears them
+  ([What a change clears](05-data.md#what-a-change-clears)).
 
 Both are written once the project checks without errors, and removed
 while it has some, so neither says less than the code does.

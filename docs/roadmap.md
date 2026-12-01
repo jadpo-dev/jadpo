@@ -406,17 +406,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q13 A map literal with entries**: area 2, "A map literal", and its notes, "A map literal as built"; area 19, "Maps" and "`LocalisedText`"; `docs/errors/type.map_literal_key.md`.
     - [x] **Q14 Rules across an entity's fields**: area 5, "Rules across an entity's fields", and its notes, "Rules across an entity's fields, as built"; area 6, "When a write is refused" and "A one-step update that refuses"; area 2, "Rules across fields"; area 15, "What erasure reaches"; compiler-runtime §2.6, "The runtime".
     - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
-    - [ ] **Q15 Clearing only the cache entries a change affects** `opus ·
-      xhigh`: area 5, "What a change clears" and its notes; area 16, "How a
-      cache is kept"; area 14, "The `build/` folder" (the query report);
-      compiler-runtime, "Caches" and "Record caches". Entries kept apart by
-      each `==` against an argument and by tenant, with a generation per
-      value; a write's statement giving the old values of the fields that
-      decide them; a record cache cleared by `id`; everything else by
-      entity, as now. Done when, on both executors, a change to a product
-      leaves another category's cached page served from the cache, moving
-      it clears both categories, one tenant's change clears nothing of
-      another's, and a cascade still clears the entity.
+    - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
     - [ ] **Q17 Totals the runtime keeps** `opus · xhigh` after Q14 and Q15:
       area 5, "Totals the runtime keeps"; area 6, "Counters and other
       one-step updates" and "A one-step update that refuses"; area 9,
