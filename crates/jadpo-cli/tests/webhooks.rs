@@ -262,9 +262,9 @@ subscriber payment_taken {
 
 /// When the test starts: 2026-10-19T09:00:00Z.
 const T0: i64 = 1_792_400_400_000;
-const PAY_SECRET: &str = "whsec_pay_test_secret";
+pub(crate) const PAY_SECRET: &str = "whsec_pay_test_secret";
 /// A Standard Webhooks secret: `whsec_` and the Base64 of the key.
-const MAIL_SECRET: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+pub(crate) const MAIL_SECRET: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
@@ -275,6 +275,14 @@ fn jadpo(cwd: &Path, args: &[&str]) -> Output {
         env = env.with_var("JADPO_TEST_DATABASE_URL", &url);
     }
     run(&args, &env.with_cwd(cwd))
+}
+
+/// The shop's files, for a deployable built from them (`deployable.rs`).
+pub(crate) fn files() -> Vec<(String, String)> {
+    FILES
+        .iter()
+        .map(|(path, text)| (path.to_string(), text.to_string()))
+        .collect()
 }
 
 struct Loaded {
@@ -342,7 +350,7 @@ fn load(name: &str) -> Option<Loaded> {
 
 /// HMAC-SHA-256, written out from RFC 2104 over SHA-256, so the test signs
 /// as a provider does without the runtime's own code.
-fn hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
+pub(crate) fn hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
     let sha = |data: &[u8]| jadpo_value::hash::sha256(data).to_vec();
     let mut block = if key.len() > 64 {
         sha(key)
@@ -356,7 +364,7 @@ fn hmac(key: &[u8], message: &[u8]) -> Vec<u8> {
     sha(&[outer, first].concat())
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -403,7 +411,7 @@ fn mail(id: &str, body: &str, at: i64) -> Request {
 
 /// A payment's body: event `id` for payment `payment`, made at `created`
 /// seconds since 1970.
-fn payment(id: &str, payment: &str, created: i64) -> String {
+pub(crate) fn payment(id: &str, payment: &str, created: i64) -> String {
     format!(
         r#"{{"id":"{id}","type":"payment.succeeded","created":{created},"paymentId":"{payment}","pence":1250,"method":"C","livemode":false}}"#
     )
@@ -559,6 +567,62 @@ fn a_webhook_whose_signature_doesnt_match_keeps_nothing() {
         assert_eq!(count(&harness, "jadpo_outbox").await, 0);
         assert_eq!(count(&harness, "jadpo_received_events").await, 0);
     });
+}
+
+/// A webhook's request carries a path (area 16, "Path IDs"; chunk E1c):
+/// its connection's place after the routes, the same whether it was kept
+/// or refused, since the runtime answered it with none of the app's code,
+/// and each connection's its own, which `jadpo path` draws from the
+/// number alone.
+#[test]
+fn a_webhooks_request_carries_its_connections_path() {
+    let Some(loaded) = load("paths") else {
+        return;
+    };
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("webhooks-7.7-paths");
+    let harness = Harness::postgres(&loaded.url).at(T0).random_from(0);
+    let program = &loaded.program;
+    let runtime = Runtime::new().expect("runtime");
+    let (kept, refused, mailed) = runtime.block_on(async {
+        let body = payment("evt_9", "pi_9", T0 / 1000);
+        let (kept, _) = send(&harness, program, &pay(&body, PAY_SECRET, T0)).await;
+        assert_eq!(kept.status, 204);
+        let (refused, _) = send(&harness, program, &pay(&body, "whsec_someone_else", T0)).await;
+        assert_eq!(refused.status, 401);
+        let bounced =
+            r#"{"type":"message.bounced","data":{"message_id":"m_9","address":"sam@example.com"}}"#;
+        let (mailed, _) = send(&harness, program, &mail("msg_9", bounced, T0)).await;
+        assert_eq!(mailed.status, 204);
+        (kept, refused, mailed)
+    });
+    let kept = kept.path().expect("a path").clone();
+    assert_eq!(refused.path(), Some(&kept));
+    let mailed = mailed.path().expect("a path").clone();
+    assert_ne!(mailed.path, kept.path);
+    assert_ne!(mailed.key, kept.key);
+    for (path, route) in [
+        (&kept, "route POST /webhooks/payments"),
+        (&mailed, "route POST /webhooks/mail"),
+    ] {
+        let out = jadpo(&root, &["path", "dev", &path.path, "--json"]);
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        let document: serde_json::Value = serde_json::from_str(&out.stdout).expect("JSON");
+        assert_eq!(document["data"]["route"]["id"], route, "{document}");
+        assert_eq!(document["data"]["route"]["file"], "app.jadpo", "{document}");
+        assert_eq!(document["data"]["key"], path.key.as_str());
+        assert!(document["data"]["frame"].is_null(), "{document}");
+    }
+    let out = jadpo(&root, &["path", "dev", &kept.path]);
+    assert!(
+        out.stdout.contains("POST /webhooks/payments  path"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("the runtime's own answer"),
+        "{}",
+        out.stdout
+    );
 }
 
 /// A type Acme Pay sends that its package doesn't declare is acknowledged

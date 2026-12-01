@@ -588,6 +588,10 @@ pub fn schema() -> Json {
                     "With --full: each path the tests' requests took, once, by route and then by number, { route, path (its number, which jadpo path dev <path> draws), key (pk_ and 16 hex digits, the same in any build), status and code (how the first request that took it was answered), tests (the sentence of each test that took it, in the order they ran), requests (how many took it) }",
                 ),
                 (
+                    "production",
+                    "With --production <file>: the counts' from and to (instants), days and requests; untested, each path production took that no test takes, the busiest first, { route, path, key, requests, failed }; unusedJudged, whether the counts cover the 90 days that judge a path unused; unused (null unless judged), each path production hasn't used for 90 days, { route, path, key, tests, lastSeen }; and unplaced, { paths, requests } this source doesn't have",
+                ),
+                (
                     "tests",
                     "Each test that failed, in the order it ran; with --full, every test that ran",
                 ),

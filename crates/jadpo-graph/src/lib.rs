@@ -27,6 +27,7 @@ pub mod manifest;
 pub mod migration;
 mod node;
 pub mod paths;
+pub mod production;
 pub mod schema;
 pub mod stored_json;
 mod types;

@@ -114,6 +114,9 @@ pub struct Routes {
     health: [Arc<str>; 2],
     /// `GET /privacy/erasure-log`, when the program serves it.
     erasure_log: Option<Arc<str>>,
+    /// How many places a request's path names its route among: the
+    /// routes, then the webhooks' (area 16, "Path IDs"; chunk E1c).
+    path_places: u32,
 }
 
 impl Default for Routes {
@@ -148,6 +151,9 @@ impl Routes {
                 Arc::from("GET /health/ready"),
             ],
             erasure_log: None,
+            path_places: u32::try_from(table.routes.len())
+                .unwrap_or(u32::MAX)
+                .saturating_add(jadpo_std::path_ids::webhook_place_count(webhooks)),
         };
         // Health first, then each webhook in order: the first to take a
         // path keeps it, as the first found always answered.
@@ -302,6 +308,13 @@ impl Routes {
     /// Route number `route`'s label, `POST /todos`.
     pub fn label(&self, route: u32) -> Option<Arc<str>> {
         self.labels.get(route as usize).cloned()
+    }
+
+    /// How many places a request's path names its route among: the
+    /// routes, then each webhook's places
+    /// (`jadpo_std::path_ids::webhook_places`).
+    pub fn path_places(&self) -> u32 {
+        self.path_places
     }
 
     /// Webhook `at`'s label, `POST /webhooks/payments`.
