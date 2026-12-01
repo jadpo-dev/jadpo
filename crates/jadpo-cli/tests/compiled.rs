@@ -785,6 +785,10 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             corpus_project(&file_held(), "compiled-file-held").expect("it checks"),
         ),
         (
+            "bulk mail".into(),
+            corpus_project(&crate::bulk_mail::files(), "compiled-bulk-mail").expect("it checks"),
+        ),
+        (
             "an erasure".into(),
             corpus_project(&crate::erasure::files(), "compiled-erasure").expect("it checks"),
         ),
@@ -1191,7 +1195,7 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
     // Bulk mail (chunk L2e): sent through its own connection, a reader's
     // unsubscribe posted and honoured as the next issue is sent, and a link
     // the app didn't sign refused, compiled as interpreted.
-    let bulk = counted("docs/language/16-built-in-services.md email-bulk");
+    let bulk = counted("bulk mail");
     assert!(
         bulk.is_some_and(|(tests, passed)| tests >= 3 && tests == passed),
         "{bulk:?}"
