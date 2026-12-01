@@ -1336,7 +1336,7 @@ fn replies_in_xml_are_checked() {
             &format!("    return AcmeVoice.CallReply {{\n        {field}: none\n"),
         )
     };
-    let cases: Vec<(&str, Vec<(&str, String)>, Vec<&str>)> = vec![
+    let cases: Vec<ReplyCase> = vec![
         (
             "format",
             vec![(PROVIDER, provider.replace("ReplyFormat.xml", "ReplyFormat.soap"))],

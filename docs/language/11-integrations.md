@@ -5738,9 +5738,9 @@ public type IncomingCall = Event {
 }
 ```
 
-```jadpo check project=l2d-twiml file=domains/support/entities/call_log.jadpo hidden
+```jadpo check project=l2d-twiml file=domains/support/entities/answered_call.jadpo hidden
 /// A call the desk answered.
-entity CallLog {
+entity AnsweredCall {
     id: Uuid
     call_sid: Text
 
