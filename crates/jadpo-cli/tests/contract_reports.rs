@@ -58,7 +58,7 @@ fn package_files(sandbox: &str) -> Vec<(&'static str, String)> {
         ),
         (
             "types/create_booking.jadpo",
-            "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    /// Where to collect from.\n    postcode: Postcode\n}\n".into(),
+            "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    /// Where to collect from.\n    postcode: Postcode {\n        personal: PersonalData.contact\n    }\n}\n".into(),
         ),
         (
             "types/booking.jadpo",

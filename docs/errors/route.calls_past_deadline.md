@@ -90,7 +90,9 @@ public resource parcels {
 ```jadpo check project=e-calls-past-deadline file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    id: ParcelRef
+    id: ParcelRef {
+        personal: none
+    }
 }
 ```
 
@@ -308,7 +310,9 @@ public resource parcels {
 ```jadpo check project=e-calls-past-deadline-longer file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    id: ParcelRef
+    id: ParcelRef {
+        personal: none
+    }
 }
 ```
 
@@ -482,7 +486,9 @@ public resource parcels {
 ```jadpo check project=e-calls-past-deadline-timeout file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    id: ParcelRef
+    id: ParcelRef {
+        personal: none
+    }
 }
 ```
 
@@ -680,7 +686,9 @@ public resource parcels {
 ```jadpo check project=e-calls-past-deadline-attempts file=shared/providers/acme_couriers/v1/types/parcel_lookup.jadpo hidden
 /// Which parcel to look up.
 public type ParcelLookup = Object {
-    id: ParcelRef
+    id: ParcelRef {
+        personal: none
+    }
 }
 ```
 

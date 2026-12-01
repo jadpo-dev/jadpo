@@ -59,11 +59,11 @@ fn package(mapping: &str) -> Vec<(String, String)> {
         ),
         (
             format!("{HOME}/types/outgoing_email.jadpo"),
-            "/// One email to send.\npublic type OutgoingEmail = Object {\n    from: Text {\n        personal: PersonalData.contact\n    }\n    to: Text {\n        personal: PersonalData.contact\n    }\n    subject: Text {\n        personal: PersonalData.identifying\n    }\n    html: Text? {\n        personal: PersonalData.identifying\n    }\n    text: Text? {\n        personal: PersonalData.identifying\n    }\n    stream: Text\n    attachments: List<OutgoingAttachment>\n}\n".to_string(),
+            "/// One email to send.\npublic type OutgoingEmail = Object {\n    from: Text {\n        personal: PersonalData.contact\n    }\n    to: Text {\n        personal: PersonalData.contact\n    }\n    subject: Text {\n        personal: PersonalData.identifying\n    }\n    html: Text? {\n        personal: PersonalData.identifying\n    }\n    text: Text? {\n        personal: PersonalData.identifying\n    }\n    stream: Text {\n        personal: none\n    }\n    attachments: List<OutgoingAttachment>\n}\n".to_string(),
         ),
         (
             format!("{HOME}/types/outgoing_attachment.jadpo"),
-            "/// One file sent with an email.\npublic type OutgoingAttachment = Object {\n    filename: Text\n    content: Bytes\n    content_type: Text?\n}\n".to_string(),
+            "/// One file sent with an email.\npublic type OutgoingAttachment = Object {\n    filename: Text {\n        personal: PersonalData.identifying\n    }\n    content: Bytes {\n        personal: PersonalData.identifying\n    }\n    content_type: Text? {\n        personal: none\n    }\n}\n".to_string(),
         ),
         (
             format!("{HOME}/types/sent_receipt.jadpo"),

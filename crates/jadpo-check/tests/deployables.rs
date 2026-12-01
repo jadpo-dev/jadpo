@@ -370,7 +370,7 @@ const PDF: &[(&str, &str)] = &[
     ),
     (
         "shared/providers/acme_pdf/v1/types/render_request.jadpo",
-        "/// What a render takes.\npublic type RenderRequest = Object {\n    text: PageText\n}\n",
+        "/// What a render takes.\npublic type RenderRequest = Object {\n    text: PageText {\n        personal: PersonalData.identifying\n    }\n}\n",
     ),
     (
         "shared/providers/acme_pdf/v1/resources/documents.jadpo",

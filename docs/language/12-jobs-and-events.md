@@ -701,7 +701,9 @@ public type Member = Object {
 ```jadpo check project=batches-provider-list file=shared/providers/acme_clubs/v1/types/members_asked.jadpo
 /// Which page of the club's members to list.
 public type MembersAsked = Object {
-    after: PageCursor?
+    after: PageCursor? {
+        personal: none
+    }
 }
 ```
 
@@ -3176,7 +3178,9 @@ public resource payments {
 ```jadpo check project=several-steps file=shared/providers/acme_pay/v1/types/payment_request.jadpo hidden
 /// What a payment, a receipt or a statement is for.
 public type PaymentRequest = Object {
-    reference: Reference
+    reference: Reference {
+        personal: none
+    }
 }
 ```
 

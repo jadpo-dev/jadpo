@@ -101,12 +101,22 @@ provider {{
             "types/new_filing.jadpo",
             r#"/// A filing to make.
 public type NewFiling = Object {
-    title: Title
-    pence: Int
-    note: Text?
-    tags: List<Text>
+    title: Title {
+        personal: PersonalData.identifying
+    }
+    pence: Int {
+        personal: none
+    }
+    note: Text? {
+        personal: PersonalData.identifying
+    }
+    tags: List<Text> {
+        personal: PersonalData.identifying
+    }
     card: Card
-    scan: Scan?
+    scan: Scan? {
+        personal: PersonalData.identifying
+    }
 }
 "#,
         ),
@@ -116,14 +126,17 @@ public type NewFiling = Object {
 public type Card = Object {
     number: Text {
         wire_name: "num"
+        personal: PersonalData.financial
     }
-    exp_month: Int
+    exp_month: Int {
+        personal: PersonalData.financial
+    }
 }
 "#,
         ),
         package(
             "types/filing_search.jadpo",
-            "/// Which filings.\npublic type FilingSearch = Object {\n    title: Title\n}\n",
+            "/// Which filings.\npublic type FilingSearch = Object {\n    title: Title {\n        personal: PersonalData.identifying\n    }\n}\n",
         ),
         package(
             "types/title.jadpo",

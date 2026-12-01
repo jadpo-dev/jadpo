@@ -7412,8 +7412,12 @@ public resource sign_ons {
 ```jadpo check project=e-password-to-provider-area file=shared/providers/old_directory/v1/types/bind_request.jadpo
 /// A sign-in to check against the directory.
 public type BindRequest = Object {
-    user: Text
-    account_password: Password
+    user: Text {
+        personal: PersonalData.identifying
+    }
+    account_password: Password {
+        personal: PersonalData.identifying
+    }
 }
 ```
 
@@ -7503,8 +7507,12 @@ public type BindResult = Object {
 ```jadpo check project=e-password-to-provider-signed file=shared/providers/old_directory/v1/types/bind_request.jadpo hidden
 /// A sign-in to check against the directory.
 public type BindRequest = Object {
-    user: Text
-    account_password: Password
+    user: Text {
+        personal: PersonalData.identifying
+    }
+    account_password: Password {
+        personal: PersonalData.identifying
+    }
 }
 ```
 
@@ -9221,7 +9229,9 @@ public type Member = Object {
 ```jadpo check project=json-lines-provider-export file=shared/providers/acme_clubs/v1/types/members_asked.jadpo hidden
 /// Which page of the club's members to list.
 public type MembersAsked = Object {
-    after: PageCursor?
+    after: PageCursor? {
+        personal: none
+    }
 }
 ```
 

@@ -26,20 +26,25 @@ const PACKAGE: &str = "shared/providers/tidepay/v1";
 
 const CHARGE: &str = r#"/// A charge to a card.
 public type Charge = Object {
-    id: ChargeId
+    id: ChargeId {
+        personal: none
+    }
     amount: Amount {
+        personal: none
         wire_parts: {
             amount: "amount"
             currency: "currency"
         }
     }
     amount_refunded: Amount {
+        personal: none
         wire_parts: {
             amount: "amount_refunded"
             currency: "currency"
         }
     }
     shop: Point? {
+        personal: none
         wire_parts: {
             latitude: "lat"
             longitude: "lng"
@@ -107,7 +112,7 @@ fn files(sandbox: &str) -> Vec<(String, String)> {
         ),
         package(
             "types/charge_lookup.jadpo",
-            "/// Which charge.\npublic type ChargeLookup = Object {\n    id: ChargeId\n}\n",
+            "/// Which charge.\npublic type ChargeLookup = Object {\n    id: ChargeId {\n        personal: none\n    }\n}\n",
         ),
         package(
             "types/charge_id.jadpo",
@@ -401,8 +406,8 @@ fn wire_parts_are_held_to_the_types_parts() {
     );
     refused(
         "parts-not-standard",
-        "    id: ChargeId\n",
-        "    id: ChargeId {\n        wire_parts: {\n            text: \"id\"\n        }\n    }\n",
+        "    id: ChargeId {\n        personal: none\n    }\n",
+        "    id: ChargeId {\n        personal: none\n        wire_parts: {\n            text: \"id\"\n        }\n    }\n",
         "package.wire_invalid",
         "`wire_parts` is for a standard type made of parts",
     );
@@ -418,8 +423,8 @@ fn wire_parts_are_held_to_the_types_parts() {
     let clash: Vec<(String, String)> = problems(
         "parts-clash",
         &CHARGE.replace(
-            "    id: ChargeId\n",
-            "    id: ChargeId\n    currency: ChargeId?\n",
+            "    id: ChargeId {\n        personal: none\n    }\n",
+            "    id: ChargeId {\n        personal: none\n    }\n    currency: ChargeId? {\n        personal: none\n    }\n",
         ),
     )
     .into_iter()

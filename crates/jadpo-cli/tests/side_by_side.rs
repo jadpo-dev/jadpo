@@ -344,11 +344,11 @@ provider {
         ),
         (
             "types/create_booking.jadpo",
-            "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Text\n    slot: Text\n}\n",
+            "/// What booking a collection takes.\npublic type CreateBooking = Object {\n    postcode: Text {\n        personal: PersonalData.contact\n    }\n    slot: Text {\n        personal: none\n    }\n}\n",
         ),
         (
             "types/booking.jadpo",
-            "/// A booked collection.\npublic type Booking = Object {\n    id: Text\n}\n",
+            "/// A booked collection.\npublic type Booking = Object {\n    id: Text {\n        personal: none\n    }\n}\n",
         ),
     ]
 }

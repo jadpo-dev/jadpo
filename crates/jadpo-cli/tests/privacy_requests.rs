@@ -1443,7 +1443,7 @@ pub(crate) fn provider_files() -> Vec<(String, String)> {
             ),
             (
                 "shared/providers/acme_cards/v1/types/customer_key.jadpo",
-                "/// A customer to delete.\npublic type CustomerKey = Object {\n    /// Their id.\n    id: CustomerId\n}\n",
+                "/// A customer to delete.\npublic type CustomerKey = Object {\n    /// Their id.\n    id: CustomerId {\n        personal: none\n    }\n}\n",
             ),
             (
                 "shared/providers/acme_cards/v1/types/removed.jadpo",
