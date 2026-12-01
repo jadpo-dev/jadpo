@@ -6134,6 +6134,19 @@ AWS's place through `Outward::reaching`, built only with
 `jadpo-host-native`'s `test-outbound` feature, given to the harness with
 `Harness::outbound`.
 
+**Replies in XML** (area 11). `webhooks: { reply_format: ReplyFormat.xml }`
+(`connections::WebhookReach::reply_format`) gives each `WebhookReply` its
+root element's name, `xml`; `jadpo_check::xml_replies::check` holds the
+reply type to what XML can say and `stray` refuses `Wire.xml_text`
+(`WireEncoding::XmlText`, the contract's on JSON) and an object's own
+`wire_name:` where no XML reply reaches. `Codecs::write_xml`
+(`jadpo_value::json`'s `xml` module) walks the same codecs as the JSON
+writer, writing each single value through it, so spellings and built-in
+encodings match, and escapes every value; a value XML can't carry is a
+`FaultKind::Provider`, its claim given back. `jadpo_std::provider::xml_name`
+is the name rule both use. Nothing reads XML. Live tests in
+`crates/jadpo-cli/tests/webhook_replies.rs`.
+
 **Publishing events outward** (area 12, "Where events travel"; area 16,
 "Outgoing webhooks"). `jadpo_check::published` reads each connection
 with `driver: Driver.webhook` (`webhook_connections`: `url:`, a `Url`

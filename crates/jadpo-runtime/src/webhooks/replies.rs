@@ -94,7 +94,7 @@ pub(crate) async fn answer(
     };
     match claimed {
         Claimed::Held => {}
-        Claimed::Kept(reply) => return with_reply(reply),
+        Claimed::Kept(kept) => return with_reply(reply, kept),
         Claimed::Busy => return failure(STILL_ANSWERING, request_id, None),
     }
     ctx.become_system(System::NO_TENANT);
@@ -162,7 +162,28 @@ pub(crate) async fn answer(
             coder: Some(&running),
             ..webhooks.json.codecs
         };
-        codecs.write_value(codec, &answered)
+        // A reply its provider takes as XML is written as XML by the same
+        // codecs (area 11, "Replies in XML"; chunk L2d); one that can't
+        // be, holding a character XML can't carry, is a fault, never
+        // altered.
+        match &reply.xml {
+            None => Ok(codecs.write_value(codec, &answered)),
+            Some(root) => codecs.write_xml(codec, root, &answered),
+        }
+    };
+    let written = match written {
+        Ok(written) => written,
+        Err(rule) => {
+            release(database, &key, &at).await;
+            let mut response = failure(INTERNAL_FAULT, request_id, None);
+            response.fault = Some(ctx.fault(
+                crate::FaultKind::Provider(format!(
+                    "the reply can't be written as XML: `{rule}`"
+                )),
+                crate::Frame::ENTRY,
+            ));
+            return response;
+        }
     };
     let params = [
         key[0].clone(),
@@ -173,7 +194,7 @@ pub(crate) async fn answer(
     // Kept for a repeat; if it can't be, the claim lapses and a retry
     // after that runs the action again, as the module says.
     let _ = database.query_once(KEEP, &params).await;
-    with_reply(written)
+    with_reply(reply, written)
 }
 
 /// Claims `key` at `at` (milliseconds `now`), or finds what holds it.
@@ -211,12 +232,19 @@ async fn release(database: &dyn crate::Database, key: &[SqlValue; 2], at: &SqlVa
     let _ = database.query_once(RELEASE, &params).await;
 }
 
-/// `200` with the reply, its package's JSON.
-fn with_reply(reply: String) -> Response {
+/// `200` with the reply `written`: its package's JSON, or the XML its
+/// provider takes, as `text/xml`, the type Twilio's documentation names
+/// (chunk L2d).
+fn with_reply(reply: &WebhookReply, written: String) -> Response {
+    let content_type = if reply.xml.is_some() {
+        "text/xml"
+    } else {
+        "application/json"
+    };
     Response {
         status: 200,
-        headers: vec![("content-type".to_string(), "application/json".to_string())],
-        body: reply.into_bytes(),
+        headers: vec![("content-type".to_string(), content_type.to_string())],
+        body: written.into_bytes(),
         ..Response::default()
     }
 }

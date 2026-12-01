@@ -84,6 +84,9 @@ pub(super) fn read(
                 .map_err(|_| "format")
         }
         WireEncoding::JsonText => serde_json::from_str(&text(json)?).map_err(|_| "format"),
+        // An XML element's text is a placement, not an encoding: on JSON
+        // the field is the contract's (chunk L2d).
+        WireEncoding::XmlText => Ok(json.clone()),
         WireEncoding::MinorUnits => {
             let amount = whole(json)?;
             let mut money = serde_json::Map::new();
@@ -161,7 +164,7 @@ pub(super) fn write(encoding: WireEncoding, written: &str) -> Result<String, &'s
         }
         WireEncoding::Base64 => Ok(string(&crate::encoding::to_base64(text()?.as_bytes()))),
         WireEncoding::JsonText => Ok(string(written)),
-        WireEncoding::Iso8601 => Ok(written.to_string()),
+        WireEncoding::Iso8601 | WireEncoding::XmlText => Ok(written.to_string()),
         WireEncoding::MinorUnits => match json.get("amount") {
             Some(Json::Number(amount)) => Ok(amount.to_string()),
             _ => Err("type"),

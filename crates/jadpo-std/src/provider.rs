@@ -73,10 +73,14 @@ pub enum WireEncoding {
     /// An amount of `Money` as a whole number of its currency's minor
     /// units, its one currency fixed by its type's `currency:`.
     MinorUnits,
+    /// In a reply written as XML (area 11, "Replies in XML"; chunk L2d),
+    /// the element's text rather than one of its attributes; anywhere
+    /// else the checker refuses it, and on JSON it is the contract's.
+    XmlText,
 }
 
 impl WireEncoding {
-    pub const ALL: [WireEncoding; 10] = [
+    pub const ALL: [WireEncoding; 11] = [
         WireEncoding::UnixSeconds,
         WireEncoding::UnixMilliseconds,
         WireEncoding::Iso8601,
@@ -87,6 +91,7 @@ impl WireEncoding {
         WireEncoding::Base64,
         WireEncoding::JsonText,
         WireEncoding::MinorUnits,
+        WireEncoding::XmlText,
     ];
 
     /// Its name after `Wire.`: `unix_seconds`.
@@ -102,6 +107,7 @@ impl WireEncoding {
             WireEncoding::Base64 => "base64",
             WireEncoding::JsonText => "json_text",
             WireEncoding::MinorUnits => "minor_units",
+            WireEncoding::XmlText => "xml_text",
         }
     }
 
@@ -126,6 +132,7 @@ impl WireEncoding {
             WireEncoding::Base64 => "`Text`",
             WireEncoding::JsonText => "any value",
             WireEncoding::MinorUnits => "`Money` in one currency, fixed by `currency:`",
+            WireEncoding::XmlText => "one value, as an XML element's text",
         }
     }
 }
@@ -1053,7 +1060,35 @@ pub struct WebhookReply {
     /// The reply type's number in the plan's JSON table, which the package
     /// encodes the reply with.
     pub number: u32,
+    /// The root element's name when the package's provider takes its
+    /// replies as XML, `reply_format: ReplyFormat.xml` (area 11, "Replies
+    /// in XML"; chunk L2d): the reply type's own `wire_name:`, or its name.
+    /// `None` for a reply sent as JSON.
+    #[serde(default)]
+    pub xml: Option<String>,
 }
+
+/// The XML declaration every reply written as XML starts with (chunk
+/// L2d): version 1.0, in UTF-8, with no document type after it.
+pub const XML_DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>";
+
+/// Whether `name` may name an element or an attribute an XML reply writes
+/// (chunk L2d): a letter or `_`, then letters, digits, `_`, `-` and `.`,
+/// with no `:` (no namespaces) and not starting with `xml` in any case,
+/// which XML keeps for itself. The checker holds every spelling to it, and
+/// the writer checks again.
+pub fn xml_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        && !name
+            .get(..3)
+            .is_some_and(|start| start.eq_ignore_ascii_case("xml"))
+}
+
 
 /// `address` when a call may be sent to it (area 11, question 9): HTTPS,
 /// or plain HTTP to this machine, which is how a test reaches its server;
