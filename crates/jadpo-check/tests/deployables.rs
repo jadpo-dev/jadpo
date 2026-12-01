@@ -353,6 +353,31 @@ fn a_cloudflare_queue_is_refused_in_a_native_deployable_that_receives_it() {
     assert_eq!(problems_with(&application(WASM), &[low]), CLEAN);
 }
 
+/// A Kafka topic is read and published to natively only: a Worker that
+/// receives it is refused, naming the alternative (chunk L2g).
+#[test]
+fn a_kafka_topic_is_refused_in_a_worker_that_receives_it() {
+    let topic = "        warehouse: {\n            driver: Driver.kafka\n            brokers: \"localhost:9092\"\n            topic: \"warehouse-events\"\n            group: \"cafe\"\n        }\n";
+    let receiving = "    receiving: {\n        warehouse: {\n            type_at: \"type\"\n            id_at: \"message_id\"\n            events: [StockLow]\n        }\n    }\n";
+    let low = (
+        "domains/cafe/events/stock_low.jadpo",
+        "/// A product is running out.\ntype StockLow = Event {\n    wire_name: \"stock.low\"\n    sku: Text {\n        max_length: 40\n    }\n}\n",
+    );
+    let application = |kiosk: &str| {
+        app(&format!("{receiving}{}", declared(kiosk, NATIVE)), topic).replace(
+            "application {",
+            "use cafe/events { StockLow }\n\napplication {",
+        )
+    };
+    assert_eq!(
+        problems_with(&application(WASM), &[low]),
+        [
+            "app.jadpo deployable.target_unsupported: `kiosk` can't reach `warehouse` on Workers, which keeps no Kafka connection between invocations"
+        ]
+    );
+    assert_eq!(problems_with(&application(NATIVE), &[low]), CLEAN);
+}
+
 /// A provider package whose API is a service Jadpo runs beside the app
 /// (area 11, "Services").
 const PDF: &[(&str, &str)] = &[

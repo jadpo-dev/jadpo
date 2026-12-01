@@ -25,6 +25,10 @@
 //!   ([`Drivers::counting_store`]; chunk Q8) and keeps caches in
 //!   ([`Drivers::cache`]; chunk Q9); nothing connects until it is first
 //!   asked.
+//! - `Driver.kafka`: [`crate::kafka::Kafka`] for its brokers, topic and
+//!   group, over the transport, natively (chunk L2g): the `publishing`
+//!   capability's driver, and the consumer a host reads its topic through
+//!   ([`Drivers::consumer`]); nothing connects until it is first asked.
 //! - `Driver.memory`: this process's memory for the connection, a cache
 //!   every worker of a server shares
 //!   ([`jadpo_runtime::caches::MemoryCache::process`]; chunk Q9).
@@ -224,6 +228,10 @@ pub struct Drivers {
     /// Each `Driver.memory` connection's cache, this process's memory
     /// (chunk Q9).
     memory: BTreeMap<String, jadpo_runtime::caches::MemoryCache>,
+    /// Each `Driver.kafka` connection that reads its topic as a group's
+    /// member (chunk L2g).
+    #[cfg(feature = "kafka")]
+    kafka: BTreeMap<String, Rc<crate::kafka::Kafka>>,
     capabilities: BTreeMap<String, Rc<dyn Capability>>,
     unbuilt: Vec<Unbuilt>,
 }
@@ -237,6 +245,8 @@ impl fmt::Debug for Drivers {
         #[cfg(feature = "redis")]
         out.field("redis", &self.redis.keys().collect::<Vec<_>>());
         out.field("memory", &self.memory.keys().collect::<Vec<_>>());
+        #[cfg(feature = "kafka")]
+        out.field("kafka", &self.kafka.keys().collect::<Vec<_>>());
         out.field(
             "capabilities",
             &self.capabilities.keys().collect::<Vec<_>>(),
@@ -255,6 +265,10 @@ enum Built {
     /// A cache in this process's memory, `Driver.memory` (chunk Q9).
     Memory(jadpo_runtime::caches::MemoryCache),
     Capability(Rc<dyn Capability>),
+    /// A Kafka connection: publishing's driver, and a consumer when it
+    /// names a group.
+    #[cfg(feature = "kafka")]
+    Kafka(Rc<crate::kafka::Kafka>),
     /// A driver nothing calls: a queue Cloudflare pushes.
     Nothing,
 }
@@ -301,6 +315,16 @@ impl Drivers {
                 }
                 Ok(Built::Capability(driver)) => {
                     out.capabilities.insert(connection.name.clone(), driver);
+                }
+                #[cfg(feature = "kafka")]
+                Ok(Built::Kafka(driver)) => {
+                    out.capabilities.insert(
+                        connection.name.clone(),
+                        Rc::clone(&driver) as Rc<dyn Capability>,
+                    );
+                    if driver.consumes() {
+                        out.kafka.insert(connection.name.clone(), driver);
+                    }
                 }
                 Ok(Built::Nothing) => {}
                 Err(why) => out.unbuilt.push(Unbuilt {
@@ -386,6 +410,21 @@ impl Drivers {
         }
     }
 
+    /// The consumer of Kafka connection `connection`, a member of its
+    /// group (chunk L2g); none without the `kafka` feature or a `group:`.
+    pub fn consumer(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::receiving::Consumer>> {
+        #[cfg(feature = "kafka")]
+        return self
+            .kafka
+            .get(connection)
+            .map(|driver| Rc::clone(driver) as Rc<dyn jadpo_runtime::receiving::Consumer>);
+        #[cfg(not(feature = "kafka"))]
+        {
+            let _ = connection;
+            None
+        }
+    }
+
     /// The connections whose drivers weren't built, and why.
     pub fn unbuilt(&self) -> &[Unbuilt] {
         &self.unbuilt
@@ -399,6 +438,8 @@ impl Drivers {
         #[cfg(feature = "redis")]
         self.redis.retain(|name, _| keep(name));
         self.memory.retain(|name, _| keep(name));
+        #[cfg(feature = "kafka")]
+        self.kafka.retain(|name, _| keep(name));
         self.capabilities.retain(|name, _| keep(name));
         self.unbuilt.retain(|unbuilt| keep(&unbuilt.connection));
         self
@@ -454,7 +495,65 @@ fn build_one(
             Ok(Built::Nothing)
         }
         ConnectionDriver::Webhook(target) => webhook(target, started, supplies),
+        ConnectionDriver::Kafka(plan) => kafka(plan, started, supplies),
     }
+}
+
+/// The Kafka driver for a connection's brokers, topic and group, over the
+/// transport (chunk L2g).
+#[cfg(feature = "kafka")]
+fn kafka(
+    plan: &jadpo_std::kafka::KafkaPlan,
+    started: &Started,
+    supplies: &Supplies,
+) -> Result<Built, Why> {
+    use crate::kafka::{Credential, Security, Settings};
+    use jadpo_std::connections::{DatabaseTls, Said};
+    let transport = supplies
+        .transport
+        .as_ref()
+        .ok_or(Why::NotSupplied("a transport"))?;
+    let text = |at: u32| started.driver_setting(at).ok_or(Why::Unset(Some(at)));
+    let said = |value: &Said| -> Result<String, Why> {
+        match value {
+            Said::Written(text) => Ok(text.clone()),
+            Said::Setting(at) => text(*at).map(str::to_string),
+        }
+    };
+    let credential = match &plan.credential {
+        Some(credential) => Some(Credential {
+            mechanism: credential.mechanism,
+            username: said(&credential.username)?,
+            password: text(credential.password)?.to_string(),
+        }),
+        None => None,
+    };
+    let security = match plan.tls {
+        DatabaseTls::Roots => Security::Roots,
+        DatabaseTls::Off => Security::Plain,
+        DatabaseTls::Authority(at) => Security::Authorities(
+            jadpo_std::database_tls::certificates(text(at)?)
+                .map_err(|why| Why::Invalid(format!("its `authority:` {why}")))?,
+        ),
+    };
+    let group = plan.group.as_ref().map(said).transpose()?;
+    let settings = Settings::new(
+        &said(&plan.brokers)?,
+        &said(&plan.topic)?,
+        group.as_deref(),
+        credential,
+        security,
+    )
+    .map_err(Why::Invalid)?;
+    Ok(Built::Kafka(Rc::new(crate::kafka::Kafka::new(
+        settings,
+        Rc::clone(transport),
+    ))))
+}
+
+#[cfg(not(feature = "kafka"))]
+fn kafka(_: &jadpo_std::kafka::KafkaPlan, _: &Started, _: &Supplies) -> Result<Built, Why> {
+    Err(Why::NotInThisBuild)
 }
 
 /// The webhook driver for a connection's address, over the host's HTTP

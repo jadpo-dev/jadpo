@@ -25,6 +25,9 @@
 //! - [`redis`]: the Redis driver, behind the `redis` feature: RESP over
 //!   the host's [`Transport`], one connection carrying every caller's
 //!   commands, and the rate limits counted in it (chunk Q8).
+//! - [`kafka`]: the Kafka driver, behind the `kafka` feature: Kafka's own
+//!   protocol over the host's [`Transport`], a topic read through a
+//!   consumer group and published to, natively (chunk L2g).
 //! - [`factory`]: each connection's driver built from the plan's
 //!   connections table and what the program started with, over what the
 //!   host supplies (chunk 8.1d).
@@ -47,6 +50,8 @@
 )]
 
 pub mod factory;
+#[cfg(feature = "kafka")]
+pub mod kafka;
 #[cfg(feature = "package")]
 pub mod package;
 pub mod postgres;

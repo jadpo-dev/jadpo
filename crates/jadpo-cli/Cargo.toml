@@ -89,7 +89,9 @@ rcgen.workspace = true
 jadpo-host-native = { workspace = true, features = ["test-outbound"] }
 # The Redis double, and the run's real server, that rate limits are counted
 # in by a deployable and a Worker under test (chunk Q8).
-jadpo-drivers = { workspace = true, features = ["redis-testing"] }
+# And the Kafka double a topic is received from and published to (chunk
+# L2g).
+jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing"] }
 regex.workspace = true
 tokio.workspace = true
 

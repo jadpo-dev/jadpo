@@ -7,7 +7,8 @@ A connection in `publishing:` isn't one events are published through, an entity'
 `publishing:` sends chosen events to other systems once the action that
 emits them commits. Each entry is named after a connection with
 `driver: Driver.webhook`, the one address its events are posted to,
-signed. A database's connection posts nothing. The entry lists, in
+signed, or with `driver: Driver.kafka`, the topic they are written to. A
+database's connection publishes nothing. The entry lists, in
 `events:`, the events it publishes, and each becomes another system's
 contract: a receiver writes code against its fields. So only an event a
 domain offers as `public` leaves, or the built-in `AuditEntryRecorded`
@@ -66,9 +67,9 @@ error: `main` isn't a connection events are published through
  --> app.jadpo:14:9
    |
 14 |         main: {
-   |         ^^^^ not a webhook's connection
-  reason: `publishing:` names each connection with `driver: Driver.webhook` that events leave the app through, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
-  next: Name a connection with `driver: Driver.webhook` (agent)
+   |         ^^^^ not a publishing connection
+  reason: `publishing:` names each connection with `driver: Driver.webhook` or `driver: Driver.kafka` that events leave the app through, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
+  next: Name a connection with `driver: Driver.webhook` or `driver: Driver.kafka` (agent)
   rule: publishing.invalid
   help: https://jadpo.dev/docs/errors/publishing.invalid
 
@@ -131,7 +132,7 @@ error: `ParcelShipped` isn't public
    |
 20 |             events: [ParcelShipped]
    |                      ^^^^^^^^^^^^^ not public
-  reason: `publishing:` names each connection with `driver: Driver.webhook` that events leave the app through, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
+  reason: `publishing:` names each connection with `driver: Driver.webhook` or `driver: Driver.kafka` that events leave the app through, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
   next: Declare it `public type ParcelShipped = Event { ... }`, offering it to whatever receives it (agent)
   rule: publishing.invalid
   help: https://jadpo.dev/docs/errors/publishing.invalid

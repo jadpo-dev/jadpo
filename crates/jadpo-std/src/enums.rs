@@ -448,6 +448,24 @@ std_enum! {
         /// signed, the `publishing` capability (area 12, "Where events
         /// travel"; area 16, "Outgoing webhooks").
         Webhook: "webhook",
+        /// A Kafka topic, the `receiving` capability through a consumer
+        /// group and the `publishing` capability, natively (area 11, "The
+        /// Kafka driver"; chunk L2g).
+        Kafka: "kafka",
+    }
+}
+
+std_enum! {
+    /// How a connection with `driver: Driver.kafka` signs in to its
+    /// brokers, SASL's mechanism (area 11, "The Kafka driver"; chunk L2g).
+    SaslMechanism: "SaslMechanism" {
+        /// The username and password sent as they are: only over TLS or
+        /// to this machine.
+        Plain: "plain",
+        /// SCRAM with SHA-256 (RFC 7677): the password is never sent.
+        ScramSha256: "scram_sha_256",
+        /// SCRAM with SHA-512, as Amazon MSK signs in.
+        ScramSha512: "scram_sha_512",
     }
 }
 
@@ -976,6 +994,7 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
         (FieldChange::NAME, FieldChange::NAMES.to_vec()),
         (EntityChange::NAME, EntityChange::NAMES.to_vec()),
         (Driver::NAME, Driver::NAMES.to_vec()),
+        (SaslMechanism::NAME, SaslMechanism::NAMES.to_vec()),
         (DeployTarget::NAME, DeployTarget::NAMES.to_vec()),
         (Trigger::NAME, Trigger::NAMES.to_vec()),
         (ScheduleTrigger::NAME, ScheduleTrigger::NAMES.to_vec()),

@@ -157,6 +157,11 @@ async fn opened<T>(
 }
 
 impl Transport for NativeTransport {
+    /// The operating system's generator.
+    fn random(&self, bytes: &mut [u8]) -> bool {
+        getrandom::fill(bytes).is_ok()
+    }
+
     fn connect(&self, endpoint: &Endpoint) -> LocalFuture<'_, io::Result<Box<dyn Stream>>> {
         let endpoint = endpoint.clone();
         Box::pin(async move {
@@ -712,6 +717,16 @@ impl Host for NativeHost {
             )));
         }
         self.drivers.records(connection)
+    }
+
+    /// The Kafka connection's consumer, as the factory built it, a member
+    /// of its group for as long as the host lasts (chunk L2g); none under
+    /// `jadpo dev`, which reads no topic.
+    fn consumer(&self, connection: &str) -> Option<Rc<dyn jadpo_runtime::receiving::Consumer>> {
+        if self.caches_in_memory {
+            return None;
+        }
+        self.drivers.consumer(connection)
     }
 }
 

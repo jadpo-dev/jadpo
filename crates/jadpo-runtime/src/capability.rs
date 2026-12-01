@@ -746,6 +746,10 @@ pub struct Faked<H> {
     /// own, and those stores (area 13; chunk Q10).
     stores: Vec<String>,
     records: crate::redis::MemoryStores,
+    /// The topics a test reads, each through the consumer it gives (chunk
+    /// L2g). Never the wrapped host's: `jadpo dev` and a test read no
+    /// topic otherwise.
+    consumers: Vec<(String, Rc<dyn crate::receiving::Consumer>)>,
 }
 
 #[cfg(feature = "testing")]
@@ -772,7 +776,19 @@ impl<H: Host> Faked<H> {
             memory: crate::caches::MemoryCaches::default(),
             stores: Vec::new(),
             records: crate::redis::MemoryStores::default(),
+            consumers: Vec::new(),
         }
+    }
+
+    /// Reads the Kafka connection `connection`'s topic through `consumer`
+    /// (chunk L2g): a test's, over the Kafka double or a real broker.
+    pub fn with_consumer(
+        mut self,
+        connection: &str,
+        consumer: Rc<dyn crate::receiving::Consumer>,
+    ) -> Faked<H> {
+        self.consumers.push((connection.to_string(), consumer));
+        self
     }
 
     /// Keeps the records of each entity in Redis in `connections` in
@@ -992,6 +1008,13 @@ impl<H: Host> Host for Faked<H> {
             return Some(Rc::new(self.records.of(connection)));
         }
         self.host.records(connection)
+    }
+
+    fn consumer(&self, connection: &str) -> Option<Rc<dyn crate::receiving::Consumer>> {
+        self.consumers
+            .iter()
+            .find(|(name, _)| name == connection)
+            .map(|(_, consumer)| Rc::clone(consumer))
     }
 }
 

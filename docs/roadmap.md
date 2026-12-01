@@ -431,7 +431,7 @@ work below (Richard, 2026-11-08).
       Two kinds of mail through two connections; the unsubscribe check, with
       bulk mail.
     - [x] **L2f A provider's own DNS records**: area 16, "`jadpo email check-domain`", and its notes' decision "A mail provider's own DNS records"; area 11, "How a package provides a capability"; area 14, "`jadpo email`".
-    - [ ] **L2g Kafka as a built-in driver** `opus · high`: area 11, "Queues".
+    - [x] **L2g Kafka as a built-in driver**: area 11, "The Kafka driver" and "Queues", and its notes' decisions on Kafka; area 12, "Publishing events outward"; area 14, "Its target, checked".
     - [x] **L2h Gemini's envelope**: area 21, "A package filling `ai`" and "Streams, embeddings and the model packages", and its notes' decisions "Gemini through `generateContent`" to "Gemini's embeddings and tools"; area 11, "How provider calls are made".
     - [x] **L3 Language questions the pages leave open**: each decision is written on its area page and as a row of its notes' Decisions: area 2, "A map literal"; area 5, "Rules across an entity's fields", "Totals the runtime keeps" and "What a change clears"; area 6, "A change made from an old copy"; area 7, "Conditional headers" and the notes' "A `GET` that counts what it serves"; area 4's notes, "A stream failing after its headers"; area 14, "Generated CI"; area 16, "A flag for each tenant", "Turning a limit off" and "What isn't built in"; area 11, "What package code may do" and "Names and publishers"; area 18, "Which packages have a newer release"; area 15, "What a package sends".
 

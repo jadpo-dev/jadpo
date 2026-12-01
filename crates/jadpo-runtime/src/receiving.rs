@@ -39,6 +39,18 @@
 //! message it hands back for an operator (chunk 8.4b). The tick still
 //! reads again the parked messages an operator retried.
 //!
+//! A queue on a Kafka topic (`Driver.kafka`, chunk L2g) is read on the
+//! tick through its connection's [`Consumer`], which the host gives
+//! ([`Host::consumer`]): a member of the connection's consumer group,
+//! reading the partitions the group hands it. Each message is kept as a
+//! fetched one is, in its partition's order, and the consumer is told
+//! what became of each ([`Consumer::settle`]): the partition's offset is
+//! committed past every message kept, a repeat or parked, and a message
+//! the store can't take now is read again from there, with every message
+//! after it in its partition, on the next tick. Kafka keeps the topic
+//! for its retention, so nothing is retried on a timer and no dead-letter
+//! topic is needed: what can't be kept is parked, as for every queue.
+//!
 //! Every message is read by the build that receives it, and a parked
 //! message retried is read by the build running then.
 
@@ -175,6 +187,10 @@ pub async fn receive(executor: &dyn Executor, budget: &Budget<'_>, now: i64) -> 
             break;
         }
         retried(executor, &receiving, queue, host, now, &mut out).await;
+        if matches!(queue.source, QueueSource::Kafka) {
+            topic(executor, queue, budget, now, &mut out).await;
+            continue;
+        }
         // A queue on Cloudflare Queues is pushed to the consumer
         // ([`consume`]): the tick only reads again what an operator retried.
         let QueueSource::Package {
@@ -213,6 +229,102 @@ pub async fn receive(executor: &dyn Executor, budget: &Budget<'_>, now: i64) -> 
         }
     }
     out
+}
+
+/// One message a [`Consumer`] read from its topic.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Polled {
+    /// Its value as text: UTF-8, an invalid sequence replaced, so it parks
+    /// as unreadable.
+    pub body: String,
+    pub partition: i32,
+    pub offset: i64,
+}
+
+/// What became of one message a [`Consumer`] read: whether the queue may
+/// forget it (kept, a repeat or parked), or must hand it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Settled {
+    pub partition: i32,
+    pub offset: i64,
+    pub acknowledged: bool,
+}
+
+/// A topic's consumer (`Driver.kafka`, chunk L2g): a member of its
+/// connection's consumer group, kept by the host between ticks.
+pub trait Consumer {
+    /// Up to `max` messages from the partitions the group hands it, each
+    /// partition's in order, after those it has settled: joining the
+    /// group, or joining again after the group was rebalanced, first.
+    fn poll(&self, max: usize) -> crate::LocalFuture<'_, Result<Vec<Polled>, String>>;
+
+    /// What became of each message the last poll gave: each partition's
+    /// offset committed past those acknowledged before its first one that
+    /// wasn't, which is read again, with all after it, by the next poll.
+    fn settle<'a>(&'a self, settled: &'a [Settled]) -> crate::LocalFuture<'a, Result<(), String>>;
+}
+
+/// Reads `queue`, a Kafka topic, through its consumer within `budget` at
+/// `now`: a batch at a time while each brings a full one, each message
+/// kept in its partition's order. A message the store can't take now
+/// stops its partition there for this tick; the messages after it are
+/// read again next time.
+async fn topic(
+    executor: &dyn Executor,
+    queue: &QueuePlan,
+    budget: &Budget<'_>,
+    now: i64,
+    out: &mut Received,
+) {
+    let host = budget.host();
+    // `jadpo dev` and a test's host read no topic unless a test gives it
+    // one; a deployable whose driver wasn't built has said so as it
+    // started.
+    let Some(consumer) = host.consumer(&queue.connection) else {
+        return;
+    };
+    let batch = usize::try_from(BATCH).unwrap_or(10);
+    for _ in 0..ROUNDS {
+        if budget.spent() {
+            break;
+        }
+        let polled = match consumer.poll(batch).await {
+            Ok(polled) => polled,
+            Err(why) => {
+                out.problems.push((queue.source(), StoreError::Fault(why)));
+                break;
+            }
+        };
+        let mut ctx = system_ctx(executor, host, now);
+        let mut stopped: Vec<i32> = Vec::new();
+        let mut settled = Vec::with_capacity(polled.len());
+        for message in &polled {
+            let acknowledged = if stopped.contains(&message.partition) {
+                false
+            } else {
+                let taken = take(executor, queue, &mut ctx, &message.body).await;
+                let acknowledged = taken.acknowledged();
+                if let Taken::Left(error) = &taken {
+                    out.problems.push((queue.store.clone(), error.clone()));
+                    stopped.push(message.partition);
+                }
+                out.count(taken);
+                acknowledged
+            };
+            settled.push(Settled {
+                partition: message.partition,
+                offset: message.offset,
+                acknowledged,
+            });
+        }
+        if let Err(why) = consumer.settle(&settled).await {
+            out.problems.push((queue.source(), StoreError::Fault(why)));
+            break;
+        }
+        if polled.len() < batch || !stopped.is_empty() {
+            break;
+        }
+    }
 }
 
 /// One message of a batch Cloudflare Queues hands a queue's consumer on

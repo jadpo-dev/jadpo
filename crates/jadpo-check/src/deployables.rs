@@ -1208,6 +1208,21 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                         ),
                     })
                 }
+                (DeployTarget::Wasm, Some(ConnectionKind::Kafka)) => Some(Refusal {
+                    message: format!(
+                        "`{}` can't reach `{name}` on Workers, which keeps no Kafka connection between invocations",
+                        deployable.name
+                    ),
+                    label: "`Driver.kafka`",
+                    reason: format!(
+                        "A Kafka consumer stays a member of its group between reads, heartbeating as it goes, and a Worker's isolate lives for one invocation; the Kafka driver runs natively. `{}` reaches `{name}` {}.",
+                        deployable.name,
+                        via.words()
+                    ),
+                    next: format!(
+                        "Reach `{name}` from a `Target.native` deployable, or bring the topic to Workers through a Cloudflare queue"
+                    ),
+                }),
                 (DeployTarget::Native, Some(ConnectionKind::CloudflareQueue)) => Some(Refusal {
                     message: format!(
                         "`{}` can't receive `{name}` natively: Cloudflare pushes it only to a Worker",

@@ -361,6 +361,8 @@ pub(crate) fn plan(
                 queue: cloudflare.queue.clone(),
                 dead_letter_queue: cloudflare.dead_letter_queue.clone(),
             }),
+            // Read on the tick through the consumer group (chunk L2g).
+            SourceModel::Kafka => QueueSource::Kafka,
         };
         out.queues.push(QueuePlan {
             connection: queue.connection.clone(),

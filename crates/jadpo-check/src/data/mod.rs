@@ -97,6 +97,10 @@ pub enum ConnectionKind {
     /// One address chosen events are posted to, `Driver.webhook`, the
     /// `publishing` capability (area 12, "Where events travel").
     Webhook,
+    /// A Kafka topic, `Driver.kafka`, which `receiving:` reads through a
+    /// consumer group and `publishing:` publishes to, natively (area 11,
+    /// "The Kafka driver"; chunk L2g).
+    Kafka,
     /// A provider package (area 11).
     Package,
     /// Neither a built-in driver nor a package: area 11 reports it.
@@ -288,6 +292,7 @@ pub(crate) fn connection_kind(list: Option<ast::MemberList>) -> ConnectionKind {
                             ConnectionKind::SignIn
                         }
                         Some(Driver::Webhook) => ConnectionKind::Webhook,
+                        Some(Driver::Kafka) => ConnectionKind::Kafka,
                         None => ConnectionKind::Other,
                     },
                     _ => ConnectionKind::Other,

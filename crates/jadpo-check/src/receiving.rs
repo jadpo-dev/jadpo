@@ -23,7 +23,9 @@
 //! Driver.cloudflare_queues` instead (chunk 7.7c2), naming the queue and
 //! its dead-letter queue as Cloudflare knows them ([`cloudflare_queues`]):
 //! Cloudflare pushes its messages to the Workers host's consumer in
-//! batches, so no package fetches it.
+//! batches, so no package fetches it. A Kafka topic is a connection with
+//! `driver: Driver.kafka` (chunk L2g, [`crate::kafka`]), read on the tick
+//! through the consumer group its `group:` names.
 
 use std::collections::BTreeMap;
 
@@ -133,6 +135,8 @@ pub enum SourceModel {
     },
     /// Pushed by Cloudflare Queues to the consumer on Workers.
     Cloudflare(CloudflareQueueModel),
+    /// Read from a Kafka topic through the connection's consumer group.
+    Kafka,
 }
 
 /// A connection with `driver: Driver.cloudflare_queues` (chunk 7.7c2).
@@ -418,6 +422,7 @@ pub fn store(db: &dyn Db, project: Project) -> Option<String> {
 enum Via<'c> {
     Package(&'c PackageConnection, &'c Mapping),
     Cloudflare(&'c CloudflareQueueModel),
+    Kafka,
 }
 
 struct Reader<'r, 'db> {
@@ -428,7 +433,7 @@ struct Reader<'r, 'db> {
     out: &'r mut Vec<Diagnostic>,
 }
 
-const REASON: &str = "A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.";
+const REASON: &str = "A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues` or `driver: Driver.kafka`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.";
 
 impl Reader<'_, '_> {
     fn invalid(&mut self, span: Span, message: String, label: &str, next: &str) {
@@ -453,8 +458,27 @@ impl Reader<'_, '_> {
         mappings: &Mappings,
         cloudflare: &CloudflareQueues,
     ) -> Option<QueueModel> {
+        let kafka = crate::kafka::kafka_connections(self.db, self.project);
         let via = if let Some(queue) = cloudflare.list.iter().find(|known| known.name == name) {
             Via::Cloudflare(queue)
+        } else if let Some(topic) = kafka.named(name) {
+            if !topic.complete {
+                // A connection that doesn't read is reported where it is.
+                return None;
+            }
+            if topic.group.is_none() {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::CONNECTION_KEY_MISSING,
+                        format!("`{name}` doesn't say which consumer group reads its topic"),
+                    )
+                    .at(span, "no `group:`")
+                    .reason("Kafka hands each of a topic's partitions to one member of a consumer group and keeps the group's offsets, so the app's servers share the topic's messages and pick up where they left off: a connection `receiving:` reads gives `group:`, the group's name.")
+                    .next(format!("Add `group:` to `{name}` in `connections:`, such as `group: \"shop\"`")),
+                );
+                return None;
+            }
+            Via::Kafka
         } else if cloudflare.broken.iter().any(|broken| broken == name) {
             // A connection that doesn't read is reported where it is.
             return None;
@@ -473,7 +497,7 @@ impl Reader<'_, '_> {
                     span,
                     format!("`{name}` isn't a connection a queue is read through"),
                     "not a queue's connection",
-                    &format!("Add `{name}` to `connections:` with the `package:` its queue is read through, or `driver: Driver.cloudflare_queues`, or name one that is"),
+                    &format!("Add `{name}` to `connections:` with the `package:` its queue is read through, `driver: Driver.cloudflare_queues` or `driver: Driver.kafka`, or name one that is"),
                 );
                 return None;
             };
@@ -624,6 +648,7 @@ impl Reader<'_, '_> {
         };
         let source = match via {
             Via::Cloudflare(queue) => SourceModel::Cloudflare(queue.clone()),
+            Via::Kafka => SourceModel::Kafka,
             Via::Package(connection, mapping) => {
                 let inputs = |call: &MappedCall| -> Option<(String, Vec<(String, Input)>)> {
                     let mut out = Vec::new();

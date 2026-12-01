@@ -400,6 +400,7 @@ fn described(kind: ConnectionKind) -> &'static str {
         ConnectionKind::Smtp => "an SMTP server",
         ConnectionKind::Model => "a model server",
         ConnectionKind::CloudflareQueue => "a Cloudflare queue",
+        ConnectionKind::Kafka => "a Kafka topic",
         ConnectionKind::SignIn => "a sign-in provider",
         ConnectionKind::Webhook => "a webhook's address",
         ConnectionKind::Package => "a package's connection",
