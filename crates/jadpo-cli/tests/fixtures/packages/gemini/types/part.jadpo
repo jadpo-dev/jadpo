@@ -1,0 +1,9 @@
+/// A part of the model's answer: its text, whether it is the model's
+/// thinking, or a function it asks to call.
+public type Part = Object {
+    text: Text?
+    thought: Bool?
+    function_call: FunctionCall? {
+        wire_name: "functionCall"
+    }
+}

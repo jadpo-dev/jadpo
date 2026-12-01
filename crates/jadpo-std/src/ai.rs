@@ -319,6 +319,10 @@ pub enum AiEnvelope {
     /// Anthropic's `output_config.format`: `{"type": "json_schema",
     /// "schema": ...}`; it has no JSON-only mode.
     Anthropic,
+    /// Gemini's `generationConfig` (chunk L2h): `"responseMimeType":
+    /// "application/json"` and `"responseJsonSchema": ...` written beside
+    /// what the mapping puts there, or the first alone for JSON only.
+    Gemini,
 }
 
 /// A package's `provide ai { stream: }`, as data (chunk 5.5v7): the
@@ -397,9 +401,26 @@ pub enum AiInput {
     /// `{ each: request.messages  as: { } }`: one object for each message,
     /// each member by its spelling on the wire.
     Messages(Vec<(String, AiInput)>),
-    /// `item.role` and `item.content`, inside `as:`.
-    Role,
+    /// `item.role`, inside `as:`: the role's name, or the spelling on the
+    /// wire of the enum variant it names, where it has one (chunk L2h:
+    /// Gemini's `model` for `assistant`).
+    Role(Vec<(String, String)>),
+    /// `item.content`, inside `as:`.
     Content,
+    /// An object of the operation's input mapped member by member
+    /// (chunk L2h: Gemini's `generationConfig`).
+    Object(Vec<(String, AiInput)>),
+    /// An object sent as the one item of a list (chunk L2h: a message's
+    /// `parts`, `[{"text": ...}]`).
+    One(Vec<(String, AiInput)>),
+    /// `{ each: request.texts  as: { } }`: one object for each text
+    /// (chunk L2h: Gemini's `requests`).
+    EachText(Vec<(String, AiInput)>),
+    /// `item`, the text, inside `{ each: request.texts }`.
+    Item,
+    /// `{ prefix: "<text>"  of: <value> }`: the text written, then the
+    /// value's (chunk L2h: Gemini's `models/<model>`).
+    Prefixed(String, Box<AiInput>),
     /// `request.texts`, the texts an `ai.embed` call embeds (chunk 5.5v7).
     Texts,
     /// `request.dimensions`, `ai: { embedding_dimensions: }`.
@@ -419,6 +440,10 @@ pub struct AiUsage {
     pub input: Option<Vec<String>>,
     pub output: Option<Vec<String>>,
     pub cached: Option<Vec<String>>,
+    /// More places added to the output's count, each `0` where the
+    /// answer leaves it out (chunk L2h: Gemini's thinking,
+    /// `thoughtsTokenCount`, reported apart from its answer's tokens).
+    pub output_also: Vec<Vec<String>>,
 }
 
 /// How many tokens `text` is taken to be when it is checked against a

@@ -7768,10 +7768,15 @@ again, and how its answer is classified and read.
 - **How the input is sent.** Written as the package's JSON, its members
   by their spellings on the wire; each placeholder in `path:` takes the
   member of its spelling, as text, escaped, as one segment (a value that
-  would leave it, empty, `.` or `..`, is a fault, and nothing is sent);
-  the rest is a `GET`'s or
-  `DELETE`'s query (a list as the key repeated, `none` left out, an
-  object as its JSON) and every other method's body, where a field
+  would leave it, empty, `.` or `..`, is a fault, and nothing is sent).
+  A path may end in a fixed query, `?name=value` joined by `&`, each name
+  and value plain letters, digits, `-`, `_`, `.` or `~` and never a
+  placeholder, sent as written whatever the method, as Gemini's
+  `streamGenerateContent?alt=sse` asks for server-sent events; a fragment,
+  or a query with a placeholder, is `package.operation_invalid`. The rest
+  is a `GET`'s or
+  `DELETE`'s query, after a fixed one (a list as the key repeated, `none`
+  left out, an object as its JSON) and every other method's body, where a field
   that is `none`, at any depth, is left out rather than sent as `null`,
   which some providers refuse. The body is written as the provider's
   `protocol:` says: `json_http` and `aws_json` its JSON; `form_http`

@@ -849,14 +849,38 @@ impl Reader<'_> {
         if !text.starts_with('/') {
             return refuse("this doesn't start with `/`", out);
         }
-        if text.contains(['?', '#']) {
-            return refuse(
-                "a query is made from the input's other fields, so the path holds none",
-                out,
-            );
+        if text.contains('#') {
+            return refuse("a fragment is never sent", out);
+        }
+        // A fixed query after the path (chunk L2h), as Gemini's
+        // `?alt=sse` asks for its answer as server-sent events: each
+        // `name=value` written out, never a placeholder, since the input's
+        // other fields make a `GET`'s query and every other method's body.
+        let (text, query) = match text.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (text.as_str(), None),
+        };
+        if let Some(query) = query {
+            let fixed = !query.is_empty()
+                && query.split('&').all(|pair| {
+                    pair.split_once('=').is_some_and(|(name, value)| {
+                        let plain = |part: &str| {
+                            part.chars().all(|c| {
+                                c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~')
+                            })
+                        };
+                        !name.is_empty() && plain(name) && plain(value)
+                    })
+                });
+            if !fixed {
+                return refuse(
+                    "a query after it is written out as `?name=value`, each name and value plain letters, digits, `-`, `_`, `.` or `~`, with no placeholder, since the input's other fields make a `GET`'s query and every other method's body",
+                    out,
+                );
+            }
         }
         let mut parts = Vec::new();
-        let mut rest = text.as_str();
+        let mut rest = text;
         while let Some(open) = rest.find('{') {
             let (fixed, after) = rest.split_at(open);
             if fixed.contains('}') {
@@ -880,6 +904,9 @@ impl Reader<'_> {
         }
         if !rest.is_empty() {
             parts.push(PathPart::Fixed(rest.to_string()));
+        }
+        if let Some(query) = query {
+            parts.push(PathPart::Fixed(format!("?{query}")));
         }
         Some(parts)
     }

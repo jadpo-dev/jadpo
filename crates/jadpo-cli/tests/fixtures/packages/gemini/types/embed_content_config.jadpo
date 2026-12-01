@@ -1,0 +1,9 @@
+/// How a text is embedded: how many dimensions its vector has.
+public type EmbedContentConfig = Object {
+    output_dimensionality: Int? {
+        min: 1
+        max: 3072
+        wire_name: "outputDimensionality"
+        personal: none
+    }
+}

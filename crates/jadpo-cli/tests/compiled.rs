@@ -860,6 +860,11 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             .expect("it checks"),
         ),
         (
+            "a model asked through Gemini's package".into(),
+            corpus_project(&crate::ai_packages::gemini_files(), "compiled-gemini")
+                .expect("it checks"),
+        ),
+        (
             "ai calls kept".into(),
             corpus_project(&crate::kept_ai_calls::files(), "compiled-kept-ai-calls")
                 .expect("it checks"),
