@@ -140,11 +140,15 @@ pub(crate) fn package_reads(ai: &Ai<'_>, called: u32, input: &[(String, AiInput)
     fn settings(input: &AiInput, read: &mut Vec<u32>) {
         match input {
             AiInput::Setting(at) => read.push(*at),
-            AiInput::Messages(parts) => {
+            AiInput::Messages(parts)
+            | AiInput::Object(parts)
+            | AiInput::One(parts)
+            | AiInput::EachText(parts) => {
                 for (_, part) in parts {
                     settings(part, read);
                 }
             }
+            AiInput::Prefixed(_, inner) => settings(inner, read),
             _ => {}
         }
     }
@@ -989,13 +993,62 @@ pub(crate) fn mapped_input(
         (Vec::new(), given.messages.iter().collect())
     };
     let instructions = instructions.join("\n\n");
-    let one = |input: &AiInput, message: Option<&(String, String)>| -> Option<serde_json::Value> {
+    let made = Made {
+        given,
+        settings,
+        instructions: &instructions,
+        messages: &messages,
+    };
+    made.object(input, None, None)
+}
+
+/// What [`mapped_input`] makes a mapping's values from.
+struct Made<'m> {
+    given: &'m Given<'m>,
+    settings: &'m [(u32, Value)],
+    instructions: &'m str,
+    messages: &'m [&'m (String, String)],
+}
+
+impl Made<'_> {
+    /// An object, each member by its spelling on the wire; `message` and
+    /// `text` what `item` names inside `each:`.
+    fn object(
+        &self,
+        members: &[(String, AiInput)],
+        message: Option<&(String, String)>,
+        text: Option<&str>,
+    ) -> Option<serde_json::Value> {
+        let mut out = serde_json::Map::new();
+        for (member, input) in members {
+            out.insert(member.clone(), self.one(input, message, text)?);
+        }
+        Some(serde_json::Value::Object(out))
+    }
+
+    fn one(
+        &self,
+        input: &AiInput,
+        message: Option<&(String, String)>,
+        text: Option<&str>,
+    ) -> Option<serde_json::Value> {
+        let given = self.given;
         Some(match input {
             AiInput::Model => given.model.into(),
             AiInput::MaxOutput => given.max_output.into(),
-            AiInput::Instructions => instructions.as_str().into(),
-            AiInput::Role => message?.0.as_str().into(),
+            AiInput::Instructions => self.instructions.into(),
+            // The role as Jadpo names it, or its variant's spelling on the
+            // wire (chunk L2h).
+            AiInput::Role(renamed) => {
+                let role = message?.0.as_str();
+                renamed
+                    .iter()
+                    .find(|(name, _)| name == role)
+                    .map_or(role, |(_, wire)| wire.as_str())
+                    .into()
+            }
             AiInput::Content => message?.1.as_str().into(),
+            AiInput::Item => text?.into(),
             AiInput::Texts => serde_json::Value::Array(
                 given
                     .texts
@@ -1007,35 +1060,37 @@ pub(crate) fn mapped_input(
             AiInput::Text(text) => text.as_str().into(),
             AiInput::Int(n) => (*n).into(),
             AiInput::Bool(flag) => (*flag).into(),
-            AiInput::Setting(at) => match settings.iter().find(|(number, _)| number == at)?.1 {
-                Value::Text(ref text) => serde_json::Value::from(&**text),
-                Value::Int(n) => n.into(),
-                Value::Bool(flag) => flag.into(),
-                _ => return None,
+            AiInput::Setting(at) => {
+                match self.settings.iter().find(|(number, _)| number == at)?.1 {
+                    Value::Text(ref text) => serde_json::Value::from(&**text),
+                    Value::Int(n) => n.into(),
+                    Value::Bool(flag) => flag.into(),
+                    _ => return None,
+                }
+            }
+            AiInput::Prefixed(prefix, inner) => match self.one(inner, message, text)? {
+                serde_json::Value::String(value) => format!("{prefix}{value}").into(),
+                other => format!("{prefix}{other}").into(),
             },
-            AiInput::Messages(_) => return None,
-        })
-    };
-    let mut members = serde_json::Map::new();
-    for (member, input) in input {
-        let value = match input {
+            AiInput::Object(members) => self.object(members, message, text)?,
+            AiInput::One(members) => {
+                serde_json::Value::Array(vec![self.object(members, message, text)?])
+            }
             AiInput::Messages(parts) => serde_json::Value::Array(
-                messages
+                self.messages
                     .iter()
-                    .map(|message| {
-                        parts
-                            .iter()
-                            .map(|(part, input)| Some((part.clone(), one(input, Some(message))?)))
-                            .collect::<Option<serde_json::Map<_, _>>>()
-                            .map(serde_json::Value::Object)
-                    })
+                    .map(|message| self.object(parts, Some(message), None))
                     .collect::<Option<_>>()?,
             ),
-            other => one(other, None)?,
-        };
-        members.insert(member.clone(), value);
+            AiInput::EachText(parts) => serde_json::Value::Array(
+                given
+                    .texts
+                    .iter()
+                    .map(|text| self.object(parts, None, Some(text)))
+                    .collect::<Option<_>>()?,
+            ),
+        })
     }
-    Some(serde_json::Value::Object(members))
 }
 
 /// What a package's answer says, read as its mapping says from the
@@ -1099,9 +1154,16 @@ fn package_reply(
                 None => None,
             },
         };
+        // More places added to the output, each left out counted `0`
+        // (chunk L2h: Gemini's thinking).
+        let also: u64 = usage
+            .output_also
+            .iter()
+            .map(|path| count(&Some(path.clone())).unwrap_or(0))
+            .sum();
         Some(crate::ai_budget::Used {
             input: count(&usage.input)?,
-            output: count(&usage.output)?,
+            output: count(&usage.output)? + also,
             cached: count(&usage.cached).unwrap_or(0),
         })
     });
@@ -1349,6 +1411,21 @@ fn request_body(asked: &Asked, messages: &[(String, String)], site: &GenerateSit
 /// says.
 fn envelope(asked: &Asked, site: &GenerateSite) -> Option<serde_json::Value> {
     match (&asked.schema, asked.mode) {
+        // Gemini's, written beside what the mapping puts in its
+        // `generationConfig` (chunk L2h).
+        (Some(schema), SchemaMode::StrictSubset) if asked.envelope == AiEnvelope::Gemini => {
+            let cut = strict(schema);
+            let cut = if asked.wrapped { wrapped(cut) } else { cut };
+            let mut format = serde_json::Map::new();
+            format.insert("responseMimeType".into(), "application/json".into());
+            format.insert("responseJsonSchema".into(), gemini(cut));
+            Some(serde_json::Value::Object(format))
+        }
+        (Some(_), SchemaMode::JsonOnly) if asked.envelope == AiEnvelope::Gemini => {
+            let mut format = serde_json::Map::new();
+            format.insert("responseMimeType".into(), "application/json".into());
+            Some(serde_json::Value::Object(format))
+        }
         (Some(schema), SchemaMode::StrictSubset) if asked.envelope == AiEnvelope::Anthropic => {
             let cut = strict(schema);
             let cut = if asked.wrapped { wrapped(cut) } else { cut };
@@ -1375,6 +1452,39 @@ fn envelope(asked: &Asked, site: &GenerateSite) -> Option<serde_json::Value> {
             Some(serde_json::Value::Object(format))
         }
         _ => None,
+    }
+}
+
+/// A strict cut of a schema as Gemini's structured output takes it
+/// (chunk L2h): `const`, which its list of keywords leaves out, as an
+/// `enum` of its one value.
+fn gemini(schema: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value as J;
+    match schema {
+        J::Object(members) => J::Object(
+            members
+                .into_iter()
+                .map(|(key, value)| match key.as_str() {
+                    "const" => ("enum".to_string(), J::Array(vec![value])),
+                    "required" | "enum" | "type" | "description" | "$ref" => (key, value),
+                    "properties" | "$defs" => match value {
+                        J::Object(entries) => (
+                            key,
+                            J::Object(
+                                entries
+                                    .into_iter()
+                                    .map(|(name, schema)| (name, gemini(schema)))
+                                    .collect(),
+                            ),
+                        ),
+                        other => (key, other),
+                    },
+                    _ => (key, gemini(value)),
+                })
+                .collect(),
+        ),
+        J::Array(items) => J::Array(items.into_iter().map(gemini).collect()),
+        other => other,
     }
 }
 
@@ -2147,6 +2257,98 @@ mod tests {
         assert_eq!(
             out["$defs"]["Mood"]["enum"],
             serde_json::json!(["calm", "cross"])
+        );
+    }
+
+    /// Gemini's cut (chunk L2h) is the strict one with `const` as an
+    /// `enum` of its one value, which its keywords have instead.
+    #[test]
+    fn geminis_schema_has_no_const() {
+        let schema = serde_json::json!({"type": "object", "properties": {"kind": {"const": "loaf"}, "rye": {"type": "boolean"}}, "required": ["kind"]});
+        let out = gemini(strict(&schema));
+        assert_eq!(
+            out["properties"]["kind"],
+            serde_json::json!({"enum": ["loaf"]})
+        );
+        assert_eq!(
+            out["properties"]["rye"]["anyOf"][1],
+            serde_json::json!({"type": "null"})
+        );
+        assert_eq!(out["required"], serde_json::json!(["kind", "rye"]));
+    }
+
+    /// A mapping's nested objects, a list's one item, an enum's spelling
+    /// of a role and a prefixed model are made as the provider takes them
+    /// (chunk L2h).
+    #[test]
+    fn a_nested_mapping_is_made_as_written() {
+        let messages = vec![
+            ("system".to_string(), "Be brief.".to_string()),
+            ("user".to_string(), "Rye?".to_string()),
+            ("assistant".to_string(), "Sure!".to_string()),
+        ];
+        let given = Given {
+            model: "gemini-4-hydrogen",
+            max_output: 300,
+            messages: &messages,
+            instructions_apart: true,
+            texts: &[],
+            dimensions: 0,
+        };
+        let part = |input: AiInput| AiInput::One(vec![("text".to_string(), input)]);
+        let input = vec![
+            (
+                "systemInstruction".to_string(),
+                AiInput::Object(vec![("parts".to_string(), part(AiInput::Instructions))]),
+            ),
+            (
+                "contents".to_string(),
+                AiInput::Messages(vec![
+                    (
+                        "role".to_string(),
+                        AiInput::Role(vec![("assistant".to_string(), "model".to_string())]),
+                    ),
+                    ("parts".to_string(), part(AiInput::Content)),
+                ]),
+            ),
+            (
+                "name".to_string(),
+                AiInput::Prefixed("models/".to_string(), Box::new(AiInput::Model)),
+            ),
+        ];
+        assert_eq!(
+            mapped_input(&input, &given, &[]),
+            Some(serde_json::json!({
+                "systemInstruction": {"parts": [{"text": "Be brief."}]},
+                "contents": [
+                    {"role": "user", "parts": [{"text": "Rye?"}]},
+                    {"role": "model", "parts": [{"text": "Sure!"}]}
+                ],
+                "name": "models/gemini-4-hydrogen"
+            }))
+        );
+        let texts = ["Rye?".to_string(), "Spelt?".to_string()];
+        let given = Given {
+            texts: &texts,
+            dimensions: 3,
+            ..given
+        };
+        let input = vec![(
+            "requests".to_string(),
+            AiInput::EachText(vec![
+                (
+                    "content".to_string(),
+                    AiInput::Object(vec![("parts".to_string(), part(AiInput::Item))]),
+                ),
+                ("dimensions".to_string(), AiInput::Dimensions),
+            ]),
+        )];
+        assert_eq!(
+            mapped_input(&input, &given, &[]),
+            Some(serde_json::json!({"requests": [
+                {"content": {"parts": [{"text": "Rye?"}]}, "dimensions": 3},
+                {"content": {"parts": [{"text": "Spelt?"}]}, "dimensions": 3}
+            ]}))
         );
     }
 

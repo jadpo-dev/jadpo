@@ -2192,6 +2192,9 @@ impl Plan {
         testing.prompt_recordings = prompt_recordings;
         testing.erasures = erasure_tests;
         let (validators, shapes, failures) = types.take_tables();
+        // What a recording of a failing request keeps only as a keyed
+        // hash (area 17, "Replaying a production request"; chunk E1b).
+        routes.personal.types = personal_types(db, project, &shapes);
         // What compiled code's sites name by number (chunk 8.1f): each
         // outside call's site, numbered in callable and site order.
         let mut calls = Vec::new();
@@ -2741,19 +2744,21 @@ fn ai_package(
             MappedInput::Model => AiInput::Model,
             MappedInput::MaxOutput => AiInput::MaxOutput,
             MappedInput::Instructions => AiInput::Instructions,
-            MappedInput::Role => AiInput::Role,
+            MappedInput::Role(renamed) => AiInput::Role(renamed.clone()),
             MappedInput::Content => AiInput::Content,
+            MappedInput::Item => AiInput::Item,
+            MappedInput::Object(parts) => AiInput::Object(members(parts, connection, number)?),
+            MappedInput::One(parts) => AiInput::One(members(parts, connection, number)?),
+            MappedInput::EachText(parts) => AiInput::EachText(members(parts, connection, number)?),
+            MappedInput::Prefixed(prefix, inner) => {
+                AiInput::Prefixed(prefix.clone(), Box::new(input(inner, connection, number)?))
+            }
             MappedInput::Texts => AiInput::Texts,
             MappedInput::Dimensions => AiInput::Dimensions,
             MappedInput::Text(text) => AiInput::Text(text.clone()),
             MappedInput::Int(n) => AiInput::Int(*n),
             MappedInput::Bool(flag) => AiInput::Bool(*flag),
-            MappedInput::Messages(parts) => AiInput::Messages(
-                parts
-                    .iter()
-                    .map(|(member, part)| Some((member.clone(), input(part, connection, number)?)))
-                    .collect::<Option<_>>()?,
-            ),
+            MappedInput::Messages(parts) => AiInput::Messages(members(parts, connection, number)?),
             MappedInput::Setting(setting) => match connection
                 .settings
                 .iter()
@@ -2768,12 +2773,17 @@ fn ai_package(
             },
         })
     }
-    let inputs = |given: &[(String, MappedInput)]| -> Option<Vec<(String, AiInput)>> {
-        given
+    fn members(
+        parts: &[(String, MappedInput)],
+        connection: &jadpo_check::connections::PackageConnection,
+        number: &dyn Fn(&str) -> Option<u32>,
+    ) -> Option<Vec<(String, AiInput)>> {
+        parts
             .iter()
-            .map(|(member, mapped)| Some((member.clone(), input(mapped, connection, number)?)))
+            .map(|(member, part)| Some((member.clone(), input(part, connection, number)?)))
             .collect()
-    };
+    }
+    let inputs = |given: &[(String, MappedInput)]| members(given, connection, number);
     let stream = match &mapping.stream {
         Some(stream) => Some(jadpo_std::ai::PackageStream {
             operation: stream.operation.clone(),
@@ -2800,6 +2810,7 @@ fn ai_package(
                 input: embed.usage.input.clone(),
                 output: embed.usage.output.clone(),
                 cached: embed.usage.cached.clone(),
+                output_also: embed.usage.output_also.clone(),
             }),
         }),
         None => None,
@@ -2816,6 +2827,7 @@ fn ai_package(
             input: mapping.usage.input.clone(),
             output: mapping.usage.output.clone(),
             cached: mapping.usage.cached.clone(),
+            output_also: mapping.usage.output_also.clone(),
         }),
         schema_at: mapping.schema_at.clone(),
         envelope: mapping.envelope,
@@ -2863,4 +2875,75 @@ fn thresholds(db: &dyn Db, project: Project) -> Vec<jadpo_std::thresholds::Thres
             queries: threshold.limits.get(&Limit::Queries).copied(),
         })
         .collect()
+}
+
+/// Each shape with a field holding personal data, by the name its values
+/// carry, with those fields' names (area 15, "Marking personal fields"):
+/// what a recording of a failing request replaces with a keyed hash
+/// (area 17, "Replaying a production request"; chunk E1b). A shape the
+/// type tables don't know by its own name is looked up by its bare one.
+fn personal_types(
+    db: &dyn Db,
+    project: Project,
+    shapes: &[jadpo_std::types::ShapePlan],
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let table = jadpo_check::types::type_table(db, project);
+    let marks = jadpo_check::ai_personal::marks(db, project);
+    let mut out = std::collections::BTreeMap::new();
+    for shape in shapes {
+        if shape.variant.is_some() || out.contains_key(&shape.ty) {
+            continue;
+        }
+        let bare = shape.ty.rsplit('.').next().unwrap_or(&shape.ty);
+        let fields: Vec<String> = shape
+            .fields
+            .iter()
+            .filter(|field| {
+                [shape.ty.as_str(), bare].iter().any(|host| {
+                    use jadpo_check::types::TypeView;
+                    table
+                        .field(host, std::slice::from_ref(&field.name))
+                        .is_some_and(|def| {
+                            jadpo_check::ai_personal::holds_personal(
+                                table,
+                                marks,
+                                host,
+                                &field.name,
+                                &def.declared,
+                            )
+                        })
+                })
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        if !fields.is_empty() {
+            out.insert(shape.ty.clone(), fields);
+        }
+    }
+    // An entity's record, as its reads give it, by the entity's name.
+    for entity in &jadpo_check::data::data_model(db, project).entities {
+        let fields: Vec<String> = entity
+            .fields
+            .iter()
+            .filter(|field| {
+                jadpo_check::ai_personal::holds_personal(
+                    table,
+                    marks,
+                    &entity.name,
+                    &field.name,
+                    &field.ty,
+                )
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        if !fields.is_empty() {
+            let kept = out.entry(entity.name.clone()).or_default();
+            for field in fields {
+                if !kept.contains(&field) {
+                    kept.push(field);
+                }
+            }
+        }
+    }
+    out
 }

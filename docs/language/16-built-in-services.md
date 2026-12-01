@@ -6776,11 +6776,67 @@ value from the environment, `.env.local` or its default. It checks:
 - **DMARC**, at `_dmarc.<domain>`: one `v=DMARC1` record. `p=quarantine`
   or `p=reject` passes, and `p=none` is an alert.
 
-What a provider needs beyond these, such as its include and its
-selector, waits for a mail package to declare it. The records are asked
-of the name server `/etc/resolv.conf` names, over UDP, then over TCP
-when the answer is cut short, behind a seam its tests fake. The command
-exits 0 with its verdicts, and `--json` says whether every record
+When `email: { connection: }` names a mail package whose
+`provides/email.jadpo` declares `domain:`, the command checks that
+provider's own records instead
+([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)):
+
+- **SPF** where the provider's bounces go, `spf: { at: }` under the
+  domain or the domain itself, which must also hold its
+  `include:`. Without `spf:`, SPF is checked at the domain as above.
+- **DKIM** at each of its `selectors:`: a key, or, with `cname:`, a
+  `CNAME` to a name matching it, for a provider that keeps the keys. A
+  selector with `*`, which each account has its own of, is checked once
+  `--selector` gives one matching it, and is "not checked" until then.
+  A `--selector` no pattern takes is checked as any key.
+- **Return path** at `return_path: { at: }`, an `MX` or a `CNAME` to a
+  host matching its `mx:` or `cname:`.
+- **DMARC** as above, then **alignment**: whether mail the provider
+  sends passes DMARC. SPF aligns when the return path is the domain or,
+  unless the record says `aspf=s`, a name under it; DKIM aligns when the
+  provider signs with keys at the domain. Neither aligning fails, since
+  DMARC then fails all the provider's mail; `aspf=s` keeping SPF from
+  aligning while DKIM does is an alert.
+
+In a name a record points to and in a selector, `*` stands for what
+differs by account or region, one or more characters: Resend's return
+path is an `MX` to `feedback-smtp.*.amazonses.com`. Each missing or wrong
+record's fix names the record to add, its type, where and what it holds,
+with `*` to be filled in from the provider's set-up page:
+
+```text
+  record       state     at
+  SPF          ✓ passes  send.notes.example
+  DKIM         ✓ passes  resend._domainkey.notes.example
+  return path  ✗ fails   send.notes.example
+  DMARC        ✓ passes  _dmarc.notes.example
+  alignment    ✓ passes  _dmarc.notes.example
+
+✗ failed  No MX record at `send.notes.example`
+  next      Add an MX record at `send.notes.example` pointing to
+            `feedback-smtp.*.amazonses.com`, with `*` as Resend's set-up page
+            gives it
+
+  provider  Resend's own records, as the `mail` connection's package declares
+            them.
+  note      Records in place are needed for mail to be trusted, never enough:
+            they can't predict whether Gmail, Outlook or any other provider puts
+            a mail in the inbox, since each uses its own filters and the
+            sender's history.
+
+✗ notes.example  1 failed · 4 passed · Resend's records
+```
+
+The screen says whose records it checked: the provider's, the generic
+ones for SMTP, the generic ones because the package declares none, or
+the generic ones because the project has errors and its provider can't
+be read. `--json` gives the provider's name as `provider` and which of
+these as `providerRecords`: `checked`, `none`, `undeclared` or `unread`.
+
+The records are asked of the name server `/etc/resolv.conf` names, over
+UDP, then over TCP when the answer is cut short, behind a seam its tests
+fake. Those lookups are all it sends: the domain goes nowhere else. The
+command exits 0 with its verdicts, and `--json` says whether every record
 `passed`.
 
 ## SpamAssassin in the health score
@@ -7949,7 +8005,7 @@ The errors this page describes are built with the feature they belong to.
 | Jadpo's own magic-link email | Built: at all five levels, worded by Jadpo or reworded by the app, wrapped in the app's layout, the app's own email filled with the link and the code, or the app's own sending given them ([Jadpo's own magic-link email](#jadpos-own-magic-link-email), [Your own magic-link email](#your-own-magic-link-email)). |
 | The privacy emails | Built: the address check, export ready, erasure confirmed and erasure completed, each at the five levels ([Every built-in email](#every-built-in-email)), interpreted and compiled. |
 | Mail packages | Built: a mail package as the connection, partials and `email.sent` ([Mail packages, partials and `email.sent`](#mail-packages-partials-and-emailsent)). |
-| The dev inbox and the health score | Partly built: the dev inbox, `jadpo email`, the health score, `email.health_problem` and `jadpo email check-domain` ([The dev inbox and the health score](#the-dev-inbox-and-the-health-score)), with SpamAssassin's rules in the score ([SpamAssassin in the health score](#spamassassin-in-the-health-score)). Not built yet: the inbox page as part of the developer console, with a trace page of its own to link each mail to; until then each mail names its `jadpo trace` command. |
+| The dev inbox and the health score | Partly built: the dev inbox, `jadpo email`, the health score, `email.health_problem` and `jadpo email check-domain`, with a mail package's own records ([The dev inbox and the health score](#the-dev-inbox-and-the-health-score)), with SpamAssassin's rules in the score ([SpamAssassin in the health score](#spamassassin-in-the-health-score)). Not built yet: the inbox page as part of the developer console, with a trace page of its own to link each mail to; until then each mail names its `jadpo trace` command. |
 | Rate limits | Partly built: default rate limits with routes, a route's and an API's own `rate_limit:`, and their store: a Redis connection, natively and on Workers ([The Redis driver](#the-redis-driver)), or on Workers Cloudflare's rate-limiting binding ([Rate limits on Workers](#rate-limits-on-workers)); and turning a limit off, `rate_limit: none` on a route or an API with its acceptance, `PolicyChange.rate_limit_removed`, natively and on Workers ([Turning a limit off](#turning-a-limit-off-rate_limit-none)). The binding's windows, the Wrangler entries and what its documentation says of locations and accuracy aren't yet checked against the real edge. |
 | Caches | Built: a query's `cache:` and an entity's record cache in a Redis connection, natively and on Workers, or in `Driver.memory` natively, with `connection.memory_cache` ([Cache drivers and what a cache may hold](#cache-drivers-and-what-a-cache-may-hold), [How a cache is kept](#how-a-cache-is-kept)). |
 | Outside calls | Built: the one place in the runtime every capability's calls go through, with a delivery that hands its event to a capability, parked as `outcome_unknown` when a send without a key may have acted ([How every outside call is made safe](#how-every-outside-call-is-made-safe)). |

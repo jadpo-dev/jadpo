@@ -86,6 +86,7 @@ pub fn test(call: &Call) -> Reply {
         full: call.flag("--full"),
         since: None,
         contract: None,
+        replay: None,
     };
     if call.flag("--interactive") {
         return interactive(call, options);

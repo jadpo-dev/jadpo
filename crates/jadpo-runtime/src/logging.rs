@@ -66,6 +66,14 @@ impl Hasher {
         }
     }
 
+    /// A hasher with `key`, for a unit test.
+    #[cfg(test)]
+    pub(crate) fn with_key(key: &[u8]) -> Hasher {
+        Hasher {
+            key: Some(key.to_vec()),
+        }
+    }
+
     /// This hasher, or one with `key`'s when it has none of its own.
     pub(crate) fn or_key(self, key: impl FnOnce() -> Vec<u8>) -> Hasher {
         Hasher {
@@ -93,7 +101,7 @@ pub fn key_source(host: &dyn Host) -> &'static str {
 
 /// `value` as a log's hash of the whole of it: `null` for none, and for a
 /// secret, which no hash covers.
-fn hashed(value: &Value, hasher: &Hasher) -> Option<Json> {
+pub(crate) fn hashed(value: &Value, hasher: &Hasher) -> Option<Json> {
     match value {
         Value::Unit | Value::None => Some(Json::Null),
         Value::Secret(_) | Value::Key(_) => None,

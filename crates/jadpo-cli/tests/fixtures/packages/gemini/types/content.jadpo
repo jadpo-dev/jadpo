@@ -1,0 +1,5 @@
+/// The model's answer in a candidate: its role, `model`, and its parts.
+public type Content = Object {
+    role: Text?
+    parts: List<Part>?
+}

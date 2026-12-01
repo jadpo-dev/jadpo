@@ -17,7 +17,9 @@
 //! an email's (`EmailFailure.recipient_rejected` or `.message_rejected`).
 //! `limits: { attachments: }` is the total size of attachments the provider
 //! accepts, which each email's `File` fields' `max_size:` must fit
-//! ([`attachment_problems`]).
+//! ([`attachment_problems`]). `domain: { }` is what the provider needs in
+//! the sending domain's DNS ([`DomainRecords`]; chunk L2f), which `jadpo
+//! email check-domain` looks up.
 
 use std::collections::BTreeMap;
 
@@ -58,7 +60,7 @@ pub const ATTACHMENT_NEEDED: [&str; 2] = ["name", "content"];
 pub const EMAIL_FAILURES: [&str; 2] = ["recipient_rejected", "message_rejected"];
 
 /// The keys `provide email` takes, and `send:`.
-const KEYS: [&str; 2] = ["send", "limits"];
+const KEYS: [&str; 3] = ["send", "limits", "domain"];
 const SEND_KEYS: [&str; 4] = ["call", "input", "receipt", "failures"];
 
 /// A value a mapping gives one field of the operation's input.
@@ -98,6 +100,69 @@ pub struct Mapping {
     /// Whether it gives both of a bulk email's unsubscribe headers, so the
     /// connection can send bulk mail (chunk L2e).
     pub headers: bool,
+    /// The records the provider needs in the sending domain's DNS, when
+    /// the package declares them.
+    pub domain: Option<DomainRecords>,
+}
+
+/// `domain: { }` in `provide email` (area 16, "`jadpo email
+/// check-domain`"; chunk L2f): the records a provider needs at the domain
+/// it sends from. A name is written under the sending domain (`at:
+/// "send"` is `send.<domain>`); in a selector or a name a record points
+/// to, `*` stands for what differs by account or region, such as
+/// `feedback-smtp.*.amazonses.com`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct DomainRecords {
+    pub spf: Option<SpfRecord>,
+    pub dkim: Option<DkimRecords>,
+    pub return_path: Option<ReturnPath>,
+}
+
+/// `spf: { at: include: }`: the SPF record mail is checked against, at
+/// `at:` under the domain or the domain itself, which must include the
+/// provider's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SpfRecord {
+    pub at: Option<String>,
+    pub include: String,
+}
+
+/// `dkim: { selectors: cname: }`: the selectors the provider signs with,
+/// each a key at `<selector>._domainkey.<domain>`, or a `CNAME` there to
+/// a name matching `cname:` when the provider keeps the keys.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DkimRecords {
+    pub selectors: Vec<String>,
+    pub cname: Option<String>,
+}
+
+/// `return_path: { at: mx: }` or `{ at: cname: }`: the name the
+/// provider's bounces come back to, under the domain, and where it
+/// points.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ReturnPath {
+    pub at: String,
+    pub points_to: PointsTo,
+}
+
+/// Where a return path points: an `MX` record's host or a `CNAME`'s name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PointsTo {
+    Mx(String),
+    Cname(String),
+}
+
+/// Whether `name` is a domain name, its labels letters, digits, `-` and
+/// `_`, with `*` in a label when `pattern`.
+fn is_name(name: &str, pattern: bool) -> bool {
+    !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|label| {
+            (1..64).contains(&label.len())
+                && label.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || c == '-' || c == '_' || (pattern && c == '*')
+                })
+        })
 }
 
 /// Every provider package's `provide email`, by its folder, and the
@@ -163,7 +228,7 @@ pub fn mappings(db: &dyn Db, project: Project) -> Mappings {
     out
 }
 
-const REASON: &str = "`provide email` maps the capability's `send` onto one of the package's operations, as data: `call:` names it, and `input:` gives each field of its input a part of the message (`message.from`, `message.to`, `message.subject`, `message.html`, `message.text`), the attachments as `{ each: message.attachments  as: { <field>: item.name ... } }`, a setting (`settings.<name>`) or a value; `receipt:` names the provider's id for the message in its answer, `failures:` maps the operation's failures onto `EmailFailure`'s, and `limits: { attachments: }` is the total size of attachments the provider accepts.";
+const REASON: &str = "`provide email` maps the capability's `send` onto one of the package's operations, as data: `call:` names it, and `input:` gives each field of its input a part of the message (`message.from`, `message.to`, `message.subject`, `message.html`, `message.text`), the attachments as `{ each: message.attachments  as: { <field>: item.name ... } }`, a setting (`settings.<name>`) or a value; `receipt:` names the provider's id for the message in its answer, `failures:` maps the operation's failures onto `EmailFailure`'s, `limits: { attachments: }` is the total size of attachments the provider accepts, and `domain: { spf: dkim: return_path: }` the records it needs at the sending domain.";
 
 struct Reader<'a> {
     db: &'a dyn Db,
@@ -173,6 +238,14 @@ struct Reader<'a> {
     /// The settings its package declares.
     settings: Vec<String>,
     out: &'a mut Vec<Diagnostic>,
+}
+
+/// What a name in `domain:` is written as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NameKind {
+    Under,
+    Domain,
+    Pattern,
 }
 
 /// Where a value is being mapped: the message itself, or one attachment.
@@ -202,15 +275,19 @@ impl Reader<'_> {
             .map_or_else(|| self.span(decl), |name| self.span(&name));
         let mut send = None;
         let mut limits = None;
+        let mut domain = None;
         for (key, member) in tree::members(decl.member_list()) {
             let written = name_text(&key).unwrap_or_default();
             match written.as_str() {
                 "send" => send = Some(member),
                 "limits" => limits = Some(member),
+                "domain" => domain = Some(member),
                 other => {
                     let next = match nearest(other, KEYS.iter().copied()) {
                         Some(near) => format!("Write `{near}:` instead of `{other}:`"),
-                        None => format!("Remove `{other}:`; `email` has `send:` and `limits:`"),
+                        None => format!(
+                            "Remove `{other}:`; `email` has `send:`, `limits:` and `domain:`"
+                        ),
                     };
                     self.invalid(
                         self.span(&key),
@@ -243,10 +320,248 @@ impl Reader<'_> {
             return None;
         };
         let mapping = self.send(&send);
+        let domain = match &domain {
+            Some(domain) => Some(self.domain(domain)?),
+            None => None,
+        };
         Some(Mapping {
             attachments: attachments?,
+            domain,
             ..mapping?
         })
+    }
+
+    /// The members of `member`'s block, each checked against `keys`; one
+    /// that isn't is reported, and gives `None`.
+    fn keyed(
+        &mut self,
+        member: &ast::Member,
+        name: &str,
+        keys: &[&str],
+    ) -> Option<BTreeMap<String, ast::Member>> {
+        if member.block().is_none() {
+            self.invalid(
+                self.span(member),
+                format!("`{name}:` isn't a block"),
+                "not a block",
+                format!(
+                    "Write `{name}: {{ }}` with {}",
+                    crate::and_list(
+                        &keys
+                            .iter()
+                            .map(|key| format!("`{key}:`"))
+                            .collect::<Vec<_>>()
+                    )
+                ),
+            );
+            return None;
+        }
+        let mut out = BTreeMap::new();
+        let mut ok = true;
+        for (key, inner) in tree::members(member.block()) {
+            let written = name_text(&key).unwrap_or_default();
+            if keys.contains(&written.as_str()) {
+                out.insert(written, inner);
+                continue;
+            }
+            let next = match nearest(&written, keys.iter().copied()) {
+                Some(near) => format!("Write `{near}:` instead of `{written}:`"),
+                None => format!(
+                    "Remove `{written}:`; `{name}:` has {}",
+                    crate::and_list(
+                        &keys
+                            .iter()
+                            .map(|key| format!("`{key}:`"))
+                            .collect::<Vec<_>>()
+                    )
+                ),
+            };
+            self.invalid(
+                self.span(&key),
+                format!("`{name}:` has no `{written}:`"),
+                &format!("not part of `{name}:`"),
+                next,
+            );
+            ok = false;
+        }
+        ok.then_some(out)
+    }
+
+    /// A name written as text: under the sending domain (`Under`), a
+    /// domain name of its own (`Domain`), or a pattern (`Pattern`, `*`
+    /// allowed in a label).
+    fn name(&mut self, member: &ast::Member, key: &str, kind: NameKind) -> Option<String> {
+        let at = member
+            .value()
+            .map_or_else(|| self.span(member), |value| self.span(&value));
+        let text = match member.value().map(|value| Const::from_expr(&value)) {
+            Some(Const::Str(text)) => Some(text),
+            _ => None,
+        };
+        let fits = text.as_deref().is_some_and(|text| match kind {
+            NameKind::Under | NameKind::Domain => is_name(text, false),
+            NameKind::Pattern => is_name(text, true),
+        });
+        if fits {
+            return text.map(|text| text.to_ascii_lowercase());
+        }
+        let (headline, next) = match kind {
+            NameKind::Under => (
+                format!("`{key}:` isn't a name under the sending domain"),
+                format!(
+                    "Write the labels before the domain, such as `{key}: \"send\"` for `send.<domain>`"
+                ),
+            ),
+            NameKind::Domain => (
+                format!("`{key}:` isn't a domain name"),
+                format!("Write the provider's domain as text, such as `{key}: \"amazonses.com\"`"),
+            ),
+            NameKind::Pattern => (
+                format!("`{key}:` isn't a domain name"),
+                format!(
+                    "Write it as text, with `*` for a part that differs by account, such as `{key}: \"*.dkim.amazonses.com\"`"
+                ),
+            ),
+        };
+        self.invalid(at, headline, "not a name", next);
+        None
+    }
+
+    /// `domain: { spf: dkim: return_path: }`.
+    fn domain(&mut self, member: &ast::Member) -> Option<DomainRecords> {
+        let parts = self.keyed(member, "domain", &["spf", "dkim", "return_path"])?;
+        let mut out = DomainRecords::default();
+        let mut ok = true;
+        if let Some(spf) = parts.get("spf") {
+            out.spf = self.spf(spf);
+            ok &= out.spf.is_some();
+        }
+        if let Some(dkim) = parts.get("dkim") {
+            out.dkim = self.dkim(dkim);
+            ok &= out.dkim.is_some();
+        }
+        if let Some(path) = parts.get("return_path") {
+            out.return_path = self.return_path(path);
+            ok &= out.return_path.is_some();
+        }
+        ok.then_some(out)
+    }
+
+    fn spf(&mut self, member: &ast::Member) -> Option<SpfRecord> {
+        let keys = self.keyed(member, "spf", &["at", "include"])?;
+        let at = match keys.get("at") {
+            Some(at) => Some(self.name(at, "at", NameKind::Under)?),
+            None => None,
+        };
+        let Some(include) = keys.get("include") else {
+            self.invalid(
+                self.span(member),
+                "`spf:` doesn't give `include:`".to_string(),
+                "no `include:`",
+                "Add `include:`, the domain the provider's SPF record is at, such as `include: \"amazonses.com\"`".to_string(),
+            );
+            return None;
+        };
+        let include = self.name(include, "include", NameKind::Domain)?;
+        Some(SpfRecord { at, include })
+    }
+
+    fn dkim(&mut self, member: &ast::Member) -> Option<DkimRecords> {
+        let keys = self.keyed(member, "dkim", &["selectors", "cname"])?;
+        let Some(list) = keys.get("selectors") else {
+            self.invalid(
+                self.span(member),
+                "`dkim:` doesn't give `selectors:`".to_string(),
+                "no `selectors:`",
+                "Add `selectors: [\"<selector>\"]`, the selectors the provider signs with"
+                    .to_string(),
+            );
+            return None;
+        };
+        let at = list
+            .value()
+            .map_or_else(|| self.span(list), |value| self.span(&value));
+        let written = match list.value().map(|value| Const::from_expr(&value)) {
+            Some(Const::List(items)) => Some(items),
+            _ => None,
+        };
+        let Some(items) = written else {
+            self.invalid(
+                at,
+                "`selectors:` isn't a list of selectors".to_string(),
+                "not a list",
+                "Write `selectors: [\"<selector>\"]`, each as text".to_string(),
+            );
+            return None;
+        };
+        if items.is_empty() {
+            self.invalid(
+                at,
+                "`selectors:` names no selector".to_string(),
+                "empty",
+                "Name the selectors the provider signs with, or leave `dkim:` out".to_string(),
+            );
+            return None;
+        }
+        let mut selectors = Vec::new();
+        for item in items {
+            match item {
+                Const::Str(text) if is_name(&text, true) && !text.contains('.') => {
+                    selectors.push(text.to_ascii_lowercase());
+                }
+                _ => {
+                    self.invalid(
+                        at.clone(),
+                        "`selectors:` holds something that isn't a selector".to_string(),
+                        "not a selector",
+                        "Write each selector as text, one label, with `*` for a part that differs by account".to_string(),
+                    );
+                    return None;
+                }
+            }
+        }
+        let cname = match keys.get("cname") {
+            Some(cname) => Some(self.name(cname, "cname", NameKind::Pattern)?),
+            None => None,
+        };
+        Some(DkimRecords { selectors, cname })
+    }
+
+    fn return_path(&mut self, member: &ast::Member) -> Option<ReturnPath> {
+        let keys = self.keyed(member, "return_path", &["at", "mx", "cname"])?;
+        let Some(at) = keys.get("at") else {
+            self.invalid(
+                self.span(member),
+                "`return_path:` doesn't give `at:`".to_string(),
+                "no `at:`",
+                "Add `at:`, the name under the domain the provider's bounces come back to, such as `at: \"send\"`".to_string(),
+            );
+            return None;
+        };
+        let at = self.name(at, "at", NameKind::Under)?;
+        let points_to = match (keys.get("mx"), keys.get("cname")) {
+            (Some(mx), None) => PointsTo::Mx(self.name(mx, "mx", NameKind::Pattern)?),
+            (None, Some(cname)) => PointsTo::Cname(self.name(cname, "cname", NameKind::Pattern)?),
+            (Some(_), Some(_)) => {
+                self.invalid(
+                    self.span(member),
+                    "`return_path:` gives both `mx:` and `cname:`".to_string(),
+                    "two ways to point",
+                    "Keep the one the provider's set-up page gives".to_string(),
+                );
+                return None;
+            }
+            (None, None) => {
+                self.invalid(
+                    self.span(member),
+                    "`return_path:` doesn't say where it points".to_string(),
+                    "no `mx:` or `cname:`",
+                    "Add `mx:` or `cname:`, the host the provider's set-up page gives".to_string(),
+                );
+                return None;
+            }
+        };
+        Some(ReturnPath { at, points_to })
     }
 
     /// `limits: { attachments: 10mb }`.
@@ -442,6 +757,7 @@ impl Reader<'_> {
             failures,
             attachments: 0,
             headers,
+            domain: None,
         })
     }
 

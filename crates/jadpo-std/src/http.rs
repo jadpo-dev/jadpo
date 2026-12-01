@@ -2195,6 +2195,42 @@ pub struct RouteTable {
     /// carry no revision.
     #[serde(default)]
     pub revisions: Option<u64>,
+    /// What holds personal data in what a route reads, which a recording
+    /// of a failing request keeps only as a keyed hash (area 17,
+    /// "Replaying a production request"; chunk E1b).
+    #[serde(default)]
+    pub personal: Personal,
+}
+
+/// What a recording of a failing request replaces with a keyed hash
+/// (area 17, "Replaying a production request"; area 15, "Marking personal
+/// fields"; chunk E1b): each field marked `personal:` or of a standard type
+/// that is personal data, and each placeholder of such a type.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Personal {
+    /// Each object, input, output, entity, event or package type with a
+    /// field holding personal data, by the name its values carry, with
+    /// those fields' names.
+    pub types: std::collections::BTreeMap<String, Vec<String>>,
+    /// Each route with a placeholder holding personal data, by its number
+    /// in the table, with the placeholders' places among its own, from 0.
+    pub params: std::collections::BTreeMap<u32, Vec<u32>>,
+}
+
+impl Personal {
+    /// Whether field `field` of a value of type `ty` holds personal data.
+    pub fn field(&self, ty: &str, field: &str) -> bool {
+        self.types
+            .get(ty)
+            .is_some_and(|fields| fields.iter().any(|name| name == field))
+    }
+
+    /// Whether route `route`'s placeholder `at` holds personal data.
+    pub fn param(&self, route: u32, at: u32) -> bool {
+        self.params
+            .get(&route)
+            .is_some_and(|places| places.contains(&at))
+    }
 }
 
 impl RouteTable {

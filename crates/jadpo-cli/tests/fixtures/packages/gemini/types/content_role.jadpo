@@ -1,0 +1,8 @@
+/// Who wrote a turn of the conversation: the person, or the model, which
+/// Gemini calls `model`.
+public type ContentRole = Enum {
+    user
+    assistant: {
+        wire_name: "model"
+    }
+}

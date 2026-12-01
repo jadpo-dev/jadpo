@@ -1,0 +1,7 @@
+use lending
+
+policy {
+    actions: {
+        lending.lend_book: [Access.public]
+    }
+}

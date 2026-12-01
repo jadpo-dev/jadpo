@@ -124,6 +124,11 @@ pub struct Once<'a> {
     /// where its unscripted provider calls go; `None` for every other run,
     /// whose provider calls the package's fake answers.
     pub sandbox: Option<&'a Sandbox>,
+    /// For a production request `jadpo replay` replays, the random bytes
+    /// its recording gave it, drawn from by the request the test sends
+    /// once its route is found (area 17, "Replaying a production request";
+    /// chunk E1b); `None` for every other run.
+    pub random: Option<&'a [u8]>,
 }
 
 /// Where a contract run's case sends the provider calls its `fakes:`
@@ -200,6 +205,10 @@ pub struct Ran {
     pub timeline: Option<Box<serde_json::Value>>,
     /// What it ran, which a failed test's report tells (chunk W3).
     pub what_ran: Box<WhatRan>,
+    /// Each request a route answered, with its path and how it was
+    /// answered, in order: what `jadpo test`'s path coverage counts (area
+    /// 17, "Coverage by path"; chunk E1b).
+    pub requests: Vec<crate::path_ids::RequestRun>,
 }
 
 /// What one run of a test ran, as its report's `what ran` and `clock`
@@ -283,6 +292,14 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     if once.record.is_some() {
         ctx.track_paths();
     }
+    // Each request it sends is kept with its path, for path coverage
+    // (chunk E1b).
+    ctx.keep_requests();
+    // A replayed production request draws the random bytes it was given
+    // (area 17, "Replaying a production request"; chunk E1b).
+    if let Some(random) = once.random {
+        ctx.replay_random_on_request(random.to_vec());
+    }
     if once.timeline {
         ctx.keep_timeline();
     }
@@ -336,7 +353,9 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     usage.extend(ai.usage());
     let timeline = kept_timeline(&ctx, executor.places());
     let what_ran = what_ran(&mut ctx, started_ms);
+    let requests = ctx.request_paths().to_vec();
     Ran {
+        requests,
         what_ran,
         timeline,
         outcome,
@@ -353,11 +372,11 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
 /// E1): out of line, so a test's run keeps no room for it on its stack.
 #[inline(never)]
 fn keep_request_paths(record: &crate::record::Record, ctx: &Ctx<'_>) {
-    for (route, id) in ctx.request_paths() {
+    for request in ctx.request_paths() {
         record.push(Entry::RequestPath {
-            route: route.clone(),
-            path: id.path.clone(),
-            key: id.key.clone(),
+            route: request.route.clone(),
+            path: request.id.path.clone(),
+            key: request.id.key.clone(),
         });
     }
 }
@@ -900,6 +919,7 @@ pub fn stalled(places: &Places, record: Option<&Record>) -> Ran {
         answers: Vec::new(),
         timeline: None,
         what_ran: Box::default(),
+        requests: Vec::new(),
     }
 }
 

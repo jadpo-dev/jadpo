@@ -98,6 +98,16 @@ pub fn drop_not_null(table: &str, column: &str) -> String {
     )
 }
 
+/// Gives `column` the default `default` (SQL), which a row added without
+/// it holds: a total's 0 (area 5, "Totals the runtime keeps"; chunk Q17).
+pub fn set_default(table: &str, column: &str, default: &str) -> String {
+    format!(
+        "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {default}",
+        ident(table),
+        ident(column)
+    )
+}
+
 /// Drops `column`'s default: a record's version, added with `DEFAULT 1`
 /// so each record already there starts at 1, is set by every write from
 /// then on (area 6, "A change made from an old copy"; chunk Q16).

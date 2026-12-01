@@ -52,7 +52,176 @@ pub fn query_policy_problems(db: &dyn Db, project: Project, file: File) -> Vec<D
     }
     out.extend(visible_problems(db, project, file));
     out.extend(backfill_problems(db, project, file));
+    out.extend(total_problems(db, project, file));
     out
+}
+
+/// A total shows what it counts to everyone who may read it, so it is
+/// proved as a stored copy is (area 5, "Totals the runtime keeps"; area
+/// 9, "What else shows a field"; chunk Q17): everyone who may read the
+/// total may read every record it counts, their reference to its record,
+/// and each field it tests or sums, whatever the record. Only a person's
+/// approval lets it show more: an acceptance naming the field flow from
+/// the reference, for the records, or from the field, into the total,
+/// `"news.Cheer.story_id -> news.Story.cheers": PolicyChange.field_copied`.
+fn total_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic> {
+    let path = file.path(db);
+    let totals = crate::data::totals::totals(db, project);
+    let entities = crate::data::Entities::new(db, project);
+    let mine: Vec<&crate::data::totals::Total> = totals
+        .iter()
+        .filter(|total| {
+            entities
+                .get(&total.entity)
+                .is_some_and(|entity| entity.path == *path)
+        })
+        .collect();
+    if mine.is_empty() {
+        return Vec::new();
+    }
+    let prover = Prover::new(db, project);
+    let lookup = Lookup::new(db, project);
+    let accepted = crate::acceptances::copies::accepted(db, project);
+    let qualified = |entity: &str, field: &str| {
+        format!("{}.{field}", super::report::qualified(&lookup, entity))
+    };
+    let mut out = Vec::new();
+    for total in mine {
+        let (parent, counted) = (total.entity.as_str(), total.counted.as_str());
+        let mut reached = prover.read(parent);
+        if let Some(grants) = prover
+            .policies
+            .entity(parent)
+            .and_then(|policy| policy.field_grants(&total.field, super::Effect::Read))
+        {
+            reached = reached.and(Reached::by(prover.way(parent, grants)));
+        }
+        let down =
+            |facts: &super::proof::Facts| prover.down(parent, &total.reference, counted, facts);
+        let into = qualified(parent, &total.field);
+        // The records it counts, and their reference to its record.
+        let records = reached.ways.iter().any(|way| {
+            way.iter().all(|facts| {
+                let child = down(facts);
+                prover.readable(counted, &child)
+                    && prover.field_readable(counted, &total.reference, &child)
+            })
+        });
+        let records_accepted =
+            accepted.contains(&(qualified(counted, &total.reference), into.clone()));
+        let mut unproved: Option<String> =
+            (!records && !records_accepted).then(|| total.reference.clone());
+        // Each field it tests or sums: its own `read:`, the records'
+        // being proved or approved.
+        if unproved.is_none() {
+            let fields: Vec<&String> = total.summed.iter().chain(total.reads.iter()).collect();
+            unproved = fields
+                .into_iter()
+                .find(|field| {
+                    let own = prover
+                        .policies
+                        .entity(counted)
+                        .and_then(|policy| policy.field_grants(field, super::Effect::Read));
+                    let proved = match own {
+                        None => true,
+                        Some(grants) => reached.ways.iter().any(|way| {
+                            way.iter()
+                                .all(|facts| prover.passes_any(counted, &down(facts), grants))
+                        }),
+                    };
+                    !proved && !accepted.contains(&(qualified(counted, field), into.clone()))
+                })
+                .cloned();
+        }
+        let Some(source) = unproved else {
+            continue;
+        };
+        let at = crate::data::Entities::new(db, project)
+            .get(parent)
+            .and_then(|entity| total_span(db, project, entity, &total.field))
+            .unwrap_or_else(|| Span::new(path, 0, 0));
+        let who = prover
+            .counterexample(&reached, |facts| {
+                let child = down(facts);
+                prover.readable(counted, &child)
+            })
+            .unwrap_or_else(|| "someone".to_string());
+        let readers = if source == total.reference {
+            prover.record_readers(counted)
+        } else {
+            prover.readers(counted, &source)
+        };
+        let from = qualified(counted, &source);
+        let subject = crate::acceptances::copies::subject(&from, &into);
+        let what = if source == total.reference {
+            format!("how many `{counted}` records refer to it")
+        } else if total.summed.as_ref() == Some(&source) {
+            format!("what `{counted}.{source}` adds up to")
+        } else {
+            format!("how many `{counted}` records hold the `{source}` its condition tests")
+        };
+        out.push(
+            Diagnostic::new(
+                &rule::POLICY_OUTPUT_FIELD_UNPROVED,
+                format!(
+                    "`{parent}.{}` shows {what} to readers who may not read them",
+                    total.field
+                ),
+            )
+            .at(at, format!("counts `{counted}.{source}`"))
+            .reason(format!(
+                "Everyone who may read `{parent}.{}`, {who} among them, learns {what}, and of each `{counted}` {readers}. A total is a copy of what it counts, kept for every reader of its field from any request, so it is proved as a stored copy is.",
+                total.field
+            ))
+            .next_for(
+                format!(
+                    "Stop and ask your user whether everyone who may read `{parent}.{}` may learn {what}: the decision is theirs, and a general go-ahead isn't one. Once they agree, add a file to `acceptances/` listing `{subject}: {}` with their words as its reason; otherwise give `{}` a `read:` no wider than the records' own",
+                    total.field,
+                    crate::acceptances::copies::CHANGE,
+                    total.field
+                ),
+                jadpo_diag::Decider::Human,
+            )
+            .sign_off(
+                format!("May everyone who reads `{parent}.{}` learn {what}?", total.field),
+                vec![format!("{subject}: {}", crate::acceptances::copies::CHANGE)],
+            ),
+        );
+    }
+    out
+}
+
+/// Where `entity`'s field `field` writes its `total:`.
+fn total_span(
+    db: &dyn Db,
+    project: Project,
+    entity: &crate::data::EntityModel,
+    field: &str,
+) -> Option<Span> {
+    use crate::lookups::NameView;
+    let lookup = Lookup::new(db, project);
+    let symbol = lookup
+        .declared(&entity.name)
+        .iter()
+        .find(|s| s.kind == ItemKind::Entity)?
+        .clone();
+    let file = crate::lookups::file_at(db, project, Name::new(db, symbol.path.clone()))?;
+    let source = tree::source(db, file)?;
+    let Some(Decl::EntityDecl(decl)) = tree::decl_at(&source, symbol.index) else {
+        return None;
+    };
+    let (_, member) = tree::members(decl.member_list())
+        .into_iter()
+        .find(|(name, _)| tree::name_text(name).as_deref() == Some(field))?;
+    let Some(ast::Expr::RecordExpr(record)) = member.value() else {
+        return None;
+    };
+    let (_, total) = tree::members(record.member_list())
+        .into_iter()
+        .find(|(name, _)| tree::name_text(name).as_deref() == Some("total"))?;
+    total
+        .value()
+        .map(|value| node_span(&symbol.path, value.syntax()))
 }
 
 /// A lifecycle's `visible:` is a condition on every read of its entity,

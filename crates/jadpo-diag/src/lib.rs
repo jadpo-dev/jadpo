@@ -238,6 +238,8 @@ rules! {
         "A `jadpo records` command names an action other than `update`";
     CLI_RENAME_ARGUMENTS: "cli.rename_arguments", area 14, Error, Agent,
         "A `jadpo rename` command names a declaration or field the project doesn't have, one it doesn't rename, or a new name that is taken or isn't one";
+    CLI_REPLAY_ARGUMENTS: "cli.replay_arguments", area 14, Error, Agent,
+        "A `jadpo replay` command is given no file of a production log, one that can't be read or holds no recording, or a request the file doesn't hold";
     CLI_ROUTES_ARGUMENTS: "cli.routes_arguments", area 14, Error, Agent,
         "A `jadpo routes` command is given an argument, which it doesn't take";
     CLI_RUNS_ARGUMENTS: "cli.runs_arguments", area 14, Error, Agent,
@@ -510,6 +512,10 @@ rules! {
         "A stored field, written `Entity.field`, is read anywhere but an update by `id` of that record";
     DATA_STORED_VALUE_UNPROVEN: "data.stored_value_unproven", area 6, Error, Human,
         "An update by `id` works out a new value from a stored field, and the value could break its type's rules, or it leaves a field an entity's rule reads as stored, and the database can't check the rule";
+    DATA_TOTAL_INVALID: "data.total_invalid", area 5, Error, Agent,
+        "A field's `total:` isn't a count or a sum of another entity's records that refer to its own, kept in the same domain and database";
+    DATA_TOTAL_TYPE: "data.total_type", area 5, Error, Agent,
+        "A total's type doesn't fit what it totals: a count is built on `Int` with `min: 0`, a sum on what it adds up, and either allows 0";
     DATA_UNIQUE_DECIMAL_PLACES: "data.unique_decimal_places", area 5, Error, Agent,
         "A unique rule covers a field kept as JSON that holds a percentage, or another value whose places its type doesn't fix, which its JSON can write two ways";
     DATA_UNIQUE_NULLABLE_FIELD: "data.unique_nullable_field", area 5, Error, Agent,
@@ -1018,6 +1024,8 @@ rules! {
         "A recording was refused before anything was sent, because its connection would call a live API or has nothing set for its sandbox, its package is installed, or there is nothing to ask its prompt with";
     REGISTRY_UNREACHABLE: "registry.unreachable", area 14, Error, Human,
         "The registry couldn't be reached, or answered in a way that can't be read";
+    REPLAY_DIFFERED: "replay.differed", area 14, Error, Agent,
+        "A request `jadpo replay` replayed was answered with another status or code, or took another path, than its recording kept";
     ROUTE_API_UNKNOWN: "route.api_unknown", area 7, Error, Agent,
         "A route group names an API the application doesn't declare";
     ROUTE_ARGUMENT_INVALID: "route.argument_invalid", area 7, Error, Agent,

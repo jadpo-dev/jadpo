@@ -134,8 +134,9 @@ pub const HOST_KEYS: [&str; 2] = ["live", "sandbox"];
 /// The keys of `webhooks:` (area 11, "Receiving from outside"; chunk
 /// 7.7): how the provider signs them, the header one scheme reads, and
 /// where each event's id, type and time are in the body; and
-/// `handshake:`, how the provider checks an address first (chunk 7.7b).
-pub const WEBHOOK_KEYS: [&str; 7] = [
+/// `handshake:`, how the provider checks an address first (chunk 7.7b);
+/// and `reply_format:`, how a reply is written (chunk L2d).
+pub const WEBHOOK_KEYS: [&str; 8] = [
     "check",
     "header",
     "event_id",
@@ -143,7 +144,13 @@ pub const WEBHOOK_KEYS: [&str; 7] = [
     "occurred_at",
     "handshake",
     "request_id_header",
+    "reply_format",
 ];
+
+/// The formats `webhooks: { reply_format: }` names, after `ReplyFormat.`
+/// (area 11, "Replies in XML"; chunk L2d): a reply is the package's JSON
+/// unless its provider takes XML.
+pub const REPLY_FORMATS: [&str; 2] = ["json", "xml"];
 
 /// The keys of `idempotency:`.
 pub const IDEMPOTENCY_KEYS: [&str; 7] = [
@@ -1252,6 +1259,24 @@ fn webhooks(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) {
                     );
                 }
             }
+        }
+    }
+    if let Some(inner) = find("reply_format") {
+        let written = inner
+            .value()
+            .map(|value| tree::written(value.syntax()))
+            .unwrap_or_default();
+        let named = written.strip_prefix("ReplyFormat.").unwrap_or_default();
+        if !REPLY_FORMATS.contains(&named) {
+            out.push(
+                Diagnostic::new(
+                    &rule::PACKAGE_PROVIDER_INVALID,
+                    format!("`{written}` isn't a reply format"),
+                )
+                .at(value_span(inner), "not a reply format")
+                .reason("`reply_format:` says how the runtime writes a reply its provider waits for: `ReplyFormat.json`, the package's JSON, which is what it is when left out, or `ReplyFormat.xml`, as Twilio takes TwiML.")
+                .next("Write `reply_format: ReplyFormat.xml`, or remove it for JSON"),
+            );
         }
     }
     if let Some(inner) = find("handshake") {
