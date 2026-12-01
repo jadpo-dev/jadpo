@@ -625,9 +625,7 @@ fn bulk(
         problems.push(
             settings_invalid("`bulk:` holds no block", span, "not a block")
                 .reason(shape)
-                .next(
-                    "Write `bulk: { connection: <connection>  signing_key: config.<setting> }`",
-                ),
+                .next("Write `bulk: { connection: <connection>  signing_key: config.<setting> }`"),
         );
         return out;
     };

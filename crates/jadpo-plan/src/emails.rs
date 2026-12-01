@@ -145,7 +145,7 @@ pub(crate) fn plan(
     // A mail package's mapping (chunk 7.3c), each setting it reads by the
     // number of the app's setting its connection gives.
     let package_of = |connection: &str| {
-        Some(connection).filter(|_| running).and_then(|connection| {
+        running.then_some(connection).and_then(|connection| {
             let mapping = jadpo_check::mail::mapping_of(db, project, connection)?;
             let given = &jadpo_check::connections::package_connections(db, project)
                 .connections

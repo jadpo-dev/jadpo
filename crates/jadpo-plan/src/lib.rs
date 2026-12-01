@@ -1871,7 +1871,7 @@ impl Plan {
             .bulk
             .as_ref()
             .and_then(|bulk| bulk.signing_key.as_deref())
-            .and_then(&setting_number);
+            .and_then(setting_number);
         for route in &mut routes.routes {
             if let jadpo_std::http::Run::Unsubscribe { key, .. } = &mut route.run {
                 *key = bulk_key;
