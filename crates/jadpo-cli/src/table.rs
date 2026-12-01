@@ -2466,6 +2466,52 @@ pub static COMMANDS: &[Command] = &[
         run: commands::path,
     },
     Command {
+        name: "replay",
+        synonyms: &[],
+        group: "Look things up",
+        summary: "Replay a request a deployment recorded",
+        description: "Runs on this machine a failing request a deployment recorded and says \
+                      whether it gets the same results (area 17, \"Replaying a production \
+                      request\"): the same status, code and path. A deployment that sets \
+                      JADPO_RECORD_FAILING_REQUESTS=true logs each failing request as a \
+                      `request.recorded` event, its personal data as keyed hashes. The command \
+                      reads that event from a file of the deployment's log, or from standard \
+                      input with `-`, and runs the request as a route test it never saves: the \
+                      records it read made in a throwaway database, its providers' answers given \
+                      by fakes, its clock and its random bytes as recorded, and personal data \
+                      given generated values. Nothing reaches production or a provider, and \
+                      nothing is written in the project.",
+        arguments: &[Argument {
+            name: "log",
+            description: "The file the recording was saved to, or - for standard input",
+            required: true,
+            values: Values::Path,
+        }],
+        flags: &[Flag {
+            name: "--request",
+            value: Some("id"),
+            description: "The request to replay: any start of its id",
+            values: &[],
+        }],
+        examples: &[
+            Example {
+                description: "Replay the recording saved from the log",
+                command: "jadpo replay recording.log",
+            },
+            Example {
+                description: "Replay one of several, piped in",
+                command: "pbpaste | jadpo replay - --request req_0b1e",
+            },
+        ],
+        arguments_rule: &rule::CLI_REPLAY_ARGUMENTS,
+        raises: &[
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+            &rule::REPLAY_DIFFERED,
+            &rule::TEST_DATABASE_UNAVAILABLE,
+        ],
+        run: commands::replay,
+    },
+    Command {
         name: "traces",
         synonyms: &[],
         group: "Look things up",
@@ -2559,7 +2605,8 @@ pub static COMMANDS: &[Command] = &[
                       `clear` empties the inbox. A health score is an early indication only: it \
                       can't predict whether any provider puts a mail in the inbox. `check-domain` \
                       reads the sending domain's SPF, DKIM (with `--selector`) and DMARC records, \
-                      the domain given or `email: { from: }`'s. The inbox keeps the last 200 mails \
+                      the domain given or `email: { from: }`'s, and the records the email \
+                      connection's mail package says its provider needs. The inbox keeps the last 200 mails \
                       in build/dev/, which is never committed.",
         arguments: &[
             Argument {
@@ -2597,7 +2644,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--selector",
                 value: Some("name"),
-                description: "The DKIM selector check-domain reads",
+                description: "A DKIM selector check-domain reads",
                 values: &[],
             },
         ],
@@ -2615,8 +2662,8 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo email open mail_3 1",
             },
             Example {
-                description: "Check the sending domain's records",
-                command: "jadpo email check-domain --selector resend",
+                description: "Check the sending domain's records, the provider's own included",
+                command: "jadpo email check-domain",
             },
         ],
         arguments_rule: &rule::CLI_EMAIL_ARGUMENTS,

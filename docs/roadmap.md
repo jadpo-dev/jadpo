@@ -1,6 +1,6 @@
 # Jadpo roadmap
 
-**Updated:** 2026-11-29. This page is the only list of outstanding work: the
+**Updated:** 2026-11-30. This page is the only list of outstanding work: the
 delivery plan for building Jadpo from the decided language, one chunk per
 session. Record language decisions on the [area pages](language/README.md)
 and process rules in [AGENTS.md](../AGENTS.md), not here. A finished chunk
@@ -294,15 +294,17 @@ work below (Richard, 2026-11-08).
    - [x] **E0d `jadpo call`**: area 17, "Running a query or action: `jadpo call`", "Policy always applies" and "Writes, on your machine only", and its notes, "How `jadpo call` runs"; area 14, "`jadpo call`".
    - [x] **E0e Mapped `.jadpo` stacks and `jadpo incident`**: area 17, "Errors point at the `.jadpo` line" and "Production incidents after the code has changed", and its notes, "How a stack is mapped and `jadpo incident` explains an event"; area 18, "Production builds" and "A production incident traced to source"; area 14, "Commands for debugging, editors and help".
    - [x] **E1 Path IDs on requests and `jadpo path`**: area 16, "Path IDs" and "The manifest protocol", and its notes, "How a request's path is written" to "`jadpo path`"; area 14, "`jadpo path`"; compiler-runtime §2.6, "Request paths".
-   - [ ] **E1b Path coverage, production evidence and replay**
-     `opus · xhigh` after E1, split from it (2026-11-29) once requests
-     carried path IDs: area 16, "Setting and changing them"; area 17,
-     "Coverage by path", "Production in review", "Replaying a production
-     request" and "Query cost of a change". Path coverage in `jadpo
-     test`, production path counts and query cost in review, metrics for
-     each flag value's path, a webhook's request's path, and `jadpo
-     replay`. Done when `jadpo test` reports which paths its tests ran
-     and a replayed production request gives the same results.
+   - [x] **E1b Path coverage in `jadpo test` and `jadpo replay`**: area 17, "Coverage by path" and "Replaying a production request", and its notes, "How path coverage is counted" to "How `jadpo replay` runs"; area 14, "`jadpo replay`"; compiler-runtime §2.6, "Path coverage and recorded requests".
+   - [ ] **E1c Production evidence in review** `opus · xhigh` after
+     E1b, split from it (2026-11-30) once tests counted paths: area 16,
+     "Setting and changing them"; area 17, "Coverage by path" (its
+     production counts), "Production in review" and "Query cost of a
+     change". Production path counts as an input, the untested
+     production paths and those unused for 90 days in `jadpo test`,
+     production counts and query cost in the approval report, metrics
+     for each flag value's path, and a webhook's request's path. Done
+     when the approval report says how much of what production uses a
+     change touches and the queries it adds.
 4. Tooling completeness (area 14): interactive tests, full completion.
    - [x] **T5 Generated CI**: area 14, "Generated CI" and "Building, running and CI"; its notes, "What generates a project's CI" to "Where `jadpo ci` is written".
 5. Packages and capabilities after the first build (decided 2026-10-16):
@@ -395,18 +397,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q14 Rules across an entity's fields**: area 5, "Rules across an entity's fields", and its notes, "Rules across an entity's fields, as built"; area 6, "When a write is refused" and "A one-step update that refuses"; area 2, "Rules across fields"; area 15, "What erasure reaches"; compiler-runtime §2.6, "The runtime".
     - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
     - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
-    - [ ] **Q17 Totals the runtime keeps** `opus · xhigh` after Q14 and Q15:
-      area 5, "Totals the runtime keeps"; area 6, "Counters and other
-      one-step updates" and "A one-step update that refuses"; area 9,
-      "What else shows a field"; area 18, "Acceptances". `total: count(...)`
-      and `sum(...)` with a condition, kept in each counted record's write
-      (old values read in its statement, as Q15 reads them), a bound on the
-      total's type refusing the write, cascades, purges and erasure kept,
-      queries ordering by it, its proof as a stored copy, and its migration
-      and the next working it out. Done when the page's cheer count holds
-      through a create, a move, a delete, a cascade, a purge and an erasure
-      on both executors, a bound refuses the second of two racing creates,
-      and a public count over private cheers needs its acceptance.
+    - [x] **Q17 Totals the runtime keeps**: area 5, "Totals the runtime keeps", and its notes, "Totals the runtime keeps, as built"; area 6, "A one-step update that refuses"; area 9, "What else shows a field"; area 18, "Acceptances"; compiler-runtime §2.6, "The runtime"; `docs/errors/data.total_invalid.md` and `docs/errors/data.total_type.md`.
 11. Background work and tests (areas 12 and 13), added by the audit of
     2026-11-08.
     - [x] **J3 Delivery and operator gaps**: area 12, "How long between tries", "Running background work" and "Watching schedules", and its notes; `cli.signal_handler_failed`'s page.
@@ -443,14 +434,12 @@ work below (Richard, 2026-11-08).
     - [x] **L2a Age ratings, sizes and symbologies**: area 19, "Age ratings", "Sizes" and "Barcodes, amounts and ratings", and its notes' decisions "More age-rating bodies", "More size systems" and "More symbologies".
     - [x] **L2b Legacy encodings in the file readers**: area 19, "A file in a legacy encoding", and its notes' decision "Legacy encodings in the file readers"; area 12, "Encodings"; compiler-runtime, "Legacy encodings".
     - [x] **L2c A calendar file's writer**: area 19, "Calendar files", and its notes' decisions "A calendar file's writer" and "A calendar file's zones".
-    - [ ] **L2d An XML byte format** `opus · high`: area 11, "Webhooks that
-      need a reply". Twilio's TwiML replies.
+    - [x] **L2d An XML byte format**: area 11, "Replies in XML" and its notes' decisions "Replies in XML" and "What a reply in XML refuses, and reading XML"; compiler-runtime, "Replies in XML".
     - [ ] **L2e Two kinds of mail, and bulk mail** `opus · high`: area 11,
       "How a package provides a capability"; area 16, "The score's checks".
       Two kinds of mail through two connections; the unsubscribe check, with
       bulk mail.
-    - [ ] **L2f A provider's own DNS records** `opus · high`: area 16, "`jadpo
-      email check-domain`".
+    - [x] **L2f A provider's own DNS records**: area 16, "`jadpo email check-domain`", and its notes' decision "A mail provider's own DNS records"; area 11, "How a package provides a capability"; area 14, "`jadpo email`".
     - [ ] **L2g Kafka as a built-in driver** `opus · high`: area 11, "Queues".
     - [x] **L2h Gemini's envelope**: area 21, "A package filling `ai`" and "Streams, embeddings and the model packages", and its notes' decisions "Gemini through `generateContent`" to "Gemini's embeddings and tools"; area 11, "How provider calls are made".
     - [x] **L3 Language questions the pages leave open**: each decision is written on its area page and as a row of its notes' Decisions: area 2, "A map literal"; area 5, "Rules across an entity's fields", "Totals the runtime keeps" and "What a change clears"; area 6, "A change made from an old copy"; area 7, "Conditional headers" and the notes' "A `GET` that counts what it serves"; area 4's notes, "A stream failing after its headers"; area 14, "Generated CI"; area 16, "A flag for each tenant", "Turning a limit off" and "What isn't built in"; area 11, "What package code may do" and "Names and publishers"; area 18, "Which packages have a newer release"; area 15, "What a package sends".

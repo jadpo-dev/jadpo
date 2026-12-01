@@ -32,6 +32,19 @@ pub fn classify(cause: Cause<'_>) -> StoreError {
             "23505" | "23503" | "23P01" => StoreError::Conflict {
                 constraint: constraint.unwrap_or_default().to_string(),
             },
+            // The check holding a total's bound (area 5, "Totals the
+            // runtime keeps"; chunk Q17): a write to a counted record that
+            // would take the total past it, which its `conflict:` maps.
+            "23514"
+                if constraint.is_some_and(|name| {
+                    name.strip_suffix(jadpo_std::write::TOTAL_CHECK_SUFFIX)
+                        .is_some_and(|rest| rest.ends_with('_'))
+                }) =>
+            {
+                StoreError::Conflict {
+                    constraint: constraint.unwrap_or_default().to_string(),
+                }
+            }
             // serialization_failure, deadlock_detected
             "40001" | "40P01" => StoreError::ConcurrentChange,
             // admin_shutdown, crash_shutdown, cannot_connect_now,
@@ -95,6 +108,25 @@ mod tests {
             StoreError::Conflict {
                 constraint: String::new()
             }
+        );
+    }
+
+    #[test]
+    fn a_totals_bound_is_a_conflict_named_by_its_check() {
+        assert_eq!(
+            classify(Cause::Server {
+                code: "23514",
+                constraint: Some("project_todo_count_total"),
+                message: "the message",
+            }),
+            StoreError::Conflict {
+                constraint: "project_todo_count_total".into()
+            }
+        );
+        // Any other check is Jadpo's own to keep to.
+        assert_eq!(
+            server("23514", Some("project_todo_count_rules")),
+            StoreError::Statement("23514: the message".into())
         );
     }
 

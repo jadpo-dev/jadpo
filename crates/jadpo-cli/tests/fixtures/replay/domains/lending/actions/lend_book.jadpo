@@ -1,0 +1,25 @@
+use lending/entities { Book }
+use lending/types { Lent, Loan }
+use lending/failures { AlreadyYours, BookNotFound, OnLoan }
+
+/// Lends a book to whoever asks, with a code to give it back by.
+action lend_book(book_id: Book.id, loan: Loan) fails BookNotFound, AlreadyYours, OnLoan -> Lent {
+    var book: Book = attempt Book.get(book_id)
+    var code: Text = random.code(6)
+    if (book.borrower == loan.email) {
+        reject AlreadyYours
+    }
+    if (book.borrower != none) {
+        reject OnLoan
+    }
+    var lent: Book = Book.update(book) {
+        set: {
+            borrower: loan.email
+            code: code
+        }
+    }
+    return Lent {
+        title: lent.title
+        code: code
+    }
+}

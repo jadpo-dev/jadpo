@@ -96,6 +96,21 @@ pub fn load_whole(target: &Path) -> Loaded {
     read_into(target, Database::default(), false)
 }
 
+/// [`load`] with `extra` beside what the disk holds, each file by its
+/// path from the root, in place of the disk's where both have one:
+/// `jadpo replay`'s test, which no file holds (area 17; chunk E1b).
+pub fn load_with(target: &Path, extra: &[(String, String)]) -> Loaded {
+    let (root, mut files) = read(target);
+    for (path, text) in extra {
+        files.insert(path.clone(), Ok(text.clone()));
+    }
+    let mut loaded = load_files_into(root, &files, Database::default(), true);
+    if loaded.project.layout(&loaded.db) == Layout::Project && has_a_commit(&loaded.root) {
+        loaded.project.set_committed(&mut loaded.db).to(true);
+    }
+    loaded
+}
+
 /// Reads `target` into `db`; `lazily`, an installed package's resources
 /// wait until the app calls into them ([`crate::lazy`]).
 fn read_into(target: &Path, db: Database, lazily: bool) -> Loaded {

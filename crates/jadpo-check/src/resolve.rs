@@ -298,7 +298,25 @@ impl Names<'_> {
                     let field = tree::name_text(&name).unwrap_or_default();
                     self.field_type(("field", &field), &value, &mut walk.out);
                     if let Expr::RecordExpr(record) = &value {
-                        walk.member_values(record.member_list());
+                        for (key, setting) in tree::members(record.member_list()) {
+                            // `count(...)` and `sum(...)` say what a total
+                            // keeps (area 5, "Totals the runtime keeps";
+                            // chunk Q17): only what they are given names
+                            // anything, and any other word there is the
+                            // total's own problem.
+                            if tree::name_text(&key).as_deref() == Some("total")
+                                && let Some(Expr::CallExpr(call)) = setting.value()
+                                && let Some(Expr::NameRef(_)) = call.expr()
+                            {
+                                for arg in call.arg_list().iter().flat_map(|list| list.args()) {
+                                    if let Some(value) = arg.expr() {
+                                        walk.expr(&value);
+                                    }
+                                }
+                                continue;
+                            }
+                            walk.member(&setting);
+                        }
                     }
                 }
             }

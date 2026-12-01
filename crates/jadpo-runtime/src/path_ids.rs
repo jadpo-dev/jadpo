@@ -29,17 +29,39 @@ pub struct PathId {
     pub key: String,
 }
 
+/// A request a route answered, kept for a test: its route, the path it
+/// took and how it was answered, which `jadpo test`'s path coverage
+/// counts (area 17, "Coverage by path"; chunk E1b).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestRun {
+    /// `POST /lobby`, as `jadpo routes` prints it.
+    pub route: String,
+    pub id: PathId,
+    pub status: u16,
+    /// Its failure's code, or the runtime's, when it was answered with one.
+    pub code: Option<String>,
+}
+
 /// The paths a context keeps: its bodies' for a test's record (chunk
 /// 9.3), and those of the requests it answers.
 #[derive(Debug, Default)]
 pub struct Tracked {
     pub(crate) test: Option<crate::paths::PathLog>,
     pub(crate) request: Recording,
+    /// Whether each request answered is kept, for a test's path coverage,
+    /// when the test keeps no record of its own (chunk E1b).
+    pub(crate) keep_requests: bool,
 }
 
 impl Tracked {
     pub(crate) fn track_test(&mut self) {
         self.test = Some(crate::paths::PathLog::default());
+    }
+
+    /// Whether each request answered is kept: for a test's record, or for
+    /// its path coverage.
+    pub(crate) fn keeps_requests(&self) -> bool {
+        self.test.is_some() || self.keep_requests
     }
 
     /// Whether anything is kept: a test's paths, or a request's.
@@ -105,7 +127,7 @@ impl Tracked {
 pub struct Recording {
     path: Option<RequestPath>,
     written: Option<Box<PathId>>,
-    kept: Vec<(String, PathId)>,
+    kept: Vec<RequestRun>,
 }
 
 impl Recording {
@@ -176,19 +198,24 @@ impl Recording {
         self.written.as_deref()
     }
 
-    /// The request whose route is `route` was answered: its path is kept
-    /// when `keep`, and forgotten for the next.
+    /// The request whose route is `route` was answered with `status` and
+    /// `code`: its path is kept when `keep`, and forgotten for the next.
     #[inline(never)]
-    pub(crate) fn answered(&mut self, route: &str, keep: bool) {
+    pub(crate) fn answered(&mut self, route: &str, answer: (u16, Option<&str>), keep: bool) {
         if let Some(id) = self.written.take()
             && keep
         {
-            self.kept.push((route.to_string(), *id));
+            self.kept.push(RequestRun {
+                route: route.to_string(),
+                id: *id,
+                status: answer.0,
+                code: answer.1.map(str::to_string),
+            });
         }
         self.path = None;
     }
 
-    pub(crate) fn kept(&self) -> &[(String, PathId)] {
+    pub(crate) fn kept(&self) -> &[RequestRun] {
         &self.kept
     }
 }

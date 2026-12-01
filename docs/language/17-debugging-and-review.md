@@ -984,10 +984,44 @@ that holds it. Every command works without it.
 coverage says a branch ran once; path coverage says which combinations of
 branches ran.
 
-Given production path counts, it also lists the paths that ran in
-production but have no test, busiest first, and
-`jadpo test new --from` writes the missing test. Paths in the graph that
-production hasn't used for 90 days are listed as candidates for removal.
+Each request a test sends through a route takes a path, and the footer
+counts the different ones the run's tests took. Here the lobby of
+[Path IDs](16-built-in-services.md#path-ids) has route tests welcoming
+Ada Lovelace twice, Grace Hopper once and refusing nobody, three ways
+through its code:
+
+```text
+$ jadpo test
+✓ 7 passed · 4 route tests · 3 generated tests · 3 paths in 0.4 s
+```
+
+`--full` lists them, under each route: the path's number, which
+[`jadpo path dev <path>`](14-tooling.md#jadpo-path) draws, how it was
+answered, its key, and the first test that took it with how many more
+did:
+
+```text
+$ jadpo test --full
+POST /lobby
+  path  answered      key                  tests
+    86  422 no_guest  pk_3df0b27971c13a61  refuses nobody
+   114  200           pk_d5442fe42e9ae2fc  greets a new guest by name
+  2354  200           pk_bf714e0857520468  welcomes Ada back           +1 more
+
+✓ 7 passed · 4 route tests · 3 generated tests · 3 paths in 0.4 s
+```
+
+`--json` counts them in `counts.paths`, and `--json --full` lists them
+in `paths`, each with its `route`, `path`, `key`, `status`, `code`, the
+`tests` that took it and how many `requests` did. The tests the compiler
+generates for each route take no path, since their answers are given in
+place of what the route runs
+([Tests generated for each route](13-testing.md#tests-generated-for-each-route)).
+
+Not built yet: given production path counts, listing the paths that ran
+in production but have no test, busiest first, for `jadpo test new
+--from` to write the missing test, and the paths production hasn't used
+for 90 days, as candidates for removal.
 
 ### Production in review
 
@@ -1000,15 +1034,69 @@ week; one failed 12 times".
 Time, randomness, calls to providers and the database are all declared
 effects, so the runtime knows every source of results that can differ from
 one run to the next. A deployment can opt in to recording what each effect
-returned for a failing request:
+returned for a failing request, by setting
+`JADPO_RECORD_FAILING_REQUESTS=true` in its environment:
 
-- only failing requests are recorded;
+- only failing requests are recorded: a request a route answered with a
+  failure its code raised, or with a fault;
 - personal fields are replaced, using their `personal:` marks
-  ([Marking personal fields](15-personal-data.md#marking-personal-fields));
-- the recordings expire, as logs do.
+  ([Marking personal fields](15-personal-data.md#marking-personal-fields)):
+  each, and each placeholder of a type that is personal data, is kept only
+  as its keyed hash, the one a log keeps, and a secret only as its type;
+- the recordings expire, as logs do: each is one `request.recorded` event
+  in the deployment's log, beside the request's `failure.rejected` or
+  `operation.failed`.
 
-`jadpo replay`, not built yet, then runs that request on your machine and
-gets the same results. It extends `test new --from` from `jadpo dev` to production.
+A recording holds the route's placeholders and input as they were read,
+with the clock; each record the request's reads gave; each provider
+call's answer; who it ran as; and the random bytes its code drew, never
+those a session, token, key or nonce is made from
+([Recordings for replay](19-standard-library.md#recordings-for-replay)).
+The event carries the request's id, route, status, code, `path` and
+`path_key`, and the deployment's `build` and `commit`.
+
+`jadpo replay` then runs that request on your machine and gets the same
+results. It extends `test new --from` from `jadpo dev` to production: it
+writes the route test `test new --from` would, from the recording, and
+runs it without saving it. Here a library refused Ada's second loan of a
+book, which she holds already:
+
+```text
+$ jadpo replay production.log
+jadpo replay  POST /books/{book_id}/lend · req_0b1e2f3a4b5c · 2026-11-30T09:12:44Z
+
+  recorded  409 already_yours · path 342 · pk_b067c36c669d156d
+  replayed  409 already_yours · path 342 · pk_b067c36c669d156d
+  build     b_9a1f03c6d2e4 at 8d113e6 recorded it; replayed on the source now
+  records   1 the request read, made in a throwaway database
+  personal  generated in place of Book.borrower, Loan.email
+  random    6 bytes drawn as recorded
+
+✓ replayed  the same status, code and path in 1.4 s
+→ jadpo path dev 342  draws the way it went
+```
+
+The results are the status, the failure's code and the path's key. The
+records the request read are made in a throwaway database of the test
+run's, each through its entity's builder; its provider calls are answered
+by fakes with what they answered; its clock is the recorded one; and its
+code draws the recorded random bytes. Personal data is given generated
+values, the same value wherever the recording kept the same hash, so the
+book's borrower and the email in the request are still the same person.
+Nothing reaches production or a provider, and nothing is written in the
+project.
+
+The log is a file, or standard input with `-` (`pbpaste | jadpo replay
+-`); words a log service puts before each event are passed over. A log
+with several recordings names one with `--request <id>`, any start of its
+request id. `--json` gives the same as data: the `recorded` and
+`replayed` results, whether they are the `same` and what `differs`.
+
+Replayed on code that has changed on the request's way since, the results
+can differ: that is
+[`replay.differed`](../errors/replay.differed.md), naming what. Mistakes
+in what it is given are
+[`cli.replay_arguments`](../errors/cli.replay_arguments.md).
 
 ### Query cost of a change
 
@@ -1064,4 +1152,6 @@ personal value in a report follows the rules for
 | `jadpo dev grants add` | Not built yet. |
 | The developer console, MCP (`jadpo mcp`) and the review web view | Not built yet. |
 | `jadpo traces`, `metrics` and `logs` | Partly built: what `jadpo dev` keeps of each request's telemetry, filtered and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). Not built yet: `jadpo metrics --path`, which comes with metrics for each path. |
-| `jadpo watch`; path coverage, production counts in review, `jadpo replay` and query cost | Not built yet. |
+| Path coverage in `jadpo test` | Partly built: the footer counts the paths the run's tests took, `--full` lists each under its route with how it was answered, the tests that took it and its key, and `--json` gives the same. Not built yet: production path counts as an input, the untested production paths and the paths production hasn't used for 90 days. |
+| Recording failing requests and `jadpo replay` | Built: `JADPO_RECORD_FAILING_REQUESTS=true` logs each failing request as `request.recorded`, its personal data as keyed hashes, from either executor on a native server or on Workers; `jadpo replay` reads it from a log file or standard input and runs it as a route test it never saves, on a throwaway database with fakes, its clock and random bytes, and compares the status, code and path. |
+| `jadpo watch`; production counts in review and query cost | Not built yet. |

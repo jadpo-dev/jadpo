@@ -2178,6 +2178,9 @@ impl Plan {
         testing.prompt_recordings = prompt_recordings;
         testing.erasures = erasure_tests;
         let (validators, shapes, failures) = types.take_tables();
+        // What a recording of a failing request keeps only as a keyed
+        // hash (area 17, "Replaying a production request"; chunk E1b).
+        routes.personal.types = personal_types(db, project, &shapes);
         // What compiled code's sites name by number (chunk 8.1f): each
         // outside call's site, numbered in callable and site order.
         let mut calls = Vec::new();
@@ -2858,4 +2861,75 @@ fn thresholds(db: &dyn Db, project: Project) -> Vec<jadpo_std::thresholds::Thres
             queries: threshold.limits.get(&Limit::Queries).copied(),
         })
         .collect()
+}
+
+/// Each shape with a field holding personal data, by the name its values
+/// carry, with those fields' names (area 15, "Marking personal fields"):
+/// what a recording of a failing request replaces with a keyed hash
+/// (area 17, "Replaying a production request"; chunk E1b). A shape the
+/// type tables don't know by its own name is looked up by its bare one.
+fn personal_types(
+    db: &dyn Db,
+    project: Project,
+    shapes: &[jadpo_std::types::ShapePlan],
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let table = jadpo_check::types::type_table(db, project);
+    let marks = jadpo_check::ai_personal::marks(db, project);
+    let mut out = std::collections::BTreeMap::new();
+    for shape in shapes {
+        if shape.variant.is_some() || out.contains_key(&shape.ty) {
+            continue;
+        }
+        let bare = shape.ty.rsplit('.').next().unwrap_or(&shape.ty);
+        let fields: Vec<String> = shape
+            .fields
+            .iter()
+            .filter(|field| {
+                [shape.ty.as_str(), bare].iter().any(|host| {
+                    use jadpo_check::types::TypeView;
+                    table
+                        .field(host, std::slice::from_ref(&field.name))
+                        .is_some_and(|def| {
+                            jadpo_check::ai_personal::holds_personal(
+                                table,
+                                marks,
+                                host,
+                                &field.name,
+                                &def.declared,
+                            )
+                        })
+                })
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        if !fields.is_empty() {
+            out.insert(shape.ty.clone(), fields);
+        }
+    }
+    // An entity's record, as its reads give it, by the entity's name.
+    for entity in &jadpo_check::data::data_model(db, project).entities {
+        let fields: Vec<String> = entity
+            .fields
+            .iter()
+            .filter(|field| {
+                jadpo_check::ai_personal::holds_personal(
+                    table,
+                    marks,
+                    &entity.name,
+                    &field.name,
+                    &field.ty,
+                )
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        if !fields.is_empty() {
+            let kept = out.entry(entity.name.clone()).or_default();
+            for field in fields {
+                if !kept.contains(&field) {
+                    kept.push(field);
+                }
+            }
+        }
+    }
+    out
 }

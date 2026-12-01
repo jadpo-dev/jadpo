@@ -29,6 +29,7 @@ pub mod report;
 pub mod retention;
 pub mod sealed;
 pub mod search;
+pub mod totals;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -441,6 +442,11 @@ pub struct FieldModel {
     /// it was born with another name, which its JSON keeps (area 5, "What
     /// a rename keeps"): its codec writes and reads the born names.
     pub json_renamed: bool,
+    /// Its `total:` as written (area 5, "Totals the runtime keeps"; chunk
+    /// Q17): a count or a sum of another entity's records that refer to
+    /// this one, which the runtime keeps and no write sets. What it counts
+    /// is [`totals::totals`]'s to check.
+    pub total: Option<totals::TotalModel>,
 }
 
 /// A `File` field's settings (area 16, "Files"): the `files` connection
@@ -521,6 +527,50 @@ impl FieldModel {
             None => vec![(self.column.clone(), sql_type.clone())],
         }
     }
+}
+
+/// The currency a compound field's column `column` holds, when its type
+/// fixes it: a `Money` type's `currency:`.
+fn fixed_currency(field: &FieldModel, column: &str) -> Option<String> {
+    field
+        .fixed
+        .iter()
+        .find(|(suffix, _)| column == format!("{}_{suffix}", field.column))
+        .map(|(_, code)| code.clone())
+}
+
+/// What `total` keeps, as the column holding it records it (chunk Q17):
+/// the counted table, its reference's column, the column a sum adds up and
+/// the condition as SQL over the counted table's own columns.
+fn total_held(
+    total: &totals::Total,
+    by_name: &BTreeMap<&str, &EntityModel>,
+) -> Option<physical::TotalHeld> {
+    let counted = by_name.get(total.counted.as_str())?;
+    let reference = counted.fields.iter().find(|f| f.name == total.reference)?;
+    let part = match &total.summed {
+        Some(summed) => {
+            let field = counted.fields.iter().find(|f| &f.name == summed)?;
+            Some(field.columns().first()?.0.clone())
+        }
+        None => None,
+    };
+    let condition = match &total.condition {
+        Some(condition) => Some(jadpo_sql::condition(
+            &mut jadpo_sql::Fixed,
+            *counted,
+            condition,
+            false,
+        )?),
+        None => None,
+    };
+    Some(physical::TotalHeld {
+        written: total.written.clone(),
+        counted: counted.table.clone(),
+        reference: reference.column.clone(),
+        part,
+        condition,
+    })
 }
 
 /// The geometry a field of type `ty` holds in its one `geography` column
@@ -980,6 +1030,7 @@ pub fn data_clean(db: &dyn Db, project: Project) -> bool {
             links.across.is_empty() && links.cycles.is_empty() && links.saying_nothing.is_empty()
         })
         && queries::queries_clean(db, project)
+        && totals::totals_read(db, project).problems.is_empty()
 }
 
 /// Area 5's problems in one file: those of the entities it declares, and
@@ -1008,6 +1059,8 @@ pub fn data_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnosti
             links_of(db, project, name),
         ));
     }
+    // What each total counts, once every entity is read (chunk Q17).
+    out.extend(totals::total_problems(db, project, path));
     out
 }
 
@@ -1878,6 +1931,7 @@ impl Reader<'_> {
             sealed: None,
             born_variants: None,
             json_renamed: false,
+            total: None,
         };
         if ty.has_error() {
             // A type that names nothing is resolution's one error: the
@@ -2303,6 +2357,13 @@ impl Reader<'_> {
                         "`Erasure.deleted`, `Erasure.anonymised` or `Erasure.retained`",
                     ),
                 },
+                // What it totals, checked once every entity is read
+                // (chunk Q17).
+                "total" => {
+                    if let Some(value) = member.value() {
+                        field.total = totals::written(path, entity, name, &value, &mut self.out);
+                    }
+                }
                 "on_delete" => match names.as_slice() {
                     [host, variant]
                         if host == OnDelete::NAME && OnDelete::from_name(variant).is_some() =>
@@ -3653,6 +3714,8 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
     use jadpo_std::system;
     let model = data_model(db, project);
     let mut schema = Schema::default();
+    // What each total counts (chunk Q17).
+    let totals: &[totals::Total] = totals::totals(db, project);
     let by_name: BTreeMap<&str, &EntityModel> = model
         .entities
         .iter()
@@ -3674,7 +3737,7 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
         let within = crate::policy::unique_within(db, project, &entity.name);
         tables.insert(
             entity.table.clone(),
-            table_of(entity, &by_name, within.as_deref()),
+            table_of(entity, &by_name, within.as_deref(), totals),
         );
     }
     derived_indexes(db, project, model, &mut schema);
@@ -4419,6 +4482,7 @@ fn table_of(
     entity: &EntityModel,
     by_name: &BTreeMap<&str, &EntityModel>,
     within: Option<&str>,
+    totals: &[totals::Total],
 ) -> physical::Table {
     let table = entity.table.as_str();
     let mut out = physical::Table {
@@ -4542,9 +4606,24 @@ fn table_of(
                     },
                 );
             }
+            // A total's column, and its currency's when it holds money,
+            // start at 0 and that currency, so a row added without them,
+            // by Jadpo or a server on the build before, holds the total of
+            // nothing (chunk Q17).
+            let total = totals::total_of(totals, &entity.name, &field.name);
+            let held = total
+                .filter(|_| at == 0)
+                .and_then(|total| total_held(total, by_name));
+            let default = match (total, fixed_currency(field, name)) {
+                (Some(_), Some(code)) => Some(jadpo_sql::text_literal(&code)),
+                (Some(_), None) if at == 0 => Some("0".to_string()),
+                _ => None,
+            };
             out.columns.insert(
                 name.clone(),
                 physical::Column {
+                    total: held,
+                    default,
                     position,
                     field: Some(field.born.clone()),
                     sql_type: sql_type.clone(),
@@ -4748,6 +4827,8 @@ fn table_of(
                 allows: None,
                 comment: None,
                 generated: Some(jadpo_sql::search::document(search.language, &columns)),
+                total: None,
+                default: None,
             },
         );
         let predicate = entity
@@ -4792,6 +4873,8 @@ fn table_of(
                 generated: None,
                 sealed: false,
                 version: false,
+                total: None,
+                default: None,
             },
         );
     }
@@ -4913,6 +4996,31 @@ pub struct WriteRules {
     /// Its rules across its stored fields (area 5, "Rules across an
     /// entity's fields"; chunk Q14), in the order written.
     pub rules: Vec<EntityRule>,
+    /// Its totals a write to the records they count can take past a bound
+    /// of their type, by field (area 5, "Totals the runtime keeps"; chunk
+    /// Q17): what a `conflict:` arm keyed `Project.todo_count` names.
+    pub limited: Vec<String>,
+    /// Each such total, on any entity, counting this one's records.
+    pub counted_in: Vec<CountedIn>,
+    /// Every field of its that holds a total, which no write sets.
+    pub totals: Vec<String>,
+}
+
+/// A total with a bound that counts an entity's records (chunk Q17): a
+/// create of one can take it past its bound, and so can a change to a
+/// field it is moved by.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CountedIn {
+    /// The entity it is kept on, and its field: `Project.todo_count`.
+    pub entity: String,
+    pub field: String,
+    /// The counted entity's fields a change to which can move a record
+    /// into it: its reference, a sum's field, what its condition tests.
+    pub moved_by: Vec<String>,
+    /// Its condition on the counted record, when it has one: a write whose
+    /// fixed values make it false leaves the record out, so can only take
+    /// it off.
+    pub condition: Option<queries::Condition>,
 }
 
 /// A rule across an entity's fields, as a write that can break it reads
@@ -4937,6 +5045,8 @@ pub struct TransitionRule {
     pub guarded: bool,
     /// The fields it sets.
     pub sets: Vec<String>,
+    /// Each with its fixed value, as written (chunk Q17).
+    pub values: Vec<(String, queries::Value)>,
 }
 
 impl WriteRules {
@@ -4996,6 +5106,9 @@ pub fn write_rules<'db>(
         if field.immutable {
             rules.immutable.push(field.name.clone());
         }
+        if field.total.is_some() {
+            rules.totals.push(field.name.clone());
+        }
         if field.version() && rules.version.is_none() {
             rules.version = Some(field.name.clone());
         }
@@ -5040,6 +5153,7 @@ pub fn write_rules<'db>(
                 name: t.name.clone(),
                 guarded: t.guarded,
                 sets: t.set.iter().map(|(field, _)| field.clone()).collect(),
+                values: t.set.clone(),
             })
             .collect();
     }
@@ -5078,5 +5192,20 @@ pub fn write_rules<'db>(
         }
     }
     rules.restricting = restricting.into_iter().collect();
+    // The totals with a bound, its own and those counting its records
+    // (chunk Q17).
+    for total in totals::totals(db, project).iter().filter(|t| t.limited) {
+        if total.entity == found.name {
+            rules.limited.push(total.field.clone());
+        }
+        if total.counted == found.name {
+            rules.counted_in.push(CountedIn {
+                entity: total.entity.clone(),
+                field: total.field.clone(),
+                moved_by: total.moved_by().into_iter().collect(),
+                condition: total.condition.clone(),
+            });
+        }
+    }
     Some(rules)
 }

@@ -543,6 +543,8 @@ fn column(position: u32, sql_type: &str, nullable: bool) -> Column {
         allows: None,
         comment: None,
         generated: None,
+        total: None,
+        default: None,
     }
 }
 

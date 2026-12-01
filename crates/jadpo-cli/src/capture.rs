@@ -28,6 +28,8 @@ use jadpo_diag::{Diagnostic, rule};
 use jadpo_term::{Block, Json, Outcome, Screen};
 use serde_json::{Value, json};
 
+use jadpo_runtime::recording::placeholders;
+
 use crate::run::{Call, Reply};
 
 /// Where `jadpo dev` keeps each request whole, relative to the project.
@@ -84,70 +86,10 @@ pub(crate) fn document(
     }))
 }
 
-/// The placeholders of a route's label, in its path's order: `todo_id`
-/// from `POST /todos/{todo_id}/done`.
-fn placeholders(route: &str) -> Vec<String> {
-    route
-        .split('/')
-        .filter_map(|segment| {
-            segment
-                .strip_prefix('{')
-                .and_then(|rest| rest.strip_suffix('}'))
-                .map(|name| name.split(':').next().unwrap_or(name).trim().to_string())
-        })
-        .collect()
-}
-
 /// `value` as a kept request holds it: each kind of value told apart, so
 /// it is written back as it was; a secret as only that it was one.
 fn tagged(value: &jadpo_value::Value) -> Value {
-    use jadpo_value::Value as V;
-    match value {
-        V::Unit => json!({ "unit": true }),
-        V::None => Value::Null,
-        V::Bool(bool) => json!(bool),
-        V::Int(int) => json!(int),
-        V::Decimal(decimal) => json!({ "decimal": decimal.to_string() }),
-        V::Text(text) => json!(text.as_ref()),
-        V::Uuid(uuid) => json!({ "uuid": uuid.as_ref() }),
-        V::Instant(ms) => json!({ "instant": ms }),
-        V::Date(days) => json!({ "date": days }),
-        V::Duration(ms) => json!({ "duration": ms }),
-        V::List(items) => Value::Array(items.iter().map(tagged).collect()),
-        V::Set(items) => json!({ "set": items.iter().map(tagged).collect::<Vec<_>>() }),
-        V::Record(record) => {
-            let omitted: Vec<&str> = record
-                .omitted
-                .iter()
-                .flat_map(|omitted| omitted.iter())
-                .filter_map(|at| record.fields.get(*at as usize))
-                .map(|(name, _)| name.as_ref())
-                .collect();
-            // In the order the type declares them.
-            let fields: Vec<Value> = record
-                .fields
-                .iter()
-                .map(|(name, value)| json!([name.as_ref(), tagged(value)]))
-                .collect();
-            json!({ "record": record.ty.as_ref(), "fields": fields, "omitted": omitted })
-        }
-        V::Variant(variant) => {
-            let fields: Vec<Value> = variant
-                .fields
-                .iter()
-                .map(|(name, value)| json!([name.as_ref(), tagged(value)]))
-                .collect();
-            json!({ "variant": variant.ty.as_ref(), "name": variant.name.as_ref(), "fields": fields })
-        }
-        V::Secret(secret) => json!({ "secret": secret.kind() }),
-        V::Key(_) => json!({ "secret": "Key" }),
-        V::Bytes(_) => json!({ "unkept": "Bytes" }),
-        V::Zoned(_) => json!({ "unkept": "ZonedTime" }),
-        V::Money(_) => json!({ "unkept": "Money" }),
-        V::Quantity(_) => json!({ "unkept": "Quantity" }),
-        V::Percentage(_) => json!({ "unkept": "Percentage" }),
-        V::Map(_) => json!({ "unkept": "Map" }),
-    }
+    jadpo_runtime::recording::tagged(value, None)
 }
 
 /// A kept value, read back.
@@ -177,6 +119,9 @@ enum Kept {
     },
     /// A secret: only its type was kept.
     Secret(String),
+    /// Personal data a production recording kept only as its keyed hash
+    /// (area 17, "Replaying a production request"; chunk E1b).
+    Personal(String),
     /// A value of a kind a kept request doesn't hold.
     Unkept(String),
     /// Source text already written, from a column read as text.
@@ -247,6 +192,8 @@ impl Kept {
                     }
                 } else if let Some(kind) = text("secret") {
                     Kept::Secret(kind)
+                } else if object.contains_key("personal") {
+                    Kept::Personal(text("personal").unwrap_or_default())
                 } else {
                     Kept::Unkept(text("unkept").unwrap_or_else(|| "value".to_string()))
                 }
@@ -317,6 +264,7 @@ pub fn test_new(call: &Call) -> Reply {
     let captured = match &source {
         Source::Request(id) => kept_request(&root, id),
         Source::Event(file) => event_request(&cwd, file),
+        Source::Recording => return crate::fmt::project_not_found("test"),
     };
     let captured = match captured {
         Ok(captured) => captured,
@@ -334,7 +282,7 @@ pub fn test_new(call: &Call) -> Reply {
     let mut captured = captured;
     let caller_record = match &source {
         Source::Request(_) => fill(call, &loaded, &known, &mut captured),
-        Source::Event(_) => None,
+        Source::Event(_) | Source::Recording => None,
     };
     let mut writer = Writer::new(&known, &captured);
     let written = writer.write(&group, &route, caller_record, &source);
@@ -366,6 +314,8 @@ pub fn test_new(call: &Call) -> Reply {
 enum Source {
     Request(String),
     Event(String),
+    /// A production recording `jadpo replay` runs (chunk E1b).
+    Recording,
 }
 
 /// A record as a capture holds it: each field and its value.
@@ -472,15 +422,23 @@ fn kept_request(root: &Path, id: &str) -> Result<Captured, Box<Diagnostic>> {
         }
     };
     let text = |key: &str| document[key].as_str().map(str::to_string);
-    Ok(Captured {
-        request: text("requestId").unwrap_or_default(),
+    let mut captured = values(document);
+    captured.request = text("requestId").unwrap_or_default();
+    captured.route = text("route").unwrap_or_default();
+    captured.status = document["status"]
+        .as_u64()
+        .and_then(|s| u16::try_from(s).ok())
+        .unwrap_or(0);
+    captured.code = text("code");
+    Ok(captured)
+}
+
+/// What a kept request's or a recording's document holds of the request's
+/// values: its clock, caller, placeholders, input, records and calls.
+fn values(document: &Value) -> Captured {
+    let text = |key: &str| document[key].as_str().map(str::to_string);
+    Captured {
         at: text("at"),
-        route: text("route").unwrap_or_default(),
-        status: document["status"]
-            .as_u64()
-            .and_then(|s| u16::try_from(s).ok())
-            .unwrap_or(0),
-        code: text("code"),
         caller: text("caller"),
         params: document["params"]
             .as_object()
@@ -523,6 +481,74 @@ fn kept_request(root: &Path, id: &str) -> Result<Captured, Box<Diagnostic>> {
             })
             .unwrap_or_default(),
         ..Captured::default()
+    }
+}
+
+// --- replaying a production recording -----------------------------------------
+
+/// The test `jadpo replay` runs in place of a production request (area 17,
+/// "Replaying a production request"; chunk E1b), written as `jadpo test
+/// new --from` writes one but never saved: its files, beside the
+/// project's, and what writing it gave.
+#[derive(Debug)]
+pub(crate) struct Replaying {
+    /// Each file the test needs, by its path from the root: the route's
+    /// test file with the test in it, and a fixture for each record.
+    pub files: Vec<(String, String)>,
+    /// The test's sentence.
+    pub name: String,
+    /// The personal fields given generated values, `User.email`.
+    pub personal: Vec<String>,
+    /// Each operation answered from the recording.
+    pub fakes: Vec<String>,
+    /// What couldn't be copied and was left to the builder.
+    pub left: Vec<String>,
+    /// How many records the request read, and whether it read more than
+    /// were kept.
+    pub records: usize,
+    pub records_dropped: bool,
+}
+
+/// The test that replays the request `event`, a `request.recorded` event,
+/// recorded, against the project `loaded` holds; Err says why it can't be
+/// written.
+pub(crate) fn replaying(
+    loaded: &jadpo_db::Loaded,
+    event: &Value,
+) -> Result<Replaying, Box<Diagnostic>> {
+    let recording = &event["recording"];
+    let text = |key: &str| event[key].as_str().map(str::to_string);
+    let mut captured = values(recording);
+    captured.request = text("request_id").unwrap_or_default();
+    captured.route = text("route").unwrap_or_default();
+    captured.status = event["status"]
+        .as_u64()
+        .and_then(|s| u16::try_from(s).ok())
+        .unwrap_or(0);
+    captured.code = text("code");
+    let known = Known::of(loaded);
+    let Some((group, route)) = known.route(&captured.route) else {
+        return Err(Box::new(
+            Diagnostic::new(
+                &rule::CLI_REPLAY_ARGUMENTS,
+                format!("No route `{}` is declared", captured.route),
+            )
+            .reason(
+                "A replay sends its request to the route that answered it in production, and the project declares that route no longer.",
+            )
+            .next("Run `jadpo routes` to see the routes it declares"),
+        ));
+    };
+    let mut writer = Writer::new(&known, &captured);
+    let written = writer.write(&group, &route, None, &Source::Recording)?;
+    Ok(Replaying {
+        files: written.files(),
+        name: written.name,
+        personal: written.personal,
+        fakes: written.fakes,
+        left: written.left,
+        records: captured.records.len(),
+        records_dropped: captured.records_dropped,
     })
 }
 
@@ -715,36 +741,7 @@ impl<'a> Known<'a> {
     /// data: marked `personal:`, of a standard type that is, or a field of
     /// an entity's that is (area 15, "Marking personal fields").
     fn personal(&self, host: &str, field: &str, declared: &Ty) -> bool {
-        if self.marks.mark(host, field).is_some() {
-            return true;
-        }
-        // A reference names a record, not a person's data: the record's
-        // own fields are judged where it is made.
-        if let Ty::Field(_, path) = declared.strip_nullable()
-            && path.as_slice() == ["id"]
-        {
-            return false;
-        }
-        if !jadpo_check::ai_personal::standard_personal(self.table, declared).is_empty() {
-            return true;
-        }
-        match declared.strip_nullable() {
-            Ty::Field(owner, path) => match path.as_slice() {
-                [name] => {
-                    let inner = self
-                        .table
-                        .field(owner, std::slice::from_ref(name))
-                        .map(|def| def.declared.clone());
-                    self.marks.mark(owner, name).is_some()
-                        || inner.is_some_and(|inner| {
-                            !jadpo_check::ai_personal::standard_personal(self.table, &inner)
-                                .is_empty()
-                        })
-                }
-                _ => false,
-            },
-            _ => false,
-        }
+        jadpo_check::ai_personal::holds_personal(self.table, &self.marks, host, field, declared)
     }
 
     /// The declared type of `host`'s field `field`.
@@ -1002,6 +999,10 @@ struct Writer<'k> {
     left: Vec<String>,
     /// The `use` lines the file being written needs: module, then names.
     uses: BTreeMap<String, BTreeSet<String>>,
+    /// The value generated for each keyed hash a production recording
+    /// kept of personal data, so the same person's data is the same
+    /// value wherever the request saw it (chunk E1b).
+    by_hash: BTreeMap<String, String>,
 }
 
 const INDENT: &str = "    ";
@@ -1015,7 +1016,21 @@ impl<'k> Writer<'k> {
             personal: BTreeSet::new(),
             left: Vec::new(),
             uses: BTreeMap::new(),
+            by_hash: BTreeMap::new(),
         }
+    }
+
+    /// A generated value of type `ty` for the personal data a recording
+    /// kept as the keyed hash `hash`: the same one for the same hash.
+    fn personal_value(&mut self, hash: &str, ty: &Ty, domain: &str) -> Option<String> {
+        if let Some(value) = self.by_hash.get(hash) {
+            return Some(value.clone());
+        }
+        let value = self.generated(ty, domain)?;
+        if !hash.is_empty() {
+            self.by_hash.insert(hash.to_string(), value.clone());
+        }
+        Some(value)
     }
 
     fn write(
@@ -1074,6 +1089,7 @@ impl<'k> Writer<'k> {
                     self.captured.request.as_str()
                 }
             ),
+            Source::Recording => format!("Replayed from {} by jadpo replay", self.captured.request),
         };
         let mut fixtures = Vec::new();
         for at in 0..made.len() {
@@ -1086,7 +1102,10 @@ impl<'k> Writer<'k> {
         }
         // The test.
         self.uses.clear();
-        let base = test_name(route, self.captured);
+        let base = match source {
+            Source::Recording => format!("replays {}", self.captured.request),
+            _ => test_name(route, self.captured),
+        };
         let name = match &existing {
             Some(text) if text.contains(&format!("test \"{base}\"")) => {
                 format!("{base} ({})", self.captured.request)
@@ -1267,9 +1286,16 @@ impl<'k> Writer<'k> {
                     continue;
                 };
                 if self.known.personal(&entity.name, &field.name, &field.ty) {
-                    // The builder makes a value of its own.
                     self.personal
                         .insert(format!("{}.{}", entity.name, field.name));
+                    // A recording's keyed hash is given the value the rest
+                    // of the request gets for it; otherwise the builder
+                    // makes a value of its own.
+                    if let Kept::Personal(hash) = value
+                        && let Some(text) = self.personal_value(hash, &field.ty, &one.domain)
+                    {
+                        lines.push(format!("{}: {text}", field.name));
+                    }
                     continue;
                 }
                 if let Some(reference) = &field.reference {
@@ -1652,6 +1678,9 @@ impl<'k> Writer<'k> {
         Some(match value {
             Kept::None => "none".to_string(),
             Kept::Unit => return None,
+            Kept::Personal(hash) => {
+                return expected.and_then(|ty| self.personal_value(hash, ty, domain));
+            }
             Kept::Bool(bool) => bool.to_string(),
             Kept::Int(int) => int.to_string(),
             Kept::Decimal(decimal) => decimal.clone(),
@@ -1715,6 +1744,9 @@ impl<'k> Writer<'k> {
                         match value {
                             Kept::None => Some("none".to_string()),
                             Kept::Secret(kind) => Some(self.secret(kind)),
+                            Kept::Personal(hash) => declared
+                                .as_ref()
+                                .and_then(|declared| self.personal_value(hash, declared, domain)),
                             _ => declared
                                 .as_ref()
                                 .and_then(|declared| self.generated(declared, domain)),
@@ -2054,7 +2086,7 @@ fn reply(
                 .join(" ")
             ),
         )),
-        Source::Event(_) => rows.push((
+        Source::Event(_) | Source::Recording => rows.push((
             "replays".to_string(),
             format!(
                 "{} {}{}",

@@ -743,6 +743,14 @@ impl Planner<'_> {
                         values.push(value);
                         continue;
                     }
+                    // A total starts at 0, its column's default, and only
+                    // the database moves it, as the records it counts are
+                    // written (area 5, "Totals the runtime keeps"; chunk
+                    // Q17).
+                    if field.total.is_some() {
+                        new.push((field.name.clone(), "0".to_string()));
+                        continue;
+                    }
                     // A record's version starts at 1 (area 6, "A change
                     // made from an old copy"; chunk Q16).
                     if field.version() {
@@ -2731,6 +2739,16 @@ impl Planner<'_> {
         let (holder, part) = name.split_once('.')?;
         let entity = self.model.entity(holder)?;
         match rule.kind()? {
+            // A total's bound, which the database refuses a write to a
+            // record it counts by (chunk Q17); any other field's is its
+            // unique rule.
+            Kind::Field if field(entity, part)?.total.is_some() => {
+                let column = field(entity, part)?.columns().first()?.0.clone();
+                Some(jadpo_graph::migration::total_check_name(
+                    &entity.table,
+                    &column,
+                ))
+            }
             Kind::Field => {
                 let field = field(entity, part)?;
                 Some(object_name(&[&entity.table, &field.column], "key"))

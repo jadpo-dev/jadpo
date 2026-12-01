@@ -38,7 +38,9 @@ pub enum FaultKind {
     /// named by the operation, the field and the rule, never the value, or
     /// a refusal with a code the operation doesn't declare; or a call
     /// refused before it is sent, because a path placeholder's value
-    /// would leave its segment (area 11, "How the input is sent").
+    /// would leave its segment (area 11, "How the input is sent"); or a
+    /// webhook's reply that can't be written as the XML its provider takes,
+    /// by the rule it broke (area 11, "Replies in XML"; chunk L2d).
     Provider(String),
     /// An outside call, named (`mail.send`), made while the action's
     /// transaction was open, which the runtime refuses before it goes out

@@ -95,6 +95,7 @@ mod doc;
 mod document;
 pub mod reading;
 mod wire;
+mod xml;
 
 pub use doc::{Doc, Item, Items, Kind, Members};
 pub use document::{Numbers, parse};
