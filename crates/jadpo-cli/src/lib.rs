@@ -16,6 +16,7 @@ mod call;
 mod calls;
 mod capture;
 mod check;
+mod check_domain;
 mod ci;
 mod ci_init;
 mod commands;
