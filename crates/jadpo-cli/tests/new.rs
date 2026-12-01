@@ -111,7 +111,7 @@ fn a_new_project_passes_check_fmt_and_test_as_written() {
     // Its route test, and the two generated for its route (area 13).
     assert_eq!(
         tested.stdout,
-        "tested: 3 passed, 1 route test, 2 generated tests\n"
+        "tested: 3 passed, 1 route test, 2 generated tests, 1 path\n"
     );
 }
 

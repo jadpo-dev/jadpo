@@ -30,7 +30,7 @@ pub use items::{Base, Item, ItemKind, ItemTree, Param, Signature, item_tree};
 pub use items::{items_of, primary, seed_name};
 pub use load::{
     Loaded, PROJECT_FILE, Unreadable, files_under, find_root, links, load, load_files, load_into,
-    load_whole, package_files, read, show_in_checkouts, shown_root, watched_files,
+    load_whole, load_with, package_files, read, show_in_checkouts, shown_root, watched_files,
 };
 pub use lock::{
     LOCK, Locked, Source, locked_jadpo, package_digest, package_folder, parse_lock, write_lock,
