@@ -6398,9 +6398,7 @@ Everything specific to one provider is the package's own operations,
 called from an action or subscriber in a domain the connection lists, as
 payments are. Examples are hosted templates with variables
 (`postmark.email.send_with_template(...)`), suppression lists and the
-provider's own campaign sends. Bulk mail your app sends itself goes
-through a second connection, `email: { bulk: }`
-([Bulk mail](16-built-in-services.md#bulk-mail)). One connection serves both: `email:` uses it, and the
+provider's own campaign sends. One connection serves both: `email:` uses it, and the
 listed domains call it.
 
 Bounces and complaints are the package's own webhook events
@@ -6497,13 +6495,9 @@ provide email {
   Mailgun take no idempotency key, so an email whose sending ends in
   `outcome_unknown` is parked rather than sent again
   ([Delivery: at least once, safe to repeat](12-jobs-and-events.md#delivery-at-least-once-safe-to-repeat)).
-- **Two kinds of mail, through two connections.** Transactional mail goes
-  through `email: { connection: }`, and bulk mail through `email: { bulk:
-  { connection: } }`, which may be the same package with other settings,
-  such as Postmark's broadcast stream. A package fills the bulk connection
-  only when its mapping gives the unsubscribe headers,
-  `message.list_unsubscribe` and `message.list_unsubscribe_post`
-  ([Bulk mail](16-built-in-services.md#bulk-mail)).
+- **Two kinds of mail.** Bulk mail goes through `email: { bulk: }`'s own
+  connection, which a package fills only when its mapping gives the
+  unsubscribe headers ([Bulk mail](16-built-in-services.md#bulk-mail)).
 - **Image variants**, once built, are made by the runtime over any store,
   so `files` stays whole. Media services such as Cloudinary and Uploadcare
   stay ordinary packages, since they can't do the whole `files` job.
