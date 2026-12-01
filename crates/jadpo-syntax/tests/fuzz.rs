@@ -159,6 +159,9 @@ fn mutated_examples_never_break_the_parser() {
 #[test]
 fn hostile_input_is_survived() {
     let mut inputs = vec![
+        // An arm with no pattern whose result is a statement (found by the
+        // seeded fuzz).
+        "function f(s: Int) -> Int {\n    return match s {\n        1 -> 1\n        ->var mut  2\n    }\n}\n".to_string(),
         "(".repeat(20_000),
         "{".repeat(20_000),
         "[".repeat(20_000),
