@@ -108,13 +108,15 @@ pub mod code {
     pub const COORDINATOR_LOAD_IN_PROGRESS: i16 = 14;
     pub const COORDINATOR_NOT_AVAILABLE: i16 = 15;
     pub const NOT_COORDINATOR: i16 = 16;
-    pub const RECORD_LIST_TOO_LARGE: i16 = 18;
+    /// Kafka's `RECORD_LIST_TOO_LARGE`.
+    pub const LIST_TOO_LARGE: i16 = 18;
     pub const NOT_ENOUGH_REPLICAS: i16 = 19;
     pub const NOT_ENOUGH_REPLICAS_AFTER_APPEND: i16 = 20;
     pub const ILLEGAL_GENERATION: i16 = 22;
     pub const INCONSISTENT_GROUP_PROTOCOL: i16 = 23;
     pub const INVALID_GROUP_ID: i16 = 24;
-    pub const UNKNOWN_MEMBER_ID: i16 = 25;
+    /// Kafka's `UNKNOWN_MEMBER_ID`.
+    pub const UNKNOWN_MEMBER: i16 = 25;
     pub const INVALID_SESSION_TIMEOUT: i16 = 26;
     pub const REBALANCE_IN_PROGRESS: i16 = 27;
     pub const TOPIC_AUTHORIZATION_FAILED: i16 = 29;
@@ -379,7 +381,7 @@ impl<'a> Reader<'a> {
                 return Ok(signed);
             }
         }
-        Err(Unreadable("a varint longer than ten bytes"))
+        Err(Unreadable("a varint longer than 10 bytes"))
     }
 
     pub fn varbytes(&mut self) -> Result<Option<Vec<u8>>, Unreadable> {
@@ -779,7 +781,7 @@ pub fn leave_group_request(group: &str, member: &str) -> Vec<u8> {
 }
 
 /// Heartbeat's and LeaveGroup's answer: their error.
-pub fn read_throttled_error(body: &[u8]) -> Result<i16, Unreadable> {
+pub fn read_group_error(body: &[u8]) -> Result<i16, Unreadable> {
     let mut r = Reader::new(body);
     let _throttle = r.i32()?;
     r.i16()

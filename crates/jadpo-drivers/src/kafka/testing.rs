@@ -626,7 +626,7 @@ impl Double {
         let group = self.groups.entry(name).or_default();
         let known = group.members.iter().any(|member| member.id == id);
         if !id.is_empty() && !known {
-            return refuse(code::UNKNOWN_MEMBER_ID);
+            return refuse(code::UNKNOWN_MEMBER);
         }
         if id.is_empty() {
             self.members_made += 1;
@@ -683,10 +683,10 @@ impl Double {
             w.bytes
         };
         let Some(group) = self.groups.get_mut(&name) else {
-            return answer(code::UNKNOWN_MEMBER_ID, &[]);
+            return answer(code::UNKNOWN_MEMBER, &[]);
         };
         if !group.members.iter().any(|member| member.id == id) {
-            return answer(code::UNKNOWN_MEMBER_ID, &[]);
+            return answer(code::UNKNOWN_MEMBER, &[]);
         }
         if generation != group.generation {
             return answer(code::ILLEGAL_GENERATION, &[]);
@@ -704,10 +704,10 @@ impl Double {
     /// The error a request from `id` at `generation` of `name` gets.
     fn standing(&self, name: &str, generation: i32, id: &str) -> i16 {
         let Some(group) = self.groups.get(name) else {
-            return code::UNKNOWN_MEMBER_ID;
+            return code::UNKNOWN_MEMBER;
         };
         let Some(member) = group.members.iter().find(|member| member.id == id) else {
-            return code::UNKNOWN_MEMBER_ID;
+            return code::UNKNOWN_MEMBER;
         };
         if generation != group.generation {
             return code::ILLEGAL_GENERATION;

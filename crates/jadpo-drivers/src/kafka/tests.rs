@@ -143,8 +143,8 @@ fn kafka(host: &Rc<Doubled>, settings: Settings) -> Kafka {
 fn published(id: &str) -> Published {
     Published {
         id: id.into(),
-        type_name: "parcel.shipped".into(),
-        body: format!(r#"{{"id":"{id}","type":"parcel.shipped","data":{{}}}}"#),
+        type_name: "topic.event".into(),
+        body: format!(r#"{{"id":"{id}","type":"topic.event","data":{{}}}}"#),
         traceparent: Some("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01".into()),
     }
 }

@@ -665,7 +665,7 @@ impl Kafka {
         let mut member = self.member.borrow_mut();
         match error {
             code::NOT_COORDINATOR | code::COORDINATOR_NOT_AVAILABLE => member.coordinator = None,
-            code::UNKNOWN_MEMBER_ID => {
+            code::UNKNOWN_MEMBER => {
                 member.id.clear();
                 member.joined = false;
             }
@@ -827,9 +827,7 @@ impl Kafka {
             // is joined once more at once.
             return match self.join().await {
                 Err(Error::Refused(
-                    code::UNKNOWN_MEMBER_ID
-                    | code::REBALANCE_IN_PROGRESS
-                    | code::ILLEGAL_GENERATION,
+                    code::UNKNOWN_MEMBER | code::REBALANCE_IN_PROGRESS | code::ILLEGAL_GENERATION,
                 )) => self.join().await,
                 other => other,
             };
@@ -844,7 +842,7 @@ impl Kafka {
                 self.ask_ms,
             )
             .await?;
-        match wire::read_throttled_error(&answer)? {
+        match wire::read_group_error(&answer)? {
             code::NONE => {
                 self.member.borrow_mut().heartbeat_at = self.transport.now_ms();
                 Ok(())
