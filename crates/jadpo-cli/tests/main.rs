@@ -128,6 +128,7 @@ mod manifest_protocol;
 mod marked_logs;
 mod migrate;
 mod new;
+mod oauth_grants;
 mod operation_conditions;
 mod outgoing_webhooks;
 mod outside_calls;

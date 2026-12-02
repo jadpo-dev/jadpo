@@ -386,6 +386,24 @@ pub trait Outbound {
         let _ = (url, headers, limit, timeout_ms);
         Box::pin(async { Err("this host asks no provider's API".to_string()) })
     }
+
+    /// `POST`s `form` as [`Outbound::post_form`] does, sending `headers`,
+    /// which the runtime chose, besides: what an OAuth grant's token and
+    /// revocation endpoints are sent, the client authenticating with HTTP
+    /// Basic as RFC 6749 §2.3.1 says every provider takes (area 11,
+    /// "Connecting"; chunk K12). Neither the headers, the form nor their
+    /// values reach a log. A host that sends none says so.
+    fn post_form_with<'a>(
+        &'a self,
+        url: &'a str,
+        form: &'a str,
+        headers: &'a [(&'a str, String)],
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
+        let _ = (url, form, headers, limit, timeout_ms);
+        Box::pin(async { Err("this host posts to no provider".to_string()) })
+    }
 }
 
 /// Whether `ip` is an address on the public internet, what an

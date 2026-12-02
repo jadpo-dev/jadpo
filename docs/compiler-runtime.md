@@ -3635,6 +3635,45 @@ through `LocalIssuer::authorize`; the workers redeem it from the same
 nothing gives get stand-ins. The module is in the `testing` feature, which
 `tools/checks/deployable.py` holds out of a deployable.
 
+**OAuth grants** (area 11, "OAuth grants" to "Disconnecting"; chunk K12).
+`jadpo_check::connections` reads a provider's `oauth:` into `Reach::oauth`
+and a connection's `credential: OAuthGrant { }` into `WrittenGrant`
+(`packages::oauth` checks the addresses and the bearer scheme,
+`providers` each operation's `scope:`); `jadpo_check::grants` holds each
+to the app (an owner in a database, `grants: { encryption_key: }`, the
+browser session's `origin:`) as `Grants`, which the routes
+(`Generating::Grant`, in `served::grants_api`, the first API taking browser
+sessions), the API record, OpenAPI, `jadpo routes`, the schema
+(`jadpo_grants`, `jadpo_grant_starts` and `jadpo_grant_revocations` beside
+the owner's records), the network report (the token and revocation
+origins) and the personal-data report (`personal_held::oauth_grants`, the
+review's `grants <connection>` headings) read. A call through a grant
+connection is `body::provider::grant_call`: the operation's scope against
+`scopes:`, then `on_behalf_of:`, which is `toolchain.not_built_yet` until
+chunk K12b. The plan's `IdentityPlan::grants` (`GrantsPlan`) holds each
+connection's addresses, scopes, client settings by name and `may_update`,
+`SELECT 1 WHERE $1::uuid IN (...)` with the owner entity's `update` policy
+(`Planner::gated`), and the key's setting number, given once
+`routes.identity` is set; `Run::Grant(at, GrantStep)` routes reach
+`http::grants`, which both executors share. The start runs `may_update`
+as the caller and keeps the start (the `state`'s digest, the owner, the
+caller's session and the PKCE verifier sealed under a key derived from
+the setting); the callback takes it once, checks its time and session,
+exchanges the code through `Outbound::post_form_with` (native `Outward`
+and Workers' fetch, HTTP Basic for the client, never repeated), and keeps
+the grant with `KEEP`; the disconnection moves it to
+`jadpo_grant_revocations` with `END_REVOKING` and sends the revocation at
+once. `grants::revoke_due` sends the rest on the tick
+(`schedules::tick`, `Ticked::revoked`), claiming each for five minutes and
+waiting longer after each refusal. An erasure's statement deletes the
+grants of each record it deletes and moves the revocable ones
+(`jadpo_sql::statement::Granted`, from `writes::grant_owners`, only in a
+store whose latest migration holds the tables). Tokens are sealed bound to
+their connection, owner and column, never logged, and held unsealed only
+while sent. `crates/jadpo-cli/tests/oauth_grants.rs` connects, lists and
+disconnects a grant against a fake provider on the interpreter and on
+compiled code from the plan's bytes, and erases an owner.
+
 **Roles that need a way in** (area 9, "Roles that need a way in"; area
 8, "How a session started" and "Company accounts"; chunk A10). The
 checker reads a membership's `requires:` in `policy::requires` into

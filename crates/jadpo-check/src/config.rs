@@ -982,8 +982,9 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
         .and_then(|key| key.names().last())
         .and_then(|name| name_text(&name));
     // An SMTP server's `credential: { username: password: }` (area 16;
-    // chunk 7.3), and telemetry's `credential: { value: }` (chunk O1):
-    // their parts are the credential's.
+    // chunk 7.3), telemetry's `credential: { value: }` (chunk O1) and an
+    // OAuth grant's `credential: OAuthGrant { client_secret: }` (area 11;
+    // chunk K12): their parts are the credential's.
     let in_credential = || {
         member
             .syntax()
@@ -997,7 +998,8 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
     };
     let sink = key.as_deref().is_some_and(|key| {
         SECRET_SINKS.contains(&key)
-            || (matches!(key, "username" | "password" | "value") && in_credential())
+            || (matches!(key, "username" | "password" | "value" | "client_secret")
+                && in_credential())
     });
     if !sink {
         return false;

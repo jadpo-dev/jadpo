@@ -77,11 +77,25 @@ struct EraseParts<'m> {
     /// The parameter holding the operation's time, when the feature flags'
     /// two tables are in this store.
     flags: Option<String>,
+    /// Each record it deletes that owns OAuth grants here (chunk K12): its
+    /// entity's number, the connections, those whose provider revokes, and
+    /// the parameter holding the operation's time.
+    grants: Vec<(usize, &'m [String], &'m [String], String)>,
 }
 
 impl EraseParts<'_> {
     fn statement(&self, root: text::EraseRoot<'_>) -> String {
         let people: Vec<usize> = self.people.iter().map(|(at, _)| *at).collect();
+        let grants: Vec<text::Granted<'_>> = self
+            .grants
+            .iter()
+            .map(|(entity, connections, revocable, now)| text::Granted {
+                entity: *entity,
+                connections,
+                revocable,
+                now,
+            })
+            .collect();
         text::erase(text::Erase {
             root,
             tables: &self.tables,
@@ -93,6 +107,7 @@ impl EraseParts<'_> {
             people: &people,
             keys: &self.keys,
             flags: self.flags.as_deref(),
+            grants: &grants,
         })
     }
 
@@ -115,7 +130,11 @@ fn erase_parts<'m>(
     (store, part): (&str, &jadpo_check::erasure::Erasure),
     writing: &mut Writing,
     own: bool,
-    (provider_keys, flags): (&'m [jadpo_check::provider_erasure::ProviderKey], &[String]),
+    (provider_keys, flags, grant_owners): (
+        &'m [jadpo_check::provider_erasure::ProviderKey],
+        &[String],
+        &'m [GrantOwner],
+    ),
 ) -> Option<EraseParts<'m>> {
     let retired_in = |table: &str| {
         retired
@@ -319,6 +338,23 @@ fn erase_parts<'m>(
         .iter()
         .any(|held| held == store)
         .then(|| writing.param(WriteSource::Now, SqlType::Timestamp));
+    // Each record it deletes that owns OAuth grants here takes them with it
+    // (area 11, "Disconnecting"; chunk K12).
+    let mut grants = Vec::new();
+    for (at, entity) in deleted.iter().enumerate().skip(here) {
+        for owner in grant_owners
+            .iter()
+            .filter(|owner| owner.entity == entity.name && owner.store == store)
+        {
+            let now = writing.param(WriteSource::Now, SqlType::Timestamp);
+            grants.push((
+                at,
+                owner.connections.as_slice(),
+                owner.revocable.as_slice(),
+                now,
+            ));
+        }
+    }
     Some(EraseParts {
         tables: deleted.iter().map(|entity| entity.table.as_str()).collect(),
         follows,
@@ -329,6 +365,7 @@ fn erase_parts<'m>(
         flags,
         people,
         keys,
+        grants,
     })
 }
 
@@ -351,6 +388,7 @@ pub(crate) fn erasure_plan(
     let sign_in = crate::purge::sign_in_state(db, project);
     let retired = retired_columns(db, project);
     let flags_held = stores_holding_flags(db, project);
+    let grant_owners_held = grant_owners(db, project);
     let log =
         jadpo_check::privacy::privacy(db, project)
             .log
@@ -380,7 +418,7 @@ pub(crate) fn erasure_plan(
             (store, part),
             &mut writing,
             own,
-            (&provider_keys, &flags_held),
+            (&provider_keys, &flags_held, &grant_owners_held),
         )?;
         let sql = if own {
             let by_id = text::equal("id", &id);
@@ -2271,7 +2309,7 @@ impl Planner<'_> {
             (&store, here),
             &mut writing,
             true,
-            (&self.provider_keys, &self.flag_stores),
+            (&self.provider_keys, &self.flag_stores, &self.grant_owners),
         )?;
         let by_id = text::equal("id", &id);
         let granted = self.policy(&mut writing, person, Effect::Delete, &Row::Table)?;
@@ -2912,6 +2950,54 @@ pub(crate) fn stores_holding_flags(
         .collect()
 }
 
+/// The records of one entity that own OAuth grants in one store (area 11,
+/// "OAuth grants"; chunk K12): the connections whose grants they own, and
+/// those whose provider takes a revocation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GrantOwner {
+    pub entity: String,
+    pub store: String,
+    pub connections: Vec<String>,
+    pub revocable: Vec<String>,
+}
+
+/// Each entity that owns OAuth grants, in a store whose latest migration
+/// holds `jadpo_grants`, so an erasure's statement runs against the tables
+/// it names (chunk K12).
+pub(crate) fn grant_owners(db: &dyn jadpo_db::Db, project: jadpo_db::Project) -> Vec<GrantOwner> {
+    let migrated = jadpo_check::data::migrations::migrations(db, project).latest_schema();
+    let mut owners: Vec<GrantOwner> = Vec::new();
+    for connection in &jadpo_check::grants::grants(db, project).connections {
+        let held = migrated.stores.get(&connection.store).is_some_and(|store| {
+            store
+                .tables
+                .contains_key(jadpo_std::system::GRANT_REVOCATIONS.table)
+        });
+        if !held {
+            continue;
+        }
+        let at = match owners
+            .iter()
+            .position(|owner| owner.entity == connection.owner && owner.store == connection.store)
+        {
+            Some(at) => at,
+            None => {
+                owners.push(GrantOwner {
+                    entity: connection.owner.clone(),
+                    store: connection.store.clone(),
+                    ..GrantOwner::default()
+                });
+                owners.len() - 1
+            }
+        };
+        owners[at].connections.push(connection.name.clone());
+        if connection.revoke.is_some() {
+            owners[at].revocable.push(connection.name.clone());
+        }
+    }
+    owners
+}
+
 /// A person's erasure from the feature flags in each of `stores`, on its
 /// own: `table`, the person's, names nothing here (area 16, "The log").
 fn flags_erasures(stores: &[String], table: &str) -> Vec<jadpo_std::erasure::StoreErasure> {
@@ -2932,6 +3018,7 @@ fn flags_erasures(stores: &[String], table: &str) -> Vec<jadpo_std::erasure::Sto
                 people: &[],
                 keys: &[],
                 flags: Some(&now),
+                grants: &[],
             });
             jadpo_std::erasure::StoreErasure {
                 store: store.clone(),
@@ -3050,6 +3137,7 @@ pub(crate) fn plans(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
+        grant_owners: grant_owners(db, project),
         apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
     };
@@ -3100,6 +3188,7 @@ pub(crate) fn erasure_tests(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
+        grant_owners: grant_owners(db, project),
         apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
     };

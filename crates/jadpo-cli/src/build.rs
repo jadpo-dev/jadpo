@@ -330,9 +330,12 @@ pub fn build(call: &Call) -> Reply {
                             public_identity: plan.routes().identity.as_ref().is_some_and(
                                 |identity| {
                                     // A sign-in provider's discovery, keys
-                                    // and token endpoint too (chunk A7b).
+                                    // and token endpoint too (chunk A7b),
+                                    // and an OAuth grant's token and
+                                    // revocation addresses (chunk K12).
                                     identity.external_token.is_some()
                                         || identity.providers.is_some()
+                                        || identity.grants.is_some()
                                 },
                             )
                                 // And the addresses customers register for

@@ -340,6 +340,9 @@ pub struct Ticked {
     /// record for a day, or left by a commit without the event that
     /// deletes them (area 16, "Deleting and erasing"; chunk B3).
     pub files: u64,
+    /// What became of the OAuth grants' revocations it sent, when it sent
+    /// any (chunk K12).
+    pub revoked: Option<crate::http::grants::Revoked>,
 }
 
 /// How many rows a tick deleted.
@@ -491,6 +494,24 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
         ticked
             .deliveries
             .extend(runner::run_within(executor, host, &budget, sweeping.deferred).await);
+    }
+    // Grants deleted by a disconnection or an erasure, revoked at their
+    // provider until it takes them (area 11, "Disconnecting"; chunk K12).
+    if !budget.spent()
+        && runs.subscribers
+        && let Some(grants) = executor
+            .plan()
+            .routes
+            .and_then(|routes| routes.identity.as_ref())
+            .and_then(|identity| identity.grants.as_ref())
+        && let Some(started) = executor.started()
+    {
+        match crate::http::grants::revoke_due(host, grants, &started, now).await {
+            Ok(revoked) => {
+                ticked.revoked = Some(revoked).filter(|revoked| *revoked != Default::default())
+            }
+            Err(error) => ticked.problems.push(("grants".to_string(), error)),
+        }
     }
     // Unfinished-record metrics and alerts remain prompt; their retention
     // work belongs to hourly housekeeping (chunk 9.1b2).

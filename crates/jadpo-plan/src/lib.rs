@@ -1949,6 +1949,18 @@ impl Plan {
             purge.clears = caching.of_purge(purge);
         }
         routes.identity = identity;
+        // A grant's tokens are sealed with the key `grants: {
+        // encryption_key: }` reads (chunk K12).
+        if let Some(grants) = routes
+            .identity
+            .as_mut()
+            .and_then(|identity| identity.grants.as_mut())
+        {
+            grants.encryption_key = jadpo_check::grants::grants(db, project)
+                .key
+                .as_deref()
+                .and_then(setting_number);
+        }
         // A deployable keeps a method's signing key only where an API it
         // serves takes that method, and the browser session's origin only
         // where one takes browser sessions, whose cookie writes it checks

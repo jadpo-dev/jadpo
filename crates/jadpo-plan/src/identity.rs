@@ -165,6 +165,45 @@ impl Planner<'_> {
             }),
             privacy: self.privacy_plan(db, project, identity, user),
             providers: self.providers_plan(identity),
+            grants: self.grants_plan(db, project),
+        })
+    }
+
+    /// The connections whose credential is an OAuth grant (area 11,
+    /// "OAuth grants"; chunk K12): each with the statement that says
+    /// whether the caller may `update` an owner's record, which connecting
+    /// and disconnecting need (area 11, "Who may connect"). The key's
+    /// setting is numbered once the settings are.
+    fn grants_plan(&self, db: &dyn Db, project: Project) -> Option<jadpo_std::http::GrantsPlan> {
+        let grants = jadpo_check::grants::grants(db, project);
+        if grants.connections.is_empty() {
+            return None;
+        }
+        let holder = format!("{}::uuid", jadpo_sql::placeholder(0));
+        Some(jadpo_std::http::GrantsPlan {
+            encryption_key: None,
+            connections: grants
+                .connections
+                .iter()
+                .map(|connection| jadpo_std::http::GrantPlan {
+                    name: connection.name.clone(),
+                    package: connection.package.clone(),
+                    owner: connection.owner.clone(),
+                    store: connection.store.clone(),
+                    client_id: connection.client_id.clone(),
+                    client_secret: connection.client_secret.clone(),
+                    scopes: connection.scopes.clone(),
+                    return_to: connection.return_to.clone(),
+                    authorize: connection.authorize.clone(),
+                    token: connection.token.clone(),
+                    revoke: connection.revoke.clone(),
+                    may_update: self.model.entity(&connection.owner).and_then(|entity| {
+                        self.gated(entity, Effect::Update, 1, &holder, |held| {
+                            format!("SELECT 1 WHERE {held}")
+                        })
+                    }),
+                })
+                .collect(),
         })
     }
 

@@ -114,6 +114,7 @@ pub fn record_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
                         privacy_entries(path, *self_service)
                     }
                     Generating::Provider(name) => provider_entries(name),
+                    Generating::Grant(name) => grant_entries(name),
                     Generating::Unsubscribe => vec![unsubscribe_entry()],
                     Generating::OpenApi(served) => vec![openapi_entry(served)],
                     Generating::Flags(served) => vec![flags_entry(db, project, served)],
@@ -531,6 +532,63 @@ fn provider_entries(name: &str) -> Vec<Generated> {
                 ProviderStep::Callback => {
                     entry.push("redirect return_to");
                     Vec::new()
+                }
+            };
+            entry.push(format!("status {}", step.code()));
+            Generated {
+                at: (shown, order_of(step.method())),
+                entry,
+                sections,
+            }
+        })
+        .collect()
+}
+
+/// A connection's three grant routes (area 11, "Connecting"; chunk K12),
+/// as the record lists them: the runtime's, the start and the
+/// disconnection for a signed-in user, each taking the owner's `id`; the
+/// start answers with the provider's consent address, the callback is a
+/// redirect and the disconnection answers with nothing.
+fn grant_entries(name: &str) -> Vec<Generated> {
+    use jadpo_std::http::{GRANT_ADDRESS, GRANT_OWNER, GrantStep};
+    GrantStep::ALL
+        .into_iter()
+        .map(|step| {
+            let shown: String = step
+                .segments(name)
+                .iter()
+                .map(|text| format!("/{text}"))
+                .collect();
+            let mut entry = Entry::new(format!("{} {shown}", step.method().word()))
+                .with(format!("generated {}", step.label()));
+            let owner = || {
+                (
+                    GRANT_OWNER.to_string(),
+                    Entry::new(format!("input {GRANT_OWNER}")).with("owner: Uuid"),
+                )
+            };
+            let sections = match step {
+                GrantStep::Start => {
+                    entry.push("caller user");
+                    entry.push(format!("input {GRANT_OWNER} (body)"));
+                    entry.push(format!("output {GRANT_ADDRESS}"));
+                    vec![
+                        owner(),
+                        (
+                            GRANT_ADDRESS.to_string(),
+                            Entry::new(format!("output {GRANT_ADDRESS}")).with("address: Url"),
+                        ),
+                    ]
+                }
+                GrantStep::Callback => {
+                    entry.push("authentication none");
+                    entry.push("redirect return_to");
+                    Vec::new()
+                }
+                GrantStep::Disconnect => {
+                    entry.push("caller user");
+                    entry.push(format!("input {GRANT_OWNER} (body)"));
+                    vec![owner()]
                 }
             };
             entry.push(format!("status {}", step.code()));

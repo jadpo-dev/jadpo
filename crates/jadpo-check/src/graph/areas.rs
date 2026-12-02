@@ -501,6 +501,11 @@ pub fn access_nodes(db: &dyn Db, project: Project) -> Part {
                 crate::routes::generated::Generating::Provider(name) => {
                     registry.key(Kind::SignInProvider, name, None)
                 }
+                // A grant's routes belong to its connection (area 11,
+                // "Connecting"; chunk K12).
+                crate::routes::generated::Generating::Grant(name) => {
+                    registry.key(Kind::Connection, name, None)
+                }
                 crate::routes::generated::Generating::Privacy { .. }
                 | crate::routes::generated::Generating::Unsubscribe => {
                     registry.key(Kind::Api, &api, None)
