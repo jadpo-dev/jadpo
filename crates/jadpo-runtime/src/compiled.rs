@@ -1220,6 +1220,20 @@ pub async fn session(
     stored(crate::http::session(p, cx, op, args, at).await)
 }
 
+/// The operation `op` on the addresses `entity`'s records register for
+/// outgoing webhooks, with `args`, at site `at` (area 16; chunks C1b and
+/// C1c), through the runtime's one entry point for them.
+pub async fn webhooks(
+    cx: &mut Ctx<'_>,
+    p: &Program,
+    entity: &str,
+    op: jadpo_std::http::SessionOp,
+    args: &[Value],
+    at: u32,
+) -> Ran {
+    stored(crate::http::webhooks(p, cx, entity, op, args, at).await)
+}
+
 /// Batch operation `op` with `args`, at site `at` (area 12), through the
 /// runtime's one entry point for them: a call that starts a run gives
 /// its run's plan by its place among the program's, `place`.

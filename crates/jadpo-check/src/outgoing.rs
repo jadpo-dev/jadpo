@@ -12,6 +12,11 @@
 //! which names the record whose addresses receive it, so an event never
 //! reaches another customer's address.
 //!
+//! The records of more than one entity may register addresses (chunk
+//! C1c): each entity's events name a record of its own by their own
+//! field, and one event may go to the addresses of each entity that lists
+//! it, each by its own field.
+//!
 //! The addresses can't be listed as connections, so every delivery leaves
 //! through the runtime-owned exception
 //! [`jadpo_std::outgoing::CONNECTION`], which no connection may be called.
@@ -59,9 +64,9 @@ pub struct WebhookEvent {
 /// Every entity's `webhooks:`, and the problems with them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Webhooks {
-    /// The one entity whose records register addresses, when one does and
-    /// its section reads cleanly.
-    pub entity: Option<WebhooksEntity>,
+    /// Each entity whose records register addresses and whose section
+    /// reads cleanly, in name order (chunk C1c: more than one may).
+    pub entities: Vec<WebhooksEntity>,
     /// Whether any entity has a `webhooks:` section, read cleanly or not.
     pub written: bool,
     /// The events each `webhooks:` lists that are the app's own public
@@ -72,14 +77,25 @@ pub struct Webhooks {
 }
 
 impl Webhooks {
-    /// The event whose key is `event`, when its records' addresses receive
-    /// it.
-    pub fn of_event(&self, event: &str) -> Option<&WebhookEvent> {
-        self.entity
-            .as_ref()?
-            .events
-            .iter()
-            .find(|known| known.key.as_str() == event)
+    /// The entity called `entity`, when its records register addresses.
+    pub fn entity(&self, entity: &str) -> Option<&WebhooksEntity> {
+        self.entities.iter().find(|known| known.entity == entity)
+    }
+
+    /// Each entity whose records' addresses receive the event whose key
+    /// is `event`, with the event as that entity lists it: one entity's
+    /// addresses, or several, each reached by its own field.
+    pub fn of_event<'a>(
+        &'a self,
+        event: &'a str,
+    ) -> impl Iterator<Item = (&'a WebhooksEntity, &'a WebhookEvent)> + 'a {
+        self.entities.iter().filter_map(move |entity| {
+            entity
+                .events
+                .iter()
+                .find(|known| known.key.as_str() == event)
+                .map(|known| (entity, known))
+        })
     }
 }
 
@@ -90,28 +106,17 @@ const REASON: &str = "An entity's `webhooks:` lists, in `events:`, the events th
 pub fn webhooks(db: &dyn Db, project: Project) -> Webhooks {
     let mut out = Webhooks::default();
     let model = crate::data::data_model(db, project);
-    let mut first: Option<String> = None;
-    for entity in model.entities.iter().filter(|entity| entity.webhooks) {
+    let mut entities: Vec<&crate::data::EntityModel> = model
+        .entities
+        .iter()
+        .filter(|entity| entity.webhooks)
+        .collect();
+    entities.sort_by(|a, b| a.name.cmp(&b.name));
+    for entity in entities {
         out.written = true;
         let Some((member, span, lookup, ownership)) = section(db, project, &entity.name) else {
             continue;
         };
-        if let Some(first) = &first {
-            out.problems.push(
-                Diagnostic::new(
-                    &rule::TOOLCHAIN_NOT_BUILT_YET,
-                    format!(
-                        "`{first}` and `{}` both register addresses for outgoing webhooks",
-                        entity.name
-                    ),
-                )
-                .at(span, "decided, not built")
-                .reason("Addresses registered by the records of one entity are built: the entity whose `webhooks:` lists the events they receive. Records of a second entity registering addresses of their own aren't built yet.")
-                .next(format!("Keep `webhooks:` on `{first}` alone for now")),
-            );
-            continue;
-        }
-        first = Some(entity.name.clone());
         let mut reader = crate::published::Reader {
             db,
             project,
@@ -123,7 +128,7 @@ pub fn webhooks(db: &dyn Db, project: Project) -> Webhooks {
             out: &mut out.problems,
         };
         if let Some(events) = read(&mut reader, &entity.name, &member, &span, &mut out.listed) {
-            out.entity = Some(WebhooksEntity {
+            out.entities.push(WebhooksEntity {
                 entity: entity.name.clone(),
                 path: entity.path.clone(),
                 span,
@@ -136,7 +141,7 @@ pub fn webhooks(db: &dyn Db, project: Project) -> Webhooks {
         .kind(jadpo_std::outgoing::CONNECTION)
         .is_some()
     {
-        let at = out.entity.as_ref().map(|entity| entity.span.clone());
+        let at = out.entities.first().map(|entity| entity.span.clone());
         if let Some(at) = at {
             out.problems.push(
                 Diagnostic::new(

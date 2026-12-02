@@ -92,7 +92,7 @@ pub(super) fn does(node: &Node) -> Does<'_> {
             {
                 Does::Writes
             }
-            Callee::Session(op) if !op.reads_only() => Does::Writes,
+            Callee::Session(op) | Callee::Webhooks { op, .. } if !op.reads_only() => Does::Writes,
             // Starting a run keeps its row, and a cancel one of its own.
             Callee::Batch(op) if *op != BatchOp::Status => Does::Writes,
             _ => Does::Nothing,

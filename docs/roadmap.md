@@ -436,14 +436,7 @@ work below (Richard, 2026-11-08).
    - [x] **K6 What's left of `ai`**: area 21, "Keeping prompts and answers" and "Streams, embeddings and the OpenAI and Anthropic packages"; and the notes for area 21.
    - [x] **K7 What a package reads, and `jadpo package outdated`**: area 11, "What package code may do" and its notes, "What `package.reads_app` covers, as built" to "Planning a downgrade"; area 18, "Which packages have a newer release"; area 14, "Commands for packages" and "Commands for making and publishing packages".
    - [x] **K8 Personal-data labels on what a package sends**: area 15, "What a package sends" and "What the compiler checks", and its notes, "Personal-data labels on what a package sends, as built"; area 11, "How a release's facts, change record and fingerprints are worked out".
-   - [ ] **C1c Webhook addresses on a second entity** `opus · high`: area
-     16, "Addresses customers register"; area 12, "Publishing events
-     outward". `webhooks:` on more than one entity, each naming the record
-     whose addresses receive an event by one field typed `<Entity>.id`, as
-     one entity's do now, so an event still reaches only that record's
-     addresses. Done when two entities' records each receive only their own
-     events.
-     Rows: area 16, "Outgoing webhooks".
+   - [x] **C1c Webhook addresses on a second entity**: area 16, "Outgoing webhooks" and "Addresses customers register", and its notes, "Addresses on more than one entity"; compiler-runtime, "Addresses customers register".
    - [ ] **C4 Search in an engine** `opus · high`: area 16, "An engine
      instead of PostgreSQL" and "Search and policy"; area 11, "How a package
      provides a capability" and "Proving a package works"; area 13,
