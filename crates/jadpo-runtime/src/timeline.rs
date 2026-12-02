@@ -173,6 +173,13 @@ pub struct Timeline {
     pub names: BTreeMap<u32, String>,
     /// Who it ran as: `user 0192…`, `service …`.
     pub caller: Option<String>,
+    /// How the caller signed in (area 8, "How a session started"; chunk
+    /// E3): the `SignInMethod` its session recorded, by name, `None` for
+    /// one that recorded none; and whether a second factor was proved. A
+    /// role's `requires:` is judged against these, so `jadpo why` says
+    /// whether it counted.
+    pub sign_in: Option<String>,
+    pub multi_factor: bool,
     pub raised: Option<Raised>,
     /// The path the request took (area 16, "Path IDs"; chunk E1).
     pub path: Option<crate::path_ids::PathId>,
@@ -239,8 +246,11 @@ impl Watch {
         self.0.timeline.borrow_mut().names.insert(span, name);
     }
 
-    pub(crate) fn set_caller(&self, caller: Option<String>) {
-        self.0.timeline.borrow_mut().caller = caller;
+    pub(crate) fn set_caller(&self, caller: Option<&crate::Caller>) {
+        let mut timeline = self.0.timeline.borrow_mut();
+        timeline.caller = caller.map(|caller| caller.key.clone());
+        timeline.sign_in = caller.and_then(|caller| caller.sign_in.clone());
+        timeline.multi_factor = caller.is_some_and(|caller| caller.multi_factor);
     }
 
     /// Keeps the failure that ended it, unless one already did: the
@@ -710,6 +720,10 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
     json!({
         "schemaVersion": SCHEMA_VERSION,
         "caller": timeline.caller,
+        "signIn": timeline.sign_in,
+        "strength": timeline.caller.as_ref().map(|_| {
+            if timeline.multi_factor { "multi_factor" } else { "primary" }
+        }),
         "spans": list,
         "spansDropped": spans.dropped(),
         "runtimeStatements": outside,
@@ -726,4 +740,46 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
         "pathId": timeline.path.as_ref().map(|id| id.path.clone()),
         "pathKey": timeline.path.as_ref().map(|id| id.key.clone()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Ctx, Env, MemoryHost};
+
+    /// The timeline keeps how its caller signed in, for a role's
+    /// `requires:` (area 9, "Roles that need a way in"; chunk E3).
+    #[test]
+    fn a_timeline_keeps_how_its_caller_signed_in() {
+        let places = Places::new();
+        let host = MemoryHost::new();
+        let mut ctx = Ctx::new(&places, &host, Env::default());
+        ctx.keep_timeline();
+        ctx.set_caller(Some(crate::Caller {
+            value: jadpo_value::Value::Unit,
+            key: "user 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7".to_string(),
+            session: None,
+            sign_in: Some("google".to_string()),
+            multi_factor: true,
+            scopes: None,
+        }));
+        let timeline = ctx.timeline().expect("kept");
+        let kept = document(ctx.spans(), &timeline, &places);
+        assert_eq!(kept["caller"], "user 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7");
+        assert_eq!(kept["signIn"], "google");
+        assert_eq!(kept["strength"], "multi_factor");
+        // A session that recorded no way in, with one factor.
+        ctx.set_caller(Some(crate::Caller {
+            value: jadpo_value::Value::Unit,
+            key: "user 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7".to_string(),
+            session: None,
+            sign_in: None,
+            multi_factor: false,
+            scopes: None,
+        }));
+        let timeline = ctx.timeline().expect("kept");
+        let kept = document(ctx.spans(), &timeline, &places);
+        assert_eq!(kept["signIn"], Json::Null);
+        assert_eq!(kept["strength"], "primary");
+    }
 }
