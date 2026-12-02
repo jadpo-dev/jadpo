@@ -81,6 +81,11 @@ pub enum WriteSource {
         of: Box<WriteSource>,
         stored: Vec<String>,
     },
+    /// An enum's variant the statement compares with, bound as
+    /// [`WriteSource::Stored`] is; a development timeline shows it as it
+    /// is rather than hashed as text is (area 17, "What the SQL shows";
+    /// chunk E2).
+    StoredVariant(crate::SqlValue),
 }
 
 /// One parameter: `$1` is the first.
@@ -260,8 +265,8 @@ pub enum RuleValue {
 /// be, so a missing record is still its not-found failure.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct VersionCheck {
-    /// `SELECT 1` of the record by `id` whose version isn't the expected
-    /// one, under its lifecycle and policy.
+    /// `SELECT` of the version of the record by `id` whose version isn't
+    /// the expected one, under its lifecycle and policy.
     pub sql: String,
     /// The same without policy.
     pub unpoliced: Option<String>,
@@ -269,6 +274,11 @@ pub struct VersionCheck {
     pub params: Vec<WriteParam>,
     /// The position in `refusals` of the arm mapping the entity's version.
     pub refusal: u32,
+    /// The parameter, from 0, holding the version the write expected,
+    /// which a development timeline shows beside the one found (area 17;
+    /// chunk E2).
+    #[serde(default)]
+    pub expected: Option<u32>,
 }
 
 /// A `File` field a write sets, and what the file it is given must be

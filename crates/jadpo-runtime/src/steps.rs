@@ -182,6 +182,13 @@ pub enum Stepped {
 /// dev` (chunk 7.5f): never its request, its answer or its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepState {
+    /// Its place, operation and fingerprint written to the record, as it
+    /// is about to go out: under way. Its last state only when the run
+    /// stopped before it went out (chunk E2).
+    Recorded,
+    /// Gone out, its answer not yet kept: under way, and in doubt should
+    /// the run end now (chunk E2).
+    Sent,
     /// Answered on an earlier run, given back without being sent.
     Replayed,
     /// Sent, and its answer kept.
@@ -203,6 +210,8 @@ impl StepState {
     /// How `--json` names it.
     pub fn word(&self) -> &'static str {
         match self {
+            StepState::Recorded => "recorded",
+            StepState::Sent => "sent",
             StepState::Replayed => "replayed",
             StepState::Answered => "answered",
             StepState::Failed(_) => "failed",
@@ -222,6 +231,11 @@ pub struct Shown {
     /// `pay.payments.create`, `sheets.put`.
     pub operation: String,
     pub state: StepState,
+    /// The states its record kept while it was under way on this run, in
+    /// order, each once, before its last: `recorded`, then `sent` (area
+    /// 17, "Provider calls in the timeline"; chunk E2). Empty for a step
+    /// given back without being sent.
+    pub trail: Vec<StepState>,
     pub source: Option<crate::capability::Source>,
 }
 
@@ -279,7 +293,7 @@ pub(crate) struct Record {
     clock: Clock,
     /// What became of each step this run reached, by position (chunk
     /// 7.5f).
-    shown: BTreeMap<u32, (String, StepState)>,
+    shown: BTreeMap<u32, (String, StepState, Vec<StepState>)>,
     /// Where the invocation's call log stood as it opened, so the calls
     /// its steps made are found after it.
     calls_from: usize,
@@ -306,11 +320,21 @@ impl Record {
 
     /// Notes what became of step `position`, `operation`. A step given
     /// back on area 6's rerun keeps what this invocation saw of it first.
+    /// A state it was under way in (`recorded`, `sent`) is kept on its
+    /// trail as a later one replaces it, each once.
     fn note(&mut self, position: u32, operation: &str, state: StepState) {
         if state == StepState::Replayed && self.shown.contains_key(&position) {
             return;
         }
-        self.shown.insert(position, (operation.to_string(), state));
+        let mut trail = Vec::new();
+        if let Some((_, was, kept)) = self.shown.remove(&position) {
+            trail = kept;
+            if matches!(was, StepState::Recorded | StepState::Sent) && !trail.contains(&was) {
+                trail.push(was);
+            }
+        }
+        self.shown
+            .insert(position, (operation.to_string(), state, trail));
     }
 
     /// The step this run reached last, when it has reached one.
@@ -614,10 +638,11 @@ pub(crate) fn close(ctx: &mut Ctx<'_>) {
     let steps = record
         .shown
         .iter()
-        .map(|(position, (operation, state))| Shown {
+        .map(|(position, (operation, state, trail))| Shown {
             position: *position,
             operation: operation.clone(),
             state: state.clone(),
+            trail: trail.clone(),
             source: calls
                 .iter()
                 .rev()
@@ -870,11 +895,17 @@ async fn written(ctx: &mut Ctx<'_>, at: StepAt) -> Result<(), Unanswered> {
     }
     if let Some(record) = ctx.steps_record_mut() {
         record.kept = true;
+        let mut operation = None;
         if let Some(kept) = record.steps.get_mut(at.position as usize - 1) {
             if !kept.written {
                 kept.first_sent = now;
             }
             kept.written = true;
+            operation = Some(kept.operation.clone());
+        }
+        // Recorded, about to go out (chunk E2).
+        if let Some(operation) = operation {
+            record.note(at.position, &operation, StepState::Recorded);
         }
     }
     Ok(())
@@ -895,6 +926,8 @@ fn going_out(ctx: &mut Ctx<'_>, at: StepAt) {
             .get(at.position as usize - 1)
             .map(|kept| kept.operation.clone())
     {
+        // Sent, and in doubt until its answer is kept (chunk E2).
+        record.note(at.position, &operation, StepState::Sent);
         record.note(at.position, &operation, StepState::InDoubt);
     }
 }

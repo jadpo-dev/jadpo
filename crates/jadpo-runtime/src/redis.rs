@@ -1362,7 +1362,12 @@ pub(crate) async fn write(
                     Some(Value::Int(expected)) => *expected,
                     _ => return Err(defect(ctx, "an expected version that isn't one", site)),
                 };
-                if version_of(entity, &current) != Some(expected) {
+                let found = version_of(entity, &current);
+                if found != Some(expected) {
+                    // Both versions, for a development timeline (chunk E2).
+                    if let Some(found) = found {
+                        ctx.timeline_version(expected, found);
+                    }
                     let mut cause =
                         Failure::new("runtime refused", "VersionRefused", "version_refused");
                     cause.kind = Some("conflict".to_string());

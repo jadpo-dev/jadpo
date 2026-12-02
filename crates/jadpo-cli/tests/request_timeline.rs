@@ -258,8 +258,117 @@ routes Todos {
 "#,
     ),
     (
+        "domains/planning/entities/note.jadpo",
+        r#"use planning/types { NoteText }
+
+entity Note {
+    id: Uuid
+    text: NoteText
+    version: RecordVersion
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+"#,
+    ),
+    (
+        "domains/planning/types/note_text.jadpo",
+        "/// What a note says.\ntype NoteText = Text {\n    min_length: 1\n    max_length: 200\n}\n",
+    ),
+    (
+        "domains/planning/types/note_view.jadpo",
+        "use planning/entities { Note }\n\n/// A note as clients see it.\ntype NoteView = Output {\n    pick: [Note.id, Note.text, Note.version]\n}\n",
+    ),
+    (
+        "domains/planning/types/note_edit.jadpo",
+        "use planning/entities { Note }\n\n/// A note's new text, and the version it was read at.\ntype NoteEdit = Input {\n    text: Note.text\n    version: Note.version\n}\n",
+    ),
+    (
+        "domains/planning/types/new_note.jadpo",
+        "use planning/entities { Note }\n\n/// What adding a note takes.\ntype NewNote = Input {\n    text: Note.text\n}\n",
+    ),
+    (
+        "domains/planning/failures/note_changed.jadpo",
+        "/// Someone changed the note since it was read.\ntype NoteChanged = Failure {\n    kind: FailureKind.conflict\n    message: \"Someone changed this note since you opened it.\"\n}\n",
+    ),
+    (
+        "domains/planning/actions/add_note.jadpo",
+        r#"use planning/entities { Note }
+use planning/types { NewNote, NoteView }
+
+/// Adds a note.
+action add_note(input: NewNote) -> NoteView {
+    var note: Note = Note.create {
+        set: {
+            text: input.text
+        }
+    }
+    return NoteView {
+        id: note.id
+        text: note.text
+        version: note.version
+    }
+}
+"#,
+    ),
+    (
+        "domains/planning/actions/edit_note.jadpo",
+        r#"use planning/entities { Note, NoteNotFound }
+use planning/failures { NoteChanged }
+use planning/types { NoteEdit, NoteView }
+
+/// Changes a note's text, made from the version read.
+action edit_note(note_id: Note.id, input: NoteEdit) fails NoteNotFound, NoteChanged -> NoteView {
+    var note: Note = attempt Note.update(note_id) {
+        expected_version: input.version
+        set: {
+            text: input.text
+        }
+        conflict: {
+            Note.version: NoteChanged
+        }
+    }
+    return NoteView {
+        id: note.id
+        text: note.text
+        version: note.version
+    }
+}
+"#,
+    ),
+    (
+        "domains/planning/routes/notes.jadpo",
+        r#"use planning/entities { Note }
+use planning/actions { add_note, edit_note }
+use planning/types { NewNote, NoteEdit, NoteView }
+
+/// Notes.
+routes Notes {
+    prefix: /notes
+
+    /// Adds a note.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: NewNote
+        output: NoteView
+        run: add_note(input)
+    }
+
+    /// Changes a note.
+    PUT /{note_id: Note.id} {
+        authentication: RouteAuthentication.none
+        input: NoteEdit
+        output: NoteView
+        run: edit_note(note_id, input)
+    }
+}
+"#,
+    ),
+    (
         "policy.jadpo",
-        "use planning\n\npolicy {\n    actions: {\n        planning.add_todo: [Access.public]\n        planning.board: [Access.public]\n        planning.complete_todo: [Access.public]\n        planning.note_added: [Access.system]\n    }\n}\n",
+        "use planning\n\npolicy {\n    actions: {\n        planning.add_note: [Access.public]\n        planning.add_todo: [Access.public]\n        planning.board: [Access.public]\n        planning.complete_todo: [Access.public]\n        planning.edit_note: [Access.public]\n        planning.note_added: [Access.system]\n    }\n}\n",
     ),
     (
         "domains/planning/actions/add_todo.test.jadpo",
@@ -326,6 +435,7 @@ fn jadpo_trace_shows_what_a_request_did_and_dev_flags_its_line() {
     let added_id = added.header("x-request-id").expect("an id").to_string();
     let done = dev.send("POST", &format!("/todos/{todo}/done"), &[], "");
     assert_eq!(done.status, 200, "{done:?}");
+    let done_id = done.header("x-request-id").expect("an id").to_string();
     let again = dev.send("POST", &format!("/todos/{todo}/done"), &[], "");
     assert_eq!(again.status, 409, "{again:?}");
     let again_id = again.header("x-request-id").expect("an id").to_string();
@@ -432,6 +542,112 @@ fn jadpo_trace_shows_what_a_request_did_and_dev_flags_its_line() {
         "{log}"
     );
     assert_eq!(line(&added_id)["flags"]["queries"], 0, "{log}");
+
+    // An enum's variant among a statement's parameters is shown as its
+    // variant: a literal a query compares with, and a value a write sets.
+    let statements = |json: &serde_json::Value, kind: &str| -> Vec<serde_json::Value> {
+        json["spans"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|span| span["kind"] == kind)
+            .flat_map(|span| span["statements"].as_array().cloned().unwrap_or_default())
+            .collect()
+    };
+    let params = |statements: &[serde_json::Value]| -> Vec<String> {
+        statements
+            .iter()
+            .flat_map(|one| one["params"].as_array().cloned().unwrap_or_default())
+            .filter_map(|param| param.as_str().map(str::to_string))
+            .collect()
+    };
+    let open_json = data(&root, &["trace", &open_id]);
+    assert!(
+        params(&statements(&open_json, "read")).contains(&"open".to_string()),
+        "{open_json}"
+    );
+    assert!(listed.contains("$1 open"), "{listed}");
+    let done_json = data(&root, &["trace", &done_id]);
+    assert!(
+        params(&statements(&done_json, "write")).contains(&"done".to_string()),
+        "{done_json}"
+    );
+
+    // The subscriber's run shows its own queries under its `then` line.
+    let added_json = data(&root, &["trace", &added_id]);
+    let delivered = &added_json["deliveries"][0];
+    assert_eq!(delivered["subscriber"], "read_added", "{added_json}");
+    assert!(
+        delivered["spans"].as_array().is_some_and(|spans| spans
+            .iter()
+            .any(|span| span["kind"] == "read" && span["name"] == "find_todo")),
+        "{added_json}"
+    );
+    let after = shown
+        .split("then      read_added")
+        .nth(1)
+        .unwrap_or_default();
+    assert!(after.contains("action  note_added"), "{shown}");
+    assert!(after.contains("query  find_todo"), "{shown}");
+    assert!(after.contains("SELECT … FROM \"todo\""), "{shown}");
+
+    // A write refused for a changed version shows both versions.
+    let note = dev.send("POST", "/notes", &[], r#"{"text":"Call the vet"}"#);
+    assert_eq!(note.status, 200, "{note:?}");
+    let note_id = note.json()["id"].as_str().expect("an id").to_string();
+    let edited = dev.send(
+        "PUT",
+        &format!("/notes/{note_id}"),
+        &[],
+        r#"{"text":"Call the vet at nine","version":1}"#,
+    );
+    assert_eq!(edited.status, 200, "{edited:?}");
+    let stale = dev.send(
+        "PUT",
+        &format!("/notes/{note_id}"),
+        &[],
+        r#"{"text":"Call the vet at ten","version":1}"#,
+    );
+    assert_eq!(stale.status, 409, "{stale:?}");
+    let stale_id = stale.header("x-request-id").expect("an id").to_string();
+    let refused = ok(&root, &["trace", &stale_id]);
+    assert!(
+        refused.contains("version  expected 1, found 2"),
+        "{refused}"
+    );
+    let refused_json = data(&root, &["trace", &stale_id]);
+    let write = refused_json["spans"]
+        .as_array()
+        .and_then(|spans| spans.iter().find(|span| span["kind"] == "write"))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        write["version"],
+        serde_json::json!({ "expected": 1, "found": 2 }),
+        "{refused_json}"
+    );
+
+    // A committed `jadpo call`'s events: the subscribers they ran are
+    // listed under its timeline.
+    let called = data(
+        &root,
+        &[
+            "call",
+            "add_todo",
+            "--input",
+            r#"{"input":{"title":"Feed the cat"}}"#,
+            "--url",
+            dev.url(),
+        ],
+    );
+    let call_id = called["requestId"].as_str().expect("an id").to_string();
+    let call_shown = ok(&root, &["trace", &call_id]);
+    assert!(call_shown.starts_with("call add_todo"), "{call_shown}");
+    assert!(
+        call_shown.contains("committed; emitted TodoAdded"),
+        "{call_shown}"
+    );
+    assert!(call_shown.contains("then      read_added"), "{call_shown}");
 
     // Text is kept only as its keyed hash.
     let kept = std::fs::read_to_string(root.join("build/dev/timelines.jsonl")).expect("kept");

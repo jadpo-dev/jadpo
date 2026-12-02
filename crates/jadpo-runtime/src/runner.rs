@@ -543,6 +543,10 @@ pub(crate) async fn attempt_delivery(
                     .find(|span| span.kind == crate::spans::Kind::Action)
             })
             .and_then(crate::spans::Span::ms);
+        // What the subscriber's run did, when its timeline is kept.
+        let spans = ctx.timeline().map(|timeline| {
+            crate::timeline::attempt_spans(ctx.spans(), &timeline, ctx.places(), spans_from)
+        });
         log.attempt_ended(&crate::call_log::DeliveryAttempt {
             delivery: id,
             subscriber: name,
@@ -553,6 +557,7 @@ pub(crate) async fn attempt_delivery(
             ms,
             outbox,
             code,
+            spans: spans.as_ref(),
         });
     }
     attempted

@@ -430,6 +430,11 @@ pub enum Source {
     /// whether it is there. For a parameter of an array type, `of` is a
     /// list, and each of its items is laid out so.
     Laid { of: Box<Source>, laying: Laying },
+    /// An enum's variant the statement's condition compares with, bound
+    /// as [`Source::Stored`] is; a development timeline shows it as it is
+    /// rather than hashed as text is (area 17, "What the SQL shows";
+    /// chunk E2).
+    StoredVariant(SqlValue),
 }
 
 /// How a value is laid out as the field a condition compares it with is

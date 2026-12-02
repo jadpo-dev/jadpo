@@ -598,6 +598,13 @@ impl Bind for Writing {
         let ty = value.ty();
         Some(self.param(WriteSource::Stored(value), ty))
     }
+
+    /// An enum's variant, bound as a literal is, marked so a development
+    /// timeline shows it (chunk E2).
+    fn variant(&mut self, value: jadpo_std::SqlValue) -> Option<String> {
+        let ty = value.ty();
+        Some(self.param(WriteSource::StoredVariant(value), ty))
+    }
 }
 
 impl CallerBind for Writing {
@@ -689,6 +696,7 @@ impl Planner<'_> {
         // What a change from an old copy asks when it writes no row (chunk
         // Q16).
         let mut version_probe: Option<(String, Option<String>, Vec<WriteParam>)> = None;
+        let mut version_expected: Option<u32> = None;
         let unpoliced: Option<String>;
         let policy: Option<PolicyRefusal>;
         // What keeps the references it sets inside the tenant (area 9).
@@ -1528,7 +1536,15 @@ impl Planner<'_> {
                     let mut asked = vec![text::equal("id", &id)];
                     asked.extend(self.access(&mut asking, entity_model, reach)?);
                     asked.push(text::not_equal(&version.column, &given));
-                    let mut bare = text::select_one(table);
+                    // The version the record holds, which a development
+                    // timeline shows beside the one expected (chunk E2).
+                    let holds = [text::column(&version.column)];
+                    version_expected = asking
+                        .params
+                        .iter()
+                        .position(|param| param.source == WriteSource::Input(input))
+                        .map(|at| at as u32);
+                    let mut bare = text::select_values(table, &holds);
                     text::where_clause(&mut bare, &asked, "");
                     let asked_policy =
                         self.policy_all(&mut asking, entity_model, effects, &Row::Table)?;
@@ -1568,7 +1584,7 @@ impl Planner<'_> {
                                 asked.push(asked_policy);
                             }
                             asked.extend(fields);
-                            let mut probe = text::select_one(table);
+                            let mut probe = text::select_values(table, &holds);
                             text::where_clause(&mut probe, &asked, "");
                             Some((probe, Some(bare), asking.params))
                         };
@@ -1889,6 +1905,7 @@ impl Planner<'_> {
                         unpoliced,
                         params,
                         refusal,
+                        expected: version_expected,
                     }),
                     _ => None,
                 },
