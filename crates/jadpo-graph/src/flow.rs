@@ -789,7 +789,7 @@ fn step_json(step: &Step) -> Value {
 }
 
 /// A site's kind as the flow writes it, as the one word it is.
-fn kind_word(text: &str) -> Option<&'static str> {
+pub fn kind_word(text: &str) -> Option<&'static str> {
     [
         "function",
         "action",

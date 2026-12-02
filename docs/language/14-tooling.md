@@ -2515,8 +2515,10 @@ naming the nearest rule.
 standard input (`pbpaste | jadpo incident -`, or a log stream piped in),
 or, with no argument in a terminal, from text pasted at a prompt. It finds
 the Jadpo events inside the surrounding log text, groups them by request,
-and names each one's line in the build that ran and where that code is
-now ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)).
+and names each one's line in the build that ran, rebuilt with the release
+that made it, and where that code is now, and draws its path against that
+build as `jadpo path` does
+([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)).
 `--full` lists every place and request.
 
 `jadpo watch <kind> <name>` waits for one part of the code to run in
@@ -2677,6 +2679,12 @@ and Sigstore's public log, saying this repository's `release.yml` built
 that archive at the release's tag. `jadpo` checks it with Sigstore's own
 verifier against the trusted root it carries. A download that fails
 either check is refused, and nothing is kept.
+
+`jadpo incident` fetches a release the same way, into the same cache,
+when a production event's build was made by a release other than the
+one running, so it can rebuild that build
+([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)).
+It fetches at most three a run, however many the log text names.
 
 While it fetches, stderr shows a live line, `Fetching Jadpo 0.2.3 for
 aarch64-apple-darwin`, with a bar once the archive's size is known, or
