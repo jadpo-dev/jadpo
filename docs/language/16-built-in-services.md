@@ -6013,9 +6013,9 @@ type DemoReceived = Output {
 use sales/types { DemoForm, DemoReceived }
 
 /// Takes a demo request.
-action request_demo(form: DemoForm) -> DemoReceived {
+action request_demo(enquiry: DemoForm) -> DemoReceived {
     return DemoReceived {
-        company: form.company
+        company: enquiry.company
     }
 }
 ```
@@ -6077,14 +6077,14 @@ public resource siteverify {
         method: HttpMethod.post
         path: "/siteverify"
         input: VerifyRequest
-        output: Verified
+        output: TokenVerdict
         changes: false
         source: PackageSource.written
     }
 }
 ```
 
-`types/verify_request.jadpo` and `types/verified.jadpo`:
+`types/verify_request.jadpo` and `types/token_verdict.jadpo`:
 
 ```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/types/verify_request.jadpo
 /// A token to check.
@@ -6101,10 +6101,10 @@ public type VerifyRequest = Object {
 }
 ```
 
-```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/types/verified.jadpo
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/types/token_verdict.jadpo
 /// Whether the token passed, and how likely its sender is a person.
-public type Verified = Object {
-    success: Bool
+public type TokenVerdict = Object {
+    token_valid: Bool
     score: Decimal?
 }
 ```
@@ -6122,7 +6122,7 @@ provide bot_check {
             remoteip: check.client_address
             sitekey: settings.site_key
         }
-        passed: response.success
+        passed: response.token_valid
         score: response.score
         threshold: settings.score_threshold
     }

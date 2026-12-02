@@ -62,7 +62,7 @@ fn files_with(bot_check: &str) -> Vec<(String, String)> {
         ),
         (
             "domains/sales/actions/request_demo.jadpo".into(),
-            "use sales/types { DemoForm, DemoReceived }\n\n/// Takes a demo request.\naction request_demo(form: DemoForm) -> DemoReceived {\n    return DemoReceived {\n        company: form.company\n    }\n}\n".into(),
+            "use sales/types { DemoForm, DemoReceived }\n\n/// Takes a demo request.\naction request_demo(enquiry: DemoForm) -> DemoReceived {\n    return DemoReceived {\n        company: enquiry.company\n    }\n}\n".into(),
         ),
         (
             "domains/sales/routes/demo_requests.jadpo".into(),
@@ -82,19 +82,19 @@ fn files_with(bot_check: &str) -> Vec<(String, String)> {
         ),
         (
             format!("{PACKAGE}/resources/siteverify.jadpo"),
-            "public resource siteverify {\n    verify: {\n        method: HttpMethod.post\n        path: \"/siteverify\"\n        input: VerifyRequest\n        output: Verified\n        changes: false\n        source: PackageSource.written\n    }\n}\n".into(),
+            "public resource siteverify {\n    verify: {\n        method: HttpMethod.post\n        path: \"/siteverify\"\n        input: VerifyRequest\n        output: TokenVerdict\n        changes: false\n        source: PackageSource.written\n    }\n}\n".into(),
         ),
         (
             format!("{PACKAGE}/types/verify_request.jadpo"),
             "/// A token to check.\npublic type VerifyRequest = Object {\n    response: Text {\n        personal: none\n    }\n    remoteip: Text? {\n        personal: PersonalData.online\n    }\n    sitekey: Text {\n        personal: none\n    }\n}\n".into(),
         ),
         (
-            format!("{PACKAGE}/types/verified.jadpo"),
-            "/// Whether the token passed, and how likely its sender is a person.\npublic type Verified = Object {\n    success: Bool\n    score: Decimal?\n}\n".into(),
+            format!("{PACKAGE}/types/token_verdict.jadpo"),
+            "/// Whether the token passed, and how likely its sender is a person.\npublic type TokenVerdict = Object {\n    token_valid: Bool\n    score: Decimal?\n}\n".into(),
         ),
         (
             format!("{PACKAGE}/provides/bot_check.jadpo"),
-            "/// Checks each token with the address it came from; a request scoring\n/// under the connection's threshold fails.\nprovide bot_check {\n    check: {\n        call: siteverify.verify\n        input: {\n            response: check.token\n            remoteip: check.client_address\n            sitekey: settings.site_key\n        }\n        passed: response.success\n        score: response.score\n        threshold: settings.score_threshold\n    }\n}\n".into(),
+            "/// Checks each token with the address it came from; a request scoring\n/// under the connection's threshold fails.\nprovide bot_check {\n    check: {\n        call: siteverify.verify\n        input: {\n            response: check.token\n            remoteip: check.client_address\n            sitekey: settings.site_key\n        }\n        passed: response.token_valid\n        score: response.score\n        threshold: settings.score_threshold\n    }\n}\n".into(),
         ),
     ];
     out.sort();
@@ -188,7 +188,7 @@ impl Database for Nothing {
 
 /// The provider's answer to a token it passes.
 fn passing() -> Answer {
-    Answer::Wire(Rc::from(r#"{"success": true}"#))
+    Answer::Wire(Rc::from(r#"{"token_valid": true}"#))
 }
 
 /// `request` answered by `program`, the provider giving each call the
@@ -242,20 +242,20 @@ fn a_route_refuses_a_failed_token_and_passes_a_good_one_through_its_package() {
     assert_eq!(field(input, "remoteip"), Some(&Value::text("203.0.113.9")));
     assert_eq!(field(input, "sitekey"), Some(&Value::text("site-1")));
 
-    let failed = Answer::Wire(Rc::from(r#"{"success": false}"#));
+    let failed = Answer::Wire(Rc::from(r#"{"token_valid": false}"#));
     let (refused, _) = answered(&program, (&[failed], passing()), &demo(Some("tok-2")));
     assert_eq!(
         (refused.status, code(&refused).as_str()),
         (403, "bot_check_failed")
     );
 
-    let low = Answer::Wire(Rc::from(r#"{"success": true, "score": "0.3"}"#));
+    let low = Answer::Wire(Rc::from(r#"{"token_valid": true, "score": "0.3"}"#));
     let (refused, _) = answered(&program, (&[low], passing()), &demo(Some("tok-3")));
     assert_eq!(
         (refused.status, code(&refused).as_str()),
         (403, "bot_check_failed")
     );
-    let high = Answer::Wire(Rc::from(r#"{"success": true, "score": "0.9"}"#));
+    let high = Answer::Wire(Rc::from(r#"{"token_valid": true, "score": "0.9"}"#));
     let (taken, _) = answered(&program, (&[high], passing()), &demo(Some("tok-4")));
     assert_eq!(
         taken.status,

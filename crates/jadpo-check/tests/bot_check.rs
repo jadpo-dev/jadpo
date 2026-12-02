@@ -25,7 +25,7 @@ const BOT_CHECK: &str = "    bot_check: {\n        connection: shield\n    }\n";
 
 const PROVIDER: &str = "/// Acme Shield's token check.\nprovider {\n    protocol: Protocol.json_http\n    credential: CredentialScheme.bearer\n    error_code: \"code\"\n    settings: {\n        site_key: Text\n        score_threshold: Decimal {\n            default: 0.5\n        }\n    }\n}\n";
 
-const MAPPING: &str = "/// Checks each token, with the address it came from.\nprovide bot_check {\n    check: {\n        call: siteverify.verify\n        input: {\n            response: check.token\n            remoteip: check.client_address\n            sitekey: settings.site_key\n        }\n        passed: response.success\n        score: response.score\n        threshold: settings.score_threshold\n    }\n}\n";
+const MAPPING: &str = "/// Checks each token, with the address it came from.\nprovide bot_check {\n    check: {\n        call: siteverify.verify\n        input: {\n            response: check.token\n            remoteip: check.client_address\n            sitekey: settings.site_key\n        }\n        passed: response.token_valid\n        score: response.score\n        threshold: settings.score_threshold\n    }\n}\n";
 
 fn package(mapping: &str) -> Vec<(String, String)> {
     vec![
@@ -36,15 +36,15 @@ fn package(mapping: &str) -> Vec<(String, String)> {
         (format!("{HOME}/provider.jadpo"), PROVIDER.to_string()),
         (
             format!("{HOME}/resources/siteverify.jadpo"),
-            "public resource siteverify {\n    verify: {\n        method: HttpMethod.post\n        path: \"/siteverify\"\n        input: VerifyRequest\n        output: Verified\n        changes: false\n        source: PackageSource.written\n    }\n}\n".to_string(),
+            "public resource siteverify {\n    verify: {\n        method: HttpMethod.post\n        path: \"/siteverify\"\n        input: VerifyRequest\n        output: TokenVerdict\n        changes: false\n        source: PackageSource.written\n    }\n}\n".to_string(),
         ),
         (
             format!("{HOME}/types/verify_request.jadpo"),
             "/// A token to check.\npublic type VerifyRequest = Object {\n    response: Text {\n        personal: none\n    }\n    remoteip: Text? {\n        personal: PersonalData.online\n    }\n    sitekey: Text {\n        personal: none\n    }\n}\n".to_string(),
         ),
         (
-            format!("{HOME}/types/verified.jadpo"),
-            "/// Whether the token passed.\npublic type Verified = Object {\n    success: Bool\n    score: Decimal?\n}\n".to_string(),
+            format!("{HOME}/types/token_verdict.jadpo"),
+            "/// Whether the token passed.\npublic type TokenVerdict = Object {\n    token_valid: Bool\n    score: Decimal?\n}\n".to_string(),
         ),
         (format!("{HOME}/provides/bot_check.jadpo"), mapping.to_string()),
     ]
@@ -72,7 +72,7 @@ fn problems(app_text: &str, mapping: &str, routes: &str, test: Option<&str>) -> 
         ),
         (
             "domains/sales/actions/request_demo.jadpo".to_string(),
-            "use sales/types { DemoForm, DemoReceived }\n\n/// Takes a demo request.\naction request_demo(form: DemoForm) -> DemoReceived {\n    return DemoReceived {\n        company: form.company\n    }\n}\n".to_string(),
+            "use sales/types { DemoForm, DemoReceived }\n\n/// Takes a demo request.\naction request_demo(enquiry: DemoForm) -> DemoReceived {\n    return DemoReceived {\n        company: enquiry.company\n    }\n}\n".to_string(),
         ),
         (
             "domains/sales/routes/demo_requests.jadpo".to_string(),
@@ -214,7 +214,7 @@ fn a_mapping_is_data_checked_against_the_package() {
     // The verdict is a `Bool`.
     let found = problems(
         &app(BOT_CHECK, ""),
-        &MAPPING.replace("passed: response.success", "passed: response.score"),
+        &MAPPING.replace("passed: response.token_valid", "passed: response.score"),
         ROUTES,
         None,
     );
