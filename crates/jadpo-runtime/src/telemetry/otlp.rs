@@ -32,6 +32,7 @@ pub const MEASURE_BOUNDS: [f64; 15] = [
 const INTERNAL: u8 = 1;
 const SERVER: u8 = 2;
 const CLIENT: u8 = 3;
+const CONSUMER: u8 = 5;
 
 /// `StatusCode.ERROR`.
 const ERROR: u8 = 2;
@@ -184,11 +185,18 @@ pub fn traces(
     let end = start.saturating_add(invocation.ms as i64);
     let places = invocation.program.places();
     let mut out = Vec::with_capacity(invocation.spans.len() + 1);
+    // A request is a server's span; a delivery consumes the event its
+    // emitter's trace sent it; a schedule's run is the runtime's own work.
+    let root_kind = match invocation.what {
+        What::Request { .. } => SERVER,
+        What::Schedule { .. } => INTERNAL,
+        What::Delivery { .. } => CONSUMER,
+    };
     let mut root = json!({
         "traceId": trace_id,
         "spanId": root_id,
         "name": invocation.what.name(),
-        "kind": SERVER,
+        "kind": root_kind,
         "startTimeUnixNano": nanos(start),
         "endTimeUnixNano": nanos(end),
         "attributes": root_attributes(invocation),
@@ -207,6 +215,9 @@ pub fn traces(
     }
     let failed_on_server = match invocation.what {
         What::Request { status, .. } => status >= 500,
+        What::Schedule { .. } | What::Delivery { .. } => invocation
+            .failure
+            .is_some_and(|code| SERVER_FAILURES.contains(&code)),
     };
     if failed_on_server || invocation.fault.is_some() {
         set(
@@ -317,6 +328,35 @@ fn root_attributes(invocation: &Invocation<'_>) -> Vec<Json> {
             if let Some(id) = request_id {
                 out.push(text("jadpo.request_id", id));
             }
+        }
+        // A schedule's run and a delivery are named as a threshold names
+        // them, by identity key and by name; never by a value (chunk O7).
+        What::Schedule { key, by_hand, .. } => {
+            out.push(text("jadpo.kind", "schedule"));
+            out.push(text(
+                "jadpo.name",
+                &super::qualified_name(invocation.program, key),
+            ));
+            out.push(text("jadpo.identity", key));
+            if by_hand {
+                out.push(attribute("jadpo.by_hand", &Attr::Bool(true)));
+            }
+        }
+        What::Delivery {
+            key,
+            event,
+            delivery,
+            state,
+        } => {
+            out.push(text("jadpo.kind", "subscriber"));
+            out.push(text(
+                "jadpo.name",
+                &super::qualified_name(invocation.program, key),
+            ));
+            out.push(text("jadpo.identity", key));
+            out.push(text("jadpo.event", event));
+            out.push(text("jadpo.delivery", delivery));
+            out.push(text("jadpo.delivery.state", state));
         }
     }
     if let Some(code) = invocation.fault.or(invocation.failure) {
@@ -618,6 +658,58 @@ pub fn metrics(resource_of: &Resource, invocation: &Invocation<'_>, plan: Plan<'
                 }
             }
         }
+        // A schedule's run or a delivery (chunk O7): its duration as a
+        // threshold reads it, by kind, name and outcome, with a bucket at
+        // each duration a threshold on it names; its failure, whether its
+        // own or the runtime's; and a due run's lateness.
+        What::Schedule { key, .. } | What::Delivery { key, .. } => {
+            let kind = invocation.what.kind().unwrap_or_default();
+            let name = super::qualified_name(invocation.program, key);
+            let name = name.as_str();
+            let outcome = match (invocation.fault, invocation.failure) {
+                (Some(_), _) => "server_failure",
+                (None, Some(code)) if SERVER_FAILURES.contains(&code) => "server_failure",
+                (None, Some(_)) => "failure",
+                (None, None) => "value",
+            };
+            metrics.histogram(
+                "jadpo.run.duration",
+                "s",
+                vec![
+                    text("jadpo.kind", kind),
+                    text("jadpo.name", name),
+                    text("jadpo.outcome", outcome),
+                ],
+                invocation.ms as f64 / 1000.0,
+                &bounds(plan, key),
+            );
+            if let Some(code) = invocation.fault.or(invocation.failure) {
+                metrics.sum(
+                    "jadpo.failures",
+                    None,
+                    vec![
+                        text("jadpo.failure", code),
+                        text("jadpo.kind", kind),
+                        text("jadpo.name", name),
+                    ],
+                    Number::Int(1),
+                );
+            }
+            if let What::Schedule {
+                lateness_ms,
+                by_hand: false,
+                ..
+            } = invocation.what
+            {
+                metrics.histogram(
+                    LATENESS,
+                    "s",
+                    vec![text("jadpo.name", name)],
+                    lateness_ms.max(0) as f64 / 1000.0,
+                    &LATENESS_BOUNDS_S,
+                );
+            }
+        }
     }
     for span in invocation.spans {
         let seconds = span.ms().unwrap_or_default() as f64 / 1000.0;
@@ -721,6 +813,133 @@ pub fn metrics(resource_of: &Resource, invocation: &Invocation<'_>, plan: Plan<'
         "resource": resource(resource_of),
         "scopeMetrics": [{ "scope": scope(resource_of), "metrics": metrics.json(start, end) }],
     }] })
+}
+
+/// A due schedule run's lateness, its start less its due time (area 12,
+/// "Watching schedules"; chunk O7), and the bounds it is kept in, in
+/// seconds: a minute's tick runs a schedule within the minute it is due.
+pub const LATENESS: &str = "jadpo.schedule.lateness";
+pub const LATENESS_BOUNDS_S: [f64; 11] = [
+    0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0, 3600.0,
+];
+
+/// The tick's own metrics (chunk O7): each schedule's skipped ticks, the
+/// queue of deliveries still to make, by subscriber, and the records of
+/// several changing calls left unfinished, by store.
+pub const SKIPPED: &str = "jadpo.schedule.skipped";
+pub const WAITING: &str = "jadpo.delivery.waiting";
+pub const OLDEST_WAITING: &str = "jadpo.delivery.oldest_waiting";
+pub const UNFINISHED: &str = "jadpo.steps.unfinished";
+pub const OLDEST_UNFINISHED: &str = "jadpo.steps.oldest_unfinished";
+
+/// What tick `ticked`, from `start_ms` to `end_ms`, measured, as one
+/// metrics payload: each schedule's skipped ticks by `jadpo.name` and
+/// `jadpo.reason`; when it measured the queue, the deliveries waiting for
+/// each subscriber of `program` and the age of its oldest, `0` for one
+/// with none, so a threshold's `oldest_waiting:` reads a value every
+/// tick; and the unfinished records of each store that keeps them. With
+/// whether anything was skipped, waiting or unfinished; `None` when it
+/// measured nothing.
+pub fn ticked(
+    resource_of: &Resource,
+    program: &dyn crate::Executor,
+    ticked: &crate::schedules::Ticked,
+    start_ms: i64,
+    end_ms: i64,
+) -> Option<(Json, bool)> {
+    let mut metrics = Metrics(BTreeMap::new());
+    let mut anything = false;
+    for due in &ticked.due {
+        if let crate::schedules::Ran::Skipped(why) = &due.ran {
+            anything = true;
+            metrics.sum(
+                SKIPPED,
+                Some("{tick}"),
+                vec![
+                    text("jadpo.name", &super::qualified_name(program, &due.schedule)),
+                    text("jadpo.reason", why.word()),
+                ],
+                Number::Int(1),
+            );
+        }
+    }
+    if let Some(waiting) = &ticked.waiting {
+        let mut each: BTreeMap<&str, (u64, Option<i64>)> = BTreeMap::new();
+        if let Some(events) = program.plan().events() {
+            for subscriber in &events.plan.subscribers {
+                if !matches!(subscriber.target, jadpo_std::subscriber::Target::Elsewhere) {
+                    each.entry(subscriber.key.as_str()).or_default();
+                }
+            }
+        }
+        for queued in waiting {
+            each.insert(queued.subscriber.as_str(), (queued.count, queued.oldest));
+        }
+        for (key, (count, oldest)) in each {
+            anything |= count > 0;
+            let name = vec![text("jadpo.name", &super::qualified_name(program, key))];
+            metrics.gauge(
+                WAITING,
+                Some("{delivery}"),
+                name.clone(),
+                Number::Int(i64::try_from(count).unwrap_or(i64::MAX)),
+            );
+            let age = oldest.map_or(0, |oldest| end_ms.saturating_sub(oldest).max(0));
+            metrics.gauge(
+                OLDEST_WAITING,
+                Some("s"),
+                name,
+                Number::Double(age as f64 / 1000.0),
+            );
+        }
+    }
+    for (store, unfinished) in &ticked.unfinished {
+        anything |= unfinished.count > 0;
+        let at = vec![text("jadpo.store", store)];
+        metrics.gauge(
+            UNFINISHED,
+            Some("{record}"),
+            at.clone(),
+            Number::Int(i64::try_from(unfinished.count).unwrap_or(i64::MAX)),
+        );
+        metrics.gauge(
+            OLDEST_UNFINISHED,
+            Some("s"),
+            at,
+            Number::Double(unfinished.oldest_age_ms(end_ms).unwrap_or(0) as f64 / 1000.0),
+        );
+    }
+    if metrics.0.is_empty() {
+        return None;
+    }
+    for (name, description) in [
+        (
+            SKIPPED,
+            "Due ticks a schedule skipped, paused or still running",
+        ),
+        (WAITING, "Deliveries waiting to be made, by subscriber"),
+        (
+            OLDEST_WAITING,
+            "How long the oldest delivery waiting for a subscriber has waited since its event",
+        ),
+        (
+            UNFINISHED,
+            "Records of actions with several changing calls not yet finished",
+        ),
+        (
+            OLDEST_UNFINISHED,
+            "How long the oldest unfinished record has been unfinished",
+        ),
+    ] {
+        if let Some(series) = metrics.0.get_mut(name) {
+            series.description = Some(description.to_string());
+        }
+    }
+    let payload = json!({ "resourceMetrics": [{
+        "resource": resource(resource_of),
+        "scopeMetrics": [{ "scope": scope(resource_of), "metrics": metrics.json(start_ms, end_ms) }],
+    }] });
+    Some((payload, anything))
 }
 
 /// The name of the metric counting what was dropped while the collector

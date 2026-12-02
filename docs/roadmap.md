@@ -767,17 +767,7 @@ work below (Richard, 2026-11-08).
     - [x] **O4 Who may read an app's telemetry**: area 16, "Who may read the telemetry" and its notes, "Roles in the manifest protocol"; area 9, "The permissions report", and its notes, "What a role sees, as built"; area 18, "Production builds", and its notes; compiler-runtime §2.6, "The manifest protocol".
     - [x] **O5 What a backup service reads**: area 15, "What a backup service reads" and "What a restore needs", and its notes; area 19, "Encrypted fields"; area 14, "Starting".
     - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
-    - [ ] **O7 Background work in telemetry** `opus · high`: area 16, "What
-      is sent"; area 12, "Watching schedules" and "How a delivery runs".
-      Spans of their own for schedule runs and deliveries; the tick's
-      metrics, each schedule's lateness, duration, skipped ticks and
-      failures, the queue's size and its oldest delivery's age; the alerts'
-      log events sent to the collector; and a test running a Workers
-      deployable's sending under workerd. Done when a schedule run's span,
-      metrics and alert reach a collector the test runs, natively and under
-      workerd.
-      Rows: area 16, "The `telemetry:` section"; area 12, "Sending the
-      metrics".
+    - [x] **O7 Background work in telemetry**: area 16, "What is sent" and its notes, "Background work in telemetry, as built"; area 12, "Watching schedules" and "How a delivery runs"; compiler-runtime §2.6, "Background work in telemetry".
     - [ ] **O8 Trace context on Jadpo's own calls** `opus · high`
       **needs a maintainer** to decide which calls carry it: area 16, "Trace
       context and request IDs from outside"; area 11, "How provider calls

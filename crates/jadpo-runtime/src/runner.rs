@@ -407,9 +407,16 @@ async fn drive(
         let mut ctx = Ctx::of(executor, host, env);
         let outcome = match piece {
             Piece::Delivery(delivery) => {
-                attempt_delivery(executor, &mut ctx, budget, delivery, None)
-                    .await
-                    .map(|(outcome, _)| outcome)
+                let sent = host
+                    .telemetry()
+                    .map(|_| (Sent::of(&delivery), now, host.monotonic_ms()));
+                let attempted = attempt_delivery(executor, &mut ctx, budget, delivery, None).await;
+                if let Some((sent, start_ms, began)) = sent
+                    && let Some((outcome, state)) = &attempted
+                {
+                    sent.ran(executor, &mut ctx, outcome, state, (start_ms, began));
+                }
+                attempted.map(|(outcome, _)| outcome)
             }
             // A batch run makes a context per batch, and hands itself on
             // once the budget is spent (chunk 6.7). Its future is boxed,
@@ -435,6 +442,85 @@ async fn drive(
         outcomes,
         left: unsplit(queue),
         ran,
+    }
+}
+
+/// What a delivery's own trace is sent with (area 12, "How a delivery
+/// runs"; chunk O7): its subscriber, its event, its id and the trace its
+/// event carried, read before the delivery is run.
+struct Sent {
+    subscriber: String,
+    event: String,
+    id: String,
+    parent: Option<crate::outbox::Trace>,
+}
+
+impl Sent {
+    fn of(delivery: &Delivery) -> Sent {
+        Sent {
+            subscriber: delivery.subscriber.clone(),
+            event: delivery.event.clone(),
+            id: crate::uuid_text(&delivery.id),
+            parent: delivery.trace,
+        }
+    }
+
+    /// Hands the program's telemetry the attempt that ran in `ctx`, from
+    /// `start_ms` (and `began` on the monotonic clock), ending as
+    /// `outcome` with its record left `state`: a span of the event's
+    /// trace, the one its subscriber's work ran in, with the spans of what
+    /// that work did under it, and its metrics, never the event's value.
+    fn ran(
+        self,
+        executor: &dyn Executor,
+        ctx: &mut Ctx<'_>,
+        outcome: &Outcome,
+        state: &str,
+        (start_ms, began): (i64, Option<u64>),
+    ) {
+        let host = ctx.host();
+        let Some(telemetry) = host.telemetry() else {
+            return;
+        };
+        let span = match ctx.background_mut().take_delivery_span() {
+            Some(span) => span,
+            None => match self.parent {
+                Some(parent) => ctx.new_span(parent),
+                None => ctx.new_trace(),
+            },
+        };
+        let ms = match (began, host.monotonic_ms()) {
+            (Some(began), Some(end)) => end.saturating_sub(began),
+            _ => 0,
+        };
+        let (failure, fault) = match outcome {
+            Outcome::Failed(failure) => (Some(failure.code.as_str()), None),
+            Outcome::Fault(fault) => (None, Some(fault.kind.classification())),
+            Outcome::Assertion(_) => (None, Some("internal_fault")),
+            Outcome::Value(_) => (None, None),
+        };
+        let invocation = crate::telemetry::Invocation {
+            what: crate::telemetry::What::Delivery {
+                key: &self.subscriber,
+                event: &self.event,
+                delivery: &self.id,
+                state,
+            },
+            trace: Some(span),
+            parent: self.parent.map(|parent| parent.span_id),
+            link: None,
+            outside: &[],
+            start_ms,
+            began,
+            ms,
+            spans: ctx.spans(),
+            recorded: ctx.recorded(),
+            failure,
+            fault,
+            path: None,
+            program: executor,
+        };
+        telemetry.ran(host, &invocation);
     }
 }
 
@@ -816,12 +902,11 @@ async fn attempt(
             connection,
             type_name,
         } => {
-            // The work posting it is a span of the event's trace.
-            let traceparent = delivery
-                .trace
-                .map(|parent| ctx.new_span(parent))
-                .or_else(|| ctx.trace())
-                .map(|trace| trace.header());
+            // The work posting it is a span of the event's trace, which
+            // its own trace is sent as (chunk O7).
+            let span = delivery.trace.map(|parent| ctx.new_span(parent));
+            ctx.background_mut().set_delivery_span(span);
+            let traceparent = span.or_else(|| ctx.trace()).map(|trace| trace.header());
             match crate::publishing::published(&events, &delivery, type_name, traceparent) {
                 Ok(published) => send(ctx, published.call(connection), budget, within).await,
                 Err(what) => Ok(Outcome::Fault(
@@ -837,11 +922,9 @@ async fn attempt(
             type_name,
             holder,
         } => {
-            let traceparent = delivery
-                .trace
-                .map(|parent| ctx.new_span(parent))
-                .or_else(|| ctx.trace())
-                .map(|trace| trace.header());
+            let span = delivery.trace.map(|parent| ctx.new_span(parent));
+            ctx.background_mut().set_delivery_span(span);
+            let traceparent = span.or_else(|| ctx.trace()).map(|trace| trace.header());
             Box::pin(to_addresses(
                 ctx,
                 &events,
@@ -1287,6 +1370,7 @@ async fn run_job(
     };
     ctx.set_trace(Some(continued));
     let background = ctx.background_mut();
+    background.set_delivery_span(Some(continued));
     background.set_chain(delivery.depth.saturating_add(1));
     background.set_handled(subscriber.store.clone().map(|store| crate::ctx::Handled {
         store,
@@ -1672,6 +1756,13 @@ fn invocation(
         let worked = drive(executor.as_ref(), host.as_ref(), &budget, work, None).await;
         let stopping = budget.stopping();
         drop(budget);
+        // What the deliveries' telemetry left goes before the invocation
+        // ends, which waits for it (chunk O7).
+        if let Some(telemetry) = host.telemetry()
+            && let Some(sending) = telemetry.left(host.as_ref())
+        {
+            sending.await;
+        }
         if stopping || !worked.ran || worked.left.is_empty() {
             return;
         }

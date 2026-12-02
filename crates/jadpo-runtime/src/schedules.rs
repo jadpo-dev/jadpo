@@ -340,7 +340,31 @@ pub struct Ticked {
     /// record for a day, or left by a commit without the event that
     /// deletes them (area 16, "Deleting and erasing"; chunk B3).
     pub files: u64,
+    /// The queue once its work was done, for the program's telemetry
+    /// (chunk O7): the deliveries still to make for each subscriber with
+    /// any, across the stores, and when the oldest one's event was
+    /// emitted. `None` when it wasn't measured: the program sends no
+    /// telemetry, or runs no subscribers, or the budget was spent.
+    pub waiting: Option<Vec<Waiting>>,
 }
+
+/// The deliveries waiting for one subscriber (chunk O7): pending, running,
+/// held while a provider is unavailable, or being sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    /// The subscriber's identity key.
+    pub subscriber: String,
+    pub count: u64,
+    /// When the oldest one's event was emitted, in milliseconds since
+    /// 1970.
+    pub oldest: Option<i64>,
+}
+
+/// For each subscriber with deliveries still to make in a store, how many
+/// and when the oldest one's event was emitted (chunk O7): a delivery
+/// waits from its event until it succeeds, fails for good or is parked
+/// for an operator.
+pub const WAITING: &str = "SELECT \"d\".\"subscriber\", count(*), min(\"o\".\"emitted_at\") FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" WHERE \"d\".\"status\" IN ('pending', 'running', 'held', 'sending') GROUP BY \"d\".\"subscriber\"";
 
 /// How many rows a tick deleted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -532,8 +556,50 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
             .deliveries
             .extend(runner::run_within(executor, host, &budget, left).await);
     }
+    // The queue as the tick leaves it, for the program's telemetry
+    // (chunk O7).
+    if !budget.spent() && runs.subscribers && host.telemetry().is_some() {
+        ticked.waiting = waiting(host, &plan.stores).await;
+    }
     housekeeping(host, &budget, plan, now, &mut ticked).await;
     ticked
+}
+
+/// The deliveries waiting in `stores`, by subscriber ([`WAITING`]), added
+/// up across them; `None` when a store can't say, which the next tick
+/// asks again.
+async fn waiting(host: &dyn Host, stores: &[String]) -> Option<Vec<Waiting>> {
+    let mut each: std::collections::BTreeMap<String, (u64, Option<i64>)> =
+        std::collections::BTreeMap::new();
+    for store in stores {
+        let rows = host.database(store)?.query_once(WAITING, &[]).await.ok()?;
+        for row in rows {
+            let (Some(SqlValue::Text(subscriber)), Some(SqlValue::Int8(count))) =
+                (row.first(), row.get(1))
+            else {
+                continue;
+            };
+            let oldest = match row.get(2) {
+                Some(SqlValue::Timestamp(at)) => Some(at.div_euclid(1000)),
+                _ => None,
+            };
+            let entry = each.entry(subscriber.clone()).or_default();
+            entry.0 = entry.0.saturating_add(u64::try_from(*count).unwrap_or(0));
+            entry.1 = match (entry.1, oldest) {
+                (Some(kept), Some(found)) => Some(kept.min(found)),
+                (kept, found) => kept.or(found),
+            };
+        }
+    }
+    Some(
+        each.into_iter()
+            .map(|(subscriber, (count, oldest))| Waiting {
+                subscriber,
+                count,
+                oldest,
+            })
+            .collect(),
+    )
 }
 
 /// Raises at `now` the alerts that have started to hold for `plan`'s
@@ -1081,6 +1147,41 @@ pub(crate) async fn run_claimed(
             ended_at - now,
             (spans_from, seen_from),
         );
+    }
+    // The run's span, under which its action's are, and its metrics, for
+    // the program's telemetry to send once the tick ends (chunk O7).
+    if let Some(telemetry) = host.telemetry() {
+        let (failure, fault) = match &ran {
+            // A failure the action gave has its kind; the runtime's own
+            // fault, or a run's limit, has none.
+            Ran::Failed {
+                code,
+                kind: Some(_),
+            } => (Some(code.as_str()), None),
+            Ran::Failed { code, kind: None } => (None, Some(code.as_str())),
+            _ => (None, None),
+        };
+        let invocation = crate::telemetry::Invocation {
+            what: crate::telemetry::What::Schedule {
+                key: &schedule.key,
+                lateness_ms: now.saturating_sub(due_slot),
+                by_hand: reason == Some(BY_HAND),
+            },
+            trace: Some(trace),
+            parent: None,
+            link: None,
+            outside: &[],
+            start_ms: now,
+            began,
+            ms: u64::try_from(ended_at.saturating_sub(now)).unwrap_or(0),
+            spans: ctx.spans(),
+            recorded: ctx.recorded(),
+            failure,
+            fault,
+            path: None,
+            program: executor,
+        };
+        telemetry.ran(host, &invocation);
     }
     lease.succeeded = match &ran {
         Ran::Succeeded { .. } => Some(now),
