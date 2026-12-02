@@ -168,3 +168,68 @@ fn a_step_made_afresh_on_each_run_fails_under_a_crash() {
     assert_eq!(failure["delivery"]["diverged"], true);
     assert_eq!(failure["fault"]["kind"], "diverged");
 }
+
+/// A run that fails under a crash keeps its trace with `--keep-failed`, as
+/// a run without one does (area 13, "Keeping a failed test's database:
+/// `--keep-failed`"; chunk E5): the run that crashed, whose trace `jadpo
+/// trace` opens with the crash it was made with.
+#[test]
+fn a_run_that_fails_under_a_crash_keeps_its_trace() {
+    let root = project("kept-trace", true);
+    if !jadpo_test::live() {
+        return;
+    }
+    let tested = jadpo(
+        &root,
+        T0,
+        &[
+            "test",
+            "--name",
+            "a chosen plan",
+            "--seed",
+            "1",
+            "--keep-failed",
+        ],
+    );
+    assert_ne!(tested.code, 0, "{}", tested.stdout);
+    let id = tested
+        .stdout
+        .split("jadpo trace ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no trace named: {}", tested.stdout))
+        .to_string();
+    assert!(id.starts_with("t-"), "{}", tested.stdout);
+    let shown = jadpo(&root, T0, &["trace", &id]);
+    assert_eq!(shown.code, 0, "{}{}", shown.stdout, shown.stderr);
+    assert!(
+        shown
+            .stdout
+            .starts_with("test \"a chosen plan starts one subscription\""),
+        "{}",
+        shown.stdout
+    );
+    assert!(
+        shown.stdout.contains(
+            "  crash     before step 1 of `subscribe`, `pay.customers.create`, went out; then it ran again"
+        ),
+        "{}",
+        shown.stdout
+    );
+    // Interpreted, as `jadpo test` runs every test, so no `ran` line.
+    assert!(!shown.stdout.contains("  ran  "), "{}", shown.stdout);
+    let json = jadpo(&root, T0, &["trace", &id, "--json"]);
+    let document: serde_json::Value = serde_json::from_str(&json.stdout).expect("json");
+    let test = &document["data"]["test"];
+    assert_eq!(test["ran"], "interpreted", "{document}");
+    assert_eq!(
+        test["crash"],
+        serde_json::json!({
+            "action": "subscribe",
+            "step": 1,
+            "operation": "pay.customers.create",
+            "boundary": "before_send"
+        }),
+        "{document}"
+    );
+}
