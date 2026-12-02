@@ -789,6 +789,10 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             corpus_project(&crate::bulk_mail::files(), "compiled-bulk-mail").expect("it checks"),
         ),
         (
+            "documents rendered to HTML".into(),
+            corpus_project(&crate::documents::files(), "compiled-documents").expect("it checks"),
+        ),
+        (
             "an erasure".into(),
             corpus_project(&crate::erasure::files(), "compiled-erasure").expect("it checks"),
         ),
@@ -1223,6 +1227,10 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
         // A flag decided by tenant read for an invoice's company, in a
         // route and in a subscriber with no caller (chunk B17).
         "docs/language/16-built-in-services.md feature-flags-tenant",
+        // An invoice rendered to HTML in its layout, its values escaped
+        // and its `Html` sanitised (chunk C6).
+        "docs/language/16-built-in-services.md documents-invoice",
+        "documents rendered to HTML",
         "docs/language/21-ai.md ai-embed",
         "a key kept without key_ops",
         "an erasure",

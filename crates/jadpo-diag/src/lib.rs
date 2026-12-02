@@ -568,6 +568,8 @@ rules! {
         "A deployable's `runs:` lists something that isn't a trigger";
     DEPLOYABLE_UNSERVED: "deployable.unserved", area 14, Error, Agent,
         "No deployable serves an API the app has, or runs background work the app has";
+    DOCUMENTS_SETTINGS_INVALID: "documents.settings_invalid", area 16, Error, Agent,
+        "An application's `documents:` holds something it doesn't take, or a `layout:` that isn't a document layout";
     EFFECT_CALL_IN_LOOP: "effect.call_in_loop", area 3, Error, Agent,
         "An outside call is made for each item of a `for` loop, directly or through an action the loop calls";
     EFFECT_FUNCTION_CALLS_ACTION: "effect.function_calls_action", area 3, Error, Agent,
@@ -583,7 +585,7 @@ rules! {
     EMAIL_CONNECTION_REQUIRED: "email.connection_required", area 16, Error, Agent,
         "An action emits an email, or a feature sends one, but the application names no email connection";
     EMAIL_FIELD_UNUSED: "email.field_unused", area 16, Declinable, Agent,
-        "An email or partial has a field no template and no subject writes";
+        "An email, partial or document has a field no template and no subject writes";
     EMAIL_HEALTH_PROBLEM: "email.health_problem", area 16, Declinable, Agent,
         "An email's template fails a check of the mail health score";
     EMAIL_PARTIAL_INVALID: "email.partial_invalid", area 16, Error, Agent,
@@ -595,11 +597,11 @@ rules! {
     EMAIL_SETTINGS_INVALID: "email.settings_invalid", area 16, Error, Agent,
         "An application's `email:` or `display_name:` setting is invalid";
     EMAIL_TEMPLATE_MISSING: "email.template_missing", area 16, Error, Agent,
-        "An email has no template, or a template has no email";
+        "An email or a document has no template, or a template has neither";
     EMAIL_TEMPLATE_NOT_ALLOWED: "email.template_not_allowed", area 16, Error, Agent,
-        "An email template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
+        "An email's or a document's template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
     EMAIL_TEMPLATE_VALUE_INVALID: "email.template_value_invalid", area 16, Error, Agent,
-        "An email template writes out a value that isn't text, a number or an enum with wording, such as a date";
+        "An email's or a document's template writes out a value that isn't text, a number or an enum with wording, such as a date";
     EMAIL_UNSUBSCRIBE_MISSING: "email.unsubscribe_missing", area 16, Error, Agent,
         "A bulk email's template doesn't write its unsubscribe link";
     EVENT_EMIT_INVALID: "event.emit_invalid", area 12, Error, Agent,

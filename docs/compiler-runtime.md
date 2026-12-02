@@ -3835,6 +3835,23 @@ its output joined unescaped; `emails::include_cycles` refuses a cycle.
 `Effect::SentEmails` answers from the email connection's
 `Capability::caught()` as `SentEmail` records (`email::sent_email`).
 
+**Documents rendered to HTML** (area 16, "Documents"; chunk C6). A
+document (`Base::Document`, `FieldsBase::Document`) sits in a domain's
+`Folder::Documents`, its `.html` read as a record
+(`jadpo_db::is_document_template`); `documents::analysis` pairs each with
+its template and picks the layout (`documents: { layout: }`'s, or
+`shared/documents/layout.html`), and `documents::template_host` gives a
+document's template its `locale` and fields under the email template
+checks, with a `DocumentShape`. Its callable, keyed `document
+<domain>.<Type>`, takes the document and the locale: `lower_template`
+binds each field from the document with a `Var` of a `Field` read, and
+returns what it writes through the layout's callable, `document layout
+html`, given `content` and `locale`. `documents.html(document, locale:)`
+is `Body::document_html`, `Reach::Document`, lowered to a plain
+`Callee::Function` call of that callable, so both executors run it as
+any function and deployables reach it through `reachable_bodies`;
+nothing in the runtime is new.
+
 **Bulk mail** (area 16, "Bulk mail"; chunk L2e). `BulkEmailMessage` is
 read as `Base::EmailMessage` everywhere but the graph, whose
 `Base::BulkEmailMessage` keeps the kind in a type's identity;

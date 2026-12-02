@@ -88,7 +88,8 @@ pub struct Record {
 /// Whether a project-relative path is a record [`Record`] holds: a file in
 /// a migration's folder that isn't source, a generated record of any kind,
 /// one under its old name, a prompt's text in a `prompts/` folder (area
-/// 21), or an email's template in an `emails/` folder (area 16).
+/// 21), or an email's template in an `emails/` folder or a document's in
+/// a `documents/` folder (area 16).
 pub fn is_record(path: &str) -> bool {
     if record::kind_of(path).is_some() || record::renamed(path).is_some() {
         return true;
@@ -96,7 +97,7 @@ pub fn is_record(path: &str) -> bool {
     if places::is_package_data(path) {
         return true;
     }
-    if is_prompt_text(path) || is_prompt_recording(path) || is_email_template(path) {
+    if is_prompt_text(path) || is_prompt_recording(path) || is_template(path) {
         return true;
     }
     matches!(
@@ -165,6 +166,28 @@ pub fn is_email_template(path: &str) -> bool {
     EMAIL_TEMPLATE_EXTENSIONS
         .iter()
         .any(|extension| file.len() > extension.len() && file.ends_with(extension))
+}
+
+/// The extension of a document's template and of the document layout
+/// (area 16, "Documents").
+pub const DOCUMENT_TEMPLATE_EXTENSION: &str = ".html";
+
+/// Whether a project-relative path is a document's template (area 16,
+/// "Documents"): `<name>.html` in a domain's `documents/` folder, or the
+/// document layout's in `shared/documents/`.
+pub fn is_document_template(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    let file = match parts.as_slice() {
+        ["domains", _, "documents", file] | ["shared", "documents", file] => file,
+        _ => return false,
+    };
+    file.len() > DOCUMENT_TEMPLATE_EXTENSION.len() && file.ends_with(DOCUMENT_TEMPLATE_EXTENSION)
+}
+
+/// Whether a project-relative path is a template the compiler reads as a
+/// callable: an email's or a document's (area 16).
+pub fn is_template(path: &str) -> bool {
+    is_email_template(path) || is_document_template(path)
 }
 
 /// The project: its source files in path order, the paths of every other

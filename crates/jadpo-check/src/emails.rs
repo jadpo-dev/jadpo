@@ -263,6 +263,11 @@ pub enum Host {
     Partial(String),
     /// The shared layout.
     Layout,
+    /// A document's `.html`, by the name the tables know its type (area
+    /// 16, "Documents"; chunk C6).
+    Document(String),
+    /// The document layout.
+    DocumentLayout,
 }
 
 /// What one template is checked against.
@@ -277,6 +282,27 @@ pub struct TemplateHost {
     pub ownership: Ownership,
     /// How its callable is named: `email accounts.WelcomeEmail html`.
     pub label: String,
+    /// For a document's template, the document its callable is given and
+    /// the layout it hands what it writes to (chunk C6).
+    pub document: Option<crate::documents::DocumentShape>,
+}
+
+impl TemplateHost {
+    /// What the template is written for, in the reader's words.
+    pub fn noun(&self) -> &'static str {
+        match self.host {
+            Host::Document(_) | Host::DocumentLayout => "document",
+            _ => "email",
+        }
+    }
+
+    /// Where the values its template writes are worked out.
+    pub fn made(&self) -> &'static str {
+        match self.host {
+            Host::Document(_) | Host::DocumentLayout => "built",
+            _ => "emitted",
+        }
+    }
 }
 
 /// Whether a symbol is an email type the application sends.
@@ -1228,6 +1254,9 @@ pub fn analysis(db: &dyn Db, project: Project) -> Analysis {
 /// What the template at `path` is checked against, when it belongs to an
 /// email or is the layout.
 pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<TemplateHost> {
+    if jadpo_db::is_document_template(path) {
+        return crate::documents::template_host(db, project, path);
+    }
     let analysis = analysis(db, project);
     let html = path.ends_with(".html");
     let kind = if html { "html" } else { "text" };
@@ -1255,6 +1284,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             ],
             ownership: Ownership::Shared,
             label: format!("email layout {kind}"),
+            document: None,
         });
     }
     if let Some(partial) = analysis.partial_of(path) {
@@ -1264,6 +1294,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             names: partial.fields.clone(),
             ownership: partial.ownership.clone(),
             label: partial_label(&partial.name(), html),
+            document: None,
         });
     }
     let email = analysis.email_of(path)?;
@@ -1284,6 +1315,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
         names,
         ownership: email.ownership.clone(),
         label: format!("email {} {kind}", email_name(email)),
+        document: None,
     })
 }
 

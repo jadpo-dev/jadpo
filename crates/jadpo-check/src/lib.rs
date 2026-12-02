@@ -33,6 +33,7 @@ pub mod databases;
 pub mod declines;
 pub mod deployables;
 pub mod disk;
+pub mod documents;
 pub mod domain_move;
 pub mod emails;
 pub mod erasure;
@@ -460,6 +461,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
         out.extend(prompts::prompt_problems(db, project).iter().cloned());
         out.extend(emails::email_problems(db, project).iter().cloned());
+        out.extend(documents::problems(db, project).iter().cloned());
         out.extend(assets::asset_problems(db, project).iter().cloned());
         out.extend(personal_reads::unread_problems(db, project).iter().cloned());
         out.extend(disk::disk_problems(db, project).iter().cloned());

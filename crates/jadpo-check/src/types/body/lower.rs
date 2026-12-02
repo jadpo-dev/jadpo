@@ -155,13 +155,19 @@ pub(crate) const TEMPLATE_OUT: &str = "written";
 /// taking the names it is given and returning the text it writes, built
 /// up in one `var mut` from each piece of text, each value written out
 /// and each `{{ if }}` and `{{ for }}`.
+///
+/// A document's template (area 16, "Documents"; chunk C6) is given the
+/// document and the locale instead: it unpacks the document's fields into
+/// the names the template reads, and hands what it writes to the document
+/// layout's callable, when there is a layout, with the locale.
 pub(super) fn lower_template(
     checker: &Body<'_>,
     lookup: &Lookup<'_>,
     text: &str,
     template: &ast::Template,
-    html: bool,
+    host: &crate::emails::TemplateHost,
 ) -> typed::Body {
+    let html = host.html;
     let mut lower = Lower {
         facts: &checker.facts,
         names: lookup,
@@ -180,15 +186,26 @@ pub(super) fn lower_template(
         template_locale: None,
     };
     let mut body = typed::Body::default();
+    // A document's callable takes the document and the locale, the first
+    // two; its fields, after them, are set from the document.
+    let document = host.document.as_ref();
+    let mut unpacked: Vec<LocalId> = Vec::new();
     for (id, local) in checker.facts.locals.iter().enumerate() {
+        let field = document.is_some() && local.kind == LocalKind::Param && id > 1;
         body.locals.push(typed::Local {
             name: local.name.clone(),
             ty: type_ref(lookup, &local.ty),
-            kind: local_kind(local.kind),
+            kind: if field {
+                typed::LocalKind::Var
+            } else {
+                local_kind(local.kind)
+            },
             start: local.span.start,
             end: local.span.end,
         });
-        if local.kind == LocalKind::Param {
+        if field {
+            unpacked.push(LocalId(id as u32));
+        } else if local.kind == LocalKind::Param {
             body.params.push(LocalId(id as u32));
         }
     }
@@ -222,12 +239,62 @@ pub(super) fn lower_template(
             value: Some(empty),
         }),
     )];
+    // Each of a document's fields, read from the document it is given.
+    if let Some(document) = document {
+        let given = LocalId(0);
+        let given_ty = body.locals[0].ty.clone();
+        for local in &unpacked {
+            let (name, ty) = {
+                let local = &body.locals[local.0 as usize];
+                (local.name.clone(), local.ty.clone())
+            };
+            let receiver = lower.made(
+                (0, 0),
+                given_ty.clone(),
+                typed::Node::Expr(typed::Expr::Local(given)),
+            );
+            let field = crate::graph::field_key(lookup, &document.canonical, &[name]);
+            let value = lower.made(
+                (0, 0),
+                ty,
+                typed::Node::Expr(typed::Expr::Field { receiver, field }),
+            );
+            block.push(lower.made(
+                (0, 0),
+                TypeRef::Builtin(Prim::Unit),
+                typed::Node::Stmt(TypedStmt::Var {
+                    local: Some(*local),
+                    value: Some(value),
+                }),
+            ));
+        }
+    }
     block.extend(lower.template_parts(template.template_body(), &writing));
-    let written = lower.made(
+    let mut written = lower.made(
         (end, end),
         TypeRef::Builtin(Prim::Text),
         typed::Node::Expr(typed::Expr::Local(out)),
     );
+    // A document's HTML wrapped in the document layout, given the locale.
+    if let Some(layout) = document.and_then(|document| document.layout.clone()) {
+        let locale = locale.map(|locale| {
+            let ty = body.locals[locale.0 as usize].ty.clone();
+            lower.made(
+                (end, end),
+                ty,
+                typed::Node::Expr(typed::Expr::Local(locale)),
+            )
+        });
+        written = lower.made(
+            (end, end),
+            TypeRef::Builtin(Prim::Text),
+            typed::Node::Expr(typed::Expr::Call {
+                callee: Callee::Function(layout),
+                args: vec![Some(written), locale],
+                fallible: typed::Fallible::Never,
+            }),
+        );
+    }
     block.push(lower.made(
         (end, end),
         TypeRef::Builtin(Prim::Unit),
@@ -1589,6 +1656,9 @@ impl Lower<'_> {
             Reach::Schedule { action: None, .. } => Callee::Unknown,
             Reach::Translation { key, .. } => Callee::Translation(key.clone()),
             Reach::Prompt(key) => Callee::Prompt(key.clone()),
+            // A document rendered by its template's callable, which takes
+            // the document and the locale (area 16, "Documents").
+            Reach::Document(key) => Callee::Function(key.clone()),
             Reach::Generate {
                 prompt,
                 model,
@@ -1694,6 +1764,22 @@ impl Lower<'_> {
                     }
                 }
                 args
+            }
+            // `documents.html`'s document, then its `locale:` (area 16,
+            // "Documents"): the two its template's callable takes.
+            (Reach::Document(_), _) => {
+                let mut value = None;
+                let mut locale = None;
+                for arg in &arguments {
+                    let Some(given) = arg.expr() else { continue };
+                    let lowered = Some(self.expr(&given));
+                    match arg.name().as_ref().and_then(tree::name_text).as_deref() {
+                        None => value = value.or(lowered),
+                        Some("locale") => locale = locale.or(lowered),
+                        Some(_) => {}
+                    }
+                }
+                vec![value, locale]
             }
             // `ai.generate`'s prompt, its one value; its options and `as:`
             // are written out, so they are part of the call (chunk 5.5v3).
@@ -1898,6 +1984,7 @@ impl Lower<'_> {
             | Reach::FixtureFile { .. }
             | Reach::Translation { .. }
             | Reach::Prompt(_)
+            | Reach::Document(_)
             | Reach::Flag(_)
             | Reach::Generate { .. }
             | Reach::Stream { .. }
