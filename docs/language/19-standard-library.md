@@ -13636,7 +13636,7 @@ what Jadpo took from each, is in the
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Not built yet: the migration checks those values and refuses while one is stored |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Not built yet: its migration asks for the `backfill:` any column changing type takes |
 | A backfill of a new required amount of money | Not built yet: `toolchain.not_built_yet` names it |
-| What [Personal data](15-personal-data.md) does with each standard type's personal data category | Partly built: a field of such a type is hashed in logs and histories, and its reads are recorded when its category is sensitive ([What is built: Personal data](15-personal-data.md#what-is-built)). Not built yet: keeping it out of caches, which wait on the Redis driver |
+| What [Personal data](15-personal-data.md) does with each standard type's personal data category | Built: a field of such a type is hashed in logs and histories, and when its category is sensitive it is kept out of caches and its reads are recorded ([What is built: Personal data](15-personal-data.md#what-is-built)) |
 | The rest of geospatial and AI | Partly built: [What is built: Geospatial](20-geospatial.md#what-is-built) and [What is built: AI](21-ai.md#what-is-built) say which parts |
 
 ## Errors

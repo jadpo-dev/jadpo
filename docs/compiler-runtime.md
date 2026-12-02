@@ -6866,6 +6866,27 @@ stubs and names list are scanned too. Tests, including inline
 `#[cfg(test)] mod` blocks (the attribute itself, not a comment mentioning
 it), may use them.
 
+**The roadmap covers what isn't built** (decided by Richard, who accepted
+Claude's recommendation, 2026-12-01). `tools/checks/roadmap_coverage.py`,
+in the `docs` group with its tests, reads each area page's "What is built"
+table, the first table under that heading, as the status page and the
+primer do. Every row whose status starts Not built or Partly built must be
+named by an open chunk of `docs/roadmap.md`, a list item starting `[ ]`
+and its bold id, on the `Rows:` line that ends it: `area <n>, "<the start
+of the row's first cell>"`, more rows of one area as more quoted starts,
+entries separated by `;`. Backticks, links and line breaks are ignored,
+and a start names the row it matches whole or the one row it begins. It
+also fails when an open chunk names a row that says Built, a row its table
+lacks, a start two rows share, or an area with no table, so a chunk that
+finishes a row takes it off its `Rows:` as the row turns Built. Each
+failure names the page, the row, what the row says is missing and the
+entry to add. Coverage is by row, not by each thing a row lists: a row
+several chunks build is named by each, and stays Partly built, saying what
+is left, until the last of them. *Rejected:* matching a chunk's area
+sections to the rows, since a section and a row don't map one to one and a
+renamed heading would pass unseen; a marker on the area pages, which say
+only what is true of the language now, never which chunk builds it.
+
 | What | `tools/verify.py` runs |
 |---|---|
 | Code | `cargo fmt --check`, `clippy -D warnings`, `cargo test`, the dependency test, the name ban, docs `check` blocks, format idempotence over every example, wasm32 build of the runtime crates |

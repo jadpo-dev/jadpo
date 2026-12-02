@@ -386,6 +386,11 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         Step('benchmark load correctness', 'lint', ['cargo', 'test', '--locked', '--manifest-path', 'benchmarks/load/Cargo.toml', '--bin', 'load', '--test', 'protocol'], lane='cargo'),
         Step('benchmark load formatting', 'lint', ['rustfmt', '--edition', '2024', '--check', 'benchmarks/load/src/bin/load.rs', 'benchmarks/load/tests/protocol.rs'], lane='cargo'),
         Step('focused benchmark fixture', 'docs', [python, 'benchmarks/harness/check_fixture.py'], jadpo=True),
+        # Every "What is built" row that isn't built has an open roadmap
+        # chunk naming it (docs/compiler-runtime.md §2.7, "The roadmap
+        # covers what isn't built"), and the check's own tests.
+        Step('roadmap covers what isn\'t built', 'docs', [python, 'tools/checks/roadmap_coverage.py', '--check']),
+        Step('roadmap coverage check', 'docs', [python, 'tools/checks/roadmap_coverage_test.py']),
         Step('example names', 'lint', [python, 'tools/checks/example_names.py', '--check']),
         # The workflow `jadpo ci init github` writes passes actionlint, the
         # one fetched by its pinned SHA-256 when none is installed (area 14,
