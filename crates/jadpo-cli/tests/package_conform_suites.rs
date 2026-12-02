@@ -468,22 +468,22 @@ fn a_capability_the_package_doesnt_fill_is_named() {
 #[test]
 fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
     let root = folder("mappings");
-    let home = "shared/providers/acme_search/v1";
+    let home = "shared/providers/acme_checks/v1";
     write(&root, "app.jadpo", "application {}\n");
     write(
         &root,
         &format!("{home}/package.jadpo"),
-        "/// Acme's search engine.\npackage AcmeSearch.v1 {\n    licence: Licence.proprietary\n    jadpo: \"1.0\"\n}\n",
+        "/// Acme's bot checks.\npackage AcmeChecks.v1 {\n    licence: Licence.proprietary\n    jadpo: \"1.0\"\n}\n",
     );
     write(
         &root,
         &format!("{home}/provider.jadpo"),
-        "/// Acme's search API. The connection gives its address in `host:`.\nprovider {\n    protocol: Protocol.json_http\n}\n",
+        "/// Acme's bot-check API. The connection gives its address in `host:`.\nprovider {\n    protocol: Protocol.json_http\n}\n",
     );
     write(
         &root,
-        &format!("{home}/provides/search.jadpo"),
-        "/// Fills `search`.\nprovide search {\n    upsert: {\n        call: documents.put\n        input: {\n            id: record.id\n            words: lower(record.words)\n            boost: 2 + 1\n            tags: [\"a\", -1, Kind.plain]\n        }\n    }\n}\n",
+        &format!("{home}/provides/bot_check.jadpo"),
+        "/// Fills `bot_check`.\nprovide bot_check {\n    upsert: {\n        call: documents.put\n        input: {\n            id: record.id\n            words: lower(record.words)\n            boost: 2 + 1\n            tags: [\"a\", -1, Kind.plain]\n        }\n    }\n}\n",
     );
     write(
         &root,
@@ -516,7 +516,7 @@ fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
     assert_eq!(
         has(
             "toolchain.not_built_yet",
-            "A package filling `search` isn't built yet"
+            "A package filling `bot_check` isn't built yet"
         ),
         1,
         "{found:?}"
@@ -524,7 +524,7 @@ fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
     assert_eq!(
         has(
             "package.provider_invalid",
-            "`provide search` computes a value"
+            "`provide bot_check` computes a value"
         ),
         2,
         "{found:?}"

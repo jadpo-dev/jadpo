@@ -263,12 +263,33 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         }
         None => Rc::clone(&fake) as Rc<dyn Capability>,
     };
+    // A search engine's connection searches on PostgreSQL in the engine's
+    // place (area 13, "Search"; chunk C4), its own operations still
+    // answered by the package's fake.
+    let engines: Vec<String> = plan
+        .events()
+        .map(|events| {
+            events
+                .plan
+                .search
+                .engines
+                .iter()
+                .map(|engine| engine.connection.clone())
+                .collect()
+        })
+        .unwrap_or_default();
     let faked = plan
         .provider_connections()
         .into_iter()
         .filter(|connection| !mail.contains(connection) && !publishers.contains(connection))
         .fold(faked, |faked, connection| {
-            faked.with(connection, Rc::clone(&answering))
+            if engines.iter().any(|engine| engine == connection) {
+                let searching: Rc<dyn Capability> =
+                    Rc::new(crate::search::PostgresSearch::new(Rc::clone(&answering)));
+                faked.with(connection, searching)
+            } else {
+                faked.with(connection, Rc::clone(&answering))
+            }
         });
     let faked = match &once.record {
         Some(record) => faked.with_record(Rc::clone(record)),

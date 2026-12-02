@@ -30,6 +30,11 @@ pub struct EventsPlan {
     /// an entity's `webhooks:` lists has a subscriber whose target is
     /// [`Target::Webhooks`] naming it.
     pub webhooks: Vec<crate::outgoing::WebhooksPlan>,
+    /// Each entity whose words an engine keeps (area 16, "An engine
+    /// instead of PostgreSQL"; chunk C4): each has a subscriber whose
+    /// target is [`Target::Search`].
+    #[serde(default)]
+    pub search: crate::search::EnginesPlan,
 }
 
 impl EventsPlan {
@@ -141,7 +146,8 @@ impl SubscriberPlan {
             Target::Capability { connection, .. }
             | Target::Email { connection }
             | Target::Publish { connection, .. }
-            | Target::Files { connection } => {
+            | Target::Files { connection }
+            | Target::Search { connection, .. } => {
                 vec![connection.clone()]
             }
             Target::Action { .. } => self.connections.clone(),
@@ -237,6 +243,13 @@ pub enum Target {
     /// sends the capability's [`crate::files::DELETE`] for its key, which
     /// a repeat sends again safely, then records the bytes gone.
     Files { connection: String },
+    /// A record whose words the engine `connection` keeps, kept there as
+    /// it now is or taken out once it is gone (area 16, "An engine instead
+    /// of PostgreSQL"; chunk C4): the event is
+    /// [`crate::search::CHANGED`], and its delivery reads the record and
+    /// sends the mapping's upsert or remove, which a repeat sends again
+    /// safely.
+    Search { entity: String, connection: String },
     /// A person's erasure applied in `store`, which isn't their own, after
     /// the main commit (area 15, "What erasure reaches"; chunk P4c): the
     /// event is [`crate::erasure::PERSON_ERASED`], and its delivery runs

@@ -1,0 +1,6 @@
+/// The words every document found must match, and the terms each must
+/// hold.
+public type BoolQuery = Object {
+    must: SimpleQuery
+    filter: List<TermFilter>
+}

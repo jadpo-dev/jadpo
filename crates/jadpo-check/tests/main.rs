@@ -135,6 +135,7 @@ mod schedule_checks;
 mod schedules;
 mod scopes;
 mod search;
+mod search_engines;
 mod secret_boundaries;
 mod secrets;
 mod security_records;
