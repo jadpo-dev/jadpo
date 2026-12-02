@@ -80,6 +80,9 @@ pub struct DeliveryAttempt<'a> {
     /// The code its failure or fault ended it with, when it didn't
     /// succeed.
     pub code: Option<&'a str>,
+    /// What its run did, when its context kept a timeline: the spans
+    /// [`crate::timeline::attempt_spans`] gives (chunk E2).
+    pub spans: Option<&'a serde_json::Value>,
 }
 
 /// A part of an invocation `jadpo watch` shows (area 17, "Watching code

@@ -9,10 +9,10 @@ WHERE "id" = $3
   AND ($5::text IS NULL OR "xmin"::text = $5)
   AND FALSE
 RETURNING "id", "board_id", "stage", "published_at", "archived_at", "changed_at"
--- $1: literal Text("archived") as Text
+-- $1: variant Text("archived") as Text
 -- $2: clock.now as Timestamp
 -- $3: input 0.id as Uuid
--- $4: literal Text("live") as Text
+-- $4: variant Text("live") as Text
 -- $5: literal Null(Text) as Text
 -- returns: uuid, uuid, enum Stage, instant, instant, instant
 -- refused by when: Card.archive: conflict arm 0

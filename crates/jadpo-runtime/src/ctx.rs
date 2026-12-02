@@ -792,6 +792,17 @@ impl<'p> Ctx<'p> {
         Some(Box::new(watch.taken()))
     }
 
+    /// Keeps in its timeline, under the write running now, the version a
+    /// write made from an old copy expected and the one its record holds
+    /// (area 6, "A change made from an old copy"; chunk E2).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_version(&self, expected: i64, found: i64) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.version(expected, found);
+        }
+    }
+
     /// Keeps the failure that ended the invocation in its timeline.
     #[cold]
     #[inline(never)]

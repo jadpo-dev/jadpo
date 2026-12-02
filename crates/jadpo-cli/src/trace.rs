@@ -327,6 +327,9 @@ pub(crate) fn delivery_document(attempt: &jadpo_runtime::call_log::DeliveryAttem
         "ms": attempt.ms,
         "outbox": jadpo_runtime::uuid_text(&attempt.outbox),
         "code": attempt.code,
+        // What its run did (chunk E2).
+        "spans": attempt.spans.cloned().unwrap_or_else(|| json!([])),
+        "steps": from_term(&crate::dev::steps_json(attempt.steps)),
     })
 }
 
@@ -513,7 +516,7 @@ pub fn trace(call: &Call) -> Reply {
             .collect()
     };
     let trace = document["traceId"].as_str().unwrap_or_default();
-    let deliveries: Vec<Value> = if trace.is_empty() || document.get("test").is_some() {
+    let mut deliveries: Vec<Value> = if trace.is_empty() || document.get("test").is_some() {
         Vec::new()
     } else {
         lines(&root, DELIVERIES)
@@ -521,6 +524,14 @@ pub fn trace(call: &Call) -> Reply {
             .filter(|delivery| delivery["traceId"].as_str() == Some(trace))
             .collect()
     };
+    // A subscriber's run names its reads from the sources on disk.
+    for delivery in &mut deliveries {
+        name_reads(
+            delivery,
+            &|file| std::fs::read_to_string(root.join(file)).ok(),
+            None,
+        );
+    }
     let shown = Shown {
         document: &document,
         calls: &calls,
@@ -742,13 +753,92 @@ impl Shown<'_> {
             }
             out.push(line);
         }
-        let spans = spans(document);
-        let mut calls = self.calls.iter();
         let steps = document["steps"].as_array().cloned().unwrap_or_default();
+        let mut calls = self.calls.iter();
+        self.spans_into(spans(document), &steps, &mut calls, 2, &mut out, &mut cut);
+        if let Some(failure) = document["failure"].as_object() {
+            let mut line = label(4, "fail", Some(Token::Failure));
+            line.push(Bit::Painted(
+                Token::Failure,
+                format!(
+                    "{:<22}",
+                    failure["name"].as_str().unwrap_or_default().to_string()
+                ),
+            ));
+            if let Some(place) = failure["place"].as_str() {
+                line.push(muted(format!("  {place}")));
+            }
+            out.push(line);
+        }
+        if let Some(fault) = document["fault"].as_object() {
+            let mut line = label(2, "fault", Some(Token::Failure));
+            line.push(Bit::Painted(
+                Token::Failure,
+                fault["classification"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            ));
+            out.push(line);
+            for frame in fault["frames"].as_array().into_iter().flatten() {
+                out.push(vec![
+                    text(" ".repeat(VALUE)),
+                    muted(frame.as_str().unwrap_or_default()),
+                ]);
+            }
+        }
+        out.push(vec![text("  "), text(self.outcome())]);
+        for delivery in self.deliveries {
+            let mut line = label(2, "then", None);
+            line.push(text(format!(
+                "{:<22}",
+                delivery["subscriber"].as_str().unwrap_or_default()
+            )));
+            let (symbol, token, word) =
+                crate::dev::attempt_state(delivery["state"].as_str().unwrap_or_default());
+            line.push(text("  "));
+            line.push(Bit::Symbol(symbol, token));
+            line.push(Bit::Painted(token, word.to_string()));
+            if let Some(ms) = delivery["ms"].as_u64() {
+                line.push(muted(format!("  {ms} ms")));
+            }
+            line.push(muted(format!(
+                "  on {}",
+                event_name(delivery["event"].as_str().unwrap_or_default())
+            )));
+            out.push(line);
+            // What the subscriber's run did: its action, its queries and
+            // writes, its steps (chunk E2).
+            let steps = delivery["steps"].as_array().cloned().unwrap_or_default();
+            self.spans_into(
+                spans(delivery),
+                &steps,
+                &mut std::iter::empty(),
+                4,
+                &mut out,
+                &mut cut,
+            );
+        }
+        (out, cut)
+    }
+
+    /// `spans` nested as they ran, from `base`: each action with the steps
+    /// it reached under a record, each read and write with its statements,
+    /// and each provider call with what was sent and answered.
+    fn spans_into<'c>(
+        &self,
+        spans: &[Value],
+        steps: &[Value],
+        calls: &mut impl Iterator<Item = &'c crate::dev_calls::Entry>,
+        base: usize,
+        out: &mut Vec<Line>,
+        cut: &mut bool,
+    ) {
+        let document = self.document;
         let mut stepped = BTreeSet::new();
         for (at, span) in spans.iter().enumerate() {
             let depth = depth(spans, at);
-            let indent = 2 + 2 * depth;
+            let indent = base + 2 * depth;
             match span["kind"].as_str().unwrap_or_default() {
                 "action" => {
                     let name = span["name"].as_str().unwrap_or_default();
@@ -802,7 +892,7 @@ impl Shown<'_> {
                         let room = 80usize.saturating_sub(at);
                         out.push(vec![
                             text(" ".repeat(at)),
-                            self.fit(Some(Token::Muted), sql, &mut cut, room),
+                            self.fit(Some(Token::Muted), sql, cut, room),
                         ]);
                         let params: Vec<String> = one["params"]
                             .as_array()
@@ -822,9 +912,20 @@ impl Shown<'_> {
                         if !params.is_empty() {
                             out.push(vec![
                                 text(" ".repeat(at)),
-                                self.fit(Some(Token::Muted), params.join("  "), &mut cut, room),
+                                self.fit(Some(Token::Muted), params.join("  "), cut, room),
                             ]);
                         }
+                    }
+                    // A write refused for a changed version: the version it
+                    // expected and the one its record holds (chunk E2).
+                    if let Some(version) = span["version"].as_object() {
+                        let mut line = label(at, "version", None);
+                        line.push(text(format!(
+                            "expected {}, found {}",
+                            version.get("expected").unwrap_or(&Value::Null),
+                            version.get("found").unwrap_or(&Value::Null)
+                        )));
+                        out.push(line);
                     }
                 }
                 "call" => {
@@ -874,11 +975,11 @@ impl Shown<'_> {
                         }
                         let mut row = label(at, "sent", None);
                         let room = 80usize.saturating_sub(at + 8);
-                        row.push(self.fit(None, sent, &mut cut, room));
+                        row.push(self.fit(None, sent, cut, room));
                         out.push(row);
                         if let Some(answer) = &entry.answer {
                             let mut row = label(at, "answer", None);
-                            row.push(self.fit(None, compact(answer), &mut cut, room));
+                            row.push(self.fit(None, compact(answer), cut, room));
                             out.push(row);
                         }
                     }
@@ -887,64 +988,11 @@ impl Shown<'_> {
             }
         }
         // Steps of an action no span named.
-        for step in &steps {
+        for step in steps {
             if !stepped.contains(step["action"].as_str().unwrap_or_default()) {
-                out.push(step_line(4, step));
+                out.push(step_line(base + 2, step));
             }
         }
-        if let Some(failure) = document["failure"].as_object() {
-            let mut line = label(4, "fail", Some(Token::Failure));
-            line.push(Bit::Painted(
-                Token::Failure,
-                format!(
-                    "{:<22}",
-                    failure["name"].as_str().unwrap_or_default().to_string()
-                ),
-            ));
-            if let Some(place) = failure["place"].as_str() {
-                line.push(muted(format!("  {place}")));
-            }
-            out.push(line);
-        }
-        if let Some(fault) = document["fault"].as_object() {
-            let mut line = label(2, "fault", Some(Token::Failure));
-            line.push(Bit::Painted(
-                Token::Failure,
-                fault["classification"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string(),
-            ));
-            out.push(line);
-            for frame in fault["frames"].as_array().into_iter().flatten() {
-                out.push(vec![
-                    text(" ".repeat(VALUE)),
-                    muted(frame.as_str().unwrap_or_default()),
-                ]);
-            }
-        }
-        out.push(vec![text("  "), text(self.outcome())]);
-        for delivery in self.deliveries {
-            let mut line = label(2, "then", None);
-            line.push(text(format!(
-                "{:<22}",
-                delivery["subscriber"].as_str().unwrap_or_default()
-            )));
-            let (symbol, token, word) =
-                crate::dev::attempt_state(delivery["state"].as_str().unwrap_or_default());
-            line.push(text("  "));
-            line.push(Bit::Symbol(symbol, token));
-            line.push(Bit::Painted(token, word.to_string()));
-            if let Some(ms) = delivery["ms"].as_u64() {
-                line.push(muted(format!("  {ms} ms")));
-            }
-            line.push(muted(format!(
-                "  on {}",
-                event_name(delivery["event"].as_str().unwrap_or_default())
-            )));
-            out.push(line);
-        }
-        (out, cut)
     }
 
     /// `POST /todos/0192…/complete  409 todo_mutation_conflict  41 ms
@@ -1071,7 +1119,8 @@ fn depth(spans: &[Value], at: usize) -> usize {
     depth
 }
 
-/// A step under its action: `step    2 sheets.put  live  answered`.
+/// A step under its action: `step    2 sheets.put  live  recorded · sent ·
+/// answered`.
 fn step_line(indent: usize, step: &Value) -> Line {
     let mut line = label(indent, "step", None);
     line.push(text(format!(
@@ -1084,17 +1133,35 @@ fn step_line(indent: usize, step: &Value) -> Line {
     {
         line.push(muted(format!("  {source}")));
     }
+    // The states its record kept while it was under way, then its last
+    // (chunk E2): `recorded · sent · answered`.
+    let trail: Vec<String> = step["trail"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|word| word.replace('_', " "))
+        .collect();
+    if !trail.is_empty() {
+        line.push(muted(format!("  {} ·", trail.join(" · "))));
+    }
     let (token, word) = match step["state"].as_str().unwrap_or_default() {
         "failed" => (
             Token::Failure,
             step["code"].as_str().unwrap_or("failed").to_string(),
         ),
+        // Stopped before it went out, or before its answer was kept.
         "in_doubt" => (Token::Warning, "in doubt".to_string()),
+        "recorded" | "sent" => (
+            Token::Warning,
+            step["state"].as_str().unwrap_or_default().to_string(),
+        ),
         "diverged" => (Token::Decision, "diverged".to_string()),
         "outcome_unknown" => (Token::Decision, "outcome unknown".to_string()),
         other => (Token::Muted, other.replace('_', " ")),
     };
-    line.push(Bit::Painted(token, format!("  {word}")));
+    let gap = if trail.is_empty() { "  " } else { " " };
+    line.push(Bit::Painted(token, format!("{gap}{word}")));
     line
 }
 
@@ -1197,6 +1264,65 @@ POST /todos/0192…/done  409 todo_already_done  41 ms  as user 0192…a7
             Flags::of(&document, &unindexed).words(),
             "3 queries · no index"
         );
+    }
+
+    /// A write refused for a changed version shows both versions; each
+    /// step shows the states its record kept while it was under way; and
+    /// a subscriber's run shows its own action and queries under its
+    /// `then` line.
+    #[test]
+    fn a_refused_version_steps_under_way_and_a_subscribers_queries_are_shown() {
+        let mut document = document();
+        document["spans"] = json!([
+            { "kind": "action", "name": "edit_note", "place": "domains/planning/actions/edit_note.jadpo:6",
+              "parent": null, "ms": 4, "rows": null, "ended": "failed", "code": "note_changed", "statements": [] },
+            { "kind": "write", "name": "Note.update", "place": "domains/planning/actions/edit_note.jadpo:7",
+              "parent": 0, "ms": 2, "rows": 0, "ended": "failed", "code": "note_changed",
+              "version": { "expected": 1, "found": 2 },
+              "statements": [{ "sql": "UPDATE \"note\" SET \"text\" = $2 WHERE \"id\" = $1", "params": ["open"], "rows": 0 }] }
+        ]);
+        document["steps"] = json!([
+            { "action": "edit_note", "step": 1, "operation": "pay.customers.create", "state": "answered",
+              "trail": ["recorded", "sent"], "source": "live" },
+            { "action": "edit_note", "step": 2, "operation": "sheets.put", "state": "recorded",
+              "trail": [], "source": null }
+        ]);
+        document["failure"] = Value::Null;
+        let deliveries = [json!({
+            "subscriber": "read_added", "state": "succeeded", "ms": 3, "event": "TodoAdded",
+            "spans": [
+                { "kind": "action", "name": "note_added", "place": "domains/planning/actions/note_added.jadpo:7",
+                  "parent": null, "ms": 3, "rows": null, "ended": "value", "code": null, "statements": [] },
+                { "kind": "read", "name": "find_todo", "place": "domains/planning/actions/note_added.jadpo:8",
+                  "parent": 0, "ms": 2, "rows": 1, "ended": "value", "code": null,
+                  "statements": [{ "sql": "SELECT \"id\" FROM \"todo\" WHERE \"id\" = $1", "params": ["0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7"], "rows": 1 }] }
+            ]
+        })];
+        let shown = Shown {
+            document: &document,
+            calls: &[],
+            deliveries: &deliveries,
+            full: false,
+        };
+        let text = plain(shown.lines().0);
+        let expected = "\
+POST /todos/0192…/done  409 todo_already_done  41 ms  as user 0192…a7
+  route     domains/planning/routes/todos.jadpo:31
+  action    edit_note                 4 ms  domains/planning/actions/edit_note.jadpo:6
+    step    1 pay.customers.create  live  recorded · sent · answered
+    step    2 sheets.put  recorded
+    write   Note.update               2 ms  0 rows  note_changed
+            UPDATE \"note\" SET \"text\" = $2 WHERE \"id\" = $1
+            $1 open
+            version  expected 1, found 2
+  wrote nothing; no events emitted
+  then      read_added              succeeded  3 ms  on TodoAdded
+    action  note_added                3 ms  domains/planning/actions/note_added.jadpo:7
+      query  find_todo                 2 ms  1 row
+             SELECT … FROM \"todo\" WHERE \"id\" = $1
+             $1 0192…a7
+";
+        assert_eq!(text, expected);
     }
 
     #[test]

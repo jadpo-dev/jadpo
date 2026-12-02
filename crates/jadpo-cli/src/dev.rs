@@ -879,6 +879,8 @@ fn step_line(shown: &jadpo_runtime::steps::Shown, paint: &dyn Fn(Token, &str) ->
         trace.push_str(&format!(" {} ·", source.word()));
     }
     let word = match &shown.state {
+        StepState::Recorded => paint(Token::Warning, "recorded"),
+        StepState::Sent => paint(Token::Warning, "sent"),
         StepState::Replayed => paint(Token::Muted, "replayed"),
         StepState::Answered => paint(Token::Muted, "answered"),
         StepState::Failed(code) => paint(Token::Failure, code),
@@ -898,6 +900,11 @@ pub(crate) fn steps_json(runs: &[jadpo_runtime::steps::RunSteps]) -> Json {
                 ("step", Json::from(shown.position as usize)),
                 ("operation", Json::from(shown.operation.as_str())),
                 ("state", Json::from(shown.state.word())),
+                // The states it was under way in first (chunk E2).
+                (
+                    "trail",
+                    Json::array(shown.trail.iter().map(|state| Json::from(state.word()))),
+                ),
                 (
                     "code",
                     match &shown.state {
@@ -2797,6 +2804,7 @@ mod tests {
             position,
             operation: operation.to_string(),
             state,
+            trail: Vec::new(),
             source,
         }
     }
@@ -2934,8 +2942,8 @@ mod tests {
         assert_eq!(
             document["data"]["steps"],
             serde_json::json!([
-                { "action": "subscribe", "step": 1, "operation": "pay.customers.create", "state": "replayed", "code": null, "source": "replayed" },
-                { "action": "subscribe", "step": 2, "operation": "pay.subscriptions.create", "state": "diverged", "code": null, "source": null },
+                { "action": "subscribe", "step": 1, "operation": "pay.customers.create", "state": "replayed", "trail": [], "code": null, "source": "replayed" },
+                { "action": "subscribe", "step": 2, "operation": "pay.subscriptions.create", "state": "diverged", "trail": [], "code": null, "source": null },
             ])
         );
     }

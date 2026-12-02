@@ -336,19 +336,7 @@ work below (Richard, 2026-11-08).
    - [x] **E1 Path IDs on requests and `jadpo path`**: area 16, "Path IDs" and "The manifest protocol", and its notes, "How a request's path is written" to "`jadpo path`"; area 14, "`jadpo path`"; compiler-runtime §2.6, "Request paths".
    - [x] **E1b Path coverage in `jadpo test` and `jadpo replay`**: area 17, "Coverage by path" and "Replaying a production request", and its notes, "How path coverage is counted" to "How `jadpo replay` runs"; area 14, "`jadpo replay`"; compiler-runtime §2.6, "Path coverage and recorded requests".
    - [x] **E1c Production evidence in review**: area 17, "Coverage by path", "Production in review" and "Query cost of a change", and its notes, "Production path counts as an input" to "Metrics for each flag value's path"; area 16, "Where path IDs go"; area 14, "`jadpo test`" and "`jadpo approval`"; compiler-runtime §2.6, "Webhook paths, per-path metrics and production counts"; `cli.production_counts`.
-   - [ ] **E2 What a timeline doesn't show yet** `opus · high`: area 17,
-     "The request timeline in `jadpo dev`" and "Running a query or action:
-     `jadpo call`"; area 12, "Several changing calls in one action". An
-     enum's variant among a statement's parameters shown as its variant
-     rather than hashed as text is; each step's state as its record keeps it
-     while it is under way (answered, replayed, failed, in doubt, diverged,
-     outcome unknown); a write refused for a changed revision showing both
-     revisions; a subscriber's run showing its own queries; and the
-     subscribers a committed `jadpo call`'s events run listed under its
-     timeline. Done when `jadpo trace` shows each of these for a request a
-     test makes.
-     Rows: area 17, "The request timeline and `jadpo trace`", "`jadpo
-     call`".
+   - [x] **E2 What a timeline doesn't show yet**: area 17, "What is built", and its notes, "What a timeline shows, as built"; compiler-runtime, "Request timelines".
    - [x] **E3 The rest of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` explains action lines, sign-in and production"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
    - [ ] **E4 `jadpo incident` for another release's build** `opus · high`:
      area 17, "Production incidents after the code has changed"; area 18, "A
@@ -369,14 +357,7 @@ work below (Richard, 2026-11-08).
      the base commit's build, as `jadpo approval` builds the before side.
      Done when a hand-written registry or lock line is `record.edited`.
      Rows: area 18, "`.jadpo_record` files".
-   - [ ] **T7 A domain split that moves its thresholds and wording**
-     `opus · high`: area 14, "`jadpo domain`"; area 16, "Writing a
-     threshold"; area 10, "Where translations live". `jadpo domain split`
-     moving a domain's `monitoring.jadpo` thresholds and language files with
-     what they name, so a split whose thresholds watch, or whose wordings
-     word, what moves no longer stops with the error it would leave. Done
-     when such a split passes `jadpo check`.
-     Rows: area 14, "Commands".
+   - [x] **T7 A domain split that moves its thresholds and wording**: area 14, "`jadpo domain`", and its notes, "How a split divides a domain's thresholds and wording"; area 16, "Writing a threshold"; area 10, "Where translations live".
    - [ ] **T8 A scheduled contract run in generated CI** `opus · high`
      **needs a maintainer** to decide what the generated workflow holds,
      since today it holds no secrets: area 14, "Generated CI"; area 11,
