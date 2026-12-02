@@ -35,6 +35,36 @@ pub struct Swap {
     pub parts: Vec<(String, Option<String>)>,
 }
 
+/// A rule across an entity's fields that a backfill worked out in Jadpo
+/// holds each record it would write to, before it writes (area 5, "Rules
+/// across an entity's fields"; chunk Q18), as a write is held: the record
+/// as it would be once filled, each field from where the batch has it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HeldRule {
+    /// `Course.enough_seats`.
+    pub name: String,
+    pub rule: crate::across::CrossRule,
+    /// Each of the entity's fields, in the order it declares them, as the
+    /// rule's locals number them.
+    pub fields: Vec<RuleField>,
+}
+
+/// Where a field of the record a backfill would write comes from, for a
+/// [`HeldRule`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RuleField {
+    /// The value the backfill works out.
+    Written,
+    /// The stored field read at `at` among the fields the batch reads.
+    /// `filled` when this migration fills it too: a row still without a
+    /// value waits for that backfill, which holds the record to the rule
+    /// once it has one. `refit` when this migration refits it: a stored
+    /// value its rules now refuse waits for the refit the same way.
+    Read { at: u32, filled: bool, refit: bool },
+    /// A field the rule doesn't read.
+    Unread,
+}
+
 /// The line that opens a backfill filled in batches (area 5, "Computed
 /// backfills"; chunk 5.6b), as `jadpo migrate new` writes it: the field
 /// and how each batch is worked out, then two statements, one counting

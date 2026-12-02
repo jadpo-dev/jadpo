@@ -587,17 +587,25 @@ pub(crate) fn reseals(
             });
         }
         // The secrets of the addresses its records register for outgoing
-        // webhooks, sealed beside them (area 16; chunk C1b).
+        // webhooks, sealed beside them (area 16; chunk C1b): its own
+        // alone, since another entity's records may keep theirs in the
+        // same table (chunk C1c).
         if entity.webhooks {
             let table = jadpo_std::system::WEBHOOK_ADDRESSES.table;
             out.push(jadpo_std::write::ResealPlan {
                 field: format!("{}.{}", entity.name, jadpo_std::outgoing::SECTION),
                 store: store.clone(),
                 bound: jadpo_std::outgoing::SECRET_BOUND.to_string(),
-                select: text::reseal_select(table, "secret", jadpo_std::write::RESEAL_BATCH),
+                select: jadpo_sql::outgoing::reseal_select(
+                    &entity.table,
+                    jadpo_std::write::RESEAL_BATCH,
+                ),
                 update: text::reseal_update(table, "secret"),
-                count: text::reseal_count(table, "secret"),
-                probe: text::reseal_probe(table, "secret", jadpo_std::write::KEY_PROBE),
+                count: jadpo_sql::outgoing::reseal_count(&entity.table),
+                probe: jadpo_sql::outgoing::reseal_probe(
+                    &entity.table,
+                    jadpo_std::write::KEY_PROBE,
+                ),
             });
         }
     }

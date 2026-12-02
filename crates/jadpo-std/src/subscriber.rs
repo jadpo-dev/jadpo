@@ -25,10 +25,11 @@ pub struct EventsPlan {
     /// What a data request's steps need (area 15, "Data requests"): its
     /// subscriber's target is [`Target::PrivacySteps`].
     pub privacy: Option<crate::privacy::PrivacySteps>,
-    /// The entity whose records register addresses for outgoing webhooks
-    /// (area 16; chunk C1b): each event its `webhooks:` lists has a
-    /// subscriber whose target is [`Target::Webhooks`].
-    pub webhooks: Option<crate::outgoing::WebhooksPlan>,
+    /// The entities whose records register addresses for outgoing
+    /// webhooks (area 16; chunks C1b and C1c), in name order: each event
+    /// an entity's `webhooks:` lists has a subscriber whose target is
+    /// [`Target::Webhooks`] naming it.
+    pub webhooks: Vec<crate::outgoing::WebhooksPlan>,
 }
 
 impl EventsPlan {
@@ -199,7 +200,12 @@ pub enum Target {
     /// event's field `holder`, and each address is sent the event under
     /// `type_name`, signed with its own secret, through the runtime-owned
     /// [`crate::outgoing::CONNECTION`].
-    Webhooks { type_name: String, holder: String },
+    Webhooks {
+        /// The entity whose records' addresses receive it.
+        entity: String,
+        type_name: String,
+        holder: String,
+    },
     /// A file's bytes deleted from the store of files `connection` once
     /// no record holds it (area 16, "Deleting and erasing"; chunk B3):
     /// the event is [`crate::files::FILE_RELEASED`], and its delivery

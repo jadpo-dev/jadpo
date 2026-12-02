@@ -6025,7 +6025,8 @@ connection is, so it needs no exception. Receiving a webhook is
 
 The customer's entity lists, in `webhooks:`, the events its records'
 addresses receive. Here each stall on a market hears of the orders placed
-with it, at the addresses its trader registers:
+with it, at the addresses its trader registers, and each trader hears of
+their own payouts at addresses of their own:
 
 `app.jadpo`:
 
@@ -6065,13 +6066,20 @@ config {
 `domains/market/entities/trader.jadpo`:
 
 ```jadpo check project=outgoing-webhooks file=domains/market/entities/trader.jadpo
-/// Someone who trades on the market.
+use market/events { PayoutSent }
+
+/// Someone who trades on the market, whose own systems hear of their
+/// payouts.
 public entity Trader {
     id: Uuid
     handle: Text {
         min_length: 3
         max_length: 40
         unique: true
+    }
+
+    webhooks: {
+        events: [PayoutSent]
     }
 
     policy: {
@@ -6123,6 +6131,19 @@ public type OrderPlaced = Event {
         max_length: 20
     }
     ordered_at: Instant
+}
+```
+
+`domains/market/events/payout_sent.jadpo`:
+
+```jadpo check project=outgoing-webhooks file=domains/market/events/payout_sent.jadpo
+use market/entities { Trader }
+
+/// A trader was paid what their stalls took.
+public type PayoutSent = Event {
+    wire_name: "payout.sent"
+    trader_id: Trader.id
+    paid_at: Instant
 }
 ```
 
@@ -6248,6 +6269,19 @@ action list_webhooks(stall_id: Stall.id) -> WebhookList {
 }
 ```
 
+```jadpo check project=outgoing-webhooks file=domains/market/actions/pay_trader.jadpo hidden
+use market/entities { Trader }
+use market/events { PayoutSent }
+
+/// Pays a trader, whose addresses hear of it.
+action pay_trader(trader_id: Trader.id) -> Unit {
+    emit PayoutSent {
+        trader_id: trader_id
+        paid_at: clock.now
+    }
+}
+```
+
 ```jadpo check project=outgoing-webhooks file=domains/market/actions/place_order.jadpo hidden migrate=initial
 use market/entities { Stall }
 use market/events { OrderPlaced }
@@ -6296,12 +6330,18 @@ test "a stall's address is registered and hears of its orders" {
   which names the record whose addresses receive it, so an event never
   reaches another customer's address. An event with no such field, with
   two, or with one that may be `none`, is
-  [`publishing.invalid`](../errors/publishing.invalid.md). The records of
-  one entity register addresses: `webhooks:` on a second entity is
-  `toolchain.not_built_yet`.
+  [`publishing.invalid`](../errors/publishing.invalid.md).
+- **More than one entity.** The records of each entity whose `webhooks:`
+  lists events register addresses of their own, here a `Stall`'s and a
+  `Trader`'s, and each entity's events name a record of that entity: an
+  `OrderPlaced` reaches only its stall's addresses, a `PayoutSent` only
+  its trader's. An event two entities both list, naming a record of each
+  in a field of its own, goes to both records' addresses, each delivery
+  apart. Each entity's operations reach only its own records' addresses:
+  `Trader.remove_webhook` given a stall's address removes nothing.
 - **The operations.** Jadpo keeps the addresses, as it keeps a service's
-  keys, and generates three operations on the entity to register, list
-  and remove them: `Stall.register_webhook(stall_id, url)`,
+  keys, and generates three operations on each such entity to register,
+  list and remove them: `Stall.register_webhook(stall_id, url)`,
   `Stall.webhooks(stall_id)` and `Stall.remove_webhook(webhook_id)`
   ([Service credentials](08-identity.md#service-credentials)). Only an
   action calls them (`type.auth_sessions_context`), and each is limited
@@ -6372,9 +6412,11 @@ test "a stall's address is registered and hears of its orders" {
   Natively this is the runtime's own outward client; on Workers, the
   same checks of the address as written, and the platform's strictly
   public `fetch`, which the generated Wrangler file turns on.
-- **Reports.** The network report lists the exception once, as
-  `outgoing_webhooks`, the addresses a `Stall` registers. It is kept in
-  `network.jadpo_record`, so the change that first adds `webhooks:` needs
+- **Reports.** The network report lists the exception as
+  `outgoing_webhooks`, once for each entity whose records register
+  addresses: the addresses a `Stall` registers, and those a `Trader`
+  registers. Each is kept in `network.jadpo_record`, so the change that
+  adds `webhooks:` to an entity needs
   `outgoing_webhooks: NetworkChange.host_added`
   ([Acceptances](18-records-and-manifest.md#acceptances)). Personal data
   in an event leaves through `outgoing_webhooks`, which can't be asked to
@@ -8032,7 +8074,7 @@ The errors this page describes are built with the feature they belong to.
 | Search | Partly built: on PostgreSQL, `search: { fields: language: }` with its generated column, GIN index and migrations, `matches` with a `SearchText`, the best matches first in keyset pages, and policy over every search ([Search](#search)). Not built yet: an engine's `store:`, `toolchain.not_built_yet` where it is written, and `jadpo search reindex`, which come with the `search` capability's packages. |
 | Documents | Not built yet: the application's `documents:` is `toolchain.not_built_yet` where it is written. |
 | Bot protection | Not built yet: the application's `bot_check:` and a route's are `toolchain.not_built_yet` where they are written. |
-| Outgoing webhooks | Partly built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on the entity whose `webhooks:` lists them, each with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). Not built yet: the records of a second entity registering addresses. |
+| Outgoing webhooks | Built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on each entity whose `webhooks:` lists them, the records of any number of entities each receiving only their own events, each address with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). |
 | The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, which no test has yet run under workerd; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: spans of schedule runs and deliveries of their own, the queue's size and its oldest delivery's age, which come with a tick's metrics, a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
 | Path IDs | Built: each request a route or a webhook answers carries its `path` and `path_key`, on its root span, its duration's metric, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)); path coverage and production path counts in `jadpo test`, and production counts and query cost in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |
 | Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through MCP. |

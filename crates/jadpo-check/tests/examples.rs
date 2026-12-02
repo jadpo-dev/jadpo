@@ -907,7 +907,7 @@ fn body_features(
                         Callee::Construct(_) => "call construct",
                         Callee::Entity { .. } => "call entity operation",
                         Callee::Caller(_) => "call caller from a record",
-                        Callee::Session(_) => "call session",
+                        Callee::Session(_) | Callee::Webhooks { .. } => "call session",
                         Callee::Batch(op) => match op {
                             BatchOp::Each => {
                                 // `each`'s arguments: `from:`, `each:`,

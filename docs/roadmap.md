@@ -436,14 +436,7 @@ work below (Richard, 2026-11-08).
    - [x] **K6 What's left of `ai`**: area 21, "Keeping prompts and answers" and "Streams, embeddings and the OpenAI and Anthropic packages"; and the notes for area 21.
    - [x] **K7 What a package reads, and `jadpo package outdated`**: area 11, "What package code may do" and its notes, "What `package.reads_app` covers, as built" to "Planning a downgrade"; area 18, "Which packages have a newer release"; area 14, "Commands for packages" and "Commands for making and publishing packages".
    - [x] **K8 Personal-data labels on what a package sends**: area 15, "What a package sends" and "What the compiler checks", and its notes, "Personal-data labels on what a package sends, as built"; area 11, "How a release's facts, change record and fingerprints are worked out".
-   - [ ] **C1c Webhook addresses on a second entity** `opus · high`: area
-     16, "Addresses customers register"; area 12, "Publishing events
-     outward". `webhooks:` on more than one entity, each naming the record
-     whose addresses receive an event by one field typed `<Entity>.id`, as
-     one entity's do now, so an event still reaches only that record's
-     addresses. Done when two entities' records each receive only their own
-     events.
-     Rows: area 16, "Outgoing webhooks".
+   - [x] **C1c Webhook addresses on a second entity**: area 16, "Outgoing webhooks" and "Addresses customers register", and its notes, "Addresses on more than one entity"; compiler-runtime, "Addresses customers register".
    - [ ] **C4 Search in an engine** `opus · high`: area 16, "An engine
      instead of PostgreSQL" and "Search and policy"; area 11, "How a package
      provides a capability" and "Proving a package works"; area 13,
@@ -745,15 +738,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
     - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
     - [x] **Q17 Totals the runtime keeps**: area 5, "Totals the runtime keeps", and its notes, "Totals the runtime keeps, as built"; area 6, "A one-step update that refuses"; area 9, "What else shows a field"; area 18, "Acceptances"; compiler-runtime §2.6, "The runtime"; `docs/errors/data.total_invalid.md` and `docs/errors/data.total_type.md`.
-    - [ ] **Q18 Backfills held to rules, and money backfilled**
-      `opus · high`: area 5, "Rules across an entity's fields", "Computed
-      backfills" and "How a backfill runs"; area 19, "Money". A backfill
-      worked out in Jadpo held to an entity's `rule` before it writes, as a
-      write is, and a new required amount of money filled by a computed
-      backfill. Done when `jadpo migrate new` writes both and a backfill
-      that breaks a rule stops naming the record.
-      Rows: area 5, "Rules across an entity's fields"; area 19, "A backfill
-      of a new required amount of money".
+    - [x] **Q18 Backfills held to rules, and money backfilled**: area 5, "Rules across an entity's fields" and "How a backfill runs", and its notes, "Backfills held to rules across an entity's fields, as built"; area 19, "Storing money", and its notes, "A new required amount of money, as built".
     - [ ] **Q19 The rest of a swap under stored data** `opus · high` after
       Q18: area 19, "Swap to the standard type"; area 5, "Changing a
       column's type" and "Computed backfills". A swapped type held inside a

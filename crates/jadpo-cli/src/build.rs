@@ -338,7 +338,7 @@ pub fn build(call: &Call) -> Reply {
                                 // And the addresses customers register for
                                 // outgoing webhooks, which only public
                                 // addresses may answer (chunk C1b).
-                                || plan.events().webhooks.is_some(),
+                                || !plan.events().webhooks.is_empty(),
                             required: &required,
                             hyperdrive: &hyperdrive,
                             ticks: plan.schedules().ticks(),

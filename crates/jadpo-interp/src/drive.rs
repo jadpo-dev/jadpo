@@ -122,6 +122,13 @@ async fn body(
                         uploading(program, ctx, target, &args, at.0).await
                     }
                     Target::Session(op) => session(program, ctx, op, &args, at.0).await,
+                    Target::Webhooks(op) => {
+                        let entity = machine.webhooks_entity(at).unwrap_or_default();
+                        stopped(
+                            jadpo_runtime::http::webhooks(program, ctx, entity, op, &args, at.0)
+                                .await,
+                        )
+                    }
                     Target::Batch(op, number) => batch(program, ctx, op, number, &args, at.0).await,
                     // A store's put or read, a provider's operation and a
                     // model's call, through the runtime's entry points,
@@ -287,6 +294,7 @@ fn store<'a, 'p: 'a>(
             | Target::Upload
             | Target::Slot(_)
             | Target::Session(_)
+            | Target::Webhooks(_)
             | Target::Batch(..)
             | Target::Files(..)
             | Target::Provider
@@ -309,6 +317,7 @@ fn store<'a, 'p: 'a>(
                 | Target::Upload
                 | Target::Slot(_)
                 | Target::Session(_)
+                | Target::Webhooks(_)
                 | Target::Batch(..)
                 | Target::Files(..)
                 | Target::Provider

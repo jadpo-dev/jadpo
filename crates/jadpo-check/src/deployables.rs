@@ -949,13 +949,15 @@ fn reach(
             connection(&mut out, &published.connection, Via::Publishing);
         }
         // A delivery to the addresses customers register reads them from
-        // the store of the records registering them (area 16; chunk C1b).
-        if let Some(entity) = &crate::outgoing::webhooks(db, project).entity
-            && let Some(store) = crate::data::data_model(db, project)
+        // the store of the records registering them (area 16; chunks C1b
+        // and C1c).
+        for entity in &crate::outgoing::webhooks(db, project).entities {
+            if let Some(store) = crate::data::data_model(db, project)
                 .entity(&entity.entity)
                 .and_then(|model| model.store.clone())
-        {
-            connection(&mut out, &store, Via::Addresses);
+            {
+                connection(&mut out, &store, Via::Addresses);
+            }
         }
     }
     roots.extend(named_by_the_runtime(db, project, deployable));

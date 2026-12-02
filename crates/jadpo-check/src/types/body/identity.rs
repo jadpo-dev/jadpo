@@ -1344,9 +1344,10 @@ impl Body<'_> {
     }
 
     /// `Entity.register_webhook(id, url)`, `Entity.webhooks(id)` or
-    /// `Entity.remove_webhook(webhook_id)`: the operations generated on the
-    /// entity whose `webhooks:` lists events (area 16, "Outgoing webhooks";
-    /// chunk C1b), as `Service.issue_key` is on the service's. Only an
+    /// `Entity.remove_webhook(webhook_id)`: the operations generated on
+    /// each entity whose `webhooks:` lists events (area 16, "Outgoing
+    /// webhooks"; chunks C1b and C1c), as `Service.issue_key` is on the
+    /// service's. Only an
     /// action calls them, which keeps what they write in its transaction;
     /// on any other entity they are no operation at all.
     pub(super) fn webhook_call(
@@ -1366,21 +1367,23 @@ impl Body<'_> {
                 Reach::Unknown,
             )
         };
-        let holder = crate::policy::reach::webhooks_entity(self.db, self.project);
-        if holder.as_deref() != Some(entity) {
+        let holders = crate::policy::reach::webhooks_entities(self.db, self.project);
+        if !holders.iter().any(|holder| holder == entity) {
             let message = format!("`{entity}` has no operation `{}`", op.name());
+            let named: Vec<String> = holders.iter().map(|holder| format!("`{holder}`")).collect();
             self.out.push(
                 Diagnostic::new(&rule::SEMANTIC_UNKNOWN_CALLEE, message)
                     .at(span, "not an operation")
-                    .reason(match &holder {
-                        Some(holder) => format!(
-                            "`register_webhook`, `webhooks` and `remove_webhook` belong to the entity whose `webhooks:` lists the events its records' addresses receive, `{holder}`."
+                    .reason(match holders.as_slice() {
+                        [] => "`register_webhook`, `webhooks` and `remove_webhook` belong to an entity whose `webhooks:` lists the events its records' addresses receive, and no entity has one.".to_string(),
+                        _ => format!(
+                            "`register_webhook`, `webhooks` and `remove_webhook` belong to an entity whose `webhooks:` lists the events its records' addresses receive: {}.",
+                            crate::and_list(&named)
                         ),
-                        None => "`register_webhook`, `webhooks` and `remove_webhook` belong to the entity whose `webhooks:` lists the events its records' addresses receive, and no entity has one.".to_string(),
                     })
-                    .next(match &holder {
-                        Some(holder) => format!("Call `{holder}.{}`", op.name()),
-                        None => format!(
+                    .next(match holders.as_slice() {
+                        [holder] => format!("Call `{holder}.{}`", op.name()),
+                        _ => format!(
                             "Add `webhooks: {{ events: [<Event>] }}` to `{entity}`, listing the events its records' addresses receive"
                         ),
                     }),
@@ -1467,7 +1470,10 @@ impl Body<'_> {
         (
             result,
             CallKind::Effect(written.to_string()),
-            Reach::Session(op),
+            Reach::Webhooks {
+                entity: entity.to_string(),
+                op,
+            },
         )
     }
 }
