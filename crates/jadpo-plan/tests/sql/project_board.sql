@@ -52,7 +52,7 @@ WHERE "id" = $1
   ) AS "row"
   ORDER BY "key"."id", "row"."created_at" ASC, "row"."id" ASC
   -- $1: keys as Array(Uuid)
-  -- $2: literal Text("done") as Text
+  -- $2: variant Text("done") as Text
   -- $3: caller User as Uuid
   -- columns: uuid, uuid, text, uuid, instant
   -- record TodoWithOwner: id = column 1, title = column 2, owner = include 0

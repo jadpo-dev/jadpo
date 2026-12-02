@@ -246,7 +246,7 @@ fn every_standard_literal_is_bound_and_written_as_the_runtime_binds_it() {
             .params
             .iter()
             .filter_map(|param| match &param.source {
-                Source::Stored(value) => Some(value.clone()),
+                Source::Stored(value) | Source::StoredVariant(value) => Some(value.clone()),
                 _ => None,
             })
             .collect();
