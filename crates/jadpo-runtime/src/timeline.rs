@@ -23,6 +23,12 @@
 //! on the developer's machine; a `Password` or other secret is never kept,
 //! and its `Debug` shows no value.
 //!
+//! And, for `jadpo watch` alone (chunk E6), each action's, read's, write's
+//! and outside call's input and output, as code writes them
+//! ([`Shown`]): only a host that keeps timelines keeps them, `jadpo dev`'s,
+//! which writes them to a file only its owner can read; a secret is
+//! shown only as `<redacted …>`, as a value's text always shows one.
+//!
 //! A parameter is shown by area 4's rule for a failure's internal fields
 //! in logs: an identifier, a number, a boolean, a time or an enum's
 //! variant as its value, text as its keyed hash, so two values can be told
@@ -194,6 +200,47 @@ pub struct Timeline {
     pub path: Option<crate::path_ids::PathId>,
     /// What replaying it needs, for `jadpo test new --from` (chunk E0c).
     pub captured: Captured,
+    /// Each span's input and output as code writes them, by its place in
+    /// the list, for `jadpo watch` (chunk E6); kept only on a host that
+    /// keeps timelines.
+    pub values: BTreeMap<u32, Shown>,
+}
+
+/// A span's values as `jadpo watch` shows them (area 17, "Values in full,
+/// in development only"; chunk E6): each argument, and what it gave, as
+/// code writes a value (area 17, "Values in reports").
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Shown {
+    pub input: Vec<String>,
+    pub output: Option<String>,
+}
+
+impl std::fmt::Debug for Shown {
+    /// Never its values.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shown")
+            .field("input", &self.input.len())
+            .field("output", &self.output.is_some())
+            .finish()
+    }
+}
+
+/// The most of one value [`Shown`] keeps, in bytes: past it, what is kept
+/// ends `…`.
+pub const MOST_SHOWN: usize = 64 * 1024;
+
+/// `value` as code writes it, at most [`MOST_SHOWN`] bytes.
+fn written(value: &jadpo_value::Value) -> String {
+    let mut text = value.to_string();
+    if text.len() > MOST_SHOWN {
+        let mut end = MOST_SHOWN;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push('…');
+    }
+    text
 }
 
 /// A timeline being kept, shared with the transactions it watches.
@@ -205,6 +252,9 @@ struct Kept {
     current: Cell<Option<u32>>,
     timeline: RefCell<Timeline>,
     hasher: Hasher,
+    /// Whether it keeps values for `jadpo watch`: only on a host that
+    /// keeps timelines (chunk E6).
+    values: bool,
 }
 
 /// The key a timeline's hashes are made with when the host's log has
@@ -243,7 +293,71 @@ impl Watch {
             current: Cell::new(None),
             timeline: RefCell::new(Timeline::default()),
             hasher: Hasher::of(host).or_key(|| key(host)),
+            values: host.keeps_timelines(),
         }))
+    }
+
+    /// Keeps the input of the span at `span`, when values are kept.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn input(&self, span: u32, args: &[jadpo_value::Value]) {
+        if self.0.values {
+            let input = args.iter().map(written).collect();
+            self.0
+                .timeline
+                .borrow_mut()
+                .values
+                .entry(span)
+                .or_default()
+                .input = input;
+        }
+    }
+
+    /// Keeps what the span at `span` gave, when values are kept.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn output(&self, span: u32, value: &jadpo_value::Value) {
+        if self.0.values {
+            let output = written(value);
+            self.0
+                .timeline
+                .borrow_mut()
+                .values
+                .entry(span)
+                .or_default()
+                .output = Some(output);
+        }
+    }
+
+    /// Keeps `text`, what the span at `span` gave as a provider sent it,
+    /// when values are kept.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn output_text(&self, span: u32, text: &str) {
+        if self.0.values {
+            let mut text = text.to_string();
+            if text.len() > MOST_SHOWN {
+                let mut end = MOST_SHOWN;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+                text.push('…');
+            }
+            self.0
+                .timeline
+                .borrow_mut()
+                .values
+                .entry(span)
+                .or_default()
+                .output = Some(text);
+        }
+    }
+
+    /// How many things it has kept in order so far: where a part of the
+    /// invocation that starts now begins ([`run_document`]).
+    pub fn seen_len(&self) -> usize {
+        self.0.timeline.borrow().seen.len()
     }
 
     /// Statements from now on are kept under span `span`.
@@ -664,6 +778,24 @@ fn bare(label: &str) -> &str {
 /// a request or a test, its host adds.
 #[inline(never)]
 pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
+    document_of(spans.as_slice(), 0, spans.dropped(), timeline, 0, places)
+}
+
+/// [`document`] for a part of an invocation: the spans from `from` in the
+/// list, numbered from it, and what it kept in order from `seen_from`, as
+/// a delivery's attempt or a schedule's run that `jadpo watch` shows
+/// (chunk E6).
+#[inline(never)]
+pub fn document_of(
+    all: &[crate::spans::Span],
+    from: usize,
+    dropped: u32,
+    timeline: &Timeline,
+    seen_from: usize,
+    places: &Places,
+) -> Json {
+    let spans = all.get(from..).unwrap_or_default();
+    let offset = from as u32;
     let place = |frame: Option<Frame>| {
         frame
             .and_then(|frame| places.place(frame))
@@ -679,7 +811,7 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
     let mut events = Vec::new();
     let mut caches = Vec::new();
     let mut versions: BTreeMap<u32, Json> = BTreeMap::new();
-    for seen in &timeline.seen {
+    for seen in timeline.seen.get(seen_from..).unwrap_or_default() {
         match seen {
             Seen::Statement {
                 span,
@@ -729,7 +861,7 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
         .iter()
         .enumerate()
         .map(|(at, span)| {
-            let at = at as u32;
+            let at = at as u32 + offset;
             let label = label(places, span.callable);
             let (kind, name) = match &span.kind {
                 Kind::Action => ("action", label.map_or("action", bare).to_string()),
@@ -774,7 +906,7 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
                 "name": name,
                 "place": place(span.frame()),
                 "site": site,
-                "parent": span.parent,
+                "parent": span.parent.and_then(|parent| parent.checked_sub(offset)),
                 "ms": span.ms(),
                 "rows": span.rows,
                 "ended": ended,
@@ -796,7 +928,7 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
             if timeline.multi_factor { "multi_factor" } else { "primary" }
         }),
         "spans": list,
-        "spansDropped": spans.dropped(),
+        "spansDropped": dropped,
         "runtimeStatements": outside,
         "transactions": transactions,
         "emitted": emitted,
@@ -811,6 +943,24 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
         "pathId": timeline.path.as_ref().map(|id| id.path.clone()),
         "pathKey": timeline.path.as_ref().map(|id| id.key.clone()),
     })
+}
+
+/// Puts each span's values in `document`'s spans, numbered from `from` in
+/// the invocation's list, as `jadpo watch` reads them (chunk E6): its
+/// `input`, each argument as code writes it, and its `output`.
+pub fn with_values(document: &mut Json, timeline: &Timeline, from: usize) {
+    let Some(spans) = document.get_mut("spans").and_then(Json::as_array_mut) else {
+        return;
+    };
+    for (at, span) in spans.iter_mut().enumerate() {
+        let Some(shown) = timeline.values.get(&((at + from) as u32)) else {
+            continue;
+        };
+        if let Some(span) = span.as_object_mut() {
+            span.insert("input".to_string(), json!(shown.input));
+            span.insert("output".to_string(), json!(shown.output));
+        }
+    }
 }
 
 /// What one attempt at a delivery did, its spans from `from` on as
