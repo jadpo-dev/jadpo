@@ -2333,7 +2333,11 @@ provider calls), the spans of what it did (§2.6, "What an invocation
 did"), the paths each body took and the final database diff;
 any difference fails the gate and prints both sides. Fuzzed function
 bodies are compared too, as Cranelift compares its own generated
-functions against its interpreter (below, "Fuzzed bodies").
+functions against its interpreter (below, "Fuzzed bodies"). A test that
+fails compiled keeps its trace in its project's `build/test/traces/` for
+`jadpo trace`, saying it ran natively compiled or inside workerd, whose
+test Worker sends the run's timeline back with its answer
+(`jadpo_test::kept_trace`; chunk E5).
 
 The record each run is compared by is
 `jadpo_runtime::record::Record`, written by the runtime whichever

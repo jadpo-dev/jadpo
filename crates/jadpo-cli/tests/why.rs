@@ -9,7 +9,10 @@
 //! grant was checked against which facts; one its lifecycle hides, and
 //! when it is purged; which subscribers ran for an event; and a list
 //! served from its cache. An id nothing kept is `cli.why_arguments`,
-//! naming the nearest.
+//! naming the nearest. And (chunk E3) a line under root `policy {
+//! actions: }` deciding its action's writes, a role that needs a way in
+//! checked against how its holder signed in, and a request read from a
+//! production log.
 //!
 //! The server is the one `JADPO_TEST_DATABASE_URL` names or one started
 //! from the machine's PostgreSQL tools; `JADPO_SKIP_POSTGRES=1` skips them.
@@ -285,6 +288,70 @@ fn jadpo_why_answers_for_a_request_an_event_a_delivery_and_a_record() {
     assert!(
         theirs.contains("is hidden from user 0000…c3 by policy"),
         "{theirs}"
+    );
+
+    // A line under root `policy { actions: }` decides the writes in its
+    // action's own body: Carol is neither the todo's owner nor support
+    // staff (chunk E3).
+    let tidied = dev.send("POST", &format!("/todos/{todo}/tidy"), &as_carol, "");
+    assert_eq!(tidied.status, 404, "{tidied:?}");
+    let tidied_id = tidied.header("x-request-id").expect("an id").to_string();
+    let line = why(&root, &dev, &[&tidied_id]);
+    assert!(
+        line.contains("  planning.tidy_title: [Todo.owner_id, StaffRole.support]   anyone it names lets the caller in   no match\n"),
+        "{line}"
+    );
+    assert!(
+        line.contains("  Todo.owner_id             owner_id is user 0000…a7; caller is user 0000…c3   no match\n"),
+        "{line}"
+    );
+    assert!(line.ends_with("  policy   policy.jadpo:10\n"), "{line}");
+
+    // Carol is an admin, which counts only signed in with an external
+    // token and a second factor; `jadpo dev token`'s has one factor.
+    run_sql(
+        dev.url(),
+        "INSERT INTO \"staff_member\" (id, user_id, role) VALUES ('00000000-0000-4000-8000-00000000057a'::uuid, $1::uuid, 'admin')",
+        &[jadpo_runtime::SqlValue::Text(CAROL.to_string())],
+    );
+    let note = dev.send("POST", "/staff/note", &as_carol, "");
+    assert_eq!(note.status, 403, "{note:?}");
+    let note_id = note.header("x-request-id").expect("an id").to_string();
+    let signed = why(&root, &dev, &[&note_id]);
+    assert!(
+        signed.contains("  Policy refused the call to `staff_note` as it started (area 9)\n"),
+        "{signed}"
+    );
+    assert!(
+        signed.contains("caller holds admin, signed in with an external token; admin counts only signed in through `external_token` with a second factor   no match   domains/planning/entities/staff_member.jadpo:18\n"),
+        "{signed}"
+    );
+    assert!(signed.ends_with("  policy   policy.jadpo:9\n"), "{signed}");
+
+    // A request production logged, read from the log text it is in.
+    write(
+        &root,
+        "export.txt",
+        r#"2026-12-01T09:14:02Z stdout F {"event":"failure.rejected","code":"todo_not_found","kind":"not_found","site":"domains/planning/queries/find_todo.jadpo:9","trace":["query find_todo","route GET /todos/{todo_id}"],"request_id":"req_0b1e5f0a9c3d2e1f","internal":{"concealed_by":"policy"},"commit":"8d113e6f00c1a2b3c4d5e6f708192a3b4c5d6e7f"}
+"#,
+    );
+    let logged = ok(&root, &["why", "req_0b1e", "--log", "export.txt"]);
+    assert!(
+        logged.starts_with("GET /todos/{todo_id} answered todo_not_found, in production\n  Policy concealed the Todo it looked for (area 4: hidden looks absent)\n"),
+        "{logged}"
+    );
+    assert!(
+        logged.contains("  policy   domains/planning/entities/todo.jadpo:31\n"),
+        "{logged}"
+    );
+    let unlogged = jadpo(&root, &["why", "req_ffff", "--log", "export.txt"]);
+    assert_eq!(unlogged.code, 2, "{}{}", unlogged.stdout, unlogged.stderr);
+    assert!(
+        unlogged
+            .stderr
+            .contains("The nearest is `req_0b1e5f0a9c3d2e1f`"),
+        "{}",
+        unlogged.stderr
     );
 
     // Deleted, behind the app's back: its lifecycle hides it, and when it

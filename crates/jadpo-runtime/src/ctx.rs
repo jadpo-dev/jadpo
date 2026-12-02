@@ -798,7 +798,7 @@ impl<'p> Ctx<'p> {
     pub fn timeline(&self) -> Option<Box<crate::timeline::Timeline>> {
         let watch = self.capabilities.timeline()?;
         if let Some(caller) = &self.caller {
-            watch.set_caller(Some(caller.key.clone()));
+            watch.set_caller(Some(caller));
         }
         Some(Box::new(watch.taken()))
     }
@@ -1172,7 +1172,7 @@ impl<'p> Ctx<'p> {
     #[inline(never)]
     fn timeline_caller(&self, caller: Option<&Caller>) {
         if let (Some(watch), Some(caller)) = (self.capabilities.timeline(), caller) {
-            watch.set_caller(Some(caller.key.clone()));
+            watch.set_caller(Some(caller));
         }
     }
 
