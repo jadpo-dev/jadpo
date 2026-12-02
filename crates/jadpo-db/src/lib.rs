@@ -278,6 +278,26 @@ pub struct BeforeSide {
     /// The project's migrations there, by folder name: what a change
     /// doesn't add (chunk V3).
     pub migrations: BTreeSet<String>,
+    /// What the base commit's build knew of each thing the identity
+    /// registry can name, when the registry has lines the base doesn't
+    /// (area 18, "Checking a record"; chunk T6); `None` when the base
+    /// wasn't built for it.
+    pub identities: Option<Vec<BaseIdentity>>,
+}
+
+/// One thing the base commit's build held, as the identity registry's
+/// lines name it (chunk T6): its key (`type memos.Note`), the name a line
+/// gives it now, `now` (`Jotting`, or `Todo.importance` for a member),
+/// the other names it is written with there (its name, with and without
+/// its domain), and, for a member or a library's function, what it
+/// belongs to by key and its own name now.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct BaseIdentity {
+    pub key: String,
+    pub now: String,
+    pub names: Vec<String>,
+    pub parent: Option<String>,
+    pub own: String,
 }
 
 /// Whether a project-relative path is a domain's monitoring file,
