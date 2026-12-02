@@ -2014,6 +2014,14 @@ pub struct Backfill<'v> {
     /// conversion by its shape that runs in place of `callable`: the one
     /// column read is the old one's JSON.
     pub swap: Option<jadpo_std::migration::Swap>,
+    /// How many of the fields read, first, are `callable`'s parameters (or
+    /// the swap's one column); the rest are read only for `rules`.
+    pub params: usize,
+    /// The rules across the entity's fields each record it would write is
+    /// held to before it writes (area 5, "Rules across an entity's
+    /// fields"; chunk Q18): one it would break stops the backfill at that
+    /// record, naming the rule and never a value.
+    pub rules: Vec<jadpo_std::migration::HeldRule>,
 }
 
 /// Works out the latest migration's backfills that have no SQL form with
@@ -2092,16 +2100,42 @@ impl crate::Backfills for InJadpo<'_> {
             .iter()
             .find(|backfill| backfill.migration == migration && backfill.field == field)
             .ok_or(Unworked::Unavailable)?;
-        // A swapped field's stored values, converted by their shape (chunk
-        // Q7): no code of its own runs.
-        if let Some(swap) = &backfill.swap {
-            return swapped(backfill, swap, rows, self.executor.places());
-        }
-        let mut args = Vec::with_capacity(rows.len());
+        let places = self.executor.places();
+        // A structured value is written through its type's route codec
+        // (chunk 5.9c).
+        let json = match backfill.write.as_slice() {
+            [SqlType::Json] => Some(
+                self.json_of(migration, field)
+                    .ok_or(Unworked::Unavailable)?,
+            ),
+            _ => None,
+        };
+        // Each row's fields, as the batch read them, and which of them wait
+        // for this migration's refit before a rule reads them (chunk Q18).
+        let mut read: Vec<Vec<Value>> = Vec::with_capacity(rows.len());
+        let mut waits: Vec<Vec<bool>> = Vec::with_capacity(rows.len());
+        let refits: Vec<u32> = backfill
+            .rules
+            .iter()
+            .flat_map(|rule| &rule.fields)
+            .filter_map(|field| match field {
+                jadpo_std::migration::RuleField::Read {
+                    at, refit: true, ..
+                } => Some(*at),
+                _ => None,
+            })
+            .collect();
         for (at, row) in rows.iter().enumerate() {
             let stopped = |reason: String| Unworked::Stopped { at, reason };
             if row.len() != backfill.reads.len() {
                 return Err(stopped("its row didn't hold every column it reads".into()));
+            }
+            // A swapped field's one column is its old JSON, which the swap
+            // reads itself (chunk Q7).
+            if backfill.swap.is_some() && backfill.rules.is_empty() {
+                read.push(Vec::new());
+                waits.push(Vec::new());
+                continue;
             }
             // Each field it reads from its columns, as a query reads it: a
             // compound type's from its several, one kept as JSON through
@@ -2116,43 +2150,75 @@ impl crate::Backfills for InJadpo<'_> {
                 .collect::<Result<Vec<_>, String>>()
                 .map_err(|why| stopped(format!("a column it reads held {why}")))?;
             // Each stored value read keeps its field's rules, as a query's
-            // read holds it to them (chunk 5.9d).
-            for (value, held) in values.iter().zip(&backfill.held) {
-                if let Some((field, validator)) = held {
-                    crate::kept_by(field, validator, value)
-                        .map_err(|why| stopped(format!("it read {why}")))?;
+            // read holds it to them (chunk 5.9d), but for one this
+            // migration refits, which waits for the refit.
+            let mut waiting = vec![false; values.len()];
+            for (place, (value, held)) in values.iter().zip(&backfill.held).enumerate() {
+                if let Some((field, validator)) = held
+                    && let Err(why) = crate::kept_by(field, validator, value)
+                {
+                    if place >= backfill.params
+                        && refits.contains(&(place as u32))
+                        && let Some(waits) = waiting.get_mut(place)
+                    {
+                        *waits = true;
+                    } else {
+                        return Err(stopped(format!("it read {why}")));
+                    }
                 }
             }
-            args.push(values);
+            read.push(values);
+            waits.push(waiting);
         }
+        // Each record as it would be written, held to the rules across its
+        // entity's fields before anything is written (chunk Q18), then its
+        // value laid out for its columns.
+        let finish = |at: usize, value: Value| -> Result<Vec<SqlValue>, Unworked> {
+            let stopped = |reason: String| Unworked::Stopped { at, reason };
+            let value = kept(backfill, value).map_err(stopped)?;
+            let (Some(read), Some(waits)) = (read.get(at), waits.get(at)) else {
+                return Err(stopped("its row wasn't read".into()));
+            };
+            if let Some(why) = breaks(backfill, &value, read, waits) {
+                return Err(stopped(why));
+            }
+            columns(backfill, value, json).map_err(stopped)
+        };
+        // A swapped field's stored values, converted by their shape (chunk
+        // Q7): no code of its own runs.
+        if let Some(swap) = &backfill.swap {
+            let values = swapped(swap, rows)?;
+            return values
+                .into_iter()
+                .enumerate()
+                .map(|(at, value)| finish(at, value))
+                .collect();
+        }
+        let args: Vec<Vec<Value>> = read
+            .iter()
+            .map(|values| values.iter().take(backfill.params).cloned().collect())
+            .collect();
         // A backfill is a function: it waits on nothing, so it runs to its
         // end here, on a host with no store.
-        // A structured value is written through its type's route codec
-        // (chunk 5.9c).
-        let json = match backfill.write.as_slice() {
-            [SqlType::Json] => Some(
-                self.json_of(migration, field)
-                    .ok_or(Unworked::Unavailable)?,
-            ),
-            _ => None,
-        };
         let host = MemoryHost::new();
         let mut ctx = Ctx::of(self.executor, &host, Env::default());
         let mut out: Vec<Vec<SqlValue>> = Vec::with_capacity(rows.len());
         let mut stop: Option<Unworked> = None;
-        let places = self.executor.places();
         let ran = crate::block_on(items(
             self.executor,
             &mut ctx,
             backfill.callable,
             args,
-            &mut |at, outcome| match written(backfill, outcome, places, json) {
+            &mut |at, outcome| match outcome_value(outcome, places)
+                .map_err(|reason| Unworked::Stopped { at, reason })
+                .and_then(|value| finish(at, value))
+            {
                 Ok(value) => {
                     out.push(value);
                     ControlFlow::Continue(())
                 }
-                Err(reason) => {
-                    stop = Some(Unworked::Stopped { at, reason });
+                Err(stopped) => {
+                    stop = Some(stopped);
                     ControlFlow::Break(())
                 }
             },
@@ -2210,11 +2276,9 @@ impl crate::Backfills for InJadpo<'_> {
 /// doesn't convert names the type, the member and the rule, never the
 /// value.
 fn swapped(
-    backfill: &Backfill<'_>,
     swap: &jadpo_std::migration::Swap,
     rows: &[&[SqlValue]],
-    places: &crate::Places,
-) -> Result<Vec<Vec<SqlValue>>, crate::Unworked> {
+) -> Result<Vec<Value>, crate::Unworked> {
     use crate::Unworked;
     let entry = jadpo_std::standard_type(&swap.standard).ok_or(Unworked::Unavailable)?;
     let jadpo_std::standard::Holds::Object(parts) = entry.holds else {
@@ -2257,10 +2321,7 @@ fn swapped(
             }
             _ => return Err(stopped(format!("its old column held no stored `{from}`"))),
         };
-        out.push(
-            written(backfill, Outcome::Value(value), places, None)
-                .map_err(|reason| Unworked::Stopped { at, reason })?,
-        );
+        out.push(value);
     }
     Ok(out)
 }
@@ -2336,17 +2397,11 @@ fn refused(
     crate::kept_by(field, validator, &read).err()
 }
 
-/// The value a backfill's run gave, kept and checked as its field keeps
-/// a value, bound for its column, through `json`'s codec for a structured
-/// value (chunk 5.9c); why not, never the value.
-fn written(
-    backfill: &Backfill<'_>,
-    outcome: Outcome,
-    places: &crate::Places,
-    json: Option<(crate::JsonCodecs<'_>, u32)>,
-) -> Result<Vec<SqlValue>, String> {
-    let value = match outcome {
-        Outcome::Value(value) => value,
+/// The value a backfill's callable gave for one row, or why it gave none:
+/// a fault, named by its kind and where it happened, never a value.
+fn outcome_value(outcome: Outcome, places: &crate::Places) -> Result<Value, String> {
+    match outcome {
+        Outcome::Value(value) => Ok(value),
         Outcome::Fault(fault) => {
             let place = fault
                 .stack(places)
@@ -2361,27 +2416,85 @@ fn written(
                 | FaultKind::FileRefused { why: what, .. } => format!(" ({what})"),
                 _ => String::new(),
             };
-            return Err(format!(
+            Err(format!(
                 "it faulted with `{}`{what}{place}",
                 fault.kind.classification()
-            ));
+            ))
         }
         Outcome::Failed(_) | Outcome::Assertion(_) => {
-            return Err("it failed, which the checker rules out".into());
+            Err("it failed, which the checker rules out".into())
         }
+    }
+}
+
+/// `value` kept and checked by the field's rules, as a value of its type
+/// is stored: a decimal at the type's places, rounded half to even.
+fn kept(backfill: &Backfill<'_>, value: Value) -> Result<Value, String> {
+    let Some(validator) = backfill.validator else {
+        return Ok(value);
     };
-    let value = match backfill.validator {
-        Some(validator) => {
-            let kept = validator
-                .store(value)
-                .ok_or_else(|| "its value has more than 38 digits".to_string())?;
-            validator
-                .check(&kept)
-                .map_err(|invalid| format!("its value breaks {}", invalid.broken(None)))?;
-            kept
+    let kept = validator
+        .store(value)
+        .ok_or_else(|| "its value has more than 38 digits".to_string())?;
+    validator
+        .check(&kept)
+        .map_err(|invalid| format!("its value breaks {}", invalid.broken(None)))?;
+    Ok(kept)
+}
+
+/// The first rule across the entity's fields the record a backfill would
+/// write breaks (area 5, "Rules across an entity's fields"; chunk Q18):
+/// the value it worked out, `value`, with the fields the batch read for
+/// the row, `read`. A rule reading a field this migration has yet to fill
+/// for the row, or to refit (`waits`), is held when that field is.
+/// Names the entity and the rule, never a value.
+fn breaks(
+    backfill: &Backfill<'_>,
+    value: &Value,
+    read: &[Value],
+    waits: &[bool],
+) -> Option<String> {
+    use jadpo_std::migration::RuleField;
+    'rules: for held in &backfill.rules {
+        let mut fields = Vec::with_capacity(held.fields.len());
+        for field in &held.fields {
+            fields.push(match *field {
+                RuleField::Written => value.clone(),
+                RuleField::Unread => Value::None,
+                RuleField::Read { at, filled, refit } => {
+                    let at = at as usize;
+                    let Some(stored) = read.get(at) else {
+                        return Some(format!(
+                            "its row didn't hold every field the rule `{}` reads",
+                            held.name
+                        ));
+                    };
+                    if (filled && matches!(stored, Value::None))
+                        || (refit && waits.get(at).copied().unwrap_or(false))
+                    {
+                        continue 'rules;
+                    }
+                    stored.clone()
+                }
+            });
         }
-        None => value,
-    };
+        if !jadpo_value::across::holds(&held.rule, &fields) {
+            let (entity, rule) = held.name.rsplit_once('.').unwrap_or(("", &held.name));
+            return Some(format!(
+                "the `{entity}` it would write breaks its rule `{rule}`"
+            ));
+        }
+    }
+    None
+}
+
+/// `value`, kept for its field, laid out for the field's columns: one, a
+/// compound type's several, or a structured value's JSON through `json`.
+fn columns(
+    backfill: &Backfill<'_>,
+    value: Value,
+    json: Option<(crate::JsonCodecs<'_>, u32)>,
+) -> Result<Vec<SqlValue>, String> {
     // A value held in several columns, each its part (chunk Q3b).
     if let [_, _, ..] = backfill.write.as_slice() {
         if matches!(value, Value::None) {
@@ -3210,6 +3323,8 @@ mod tests {
                 refits: None,
                 swap: None,
                 stored: Vec::new(),
+                params: 1,
+                rules: Vec::new(),
             }],
         );
         let rows: Vec<Vec<SqlValue>> = ["2.345", "2.355", "7"]
@@ -3274,6 +3389,8 @@ mod tests {
                 refits: None,
                 swap: None,
                 stored: Vec::new(),
+                params: 1,
+                rules: Vec::new(),
             }],
         );
         let kept = [SqlValue::Numeric("12.50".into())];
@@ -3284,6 +3401,107 @@ mod tests {
             Err(Unworked::Stopped {
                 at: 1,
                 reason: "it read a stored `Order.price` that breaks `max: 100`".into()
+            })
+        );
+    }
+
+    /// A backfill worked out in Jadpo holds each record it would write to
+    /// the rules across its entity's fields before it writes (chunk Q18):
+    /// a rule reading a field this migration has yet to fill, or a stored
+    /// value its refit will replace, waits for that field's backfill; one
+    /// it breaks stops it at that record, naming the rule, never a value.
+    #[test]
+    fn a_backfill_holds_each_record_to_its_entitys_rules() {
+        use crate::{Backfills, Unworked};
+        use jadpo_std::across::{CrossRule, RuleExpr, RuleOp};
+        use jadpo_std::migration::{HeldRule, RuleField};
+        let program = Program::new(&[Does::Echoes]);
+        let cap = Validator::new(
+            Some(jadpo_std::Builtin::Int),
+            vec![jadpo_std::Rules {
+                max: jadpo_std::Num::parse("100"),
+                ..jadpo_std::Rules::default()
+            }],
+        );
+        let rule = |name: &str, op: RuleOp, fields: [RuleField; 2]| HeldRule {
+            name: format!("Course.{name}"),
+            rule: CrossRule {
+                name: name.into(),
+                locals: 2,
+                check: RuleExpr::Binary {
+                    op,
+                    lhs: Box::new(RuleExpr::Local(0)),
+                    rhs: Box::new(RuleExpr::Local(1)),
+                    rounding: jadpo_std::Rounding::HalfEven,
+                },
+            },
+            fields: fields.to_vec(),
+        };
+        let read = |at: u32, filled: bool, refit: bool| RuleField::Read { at, filled, refit };
+        let in_jadpo = InJadpo::new(
+            &program,
+            vec![Backfill {
+                migration: "20261020T1401_max_seats".into(),
+                field: "Course.max_seats".into(),
+                callable: 0,
+                // The parameter, `min_seats`; then `floor`, which this
+                // migration fills, and `cap`, which it refits.
+                reads: vec![
+                    jadpo_std::read::Column::Int,
+                    jadpo_std::read::Column::Int,
+                    jadpo_std::read::Column::Int,
+                ],
+                held: vec![None, None, Some(("Course.cap".into(), &cap))],
+                write: vec![SqlType::Int8],
+                validator: None,
+                refits: None,
+                swap: None,
+                stored: Vec::new(),
+                params: 1,
+                rules: vec![
+                    rule(
+                        "enough_seats",
+                        RuleOp::GreaterEqual,
+                        [RuleField::Written, read(0, false, false)],
+                    ),
+                    rule(
+                        "over_floor",
+                        RuleOp::Greater,
+                        [RuleField::Written, read(1, true, false)],
+                    ),
+                    rule(
+                        "under_cap",
+                        RuleOp::Less,
+                        [RuleField::Written, read(2, false, true)],
+                    ),
+                ],
+            }],
+        );
+        let null = SqlValue::Null(SqlType::Int8);
+        // `floor` not yet filled and `cap` to be refitted: both wait.
+        let waits = [SqlValue::Int8(3), null.clone(), SqlValue::Int8(150)];
+        // `floor` filled, and the record would break `over_floor`.
+        let floor = [SqlValue::Int8(3), SqlValue::Int8(5), SqlValue::Int8(50)];
+        // `cap` kept, and the record would break `under_cap`.
+        let capped = [SqlValue::Int8(3), null, SqlValue::Int8(1)];
+        let field = "Course.max_seats";
+        let migration = "20261020T1401_max_seats";
+        assert_eq!(
+            in_jadpo.work_out(migration, field, &[&waits]),
+            Ok(vec![vec![SqlValue::Int8(3)]])
+        );
+        assert_eq!(
+            in_jadpo.work_out(migration, field, &[&waits, &floor]),
+            Err(Unworked::Stopped {
+                at: 1,
+                reason: "the `Course` it would write breaks its rule `over_floor`".into()
+            })
+        );
+        assert_eq!(
+            in_jadpo.work_out(migration, field, &[&capped]),
+            Err(Unworked::Stopped {
+                at: 0,
+                reason: "the `Course` it would write breaks its rule `under_cap`".into()
             })
         );
     }
