@@ -886,6 +886,14 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             corpus_project(&crate::publishing::files(), "compiled-publishing").expect("it checks"),
         ),
         (
+            "an event published to a Cloudflare queue".into(),
+            corpus_project(
+                &crate::publishing::queue_files(),
+                "compiled-queue-publishing",
+            )
+            .expect("it checks"),
+        ),
+        (
             "addresses customers register".into(),
             corpus_project(
                 &crate::outgoing_webhooks::files(),

@@ -640,7 +640,11 @@ WHERE "id" = $2
   ([When a write is refused](06-reads-and-writes.md#when-a-write-is-refused)).
   A data builder makes its record through the entity's create, so it is
   given every field a rule reads (`type.missing_field`), and a record it
-  makes that breaks a rule fails the test.
+  makes that breaks a rule fails the test. A migration's backfill keeps
+  every rule that reads the field it fills, each record held to it
+  before the batch writes
+  ([How a backfill runs](#how-a-backfill-runs)), so it stops at a record
+  that would break one, naming it.
 - **Say it on the `Input` too.** `pick:` copies fields, never rules, so
   write the same rule on the `Input` a route takes, and a request that
   breaks it answers 422 before anything runs.
@@ -4180,6 +4184,78 @@ nothing needs working out, so a new database takes every migration at
 once. `jadpo dev` applies migrations with the same interpreter; `jadpo
 test` builds its database on empty tables, so nothing needs it there.
 
+**Held to the entity's rules.** A backfill is a write, so it keeps every
+[rule across the entity's fields](#rules-across-an-entitys-fields) that
+reads the field it fills. Only Jadpo holds a record to every rule, so
+such a backfill is always worked out in Jadpo, even one with a SQL form
+or a value written out. Here each course gets the most seats it offers,
+which may never be fewer than its least:
+
+```jadpo check project=backfill-rules file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=backfill-rules file=domains/school/types/seats.jadpo hidden
+/// A number of seats on a course.
+type Seats = Int {}
+```
+
+```jadpo check project=backfill-rules file=domains/school/entities/course.jadpo hidden migrate=initial
+use school/types { Seats }
+
+/// A course people book seats on.
+entity Course {
+    id: Uuid
+    min_seats: Seats
+}
+```
+
+```jadpo check project=backfill-rules file=domains/school/entities/course.jadpo migrate=max_seats
+use school/types { Seats }
+
+/// A course people book seats on.
+entity Course {
+    id: Uuid
+    min_seats: Seats
+    max_seats: Seats
+
+    rule enough_seats: max_seats >= min_seats
+}
+```
+
+database/migrations/20261020T1401_max_seats/changes.jadpo:
+
+```jadpo check project=backfill-rules file=database/migrations/20261020T1401_max_seats/changes.jadpo migrate=finish
+// changes.jadpo
+/// Offers at least 12 seats on every course stored.
+migration {
+    Course.max_seats: {
+        backfill: Seats(integer.max(Course.min_seats, 12))
+    }
+}
+```
+
+Its line in the migration's SQL says why it runs in Jadpo (`-- backfill
+Course.max_seats: in Jadpo, …, slower than by UPDATE since each record
+is first held to the rule Course.enough_seats`), and each batch reads
+what the rule reads beside what the backfill reads, each column once
+(`SELECT "id", "min_seats" FROM "course" …`). Before a batch writes,
+each record is held to the rule as it would be once filled. One that
+breaks it stops the run at that record, as a defect does: its batch rolls
+back, every batch before it stays, and `jadpo migrate apply` names the
+record's key and the rule, never a value (`` Working out
+`Course.max_seats` in Jadpo stopped at record `…` ``, since `` the
+`Course` it would write breaks its rule `enough_seats` ``). Had the
+backfill been `12`, a course already stored with `min_seats` of 20
+would stop it so. Once that record keeps the rule, the run carries on
+from where it stopped.
+
+A rule over two fields the same migration fills is held when the second
+is filled, since until then the first has nothing to be held against:
+each backfill passes over a rule reading a field still without a value,
+or a stored value that field's own refit will replace, and that field's
+backfill holds the record to it.
+
 ### Batches, locks and resuming
 
 Every step of such a migration takes `jadpo_migrations`' lock first, as
@@ -4466,7 +4542,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |
 | `CHECK` constraints holding fields' rules in the database | Built: variants, bounds and lengths, widened at once and narrowed by the migration after a refit ([A field's rules in the database](#a-fields-rules-in-the-database)). |
-| Rules across an entity's fields | Partly built: an entity's `rule`, kept by every create, update, patch and transition, checked before the write or in its statement, mapped in `conflict:`, held by a `CHECK` constraint where it has an exact SQL form, and checked on read ([Rules across an entity's fields](#rules-across-an-entitys-fields)). Not built yet: a backfill worked out in Jadpo held to a rule, which only a rule's `CHECK` holds now. |
+| Rules across an entity's fields | Built: an entity's `rule`, kept by every create, update, patch, transition and backfill, checked before the write or in its statement, mapped in `conflict:`, held by a `CHECK` constraint where it has an exact SQL form, and checked on read ([Rules across an entity's fields](#rules-across-an-entitys-fields)); a backfill of a field a rule reads is worked out in Jadpo, each record held to the rule before its batch writes ([How a backfill runs](#how-a-backfill-runs)). |
 | Totals the runtime keeps (`total:`) | Built: a `count` or `sum` of related records, with a condition, kept on a field by the database in the same statement as each write to them, cascades, purges and erasures among them, a bound on it refusing the write, proved as a stored copy, and worked out by the migration that adds it ([Totals the runtime keeps](#totals-the-runtime-keeps)). |
 | Standard types stored in named columns, and the standard collections | Built: each is stored, read back, and compared and ordered in a query as code compares and orders it. |
 | Manifest nodes | Built: a node for each entity's placement, unique rule, index and reference, with `references` edges between entities, one for each system table and migration snapshot, and one for each lifecycle and transition (`lifecycle Todo`, `transition Todo.delete`, with its `when:`, whether it can refuse a record and the fields it sets). |

@@ -206,6 +206,48 @@ routes Parcels {
     ]
 }
 
+/// The dispatch desk publishing to a queue on Cloudflare Queues in place of
+/// a webhook (chunk J5): a test's host catches each event on both
+/// executors (`compiled.rs`, "an event published to a Cloudflare queue").
+pub(crate) fn queue_files() -> Vec<(String, String)> {
+    files()
+        .into_iter()
+        .map(|(path, text)| {
+            let text = match path.as_str() {
+                "app.jadpo" => "use dispatch/events { ParcelPacked }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.database_url
+        }
+        partner_queue: {
+            driver: Driver.cloudflare_queues
+            queue: \"parcel-events\"
+        }
+    }
+    publishing: {
+        partner_queue: {
+            events: [ParcelPacked]
+        }
+    }
+}
+"
+                .to_string(),
+                "config.jadpo" => "config {
+    /// The dispatch desk's database.
+    database_url: PostgresUrl
+}
+"
+                .to_string(),
+                _ => text,
+            };
+            (path, text)
+        })
+        .collect()
+}
+
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");

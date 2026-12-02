@@ -610,7 +610,11 @@ kept moved here. Nothing in this list changed a rule.
   each batch to the runtime's seam, `receiving::consume`; the Wrangler
   consumers are written by `jadpo_std::receiving::wrangler_queues`, and
   Wrangler's `deploy --dry-run`, pinned in `tools/fixtures/workers/`,
-  accepts them without a warning.
+  accepts them without a warning. A queue the app publishes to (chunk J5)
+  is `ConnectionDriver::CloudflareQueueProducer` in the connections table,
+  its producer written by `jadpo_std::publishing::wrangler_producers`, and
+  `jadpo_drivers::cloudflare_queues::Producer` sends through the
+  `QueueSend` the Workers host gives over the Worker's `env`.
 - **Lazy loading** of an installed package's resources is
   docs/compiler-runtime.md §2.3; how a process wakes the calls waiting for
   a `max_concurrent:` slot is §2.6, "Six connections an invocation".

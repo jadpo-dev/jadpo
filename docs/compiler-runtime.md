@@ -6278,6 +6278,29 @@ runs subscribers reaches the connection (`Via::Publishing`) and keeps
 each published event's codec. Each API's OpenAPI document carries
 `x-jadpo-events` (`openapi::published_events`).
 
+**Publishing to Cloudflare Queues** (area 12, "Publishing events
+outward"; area 11, "The Cloudflare Queues driver"; chunk J5). A
+`Driver.cloudflare_queues` connection `publishing:` names is read by
+`receiving::cloudflare_queues` with no dead-letter queue
+(`CloudflareQueueModel::dead_letter_queue` is `None`), and planned as
+`ConnectionDriver::CloudflareQueueProducer(QueueProducer)`: its queue and
+its producer binding, the connection's name in capitals
+(`publishing::producer_binding`). `jadpo build` writes each into the
+Wrangler file under `queues: { producers }`
+(`publishing::wrangler_producers`), beside the consumers. The delivery
+is the webhook's, `Target::Publish`; the factory builds
+`jadpo_drivers::cloudflare_queues::Producer` over `Supplies::queues`,
+which only the Workers host gives (`queues::WorkersQueues`, the Worker's
+`env`): it sends `publishing::queue_message`, the body with the
+delivery's `traceparent` as a member, through the binding's
+`send(body, { contentType: "json" })`, bounded by the webhook's 15
+seconds, and reads the result as `Value` when it settles,
+`Misconfigured` without the binding, `Unavailable` when refused and
+`TimedOut` unsettled. A test's host and `jadpo dev` catch it as any
+published event (`connections::publishers`). Live under workerd in
+`crates/jadpo-cli/tests/workers/publishing.rs`, the producer binding a
+queue binding to the test's own Worker.
+
 **Addresses customers register** (area 16, "Outgoing webhooks"; chunks
 C1b and C1c). `jadpo_check::outgoing::webhooks` reads every entity whose
 `webhooks:` lists events (`EntityModel::webhooks`), in name order, each

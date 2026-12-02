@@ -730,15 +730,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
     - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
     - [x] **Q17 Totals the runtime keeps**: area 5, "Totals the runtime keeps", and its notes, "Totals the runtime keeps, as built"; area 6, "A one-step update that refuses"; area 9, "What else shows a field"; area 18, "Acceptances"; compiler-runtime §2.6, "The runtime"; `docs/errors/data.total_invalid.md` and `docs/errors/data.total_type.md`.
-    - [ ] **Q18 Backfills held to rules, and money backfilled**
-      `opus · high`: area 5, "Rules across an entity's fields", "Computed
-      backfills" and "How a backfill runs"; area 19, "Money". A backfill
-      worked out in Jadpo held to an entity's `rule` before it writes, as a
-      write is, and a new required amount of money filled by a computed
-      backfill. Done when `jadpo migrate new` writes both and a backfill
-      that breaks a rule stops naming the record.
-      Rows: area 5, "Rules across an entity's fields"; area 19, "A backfill
-      of a new required amount of money".
+    - [x] **Q18 Backfills held to rules, and money backfilled**: area 5, "Rules across an entity's fields" and "How a backfill runs", and its notes, "Backfills held to rules across an entity's fields, as built"; area 19, "Storing money", and its notes, "A new required amount of money, as built".
     - [ ] **Q19 The rest of a swap under stored data** `opus · high` after
       Q18: area 19, "Swap to the standard type"; area 5, "Changing a
       column's type" and "Computed backfills". A swapped type held inside a
@@ -756,14 +748,7 @@ work below (Richard, 2026-11-08).
     - [x] **W2 Generated tests**: area 13, "Tests generated for each route" and its notes; compiler-runtime §2.5, "Generated tests".
     - [x] **W2b The generated erasure test**: area 13, "Tests generated for each route" and its notes; area 15, "Export"; compiler-runtime §2.5, "The generated erasure test", and §2.6, "Route tests on workerd".
     - [x] **W3 What a failed test reports**: area 13, "What a failed test reports" and its notes; compiler-runtime §2.5, "What a failed test reports".
-    - [ ] **J5 Publishing to Cloudflare Queues** `opus · high`: area 12,
-      "Publishing events outward" and "Events from outside"; area 11, "The
-      Cloudflare Queues driver"; area 14, "The Wrangler file". `publishing:`
-      through the Cloudflare Queues driver from a Workers deployable, its
-      producer in the Wrangler file, fed from the outbox after commit, at
-      least once, with the trace context attached. Done when an event a
-      Worker publishes reaches a queue under workerd.
-      Rows: area 12, "Publishing chosen public events outward".
+    - [x] **J5 Publishing to Cloudflare Queues**: area 12, "Publishing events outward", and its notes; area 11, "The Cloudflare Queues driver"; area 14, "The Wrangler file"; compiler-runtime, "Publishing to Cloudflare Queues".
     - [ ] **J5b Publishing through a package** `opus · high`: area 12,
       "Publishing events outward"; area 11, "Capabilities" and "How a
       package provides a capability". A package filling `publishing`, as
