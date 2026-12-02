@@ -10,6 +10,7 @@
 //! position so the same source always gives the same output.
 
 pub mod acceptances;
+pub mod added_lines;
 pub mod ai;
 pub mod ai_keep;
 pub mod ai_limits;
