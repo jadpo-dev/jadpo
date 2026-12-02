@@ -1075,11 +1075,13 @@ events already show `.jadpo` frames
 - **The manifest is rebuilt, not shipped.** Builds are deterministic
   ([Tools](14-tooling.md)), so `jadpo incident` builds the event's
   commit, checks that the build id matches, and caches the result in
-  `build/incident/<commit>.json`. Nothing is archived. `jadpo` is to fetch
-  and run the exact compiler version the stamp names, as `rustup`
-  installs a pinned toolchain, so an old build can always be rebuilt;
-  until then a build another version made is rebuilt with this one, and
-  the command says its id can't be checked.
+  `build/incident/<commit>.json`. Nothing is archived. A build another
+  release made is rebuilt with that release, which `jadpo incident`
+  fetches and checks as the launcher fetches a pinned release
+  ([Fetching a release](14-tooling.md#fetching-a-release)), so an old
+  build can always be rebuilt. When that release can't be fetched, the
+  build is rebuilt with this one to follow its line, and the command says
+  its id can't be checked, and why.
 - **A monitoring product is given it.** `jadpo manifest send`, run as you
   deploy, gives the product your telemetry goes to the part of each
   build's manifest that decodes it, through [the manifest
@@ -1210,17 +1212,24 @@ $ jadpo incident
   now       domains/ordering/actions/line_price.jadpo:9
             changed in 2 commits since 8d113e6
             renamed from `price_line`
-  path      POST /orders → place_order → price_line
+  path      POST /orders  path 682 · pk_cd259c91f08f6bb1
+    route     domains/ordering/routes/orders.jadpo:8
+    action    place_order             domains/ordering/actions/place_order.jadpo:10
+      action    price_line              domains/ordering/actions/price_line.jadpo:4
+        stopped   :6  arithmetic
+      stopped   :11  action price_line
   request   req_0b1e5c
 
 → jadpo test new --from-event <file>  captures it, saved to a file, as a test
 ```
 
 "Now" comes from the registry and the current manifest: the declaration
-`price_line` was born as is `line_price` now. If the local compiler is a
-different version, the build id can't match. The frames and names are
-still exact, because they are in the event, and the output says that the
-id can't be checked.
+`price_line` was born as is `line_price` now. "Path" is the event's path
+number read against the rebuilt build's manifest. If another release of
+Jadpo made the build, that release is fetched and rebuilds it
+(`rebuilt with jadpo 0.5.2 and it matches`). If it can't be fetched, the
+frames and names are still exact, because they are in the event, and the
+output says that the id can't be checked, and why.
 
 ## What is built
 <!-- topic: records-and-manifest-built -->
@@ -1242,7 +1251,7 @@ id can't be checked.
 | `jadpo inspect` | Built: the manifest from the graph `jadpo check` builds, or one node and its fields ([Tools](14-tooling.md#jadpo-inspect)). |
 | Package upgrade plans | Built: `jadpo package update <name> --plan`, with `--to <version>` for a chosen release, an older one included ([Package upgrades](#package-upgrades)). |
 | `jadpo package outdated` | Built: every installed package's newer releases and advisories, listed from the registry and git tags alone ([Which packages have a newer release](#which-packages-have-a-newer-release-jadpo-package-outdated)). |
-| `jadpo incident` | Partly built: the event's commit rebuilt from git, its build id checked and the result kept in `build/incident/<commit>.json`, and the line followed to where it is now by its key ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)). Not built yet: fetching the version of Jadpo a build names. |
+| `jadpo incident` | Built: the event's commit rebuilt from git, with the release of Jadpo its stamp names, fetched as a pinned release is when it isn't this one, its build id checked and the result kept in `build/incident/<commit>.json`, the line followed to where it is now by its key, and the event's path drawn against the build ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)). |
 
 ## Errors
 

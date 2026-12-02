@@ -33,6 +33,7 @@
 
 pub mod events;
 pub mod follow;
+pub mod release;
 
 use std::collections::BTreeMap;
 use std::io::{IsTerminal as _, Read as _, Write as _};
@@ -44,7 +45,7 @@ use serde_json::{Value, json};
 
 use crate::run::{Call, Reply, say};
 use events::{Event, Frame, Kind, Place};
-use follow::{At, Built, Now, Rebuilt, short};
+use follow::{At, Built, Now, Rebuilt, path_of, short};
 
 /// The places a screen shows before `--full`.
 const MOST_SHOWN: usize = 10;
@@ -115,7 +116,6 @@ pub fn incident(call: &Call) -> Reply {
             .next("Copy the event's line from the production log, with its `\"event\"` field, and run this again"),
         );
     }
-    say("Rebuilding");
     let groups = grouped(found);
     let full = call.flag("--full");
     // Only the places shown are explained, so text made to hold
@@ -125,21 +125,49 @@ pub fn incident(call: &Call) -> Reply {
     } else {
         groups.len().min(MOST_SHOWN)
     };
-    let mut builds: BTreeMap<String, (Rebuilt, Option<Built>)> = BTreeMap::new();
-    let mut now: Option<Vec<follow::Node>> = None;
-    let mut explained = Vec::new();
-    for group in &groups[..shown] {
-        let event = &group.event;
-        let key = format!(
+    // Each build is rebuilt once, holding every path its shown events
+    // carry, so each is decoded against the build that recorded it.
+    let build_key = |event: &Event| {
+        format!(
             "{}|{}|{}|{}",
             event.build.as_deref().unwrap_or_default(),
             event.commit.as_deref().unwrap_or_default(),
             event.modified.unwrap_or(false),
             event.compiler.as_deref().unwrap_or_default()
-        );
+        )
+    };
+    let mut wanted: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for group in &groups[..shown] {
+        let event = &group.event;
+        if let (Some(build), Some(number)) = (&event.build, &event.path) {
+            let paths = wanted.entry(build_key(event)).or_default();
+            let path = (build.clone(), number.clone());
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    let attest = crate::attestation::Sigstore::JADPO;
+    let mut releases = release::Releases::new(
+        &call.environment,
+        &crate::releases::Https,
+        &attest,
+        crate::toolchain::HOST,
+    );
+    let mut fetch = |version: &str| releases.get(version);
+    let mut builds: BTreeMap<String, (Rebuilt, Option<Built>)> = BTreeMap::new();
+    let mut now: Option<Vec<follow::Node>> = None;
+    let mut explained = Vec::new();
+    for group in &groups[..shown] {
+        let event = &group.event;
+        let key = build_key(event);
         let (rebuilt, built) = builds
-            .entry(key)
-            .or_insert_with(|| follow::rebuild(&root, event))
+            .entry(key.clone())
+            .or_insert_with(|| {
+                say("Rebuilding");
+                let paths = wanted.get(&key).map_or(&[][..], Vec::as_slice);
+                follow::rebuild(&root, event, paths, &mut fetch, &call.environment)
+            })
             .clone();
         let followed = match (event.place(), &built) {
             (Some(place), Some(built)) => {
@@ -156,11 +184,14 @@ pub fn incident(call: &Call) -> Reply {
             ),
             _ => Vec::new(),
         };
+        let path = drawn(&root, event, &rebuilt, built.as_ref());
         explained.push(Explained {
             group,
             rebuilt,
+            compiler: built.map(|built| built.compiler),
             then,
             now: followed,
+            path,
         });
     }
     let mut screen = Screen::new();
@@ -258,6 +289,77 @@ fn unfollowed(rebuilt: &Rebuilt, event: &Event) -> String {
     }
 }
 
+/// The event's path, drawn against its build as `jadpo path` draws it,
+/// each line's source as the build's commit held it; or why it isn't.
+fn drawn(root: &std::path::Path, event: &Event, rebuilt: &Rebuilt, built: Option<&Built>) -> Path {
+    let Some(number) = &event.path else {
+        return Path::None;
+    };
+    let (Some(build), Some(built), Rebuilt::Matches) = (&event.build, built, rebuilt) else {
+        let why = match rebuilt {
+            Rebuilt::Differs => "its commit rebuilds to another id",
+            _ => "its build couldn't be rebuilt",
+        };
+        return Path::NotDrawn(number.clone(), why.to_string());
+    };
+    let Some(data) = built.paths.get(&path_of(build, number)) else {
+        return Path::NotDrawn(
+            number.clone(),
+            "it couldn't be decoded against its build".to_string(),
+        );
+    };
+    if let Some(why) = data.get("unread").and_then(Value::as_str) {
+        return Path::NotDrawn(number.clone(), clause(why));
+    }
+    let commit = built.commit.clone();
+    let mut sources = crate::path::Sources::new(move |file: &str| {
+        if !events::is_file(file) {
+            return None;
+        }
+        crate::before::file_at(root, &commit, file)
+    });
+    match crate::path::drawing(data, &mut sources, 4) {
+        Some(drawing) => Path::Drawn {
+            number: number.clone(),
+            route: clean(&drawing.route),
+            key: clean(&drawing.key),
+            lines: drawing
+                .lines
+                .into_iter()
+                .map(|line| line.into_iter().map(cleaned).collect())
+                .collect(),
+            data: data.clone(),
+        },
+        None => Path::NotDrawn(
+            number.clone(),
+            "its build's release gave a drawing this one can't read".to_string(),
+        ),
+    }
+}
+
+/// A sentence as a clause: `It is past every path.` as `it is past every
+/// path`, cleaned.
+fn clause(sentence: &str) -> String {
+    let text = clean(sentence.trim().trim_end_matches('.'));
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => text,
+    }
+}
+
+/// A bit of a drawing with its text cleaned, since a release other than
+/// this one may have given it.
+fn cleaned(bit: Bit) -> Bit {
+    match bit {
+        Bit::Text(text) => Bit::Text(clean(&text)),
+        Bit::Painted(token, text) => Bit::Painted(token, clean(&text)),
+        Bit::Fit(token, text) => Bit::Fit(token, clean(&text)),
+        Bit::Bold(text) => Bit::Bold(clean(&text)),
+        other => other,
+    }
+}
+
 /// Today's declarations, from the project as it is.
 fn today(call: &Call, root: &std::path::Path) -> Vec<follow::Node> {
     match crate::check::checked_before(call, root, crate::check::JudgedOn::Commit) {
@@ -342,9 +444,29 @@ fn grouped(found: Vec<Event>) -> Vec<Group> {
 struct Explained<'g> {
     group: &'g Group,
     rebuilt: Rebuilt,
+    /// The version of Jadpo the build was rebuilt with, when it was.
+    compiler: Option<String>,
     /// The lines around the event's line, as its build held them.
     then: Vec<(u32, String)>,
     now: Now,
+    path: Path,
+}
+
+/// The event's path number, decoded.
+enum Path {
+    /// The event carries no path.
+    None,
+    /// Drawn as `jadpo path` draws it: the route, the number and key,
+    /// and the lines, with what `jadpo path --json` gives.
+    Drawn {
+        number: String,
+        route: String,
+        key: String,
+        lines: Vec<Vec<Bit>>,
+        data: Value,
+    },
+    /// Not drawn, and why.
+    NotDrawn(String, String),
 }
 
 /// Text from the event or a file, with nothing that moves a terminal:
@@ -461,16 +583,44 @@ impl Explained<'_> {
             lines.extend(self.frame_lines(place));
             lines.extend(self.now_lines());
         }
-        let path = self.path();
-        if !path.is_empty() {
-            let mut bits = Vec::new();
-            for (at, step) in path.iter().enumerate() {
-                if at > 0 {
-                    bits.push(Bit::Painted(Token::Muted, " → ".to_string()));
+        match &self.path {
+            Path::Drawn {
+                number,
+                route,
+                key,
+                lines: drawn,
+                ..
+            } => {
+                let mut bits = Vec::new();
+                if !route.is_empty() {
+                    bits.push(Bit::Text(route.clone()));
+                    bits.push(Bit::Text("  ".to_string()));
                 }
-                bits.push(Bit::Text(step.clone()));
+                bits.push(Bit::Painted(Token::Muted, format!("path {number} · {key}")));
+                lines.push(field("path", bits));
+                lines.extend(drawn.iter().cloned());
             }
-            lines.push(field("path", bits));
+            Path::None | Path::NotDrawn(..) => {
+                let path = self.path();
+                if !path.is_empty() {
+                    let mut bits = Vec::new();
+                    for (at, step) in path.iter().enumerate() {
+                        if at > 0 {
+                            bits.push(Bit::Painted(Token::Muted, " → ".to_string()));
+                        }
+                        bits.push(Bit::Text(step.clone()));
+                    }
+                    lines.push(field("path", bits));
+                }
+                if let Path::NotDrawn(number, why) = &self.path {
+                    let said = format!("path {number} isn't drawn: {why}");
+                    lines.push(if path.is_empty() {
+                        field("path", vec![Bit::Fit(Some(Token::Muted), said)])
+                    } else {
+                        more(vec![Bit::Fit(Some(Token::Muted), said)])
+                    });
+                }
+            }
         }
         let group = self.group;
         if group.count > 0 {
@@ -522,25 +672,42 @@ impl Explained<'_> {
             (Some(commit), _) => format!("{build} from {commit}"),
             (None, _) => build.clone(),
         };
+        // Rebuilt with the release that made it, when that isn't this one.
+        let with = match &self.compiler {
+            Some(compiler) if compiler != crate::help::VERSION => {
+                format!(" with jadpo {compiler}")
+            }
+            _ => String::new(),
+        };
         let said = match &self.rebuilt {
             Rebuilt::Matches => {
                 return vec![field(
                     "build",
-                    vec![Bit::Text(format!("{from}, rebuilt and it matches"))],
+                    vec![Bit::Text(format!("{from}, rebuilt{with} and it matches"))],
                 )];
             }
             Rebuilt::Differs => (
                 Token::Warning,
-                "rebuilt from the commit to another id, so what ran isn't its source as it is here"
-                    .to_string(),
-            ),
-            Rebuilt::OtherCompiler(version) => (
-                Token::Muted,
                 format!(
-                    "built by jadpo {version}, not this {}, so its id can't be checked",
-                    crate::help::VERSION
+                    "rebuilt{with} from the commit to another id, so what ran isn't its source as it is here"
                 ),
             ),
+            Rebuilt::OtherCompiler(version, why) => {
+                return vec![
+                    field("build", vec![Bit::Text(from)]),
+                    more(vec![Bit::Painted(
+                        Token::Muted,
+                        format!(
+                            "built by jadpo {version}, not this {}, so its id can't be checked",
+                            crate::help::VERSION
+                        ),
+                    )]),
+                    more(vec![Bit::Fit(
+                        Some(Token::Muted),
+                        format!("jadpo {version} couldn't be fetched: {}", clean(why)),
+                    )]),
+                ];
+            }
             Rebuilt::ModifiedTree => (
                 Token::Muted,
                 "only that tree explains it, so it isn't rebuilt".to_string(),
@@ -731,6 +898,11 @@ impl Explained<'_> {
                 "deployable": event.deployable,
                 "target": event.target,
                 "rebuilt": self.rebuilt.word(),
+                "rebuiltWith": self.compiler,
+                "unfetched": match &self.rebuilt {
+                    Rebuilt::OtherCompiler(_, why) => Some(why),
+                    _ => None,
+                },
             },
             "then": event.place().map(|place| json!({
                 "file": place.file,
@@ -739,6 +911,16 @@ impl Explained<'_> {
             })),
             "now": now,
             "path": self.path(),
+            "pathNumber": event.path,
+            "pathKey": event.path_key,
+            "drawn": match &self.path {
+                Path::Drawn { data, .. } => Some(data),
+                _ => None,
+            },
+            "notDrawn": match &self.path {
+                Path::NotDrawn(_, why) => Some(why),
+                _ => None,
+            },
         })
     }
 }
