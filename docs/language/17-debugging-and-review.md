@@ -317,6 +317,31 @@ and the local database. For production, it reads a log event you
 exported, as `jadpo incident` does, so it can only explain what the logs
 recorded.
 
+An action listed under root `policy { actions: }` is explained by its
+line ([Permissions on actions](09-policy.md#permissions-on-actions)): a
+user field or a role on it is checked on the record the action's own body
+changed, or said to let nobody in as the action starts. A role that needs
+a way in ([Roles that need a way in](09-policy.md#roles-that-need-a-way-in))
+is checked against how the caller signed in, which `jadpo dev` keeps with
+each request, and ends with the `requires:` line it needs. `--as` signs a
+user in by magic link with one factor, as `jadpo call --as` does:
+
+```text
+$ jadpo why req_5aff
+POST /staff/note answered 403 not_permitted
+  Policy refused the call to `staff_note` as it started (area 9)
+  planning.staff_note: [StaffRole.admin]   caller holds admin, signed in with an external token; admin counts only signed in through `external_token` with a second factor   no match   domains/planning/entities/staff_member.jadpo:18
+  policy   policy.jadpo:9
+```
+
+`jadpo why <request id> --log <file>` reads the request from a production
+log instead, or `--log -` from standard input. It finds the request's
+`failure.rejected` or `operation.failed` event in the text as `jadpo
+incident` does, and says what that recorded: a record policy concealed,
+a call policy refused, a failure the app's own code raised, or a fault.
+The log keeps no caller and no record, so it can't say which grant
+failed, and it says so; `jadpo incident` shows the lines then and now.
+
 A request's id is the one its `jadpo dev` line and its `x-request-id`
 header give, or any start of it. `jadpo why <request id>` names each event
 the request emitted by its id, `evt_` and the last 8 hex digits of its
@@ -1308,7 +1333,7 @@ personal value in a report follows the rules for
 | `jadpo why <schedule>` | Built: it answers why a schedule didn't run ([Watching schedules](12-jobs-and-events.md#watching-schedules)). |
 | `jadpo approval` | Partly built: the report in `build/review/` in [this page's order](#reviewing-a-change), the before side built from git and its manifest kept in `build/before/<commit>/`, and the personal-data report's difference, a connection at a time. Not built yet: the rest of that difference, which comes with the rest of that report, and a package's service and a bot check, which come with those features. |
 | The request timeline and `jadpo trace` | Partly built: `jadpo dev` keeps each request's timeline, the last 500 in `build/dev/timelines.jsonl`, and each attempt at a delivery it set off in `build/dev/deliveries.jsonl`; a request that ran more than one query, or a query no index serves, is flagged on its line (`▲ 2 queries · no index`); `jadpo trace <id>` shows the route, the caller, each action, query and write with its time, rows, SQL and parameters, each provider call with what was sent and answered and where the answer came from, each step's state, the failure and where it was raised, the outcome and the events emitted, and each subscriber run with its state, from any start of a request's or trace's id; `--full` and `--json`; `jadpo test --keep-failed` keeps a failed test's trace in `build/test/traces/`, named in its report; a caught mail names the `jadpo trace` command for the request that sent it. Not built yet: an enum's variant among a statement's parameters is hashed as text is, since a statement's parameters carry no type; a step shows the states its record keeps (answered, replayed, failed, in doubt, diverged, outcome unknown), not `recorded` or `sent` while it is under way; a write refused for a changed revision shows its code, not the revisions; a subscriber's run shows its state and time, not its own queries. |
-| The other forms of `jadpo why` | Partly built: `jadpo why <request id>` (policy concealing or refusing a record, a lifecycle hiding one, a route that needs signing in, a failure the app's own code raised, the reads a cache served and the events emitted), `--query`, `<event id>`, `<delivery id>` and `<Entity> <id> --as <user>`, read from what `jadpo dev` keeps and the local database. Not built yet: a role or a field on a line under root `policy { actions: }` is said to be unread, and how a role's holder signed in, which `requires:` asks for, can't be seen; a production log event. |
+| The other forms of `jadpo why` | Built: `jadpo why <request id>` (policy concealing or refusing a record, a line under root `policy { actions: }` deciding an action's writes or refusing it as it starts, a role checked against how its holder signed in, a lifecycle hiding a record, a route that needs signing in, a failure the app's own code raised, the reads a cache served and the events emitted), `--query`, `<event id>`, `<delivery id>` and `<Entity> <id> --as <user>`, read from what `jadpo dev` keeps and the local database; and `--log`, a request read from a production log as `jadpo incident` reads one. |
 | `jadpo call` | Partly built: one query or action against the database on this machine, `--input` read as a request's body, `--as <user id>` through the principal a route builds or no caller, policy always applied, a failure answered as a route's envelope, `--rollback` rolling back at the commit, a database elsewhere or with migrations pending refused, and each call kept in the timeline for `jadpo trace` and `jadpo why`. Not built yet: the subscribers a committed call's events run aren't listed under its timeline, which keys deliveries by a request's trace. |
 | Mapped `.jadpo` stacks and `jadpo incident` | Partly built: every fault a request logs names its `.jadpo` frames and its route's, on native and WebAssembly, the runtime's own as `runtime: <component>`, and a panic is `runtime.panicked`, never its message; `jadpo incident`, given a file, `-` or pasted text, finds the events in log text, rebuilds each commit once into `build/incident/<commit>.json`, checks the build id, shows the line and the lines around it, and follows the declaration by its stable identity, or says it changed, was removed or was split. Not built yet: fetching the version of Jadpo a build names when it isn't this one, and decoding the event's path number on the screen, which `jadpo path` draws for a build this checkout makes. |
 | `jadpo test new --from` and `--from-event` | Built: `jadpo dev` keeps each request a route ran whole in `build/dev/requests.jsonl`, the last 500, readable by its owner alone; `jadpo test new --from <request id>` writes a route test beside the route with its clock, the caller and the records its reads gave as fixtures made through their builders, the fields a read left out filled from the local database, personal fields given generated values, its provider calls' answers as `fakes:`, and its observed status and code asserted; `--from-event <file>` writes the same from a `failure.rejected` or `operation.failed` event, without fixtures. |

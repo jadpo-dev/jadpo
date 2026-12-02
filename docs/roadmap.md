@@ -349,15 +349,7 @@ work below (Richard, 2026-11-08).
      test makes.
      Rows: area 17, "The request timeline and `jadpo trace`", "`jadpo
      call`".
-   - [ ] **E3 The rest of `jadpo why`** `opus · high`: area 17, "`jadpo
-     why`: why the language decided something"; area 9, "The system and
-     `actions:` lines"; area 8, "How a session started". A role or a field
-     on a line under root `policy { actions: }` explained rather than said
-     to be unread; how a role's holder signed in, which `requires:` asks
-     for; and a production log event, read from an exported log as `jadpo
-     incident` reads one. Done when each answers with the `.jadpo` place
-     that decided it.
-     Rows: area 17, "The other forms of `jadpo why`".
+   - [x] **E3 The rest of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` explains action lines, sign-in and production"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
    - [ ] **E4 `jadpo incident` for another release's build** `opus · high`:
      area 17, "Production incidents after the code has changed"; area 18, "A
      production incident traced to source"; area 14, "Fetching a release".
@@ -367,13 +359,7 @@ work below (Richard, 2026-11-08).
      event from a build made by an older release is explained with its path.
      Rows: area 17, "Mapped `.jadpo` stacks and `jadpo incident`"; area 18,
      "`jadpo incident`".
-   - [ ] **E5 Kept traces from compiled and workerd test runs**
-     `opus · high`: area 13, "Keeping a failed test's database:
-     `--keep-failed`"; area 17, "The request timeline in `jadpo dev`". A
-     failed test run compiled or under workerd, and a run with a crash at a
-     step boundary, keeping its trace in `build/test/traces/` as an
-     interpreted run does. Done when `jadpo trace` opens each kind.
-     Rows: area 13, "The trace `--keep-failed` keeps".
+   - [x] **E5 Kept traces from compiled and workerd test runs**: area 13, "Keeping a failed test's database: `--keep-failed`" and its "What is built", and its notes, "Traces kept from compiled runs and runs with a crash"; compiler-runtime §2.5, "Differential test".
    - [x] **E6 `jadpo watch`**: area 17, "Watching code run: `jadpo watch`"; its notes, "`jadpo watch`"; area 14, "Commands for debugging, editors and help".
 4. Tooling completeness (area 14): interactive tests, full completion.
    - [x] **T5 Generated CI**: area 14, "Generated CI" and "Building, running and CI"; its notes, "What generates a project's CI" to "Where `jadpo ci` is written".

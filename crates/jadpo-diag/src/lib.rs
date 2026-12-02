@@ -281,7 +281,7 @@ rules! {
     CLI_WATCH_TIMED_OUT: "cli.watch_timed_out", area 14, Error, Agent,
         "A `jadpo watch` command's `--timeout` passed before `jadpo dev` ran what it watches as often as it waited for";
     CLI_WHY_ARGUMENTS: "cli.why_arguments", area 14, Error, Agent,
-        "A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, or more than one thing";
+        "A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, a production log that doesn't hold the request, or more than one thing";
     CONFIGURATION_BINDING_EMPTY: "configuration.binding_empty", area 10, Error, Agent,
         "A setting's `binding:` names no environment variable";
     CONFIGURATION_BINDING_INVALID: "configuration.binding_invalid", area 10, Error, Agent,

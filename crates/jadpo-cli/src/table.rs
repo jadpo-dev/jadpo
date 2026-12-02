@@ -2847,8 +2847,11 @@ pub static COMMANDS: &[Command] = &[
                       query's read came from. An event's id (evt_…) says which subscribers ran \
                       for it and why others didn't; a delivery's id, each attempt. A record and a \
                       caller (<Entity> <id> --as <user>) says whether normal reads see it and \
-                      which grant lists were checked against which facts. A schedule's name says \
-                      why it didn't run, or how its last run went.",
+                      which grant lists were checked against which facts, and how the caller signed \
+                      in when a role needs a way in. With --log, a request's id is read from \
+                      production's log text instead, as jadpo incident reads it, explaining only \
+                      what the log recorded. A schedule's name says why it didn't run, or how its \
+                      last run went.",
         arguments: &[
             Argument {
                 name: "subject",
@@ -2877,6 +2880,12 @@ pub static COMMANDS: &[Command] = &[
                 values: &[],
             },
             Flag {
+                name: "--log",
+                value: Some("file"),
+                description: "A production log to read it from; - is stdin",
+                values: &[],
+            },
+            Flag {
                 name: "--url",
                 value: Some("url"),
                 description: "The database to read from",
@@ -2891,6 +2900,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Find out where a query's read came from",
                 command: "jadpo why req_5d3e --query open_notes",
+            },
+            Example {
+                description: "Find out why a request failed in production",
+                command: "jadpo why req_0b1e --log export.txt",
             },
             Example {
                 description: "See which subscribers ran for an event",

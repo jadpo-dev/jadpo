@@ -1,0 +1,8 @@
+use planning/types { StaffMessage }
+
+/// A note for the staff, which only an admin may read.
+action staff_note() -> StaffMessage {
+    return StaffMessage {
+        said: "All quiet"
+    }
+}
