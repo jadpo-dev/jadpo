@@ -111,6 +111,19 @@ pub trait Transaction {
 
     fn commit(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>>;
     fn rollback(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>>;
+
+    /// Whether what its statements are sent is kept, as a development
+    /// timeline keeps it ([`crate::timeline`]): only then is it told which
+    /// parameters hold an enum's variant. A store keeps nothing.
+    fn watched(&self) -> bool {
+        false
+    }
+
+    /// Says the next statement's parameters at `at`, from 0, each hold an
+    /// enum's variant by the name its column stores, which a development
+    /// timeline shows as it is rather than hashed as text is (area 17,
+    /// "What the SQL shows"; chunk E2). A store ignores it.
+    fn variants(&mut self, _at: &[u32]) {}
 }
 
 /// A store that runs transactions: PostgreSQL from chunk 3.1.
