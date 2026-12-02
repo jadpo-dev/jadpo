@@ -4409,12 +4409,15 @@ for another. Its fields:
   binding for each limit, with its name, its `namespace_id` and
   `simple: { limit, period }` ([Rate
   limits](16-built-in-services.md#rate-limits)).
-- **`queues: { consumers: [ ] }`**: each queue on Cloudflare Queues the
-  Worker receives, with its `queue`, `max_batch_size` 10,
-  `max_batch_timeout` 5, `max_retries` 30 and its `dead_letter_queue`. The
-  dead-letter queue is a consumer too, with `max_retries` 100 and no
-  dead-letter queue of its own; the Worker parks its messages for an
-  operator ([External services](11-integrations.md)).
+- **`queues: { producers: [ ], consumers: [ ] }`**: each queue on
+  Cloudflare Queues the Worker publishes to, a producer with its `queue`
+  and its `binding`, the connection's name in capitals
+  ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward));
+  and each queue it receives, a consumer with its `queue`,
+  `max_batch_size` 10, `max_batch_timeout` 5, `max_retries` 30 and its
+  `dead_letter_queue`. The dead-letter queue is a consumer too, with
+  `max_retries` 100 and no dead-letter queue of its own; the Worker parks
+  its messages for an operator ([External services](11-integrations.md)).
 
 No binding names the Worker itself. What one invocation's 30 seconds
 didn't reach is handed on to a fresh one through the loopback binding

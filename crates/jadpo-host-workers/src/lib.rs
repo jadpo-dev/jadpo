@@ -72,6 +72,7 @@ mod fetch;
 mod hyperdrive;
 mod js;
 pub mod opening;
+mod queues;
 mod ratelimit;
 mod streamed;
 #[cfg(feature = "testing")]
@@ -288,7 +289,8 @@ impl WorkersHost {
     /// What the driver factory builds this invocation's drivers over: the
     /// target, `connect()` and `fetch()`, their connections counted among
     /// the invocation's six with its own fetches and their tasks among its
-    /// own (chunk 8.4e), and no disk, which a Worker hasn't got.
+    /// own (chunk 8.4e), its producer bindings for the queues it publishes
+    /// to (chunk J5), and no disk, which a Worker hasn't got.
     pub fn supplies(&self) -> Supplies {
         let transport =
             WorkersTransport::counted(Rc::clone(&self.opening)).tracking(Rc::clone(&self.tasks));
@@ -299,6 +301,11 @@ impl WorkersHost {
             // own guard (area 16; chunk C1b).
             .with_outward(Rc::new(self.outbound.clone()))
             .with_clock(Rc::new(|| js_sys::Date::now() as i64))
+            // The producer bindings a queue the app publishes to is sent
+            // through (chunk J5).
+            .with_queues(Rc::new(queues::WorkersQueues {
+                env: self.env.clone(),
+            }))
     }
 
     /// The invocation's places for connections being opened.
