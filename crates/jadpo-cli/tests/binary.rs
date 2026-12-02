@@ -124,6 +124,7 @@ fn bash_completes_commands_and_values() {
             "ai",
             "calls",
             "trace",
+            "watch",
             "incident",
             "path",
             "replay",
