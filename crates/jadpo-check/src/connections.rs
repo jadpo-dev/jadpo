@@ -1156,7 +1156,7 @@ impl Reader<'_> {
                                 "not a grant",
                             )
                             .reason(format!(
-                                "`{package}` acts for each of the app's owners with their own consent, through its `oauth:`, so each call uses the grant of the owner it names, never one credential for the whole app."
+                                "`{package}` acts for each owner with their own consent, through its `oauth:`, so each call uses the grant of the owner it names, never one credential for the whole app."
                             ))
                             .next("Write `credential: OAuthGrant { owner: <Entity>  client_id: config.<name>  client_secret: config.<name>  scopes: [\"<scope>\"]  return_to: \"/<path>\" }`"),
                         ),
@@ -1245,7 +1245,7 @@ impl Reader<'_> {
             out.push(missing(
                 "credential",
                 format!(
-                    "`{package}` acts for each of the app's owners with their own consent, through its `oauth:`, so the connection says whose grants it holds and the client they are made for."
+                    "`{package}` acts for each owner with their own consent, through its `oauth:`, so the connection says whose grants it holds and the client they are made for."
                 ),
                 "Add `credential: OAuthGrant { owner: <Entity>  client_id: config.<name>  client_secret: config.<name>  scopes: [\"<scope>\"]  return_to: \"/<path>\" }`".to_string(),
             ));

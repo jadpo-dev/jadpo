@@ -130,7 +130,7 @@ fn erase_parts<'m>(
     (store, part): (&str, &jadpo_check::erasure::Erasure),
     writing: &mut Writing,
     own: bool,
-    (provider_keys, flags, grant_owners): (
+    (provider_keys, flags, granting_entities): (
         &'m [jadpo_check::provider_erasure::ProviderKey],
         &[String],
         &'m [GrantOwner],
@@ -342,7 +342,7 @@ fn erase_parts<'m>(
     // (area 11, "Disconnecting"; chunk K12).
     let mut grants = Vec::new();
     for (at, entity) in deleted.iter().enumerate().skip(here) {
-        for owner in grant_owners
+        for owner in granting_entities
             .iter()
             .filter(|owner| owner.entity == entity.name && owner.store == store)
         {
@@ -388,7 +388,7 @@ pub(crate) fn erasure_plan(
     let sign_in = crate::purge::sign_in_state(db, project);
     let retired = retired_columns(db, project);
     let flags_held = stores_holding_flags(db, project);
-    let grant_owners_held = grant_owners(db, project);
+    let granting_held = granting_entities(db, project);
     let log =
         jadpo_check::privacy::privacy(db, project)
             .log
@@ -418,7 +418,7 @@ pub(crate) fn erasure_plan(
             (store, part),
             &mut writing,
             own,
-            (&provider_keys, &flags_held, &grant_owners_held),
+            (&provider_keys, &flags_held, &granting_held),
         )?;
         let sql = if own {
             let by_id = text::equal("id", &id);
@@ -2309,7 +2309,11 @@ impl Planner<'_> {
             (&store, here),
             &mut writing,
             true,
-            (&self.provider_keys, &self.flag_stores, &self.grant_owners),
+            (
+                &self.provider_keys,
+                &self.flag_stores,
+                &self.granting_entities,
+            ),
         )?;
         let by_id = text::equal("id", &id);
         let granted = self.policy(&mut writing, person, Effect::Delete, &Row::Table)?;
@@ -2964,9 +2968,12 @@ pub struct GrantOwner {
 /// Each entity that owns OAuth grants, in a store whose latest migration
 /// holds `jadpo_grants`, so an erasure's statement runs against the tables
 /// it names (chunk K12).
-pub(crate) fn grant_owners(db: &dyn jadpo_db::Db, project: jadpo_db::Project) -> Vec<GrantOwner> {
+pub(crate) fn granting_entities(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+) -> Vec<GrantOwner> {
     let migrated = jadpo_check::data::migrations::migrations(db, project).latest_schema();
-    let mut owners: Vec<GrantOwner> = Vec::new();
+    let mut found: Vec<GrantOwner> = Vec::new();
     for connection in &jadpo_check::grants::grants(db, project).connections {
         let held = migrated.stores.get(&connection.store).is_some_and(|store| {
             store
@@ -2976,26 +2983,26 @@ pub(crate) fn grant_owners(db: &dyn jadpo_db::Db, project: jadpo_db::Project) ->
         if !held {
             continue;
         }
-        let at = match owners
+        let at = match found
             .iter()
             .position(|owner| owner.entity == connection.owner && owner.store == connection.store)
         {
             Some(at) => at,
             None => {
-                owners.push(GrantOwner {
+                found.push(GrantOwner {
                     entity: connection.owner.clone(),
                     store: connection.store.clone(),
                     ..GrantOwner::default()
                 });
-                owners.len() - 1
+                found.len() - 1
             }
         };
-        owners[at].connections.push(connection.name.clone());
+        found[at].connections.push(connection.name.clone());
         if connection.revoke.is_some() {
-            owners[at].revocable.push(connection.name.clone());
+            found[at].revocable.push(connection.name.clone());
         }
     }
-    owners
+    found
 }
 
 /// A person's erasure from the feature flags in each of `stores`, on its
@@ -3137,7 +3144,7 @@ pub(crate) fn plans(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
-        grant_owners: grant_owners(db, project),
+        granting_entities: granting_entities(db, project),
         apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
     };
@@ -3188,7 +3195,7 @@ pub(crate) fn erasure_tests(
         sign_in: crate::purge::sign_in_state(db, project),
         retired: retired_columns(db, project),
         flag_stores: stores_holding_flags(db, project),
-        grant_owners: grant_owners(db, project),
+        granting_entities: granting_entities(db, project),
         apart: crate::caches::apart_columns(db, project),
         provider_keys: jadpo_check::provider_erasure::provider_keys(db, project),
     };

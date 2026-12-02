@@ -284,6 +284,9 @@ fn project(name: &str) -> PathBuf {
     root
 }
 
+/// A form the token address was sent, and the headers it came with.
+type Exchanged = (BTreeMap<String, String>, Vec<(String, String)>);
+
 /// A code the fake provider gave, and the challenge it was given for.
 struct Consent {
     challenge: String,
@@ -298,7 +301,7 @@ struct Consent {
 struct Provider {
     consents: RefCell<BTreeMap<String, Consent>>,
     /// Every form the token address was sent, and its headers.
-    exchanged: RefCell<Vec<(BTreeMap<String, String>, Vec<(String, String)>)>>,
+    exchanged: RefCell<Vec<Exchanged>>,
     /// Every token given out, access and refresh.
     given: RefCell<Vec<String>>,
     /// Each revocation the provider took: the token and its hint.

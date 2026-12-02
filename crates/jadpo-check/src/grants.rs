@@ -52,15 +52,15 @@ impl Grants {
     }
 
     /// The entities that own grants, each once, in order.
-    pub fn owners(&self) -> Vec<String> {
-        let mut owners: Vec<String> = self
+    pub fn owner_entities(&self) -> Vec<String> {
+        let mut found: Vec<String> = self
             .connections
             .iter()
             .map(|connection| connection.owner.clone())
             .collect();
-        owners.sort();
-        owners.dedup();
-        owners
+        found.sort();
+        found.dedup();
+        found
     }
 }
 
@@ -188,7 +188,7 @@ pub fn grants(db: &dyn Db, project: Project) -> Grants {
                     ),
                 )
                 .at(at.clone(), "nothing to seal its tokens with")
-                .reason("A grant's tokens act for its owner at the provider, so the runtime keeps them only encrypted, with a key read from secret configuration: a `SigningKey` setting, rotated through its `_PREVIOUS`.")
+                .reason("A grant's tokens act for its owner at the provider, so the runtime keeps them only encrypted, with a key read from secret configuration: a `SigningKey` setting, replaced through its `_PREVIOUS`.")
                 .next("Declare `grant_encryption_key: SigningKey` in `config.jadpo`, and add `grants: { encryption_key: config.grant_encryption_key }` to `application { }`"),
             );
         }
@@ -260,7 +260,7 @@ fn encryption_key(
     out: &mut Vec<Diagnostic>,
 ) -> Option<String> {
     let declare = "Declare `grant_encryption_key: SigningKey` in `config.jadpo`, and write `grants: { encryption_key: config.grant_encryption_key }`";
-    let reason = "A grant's tokens act for its owner at the provider, so they are kept encrypted with a key read only from secret configuration (area 10): a `SigningKey` setting, read as `config.<name>`, rotated by moving the old value to the variable with `_PREVIOUS` after its name.";
+    let reason = "A grant's tokens act for its owner at the provider, so they are kept encrypted with a key read only from secret configuration (area 10): a `SigningKey` setting, read as `config.<name>`, replaced by moving the old value to the variable with `_PREVIOUS` after its name.";
     let span = node_span(path, member.syntax());
     let Some(block) = member.block() else {
         out.push(

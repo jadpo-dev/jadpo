@@ -298,7 +298,7 @@ pub(crate) fn histories(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
-        grant_owners: Default::default(),
+        granting_entities: Default::default(),
         apart: Default::default(),
     };
     let mut out: Vec<(Key, HistoryPlan)> = model

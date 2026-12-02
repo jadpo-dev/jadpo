@@ -71,7 +71,7 @@ pub const MOST_ATTEMPTS: i32 = 20;
 const CLAIM_MS: i64 = 300_000;
 
 /// How many revocations one tick sends from each store.
-const DUE_AT_ONCE: i64 = 20;
+const PER_TICK: i64 = 20;
 
 /// Drops the starts that expired before `$1`.
 pub(crate) const SWEEP_STARTS: &str =
@@ -786,7 +786,7 @@ pub async fn revoke_due(
                 &[
                     SqlValue::Timestamp(now.saturating_mul(1000)),
                     SqlValue::Timestamp(now.saturating_add(CLAIM_MS).saturating_mul(1000)),
-                    SqlValue::Int8(DUE_AT_ONCE),
+                    SqlValue::Int8(PER_TICK),
                 ],
             )
             .await?;
@@ -910,7 +910,7 @@ async fn wait(
 ) -> Settled {
     let attempts = attempts.saturating_add(1);
     if attempts >= MOST_ATTEMPTS {
-        let _ = database.query_once(REVOKED, &[id.clone()]).await;
+        let _ = database.query_once(REVOKED, std::slice::from_ref(id)).await;
         log(host, "grant.revocation_given_up", connection, attempts);
         return Settled::GivenUp;
     }

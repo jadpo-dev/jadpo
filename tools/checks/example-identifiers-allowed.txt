@@ -347,6 +347,7 @@ account
 email
 mail
 event
+events
 flag
 flags
 health
