@@ -1,6 +1,6 @@
 # Jadpo roadmap
 
-**Updated:** 2026-12-01. This page is the only list of outstanding work: the
+**Updated:** 2026-12-02. This page is the only list of outstanding work: the
 delivery plan for building Jadpo from the decided language, one chunk per
 session. Record language decisions on the [area pages](language/README.md)
 and process rules in [AGENTS.md](../AGENTS.md), not here. A finished chunk
@@ -71,6 +71,18 @@ or `xhigh`, never lower; the hardest chunks (graph,
 interpreter, concurrency, policy, compiled targets, WebAssembly
 optimisation) are `xhigh`.
 
+An open chunk is one list item: its id and title in bold, its tag, and
+**needs a maintainer** with what is to be decided where a decision comes
+first, followed by a line "Recommended: …"; then the area sections it
+touches, what it builds and "Done when". Its last line names the rows of
+the area pages' "What is built" tables it builds, each by the start of the
+row's first cell: `Rows: area 8, "Driver.apple"; area 11, "OAuth grants".`
+Every row that isn't Built is named by an open chunk, and no open chunk
+names a row that is. A chunk that builds only part of a row leaves the row
+saying what is still missing. `tools/checks/roadmap_coverage.py`, in the
+gate, holds the two in step, so a row that comes to say something isn't
+built needs a chunk, or a line on one, in the same pull request.
+
 ## Phase 8 — Compiled deployables
 
 Compiled native code (8.1) and WebAssembly on Cloudflare Workers (8.2),
@@ -86,6 +98,8 @@ every test passing interpreted and compiled.
   "PostgreSQL through Hyperdrive"); and the rate-limit binding's windows, the
   Wrangler entries and what its documentation says of locations and accuracy
   (area 16, "What the binding promises").
+  Rows: area 5, "PostgreSQL over TLS and through Hyperdrive"; area 16,
+  "Rate limits".
 
 ## Phase 9 — Performance
 
@@ -215,9 +229,19 @@ these chunks are what is left on either side.
   `conformance` passed, pinned to their digest; and the provider's-own
   mark R13 adds to the protocol, from REG-35's proved domains. Sign-up beyond
   the short list waits on terms and a privacy notice.
+  Rows: area 11, "The registry at jadpo.dev"; area 14, "Suggestions".
 - [ ] **R12 Jadpo HQ** **needs a maintainer**: area 14, "HQ's agent" and
   "`jadpo suggest`". The service `jadpo suggest share` sends to, built against
   the protocol its local fake speaks today.
+  Rows: area 14, "Suggestions".
+- [ ] **R14 `@jadpo/gemini` on the registry** `sonnet · high`, once the
+  registry takes releases again: area 21, "A package filling `ai`" and
+  "Streams, embeddings and the model packages". `Gemini.v1` moved from
+  Jadpo's tests to a repository of its own under jadpo-dev and released as
+  the other model packages are, the tests keeping their own server. Done
+  when `jadpo package add @jadpo/gemini` installs it.
+  Rows: area 21, "The Gemini package"; area 19, "The rest of geospatial and
+  AI".
 
 ## Reviewing a change
 
@@ -235,6 +259,7 @@ work below (Richard, 2026-11-08).
   request for a coding agent, and nothing written in the change. No accounts
   and no approvals; acceptances stay files. Done when a change to the golden
   todo opens as this page and CI can publish it beside the pull request.
+  Rows: area 17, "The developer console".
 - [ ] **U2 `jadpo review <pr>`** `opus · high` after U1: area 17, "The web
   view". Fetches a pull request into a worktree of its own, never touching
   the developer's checkout or uncommitted work, runs the report and opens the
@@ -273,6 +298,20 @@ work below (Richard, 2026-11-08).
      SHA-1, RFC 6238's default, and points two-factor codes at a package.
      Done when each is checked against its standard's known answers on
      both executors and built for WebAssembly.
+     Rows: area 19, "What keys held as data allow".
+   - [ ] **P13 Retention on an event's or an email's field** `opus · high`
+     **needs a maintainer** to decide what clearing a value inside an event
+     or an email means: area 15, "On a field" and "Retention"; area 12,
+     "Where the event is kept"; area 16, "Email". `retention:` on an event's
+     or an email's field, `toolchain.not_built_yet` where it is written
+     today. Done when such a value is gone from every row Jadpo keeps it in
+     once its time is up, on both executors.
+     Recommended: the purge schedule clears it in every row that holds it
+     (the event's outbox row and its deliveries' and steps' records, an
+     email's delivery), as it clears an entity's field; a delivery still
+     waiting then carries `none`, so the field must be optional, as
+     `data.retention_field_required` already asks of an entity's.
+     Rows: area 15, "`personal:`", "`retention:` on a field or an entity".
 2. Remaining built-in services (area 16): files, flags, audit, search
    and monitoring thresholds, with the `ThresholdChange` acceptance for a
    threshold raised or removed: split by size (2026-10-31) into B1 to
@@ -287,7 +326,8 @@ work below (Richard, 2026-11-08).
 3. Debugging and review (area 17): `why` for anything but a schedule,
    `jadpo trace` and the timelines (the trace `--keep-failed` keeps, each
    step's state, an email's link to its trace), `test new --from` and
-   `--from-event`, `call`, mapped `.jadpo` stacks and `jadpo incident`.
+   `--from-event`, `call`, mapped `.jadpo` stacks and `jadpo incident`;
+   `jadpo watch`, from item 5.
    - [x] **E0 The request timeline and `jadpo trace`**: area 17, "The request timeline in `jadpo dev`" and its "What is built", and its notes, "How the request timeline is kept and read"; area 13, "Keeping a failed test's database: `--keep-failed`"; area 16, "The inbox page".
    - [x] **E0b The other forms of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` reads its answers"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
    - [x] **E0c `test new --from` and `--from-event`**: area 17, "Capturing a failing request as a test" and its "What is built", and its notes, "How a captured test is written"; `cli.test_arguments`.
@@ -296,28 +336,99 @@ work below (Richard, 2026-11-08).
    - [x] **E1 Path IDs on requests and `jadpo path`**: area 16, "Path IDs" and "The manifest protocol", and its notes, "How a request's path is written" to "`jadpo path`"; area 14, "`jadpo path`"; compiler-runtime §2.6, "Request paths".
    - [x] **E1b Path coverage in `jadpo test` and `jadpo replay`**: area 17, "Coverage by path" and "Replaying a production request", and its notes, "How path coverage is counted" to "How `jadpo replay` runs"; area 14, "`jadpo replay`"; compiler-runtime §2.6, "Path coverage and recorded requests".
    - [x] **E1c Production evidence in review**: area 17, "Coverage by path", "Production in review" and "Query cost of a change", and its notes, "Production path counts as an input" to "Metrics for each flag value's path"; area 16, "Where path IDs go"; area 14, "`jadpo test`" and "`jadpo approval`"; compiler-runtime §2.6, "Webhook paths, per-path metrics and production counts"; `cli.production_counts`.
+   - [ ] **E2 What a timeline doesn't show yet** `opus · high`: area 17,
+     "The request timeline in `jadpo dev`" and "Running a query or action:
+     `jadpo call`"; area 12, "Several changing calls in one action". An
+     enum's variant among a statement's parameters shown as its variant
+     rather than hashed as text is; each step's state as its record keeps it
+     while it is under way (answered, replayed, failed, in doubt, diverged,
+     outcome unknown); a write refused for a changed revision showing both
+     revisions; a subscriber's run showing its own queries; and the
+     subscribers a committed `jadpo call`'s events run listed under its
+     timeline. Done when `jadpo trace` shows each of these for a request a
+     test makes.
+     Rows: area 17, "The request timeline and `jadpo trace`", "`jadpo
+     call`".
+   - [ ] **E3 The rest of `jadpo why`** `opus · high`: area 17, "`jadpo
+     why`: why the language decided something"; area 9, "The system and
+     `actions:` lines"; area 8, "How a session started". A role or a field
+     on a line under root `policy { actions: }` explained rather than said
+     to be unread; how a role's holder signed in, which `requires:` asks
+     for; and a production log event, read from an exported log as `jadpo
+     incident` reads one. Done when each answers with the `.jadpo` place
+     that decided it.
+     Rows: area 17, "The other forms of `jadpo why`".
+   - [ ] **E4 `jadpo incident` for another release's build** `opus · high`:
+     area 17, "Production incidents after the code has changed"; area 18, "A
+     production incident traced to source"; area 14, "Fetching a release".
+     Fetching the release of Jadpo a build names when it isn't this one, as
+     the launcher fetches a pinned release, and decoding the event's path
+     number on the incident screen, as `jadpo path` draws it. Done when an
+     event from a build made by an older release is explained with its path.
+     Rows: area 17, "Mapped `.jadpo` stacks and `jadpo incident`"; area 18,
+     "`jadpo incident`".
+   - [ ] **E5 Kept traces from compiled and workerd test runs**
+     `opus · high`: area 13, "Keeping a failed test's database:
+     `--keep-failed`"; area 17, "The request timeline in `jadpo dev`". A
+     failed test run compiled or under workerd, and a run with a crash at a
+     step boundary, keeping its trace in `build/test/traces/` as an
+     interpreted run does. Done when `jadpo trace` opens each kind.
+     Rows: area 13, "The trace `--keep-failed` keeps".
+   - [ ] **E6 `jadpo watch`** `opus · high`: area 17, "Watching code run:
+     `jadpo watch`"; area 12, "Several changing calls in one action"; area
+     14, "Commands for debugging, editors and help". Watching a route,
+     action, query, subscriber, schedule, provider operation, domain or
+     file, with `--failed`, `--faulted`, `--once`, `--count`, `--timeout`
+     and `--json`, each match with its inputs, output, queries, writes,
+     events, calls, timings, request id and each step's state, in
+     development only; and `jadpo watch call`. Its screens are designed with
+     the design skills first. Done when an agent's `--once --json` run
+     returns the first match of a flow it triggers.
+     Rows: area 17, "`jadpo watch`"; area 12, "Each step's state"; area 14,
+     "Commands".
 4. Tooling completeness (area 14): interactive tests, full completion.
    - [x] **T5 Generated CI**: area 14, "Generated CI" and "Building, running and CI"; its notes, "What generates a project's CI" to "Where `jadpo ci` is written".
-5. Packages and capabilities after the first build (decided 2026-10-16):
-   services run by Jadpo (`runs:`, Docker or Podman hidden behind
-   `jadpo services`, and `jadpo dev` starting them); the `documents`
-   capability, with its `Document` base and `documents/` folder; OAuth grants
-   per owner (`grants:`, `on_behalf_of:`, `OAuthGrant`, `jadpo dev grants add`,
-   grants as test fixtures, and calling an operation whose scope the grant
-   doesn't request refused when compiling, area 11, "Mistakes not reported
-   yet"); search (an engine's `store:` and `jadpo
-   search reindex`), `bot_check` and `scanning` capabilities, with image
-   variants, each with its fake; `jadpo watch`; a service's new or
-   changed container image and its `outbound:` grants, each with a
-   `PackageChange` acceptance; packages from other Jadpo
-   apps (`jadpo package add` from a folder or a URL) and the cross-app break
-   check; choosing a provider when deploying,
-   when an app other people run needs it.
+   - [ ] **T6 Ledger lines checked against the base** `opus · high`: area
+     18, "Checking a record" and "Record files". Each line added to a ledger
+     since the base commit checked to be one its command could write, from
+     the base commit's build, as `jadpo approval` builds the before side.
+     Done when a hand-written registry or lock line is `record.edited`.
+     Rows: area 18, "`.jadpo_record` files".
+   - [ ] **T7 A domain split that moves its thresholds and wording**
+     `opus · high`: area 14, "`jadpo domain`"; area 16, "Writing a
+     threshold"; area 10, "Where translations live". `jadpo domain split`
+     moving a domain's `monitoring.jadpo` thresholds and language files with
+     what they name, so a split whose thresholds watch, or whose wordings
+     word, what moves no longer stops with the error it would leave. Done
+     when such a split passes `jadpo check`.
+     Rows: area 14, "Commands".
+   - [ ] **T8 A scheduled contract run in generated CI** `opus · high`
+     **needs a maintainer** to decide what the generated workflow holds,
+     since today it holds no secrets: area 14, "Generated CI"; area 11,
+     "Against the sandbox: the contract run"; area 21, "The conformance
+     suite". The app's own integrations' conformance suites run on a
+     schedule against their sandboxes. Done when `jadpo ci init github`
+     writes it for a project with an own integration and actionlint passes
+     it.
+     Recommended: a second file, `jadpo-contract.yml`, written only when the
+     app has a provider package or an own integration: weekly and by hand,
+     never on a pull request, read-only permissions, running `jadpo test
+     --kind contract --live` with each connection's sandbox settings read
+     from repository secrets named as `jadpo config` names them.
+     Rows: area 21, "Running the conformance suite"; area 19, "The rest of
+     geospatial and AI".
+5. Packages and capabilities after the first build (decided 2026-10-16),
+   each capability with its fake and its conformance suite: services run
+   by Jadpo, the `search`, `bot_check`, `documents` and `scanning`
+   capabilities, image variants, OAuth grants per owner, packages from
+   other Jadpo apps and choosing a provider when deploying, split by size
+   (2026-12-01) into the chunks below. `jadpo watch` moved to item 3.
    - [x] **C1b Outgoing webhooks to customers' addresses**: area 16, "Outgoing webhooks", and its notes, "Addresses customers register, as built" and "Delivering to customers' addresses"; compiler-runtime, "Addresses customers register".
    - [ ] **K1 Importers other than OpenAPI** `opus · high`, when first
      needed: area 11, "An importer" and "Installing safely"; area 14,
      "Commands for packages". `smithy`, `postman`, `har` (a capture's
      operations) and `dts`.
+     Rows: area 11, "Importers other than OpenAPI"; area 14, "Commands".
    - [x] **K2 What else a provider call can be**: area 11, "How provider calls are made", "How connections to packages are read" and "How webhooks are received", and its notes.
    - [x] **K4 Capability mappings and conformance suites**: area 11, "How a package provides a capability" and "Proving a package works"; area 14, "`jadpo package conform`"; and the notes for area 11.
    - [x] **K4b The conformance run a release shows**: area 11, "Proving a package works", "What a release shows" and "The verifier"; area 14, "`jadpo package check`" and "`jadpo package verify`"; and the notes for area 11.
@@ -325,12 +436,256 @@ work below (Richard, 2026-11-08).
    - [x] **K6 What's left of `ai`**: area 21, "Keeping prompts and answers" and "Streams, embeddings and the OpenAI and Anthropic packages"; and the notes for area 21.
    - [x] **K7 What a package reads, and `jadpo package outdated`**: area 11, "What package code may do" and its notes, "What `package.reads_app` covers, as built" to "Planning a downgrade"; area 18, "Which packages have a newer release"; area 14, "Commands for packages" and "Commands for making and publishing packages".
    - [x] **K8 Personal-data labels on what a package sends**: area 15, "What a package sends" and "What the compiler checks", and its notes, "Personal-data labels on what a package sends, as built"; area 11, "How a release's facts, change record and fingerprints are worked out".
-6. Product work: the developer console and MCP, acting as an OAuth
-   provider, D1 (area 5, "Actions on D1", with `jadpo sql` for SQLite) and
-   row-level security (opt-in, design notes for area 6). The console holds
-   telemetry, the schedules' timeline and the dev inbox's page, and `jadpo
-   mcp` an agent's proposed thresholds (area 16, "Setting and changing
-   them").
+   - [ ] **C1c Webhook addresses on a second entity** `opus · high`: area
+     16, "Addresses customers register"; area 12, "Publishing events
+     outward". `webhooks:` on more than one entity, each naming the record
+     whose addresses receive an event by one field typed `<Entity>.id`, as
+     one entity's do now, so an event still reaches only that record's
+     addresses. Done when two entities' records each receive only their own
+     events.
+     Rows: area 16, "Outgoing webhooks".
+   - [ ] **C4 Search in an engine** `opus · high`: area 16, "An engine
+     instead of PostgreSQL" and "Search and policy"; area 11, "How a package
+     provides a capability" and "Proving a package works"; area 13,
+     "Provider calls and capabilities in tests". `search: { store: }` naming
+     a connection whose package provides `search`, only equality filters
+     reaching the engine, its ranked ids read back through the query under
+     policy, every committed change and every erasure reaching the index
+     through the outbox, PostgreSQL search in `jadpo dev` and tests, and the
+     `search` capability's mapping and conformance suite. Done when a
+     `matches` query on such an entity answers through an engine package's
+     fake, under policy, on both executors.
+     Rows: area 16, "Search"; area 13, "Integration fakes".
+   - [ ] **C4b `jadpo search reindex`** `opus · high` after C4: area 16, "An
+     engine instead of PostgreSQL"; area 14, "Commands for services, calls,
+     email and stored data". Rebuilding an entity's index in its engine from
+     its records. Done when a reindex after the index is emptied answers
+     every search as before.
+     Rows: area 16, "Search"; area 14, "Commands".
+   - [ ] **C5 Bot protection** `opus · high`: area 16, "Bot protection";
+     area 1, "What `application { }` holds"; area 13, "Fakes for
+     integrations"; area 17, "Packages and services that need a person". The
+     `bot_check` capability and `application { bot_check: }`, a route's and
+     a generated feature's `bot_check: true`, the token in `X-Bot-Check`
+     checked before the action within the deadline, `bot_check_failed`,
+     Jadpo's own magic-link and privacy requests checked too, a provider
+     that can't be reached failing closed unless an acceptance lets requests
+     through, listed in the approval report, the local driver passing every
+     check in `jadpo dev` and tests, and a test scripting
+     `bot_check_failed`. Done when a route refuses a failed token and passes
+     a good one through a package's fake on both executors.
+     Rows: area 16, "Bot protection"; area 1, "`application { }`'s
+     sections"; area 13, "Integration fakes"; area 17, "`jadpo approval`".
+   - [ ] **C6 Documents rendered to HTML** `opus · high`: area 16,
+     "Documents"; area 1, "The layout in detail"; area 2, "Other built-in
+     types". The `Document` base, a domain's `documents/` folder with each
+     document's `.html` template under the email template rules,
+     `shared/documents/layout.html` or `documents: { layout: }`, wording in
+     the locale given, and `documents.html(document, locale:)`. Done when an
+     invoice document renders to the same HTML interpreted and compiled.
+     Rows: area 16, "Documents"; area 2, "`OAuthGrant` and the `Document`
+     base"; area 1, "Root, domains and their folders".
+   - [ ] **C6b Documents as PDFs** `opus · high` after C6: area 16,
+     "Documents"; area 11, "How a package provides a capability" and
+     "Proving a package works"; area 13, "Provider calls and capabilities in
+     tests". `documents.pdf` through the connection `documents:` names, the
+     `documents` capability's mapping and conformance suite, a call reached
+     from a route refused naming the subscriber shape, no more renders at
+     once than `max_concurrent:`, and the fake's placeholder PDF with the
+     rendered HTML a test reads. A hosted API's package fills it; Gotenberg
+     as a container waits on K11. Done when a subscriber renders an invoice
+     through a package's fake and keeps it with `put`, on both executors.
+     Rows: area 16, "Documents"; area 1, "`application { }`'s sections";
+     area 13, "Integration fakes".
+   - [ ] **K9 Another Jadpo app's package in one step** `opus · high`: area
+     11, "Packages from other Jadpo apps" and "How the OpenAPI importer
+     reads a document"; area 7, "The `x-jadpo` fields"; area 14, "`jadpo
+     package add`". `jadpo package add ../orders` and `jadpo package add
+     <url>` from a document an API serves, and the importer reading
+     `x-jadpo-events`, so the package carries the events the other app
+     publishes and their signing scheme. Done when one page example's app
+     installs another's package in one step and receives its published
+     event.
+     Rows: area 7, "`x-jadpo-events`"; area 14, "Commands".
+   - [ ] **K10 Breaks across apps** `opus · high` after K9: area 11, "When
+     the other app changes". In one repository, `jadpo check` in the called
+     app reads the other apps' locks and reports which of their calls a
+     change breaks, before it merges. Done when a breaking change to one
+     app's API names the other app's call.
+   - [ ] **K11 Services run by Jadpo** `opus · high`: area 11, "Running a
+     service in a container" and "Services"; area 18, "Acceptances"; area
+     17, "Packages and services that need a person". A package's `runs:`
+     (image by digest, port, `asks:`), the connection's `outbound:` grants
+     with `NetworkChange.host_added`, a new or changed image's
+     `PackageChange.service_image`, the two mistakes area 11 lists as not
+     reported yet (an image not accepted, an `asks:` host not granted), the
+     three settings Jadpo always applies, a private network and the address
+     handed to the connection, through any engine serving the
+     Docker-compatible API, `jadpo dev` starting the services, and tests
+     keeping fakes. Done when `jadpo dev` starts a stateless service an
+     example's package declares and the app calls it.
+     Rows: area 11, "Services (`runs:`)"; area 18, "Acceptances"; area 17,
+     "`jadpo approval`"; area 14, "Commands".
+   - [ ] **K11b `jadpo services` and services in production** `opus · high`
+     after K11: area 11, "Services"; area 14, "Commands for services, calls,
+     email and stored data", "A native deployable" and "A Workers
+     deployable". `jadpo services` with `start`, `stop`, `restart`, `logs`
+     and `shell`; `jadpo build` writing the configuration that runs each
+     service beside the app, Compose first; the native deployable
+     supervising its services; a service's output in the app's logs and a
+     call to it in the request's trace; and a Workers connection giving
+     `host:`. Done when a native deployable runs and restarts its service.
+     Rows: area 11, "Services (`runs:`)"; area 14, "Commands".
+   - [ ] **K12 OAuth grants: the credential and connecting** `opus · xhigh`:
+     area 11, "OAuth grants" to "Disconnecting"; area 15, "The personal-data
+     report"; area 17, "Reviewing a change". The `OAuthGrant` credential
+     owned by a record, a package's `oauth:` facts and each operation's
+     `scope:`, `application { grants: { encryption_key: } }` and
+     `jadpo_grants`, the generated `start`, `callback` and `disconnect`
+     routes with the `state` kept on the server and PKCE, the `update` grant
+     on the owner, erasure deleting and revoking grants, the two mistakes
+     area 11 lists as not reported yet, and grants in the personal-data
+     report and its difference in review. Done when a test connects, lists
+     and disconnects a grant through a package's fake on both executors.
+     Rows: area 8, "OAuth grants"; area 11, "OAuth grants"; area 2,
+     "`OAuthGrant` and the `Document` base"; area 1, "`application { }`'s
+     sections"; area 15, "The personal-data report"; area 17, "`jadpo
+     approval`".
+   - [ ] **K12b Calling with a grant** `opus · high` after K12: area 11,
+     "Calling with a grant" and "In development and tests"; area 17, "Fake
+     OAuth grants"; area 13, "Fakes for integrations". `on_behalf_of:`,
+     tokens refreshed once when calls race and a rotated refresh token kept,
+     `grant_missing`, `grant_revoked` and `GrantRevoked`, `jadpo dev grants
+     add <connection> --owner <id>`, and grants as test fixtures. Done when
+     a schedule calls a provider for an organisation through its grant, and
+     a revoked grant raises its event, on both executors.
+     Rows: area 8, "OAuth grants"; area 11, "OAuth grants"; area 17, "`jadpo
+     dev grants add`"; area 13, "Integration fakes"; area 14, "Commands".
+   - [ ] **K14 Keeping a streamed prompt's calls** `opus · high`
+     **needs a maintainer** to decide when a stream's call is written, since
+     the route reads the stream after its action has ended: area 21,
+     "Keeping prompts and answers" and the notes' "A streamed prompt in
+     `keep_content:`". `keep_content:` listing a prompt `ai.stream` asks.
+     Done when a streamed answer is kept as a whole one is, on both
+     executors.
+     Recommended: write the kept call in a transaction of its own once the
+     stream ends, holding what was streamed and how it ended (finished, cut
+     off by the client, failed), retried as a delivery is, and leave the
+     budget charged when the stream opens, as now.
+     Rows: area 21, "Keeping a streamed prompt's calls"; area 19, "The rest
+     of geospatial and AI".
+   - [ ] **C7 Image variants** `opus · high`, when an app needs them: area
+     16, "Image variants and scanning". `variants: { thumb: 200x200 }` on a
+     `File` field, made by the runtime over any store, an image's pixel
+     dimensions checked before it is decoded, and
+     `user.avatar.variants.thumb` a `File` sent as a signed link. Done when
+     an uploaded image's variant is made and served on both executors.
+     Rows: area 16, "Files".
+   - [ ] **C8 Scanning uploads** `opus · high`, when an app needs it: area
+     16, "Image variants and scanning"; area 1, "What `application { }`
+     holds". The `scanning` capability and `application { scanning: }`,
+     every upload held in a scanning state until it passes, an infected file
+     refused as one of the wrong type is and deleted, and the capability's
+     fake. A scanning API's package fills it; ClamAV as a container waits on
+     K11. Done when an infected test file is refused and deleted through the
+     fake on both executors.
+     Rows: area 16, "Files"; area 1, "`application { }`'s sections"; area
+     13, "Integration fakes".
+   - [ ] **K13 Choosing a provider when deploying** `opus · high`, when the
+     first app other people run needs it: area 11, "Choosing a provider when
+     deploying". A setting choosing one of the connections an app declares,
+     every candidate compiled, checked and reported, and one not chosen
+     needing no credential. Done when one build sends mail through either of
+     two providers by setting.
+     Rows: area 11, "Choosing a provider when deploying".
+6. Product work: the developer console and MCP, D1 (area 5, "Actions on
+   D1", with `jadpo sql` for SQLite) and row-level security (opt-in, design
+   notes for area 6), which has no chunk until its design is written.
+   Acting as an OAuth provider is in item 12.
+   - [ ] **V1 The developer console** `opus · high` **needs a maintainer**
+     to approve its design first, as U1's: area 17, "The developer
+     console" and "The request timeline in `jadpo dev`"; area 16, "The inbox
+     page" and "In development"; area 13, "Keeping a failed test's database:
+     `--keep-failed`". The local page: recent requests and their timelines,
+     each with a trace page, errors grouped by place, slow routes and
+     queries, `jadpo dev`'s telemetry, a failed test's kept trace, and the
+     dev inbox moved into it, each mail linking to its trace page. It only
+     reads. Done when a request to the golden todo opens from the console's
+     list to its trace.
+     Recommended: `jadpo dev` serves it on a port of its own and prints the
+     address, `jadpo console` opens that address in the browser, and it
+     reads only what `jadpo dev` keeps in `build/dev/` and the reports in
+     `build/report/`, acting through the commands it names.
+     Rows: area 17, "The developer console"; area 16, "The dev inbox", "The
+     `telemetry:` section"; area 13, "The trace `--keep-failed` keeps"; area
+     14, "Commands".
+   - [ ] **V2 Background work and reports in the console** `opus · high`
+     after V1: area 17, "The developer console"; area 12, "Watching
+     schedules" and "How a delivery runs"; area 15, "Deadlines and events".
+     Each schedule's timeline of runs and ticks, deliveries with their
+     attempts and states, the privacy requests, and the reports in
+     `build/report/`. Done when a schedule's failed run and a parked
+     delivery show with the command that acts on each.
+     Rows: area 12, "The console's timeline"; area 17, "The developer
+     console".
+   - [ ] **V3 The application graph** `opus · high` after V1: area 17, "The
+     application graph". Route to action to query to entity, and event to
+     subscriber, drawn per domain and opened a level at a time, each node
+     linked to its source and its `///` line, coloured by recent traffic,
+     failures and time, and a selected request's path lit. Done when the
+     golden todo's graph shows a request's path.
+     Rows: area 17, "The developer console".
+   - [ ] **V4 `jadpo mcp`** `opus · high` **needs a maintainer** to decide
+     where it runs first: area 17, "The MCP server"; area 14, "Commands for
+     debugging, editors and help". The same evidence as read-only tools,
+     `trace`, `why`, `incident`, `impact`, `sql`, `routes`, the reports and
+     the graph, generated from the command reference so the two always
+     match; it can't write data, retry deliveries or edit code. Done when an
+     agent with no shell answers why a request failed through it.
+     Recommended: a local `jadpo mcp` over stdio first, each tool the
+     `--json` command it is generated from; a remote server beside a
+     deployable, signed in through the app's own OAuth, comes after N3b.
+     Rows: area 17, "The developer console"; area 14, "Commands".
+   - [ ] **V5 Starting thresholds from production** `opus · high`
+     **needs a maintainer** to decide where production's values come from:
+     area 16, "Setting and changing them" and "Thresholds across requests";
+     area 17, "Production in review". Starting values for a domain's
+     thresholds worked out from production. Done when `jadpo check` suggests
+     a limit for each route a production input covers.
+     Recommended: read them from the production input `jadpo approval
+     --production` takes, extended with each route's, action's and query's
+     p95 and failure rate, and print each as a suggested limit beside the
+     threshold, never written into source, as the query report suggests
+     `queries:`.
+     Rows: area 16, "Monitoring thresholds".
+   - [ ] **V6 Thresholds an agent proposes** `opus · high` after V4 and V5:
+     area 16, "Setting and changing them". An MCP tool giving the thresholds
+     production's values contradict and the change each needs; the agent
+     writes the change, and loosening still needs its `ThresholdChange`
+     acceptance. Done when an agent's proposal through MCP becomes a
+     reviewed change.
+     Rows: area 16, "Monitoring thresholds".
+   - [ ] **Q20 The D1 driver** `opus · xhigh` **needs a maintainer** to
+     decide how D1 runs off Cloudflare: area 5, "Stores" and "Actions on
+     D1"; area 14, "`jadpo sql`" and "`jadpo migrate`". `Driver.d1`,
+     SQLite's SQL and migrations, the row version column each entity's table
+     keeps, and `jadpo sql` for SQLite. Done when the golden todo's reads
+     and single writes run on D1 under workerd and on the local form.
+     Recommended: `Driver.d1` names a Workers D1 binding and runs only in a
+     Workers deployable; `jadpo dev`, `jadpo test` and the interpreter run
+     it on a local SQLite file with the same SQL and migrations, as
+     Wrangler's local D1 does; a native deployable naming one is refused
+     when compiling.
+     Rows: area 5, "D1"; area 14, "Commands".
+   - [ ] **Q20b Actions on D1** `opus · xhigh` after Q20: area 5, "Actions
+     on D1"; area 6, "All-or-nothing actions and concurrent changes". An
+     action's reads first, then its writes, its callees', its outbox and its
+     deliveries as one batch, each write checked against the row version it
+     read and a mismatch failing the batch whole, a conflict rerunning the
+     action within its three attempts, and `jadpo check` refusing, for D1
+     only, an action whose writes can't all wait until the end. Done when
+     the golden todo passes on D1 under workerd.
+     Rows: area 5, "D1".
 7. A versioned application contract for frontend clients: a public contract
    derived by the compiler, client consumption declarations and generated
    TypeScript bindings (a React example first); presentation stays in
@@ -365,6 +720,7 @@ work below (Richard, 2026-11-08).
       runs at", and its notes; compiler-runtime, "Isolation and migrations".
     - [ ] **Q6 A database only when something needs one** `opus · high`, with
       the first feature that can run without one: area 5, "Stores".
+      Rows: area 5, "A database implied only when something needs one".
     - [x] **Q7 A standard type swapped under stored data**: the swap's
       records, migration and acceptances, in area 19, "Swap to the standard
       type", and its notes, "A swap under stored data".
@@ -389,6 +745,24 @@ work below (Richard, 2026-11-08).
     - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
     - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
     - [x] **Q17 Totals the runtime keeps**: area 5, "Totals the runtime keeps", and its notes, "Totals the runtime keeps, as built"; area 6, "A one-step update that refuses"; area 9, "What else shows a field"; area 18, "Acceptances"; compiler-runtime §2.6, "The runtime"; `docs/errors/data.total_invalid.md` and `docs/errors/data.total_type.md`.
+    - [ ] **Q18 Backfills held to rules, and money backfilled**
+      `opus · high`: area 5, "Rules across an entity's fields", "Computed
+      backfills" and "How a backfill runs"; area 19, "Money". A backfill
+      worked out in Jadpo held to an entity's `rule` before it writes, as a
+      write is, and a new required amount of money filled by a computed
+      backfill. Done when `jadpo migrate new` writes both and a backfill
+      that breaks a rule stops naming the record.
+      Rows: area 5, "Rules across an entity's fields"; area 19, "A backfill
+      of a new required amount of money".
+    - [ ] **Q19 The rest of a swap under stored data** `opus · high` after
+      Q18: area 19, "Swap to the standard type"; area 5, "Changing a
+      column's type" and "Computed backfills". A swapped type held inside a
+      value stored as JSON, such as a `List<Slot>`, converted by the
+      migration in place of the refusal, and one held in a column of its own
+      converted through the `backfill:` any column changing type takes. Done
+      when `jadpo fix`'s swap of each migrates stored records on PostgreSQL.
+      Rows: area 19, "A swapped type held inside", "Converting a swapped
+      type".
 11. Background work and tests (areas 12 and 13), added by the audit of
     2026-11-08.
     - [x] **J3 Delivery and operator gaps**: area 12, "How long between tries", "Running background work" and "Watching schedules", and its notes; `cli.signal_handler_failed`'s page.
@@ -397,6 +771,37 @@ work below (Richard, 2026-11-08).
     - [x] **W2 Generated tests**: area 13, "Tests generated for each route" and its notes; compiler-runtime §2.5, "Generated tests".
     - [x] **W2b The generated erasure test**: area 13, "Tests generated for each route" and its notes; area 15, "Export"; compiler-runtime §2.5, "The generated erasure test", and §2.6, "Route tests on workerd".
     - [x] **W3 What a failed test reports**: area 13, "What a failed test reports" and its notes; compiler-runtime §2.5, "What a failed test reports".
+    - [ ] **J5 Publishing to Cloudflare Queues** `opus · high`: area 12,
+      "Publishing events outward" and "Events from outside"; area 11, "The
+      Cloudflare Queues driver"; area 14, "The Wrangler file". `publishing:`
+      through the Cloudflare Queues driver from a Workers deployable, its
+      producer in the Wrangler file, fed from the outbox after commit, at
+      least once, with the trace context attached. Done when an event a
+      Worker publishes reaches a queue under workerd.
+      Rows: area 12, "Publishing chosen public events outward".
+    - [ ] **J5b Publishing through a package** `opus · high`: area 12,
+      "Publishing events outward"; area 11, "Capabilities" and "How a
+      package provides a capability". A package filling `publishing`, as
+      SQS's, Pub/Sub's and Cloudflare Queues' HTTP API from a native server
+      would, with its mapping, conformance suite and the local log in
+      development and tests. Done when an event reaches a package's fake
+      after commit on both executors.
+      Rows: area 12, "Publishing chosen public events outward".
+    - [ ] **J6 A provider's list walked by an action that calls out**
+      `opus · xhigh` **needs a maintainer** to decide how one item at a time
+      is read from a list that comes a page at a time: area 12, "Items that
+      make outside calls" and "Walking records or a provider's list:
+      `batches.each`"; area 11, "Pages of results". A `batches.each` over a
+      provider's list operation whose `each:` action makes outside calls,
+      each item a batch of its own with its calls keyed from the run and its
+      place. Done when such a run resumes after a crash at each item
+      boundary with no call sent twice under a new key.
+      Recommended: keep the page being walked in the run's saved state, take
+      its items one batch each at the place (the page's cursor and the
+      item's position) their keys are made from, and fetch the next page
+      only once its last item commits.
+      Rows: area 12, "`batches.each`"; area 11, "Walking a list operation's
+      pages".
 12. Sign-in and scopes (areas 8, 9 and 19), added by the audit of
     2026-11-08.
     - [x] **N1 GitHub sign-in**: area 8, "GitHub" and its notes; compiler-runtime, "Sign-in providers".
@@ -406,7 +811,35 @@ work below (Richard, 2026-11-08).
       secret is configured (an ES256 token the app signs with its private
       key, team ID and key ID) and how its `form_post` callback is taken,
       which needs a binding cookie a cross-site `POST` carries.
+      Rows: area 8, "`Driver.apple` and `oauth_provider:`".
     - [x] **N2 Scopes**: area 9, "Scopes" and its notes; area 8, "`external_token`" and its notes; area 13, "Signing in for a route test"; compiler-runtime, "Scopes".
+    - [ ] **N3 Acting as an OAuth provider** `opus · xhigh`
+      **needs a maintainer** to approve the area 8 topic it is built from,
+      which only the notes' question 13 describes now: area 8, "Ways to sign
+      in" and its notes, question 13; area 9, "Scopes". `oauth_provider: {
+      scopes: }` in `authentication.jadpo`, the authorization-code flow with
+      PKCE, the token, discovery and key-set endpoints,
+      `OAuthClient.register`, `list` and `revoke`, a consent route the app
+      writes calling `oauth.approve`, and
+      `AuthenticationMethod.oauth_token`. Done when a test client signs in
+      through the golden todo with PKCE and calls a route with its token, on
+      both executors.
+      Recommended: access and refresh tokens opaque and kept as API tokens
+      are, so revocation and `revocation_delay:` apply unchanged; ID tokens
+      signed with a key held as data and published in the key set; an hour's
+      access token and a 30-day refresh token that rotates; dynamic client
+      registration, which MCP clients use, only with V4's remote server.
+      Rows: area 8, "`Driver.apple` and `oauth_provider:`"; area 10, "Other
+      members".
+    - [ ] **N3b Refresh, revocation and scopes for OAuth clients**
+      `opus · high` after N3: area 8, "Narrowing an API token to scopes";
+      area 9, "Scopes". Refresh tokens that rotate, the revocation endpoint,
+      client credentials for server-to-server clients, and scopes on
+      `oauth_token` narrowing policy as an `external_token`'s do. Done when
+      a refreshed token keeps its scopes and a revoked one is refused, on
+      both executors.
+      Rows: area 8, "Scopes on `oauth_token`"; area 9, "Scopes on
+      `oauth_token` tokens".
 13. Telemetry other services can read (areas 16, 17 and 18), added
     2026-11-14. Apps chained across Jadpo and other services, traced end to
     end, with what a monitoring, analytics or backup service needs to read
@@ -419,6 +852,28 @@ work below (Richard, 2026-11-08).
     - [x] **O4 Who may read an app's telemetry**: area 16, "Who may read the telemetry" and its notes, "Roles in the manifest protocol"; area 9, "The permissions report", and its notes, "What a role sees, as built"; area 18, "Production builds", and its notes; compiler-runtime §2.6, "The manifest protocol".
     - [x] **O5 What a backup service reads**: area 15, "What a backup service reads" and "What a restore needs", and its notes; area 19, "Encrypted fields"; area 14, "Starting".
     - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
+    - [ ] **O7 Background work in telemetry** `opus · high`: area 16, "What
+      is sent"; area 12, "Watching schedules" and "How a delivery runs".
+      Spans of their own for schedule runs and deliveries; the tick's
+      metrics, each schedule's lateness, duration, skipped ticks and
+      failures, the queue's size and its oldest delivery's age; the alerts'
+      log events sent to the collector; and a test running a Workers
+      deployable's sending under workerd. Done when a schedule run's span,
+      metrics and alert reach a collector the test runs, natively and under
+      workerd.
+      Rows: area 16, "The `telemetry:` section"; area 12, "Sending the
+      metrics".
+    - [ ] **O8 Trace context on Jadpo's own calls** `opus · high`
+      **needs a maintainer** to decide which calls carry it: area 16, "Trace
+      context and request IDs from outside"; area 11, "How provider calls
+      are made". A `traceparent` on Jadpo's own outgoing calls, so one Jadpo
+      app's call continues in another that trusts it. Done when a trace
+      crosses two example apps.
+      Recommended: every call through the one HTTP component sends
+      `traceparent` for its span, as W3C Trace Context advises, since it
+      carries only random IDs; a Jadpo app continues it only from callers
+      its `trusted_callers:` lists, as now.
+      Rows: area 16, "The `telemetry:` section".
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
     - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".

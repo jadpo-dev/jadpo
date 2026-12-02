@@ -386,7 +386,7 @@ status = [
   "15-personal-data: `privacy:` in",
   "15-personal-data: The personal-data report",
 ]
-missing = "erasing someone whose audited records would be kept, and OAuth grants in the report"
+missing = "OAuth grants in the report"
 topics = [
   "personal-data",
   "marking-personal-fields",
@@ -635,7 +635,7 @@ details = [
 [[group.page]]
 title = "Rate limits"
 status = ["16-built-in-services: Rate limits"]
-missing = "turning a limit off"
+missing = "the rate-limiting binding checked against the real edge"
 topics = [
   "rate-limits",
   "rate-limited-requests",
@@ -648,7 +648,7 @@ details = [
 [[group.page]]
 title = "Search"
 status = ["16-built-in-services: Search"]
-missing = "outside search engines, `jadpo search reindex` and sensitive fields"
+missing = "outside search engines and `jadpo search reindex`"
 topics = [
   "search",
 ]
@@ -706,7 +706,7 @@ status = [
   "16-built-in-services: The `telemetry:` section",
   "16-built-in-services: Path IDs",
 ]
-missing = "a webhook's request's path, production path counts and metrics for each flag value's path"
+missing = "spans of background work, a `traceparent` on Jadpo's own calls, and thresholds from production"
 topics = [
   "monitoring-thresholds",
   "telemetry",
@@ -1054,7 +1054,7 @@ status = [
   "17-debugging-and-review: Recording failing requests and `jadpo replay`",
   "17-debugging-and-review: `jadpo watch`; production counts in review and query cost",
 ]
-missing = "jadpo incident, trace, watch and mcp"
+missing = "`jadpo watch`, the console, MCP, and parts of `jadpo trace`, `why` and `incident`"
 topics = [
   "debugging-and-review",
   "errors-point-at-the-jadpo-line",

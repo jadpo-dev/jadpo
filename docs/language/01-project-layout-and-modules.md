@@ -477,6 +477,7 @@ the page that covers each:
 | `client_address:` | Where a request's client address is read | [Client addresses](10-configuration-and-time.md#client-addresses) |
 | `translations:` | Whether the root translations need a review | [Review](10-configuration-and-time.md#review) |
 | `rate_limits:` | Where rate limits are counted | [Rate limits](16-built-in-services.md#rate-limits) |
+| `flags:` | The database feature flags' state is kept in | [Changing a flag](16-built-in-services.md#changing-a-flag) |
 | `email:` | The connection every email goes through, and its sender | [Email](16-built-in-services.md#email) |
 | `events:` | The store events are kept in | [Where the event is kept](12-jobs-and-events.md#where-the-event-is-kept) |
 | `schedules:` | The store schedules' state is kept in | [Schedules](12-jobs-and-events.md#schedules) |
@@ -485,14 +486,14 @@ the page that covers each:
 | `publishing:` | The events sent outward, and the connections they leave through | [Publishing events outward](12-jobs-and-events.md#publishing-events-outward) |
 | `ai:` | The model connection, its models and its limits | [The `ai` capability](21-ai.md#the-ai-capability) |
 | `field_encryption_key:` | The key encrypted fields are sealed with | [Encrypted fields](15-personal-data.md#encrypted-fields) |
+| `privacy:` | Where the erasure log is kept, and the data requests people make, with their routes and emails | [Data requests](15-personal-data.md#data-requests) |
+| `telemetry:` | Where traces, metrics and logs are sent | [Telemetry](16-built-in-services.md#telemetry) |
 
-Six more aren't built yet: `bot_check:`
+Four more aren't built yet: `bot_check:`
 ([Bot protection](16-built-in-services.md#bot-protection)), `documents:`
 ([Documents](16-built-in-services.md#documents)), `grants:`
-([OAuth grants](11-integrations.md#oauth-grants)),
-`privacy:` ([Data requests](15-personal-data.md#data-requests)),
-`scanning:` ([Image variants and scanning](16-built-in-services.md#image-variants-and-scanning))
-and `telemetry:` ([Telemetry](16-built-in-services.md#telemetry)). Each is
+([OAuth grants](11-integrations.md#oauth-grants)) and
+`scanning:` ([Image variants and scanning](16-built-in-services.md#image-variants-and-scanning)). Each is
 `toolchain.not_built_yet` where it is written, since accepting it would
 read as a protection or a service the app doesn't have.
 
@@ -1198,20 +1199,20 @@ The compiler builds this layout, with each rule's real output under
 |---|---|
 | Root, domains and their folders | Partly built: a file where the layout has no place for it is `layout.unknown_location`, and a declaration in the wrong folder `layout.wrong_folder`; a folder or file with no `app.jadpo` above it is checked as loose files. A domain created or renamed needs an [acceptance](18-records-and-manifest.md#acceptances), and [`jadpo domain rename`, `split` and `merge`](14-tooling.md#jadpo-domain) move one. Not built yet: the `documents` capability, so a file in `documents/` is `layout.unknown_location` until it is. |
 | Files and names | Built: one primary declaration per file, named after it; names unique project-wide; the round-trip and folded-collision rules, with the exception for a type folding to its callable's name. |
-| Names per domain | Partly built: private functions and types unique only within their domain, each domain's code reading its own; their identity keys carrying the domain, with promotion to `shared/` writing a registry line; `semantic.duplicate_declaration` saying copy or clash and listing the names in use with the same words; `jadpo rename` refusing a name in use ([`jadpo rename`](14-tooling.md#jadpo-rename)). |
+| Names per domain | Built: private functions and types unique only within their domain, each domain's code reading its own; their identity keys carrying the domain, with promotion to `shared/` writing a registry line; `semantic.duplicate_declaration` saying copy or clash and listing the names in use with the same words; `jadpo rename` refusing a name in use ([`jadpo rename`](14-tooling.md#jadpo-rename)). |
 | Order independence | Built: declaration and file order never matter. |
 | Domains, `public` and calls | Built: owner-qualified calls and per-declaration `public`, with `visibility.private_cross_domain`, `visibility.public_not_allowed` and `visibility.public_unused`. |
 | Reserved words | Built: a reserved word names only a field or an enum variant ([Names from reserved words](02-values-and-types.md#names-from-reserved-words)). |
 | Comments | Built: `//` and `///` documentation comments. |
 | Similar helpers | Built: `library.similar_exists`, a declinable error, and `jadpo impact`. |
-| Declinable errors | Partly built: no warning severity; the `decline <rule>: "<reason>"` line with `decline.unused`, `decline.not_declinable` and `decline.no_reason`; the catalogue's security rules, whose decline needs an [acceptance](18-records-and-manifest.md#acceptances); `jadpo declines list` and `clear`; the editor's "Decline with a reason" and "Remove decline"; and the date rule for an expired [feature flag](16-built-in-services.md#feature-flags), `flag.expired`, judged at today by `check` and at the commit's date by `build`. `jadpo approval` lists them ([Review and records](18-records-and-manifest.md)). |
+| Declinable errors | Built: no warning severity; the `decline <rule>: "<reason>"` line with `decline.unused`, `decline.not_declinable` and `decline.no_reason`; the catalogue's security rules, whose decline needs an [acceptance](18-records-and-manifest.md#acceptances); `jadpo declines list` and `clear`; the editor's "Decline with a reason" and "Remove decline"; and the date rule for an expired [feature flag](16-built-in-services.md#feature-flags), `flag.expired`, judged at today by `check` and at the commit's date by `build`. `jadpo approval` lists them ([Review and records](18-records-and-manifest.md)). |
 | Constants | Built: `constant` as a reserved word and a declaration placed and shared as helper functions are, a private one unique within its domain, `constant.similar_exists`, and a top-level `var` pointed at `constant` ([Constants](03-logic.md#constants)). |
 | Imports | Built: `use <folder> { Names }` and `use <domain>`, with `import.missing`, `import.unknown`, `import.unused`, `import.unneeded` and `import.duplicate`; `jadpo fmt` adds, removes and sorts imports, `jadpo fmt --layout` makes promotion moves, and go to definition works from every use of a name, a `use` line's included. |
 | A file holds only what its primary declaration uses | Built: `layout.unused_declaration` for a supporting declaration the primary declaration doesn't use, directly or through one another. |
 | Definition before use | Built: `jadpo fmt` writes each file's declarations before the first one that uses them, and `jadpo fmt --check` fails on a file out of that order. |
 | Referenced assets | Built: `layout.asset_unreferenced` for a file in `domains/` or `shared/` that isn't Jadpo and that no declaration refers to, with the ways [Built-in services](16-built-in-services.md#email) and [AI](21-ai.md) refer to one ([Tests and other files](#tests-and-other-files)). Each way still to be built, such as documents' templates and search mappings, refers to its files when it is. |
 | Jadpo version | Built: `application { jadpo: "X.Y" }`, with `toolchain.version_newer` refusing a project on a later line, `toolchain.version_older` one on an earlier line, each naming the release to install, and `toolchain.version_invalid`; the installed `jadpo` runs the release the line or `jadpo.lock`'s pin names ([Which jadpo runs](14-tooling.md#which-jadpo-runs)). `jadpo new` writes the line of the `jadpo` that ran it. |
-| `application { }`'s sections | Partly built: the one list of sections ([What `application { }` holds](#what-application---holds)), `semantic.application_section_unknown` for any other, with the edit to the section a near miss meant. Not built yet: the seven more it names, each `toolchain.not_built_yet` where it is written. |
+| `application { }`'s sections | Partly built: the one list of sections ([What `application { }` holds](#what-application---holds)), `semantic.application_section_unknown` for any other, with the edit to the section a near miss meant. Not built yet: the four more it names, each `toolchain.not_built_yet` where it is written. |
 | Packages | Built: the root `packages/` and `jadpo.lock`, `shared/providers/`, packages checked as `shared/` is, `use packages/<name>`, and the reachable-from-public rule (`visibility.public_reaches_private`) in domains and packages; [External services](11-integrations.md) records the choices. |
 
 ## Errors
