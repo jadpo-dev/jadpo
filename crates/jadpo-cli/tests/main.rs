@@ -240,6 +240,7 @@ mod unique_parts;
 mod vectors;
 mod verifier;
 mod watch;
+mod watched_runs;
 mod webhook_replies;
 mod webhooks;
 mod why;

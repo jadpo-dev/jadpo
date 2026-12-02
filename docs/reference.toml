@@ -999,7 +999,7 @@ commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "
 [[group.page.section]]
 id = "commands-for-debugging-editors-and-help"
 title = "Commands for debugging, editors and help"
-commands = ["why", "lsp", "help", "completions", "version", "toolchain"]
+commands = ["why", "watch", "lsp", "help", "completions", "version", "toolchain"]
 
 [[group.page]]
 id = "formatter-and-editors"

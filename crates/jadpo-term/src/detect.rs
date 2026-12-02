@@ -69,6 +69,14 @@ impl Environment {
         self.vars.get(key).map(String::as_str)
     }
 
+    /// Every variable, by name: what a program the command starts is
+    /// given.
+    pub fn vars(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.vars
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+    }
+
     /// Set to something other than empty or `0`.
     fn flag(&self, key: &str) -> bool {
         matches!(self.var(key), Some(value) if !value.is_empty() && value != "0")
