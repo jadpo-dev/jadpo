@@ -291,6 +291,15 @@ pub trait Capability {
         false
     }
 
+    /// Whether it catches each event published through its connection in
+    /// place of sending it, as a test's host and `jadpo dev` do: then an
+    /// event a package would publish is handed to it whole, as a webhook's
+    /// is, rather than sent through the package's mapped operation (area
+    /// 12, "In development and tests nothing leaves"; chunk J5b).
+    fn catches_published(&self) -> bool {
+        false
+    }
+
     /// Scripts the next answer to a call of `operation` through
     /// `connection` (area 13, `fakes:`; chunk 7.2d), scripted by the test
     /// at `from`: whether it takes scripts, as only a package's fake does.

@@ -1,0 +1,11 @@
+/// Sends each event the app publishes as one message, its body the event's
+/// JSON.
+provide publishing {
+    publish: {
+        call: messages.send_message
+        input: {
+            queue_url: settings.queue_url
+            message_body: event.message
+        }
+    }
+}

@@ -1,6 +1,6 @@
 # `conform.refused`
 
-The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, which has no live run.
+The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving` or `publishing`, which have no live run.
 
 ## Why Jadpo refuses it
 

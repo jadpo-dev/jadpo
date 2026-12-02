@@ -111,6 +111,57 @@ pub fn wrangler_producers<'a>(
         .collect()
 }
 
+/// How a connection to a package publishes each event (area 11, "How a
+/// package provides a capability"; chunk J5b): the operation its
+/// `provide publishing` maps `publish:` onto, by name and by its number in
+/// the plan's provider operations, and that operation's input, made from
+/// the event as data.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackagePublish {
+    /// `messages.send_message`.
+    pub operation: String,
+    pub called: u32,
+    /// Each field of its input, by its spelling on the wire.
+    pub input: Vec<(String, PublishInput)>,
+}
+
+/// What a package's mapping gives one field of its publishing operation's
+/// input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PublishInput {
+    /// A part of the event, as text or as its UTF-8 bytes.
+    Event(EventPart, PartForm),
+    /// The value of the setting numbered here, from the connection's
+    /// setting of the package.
+    Setting(u32),
+    Text(String),
+    Int(i64),
+    Bool(bool),
+    /// An object's fields, by their wire names.
+    Object(Vec<(String, PublishInput)>),
+    /// The one item of a list of objects, its fields by their wire names.
+    One(Vec<(String, PublishInput)>),
+}
+
+/// A part of a published event a package's mapping sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventPart {
+    /// `event.id`: its id, the same on every attempt.
+    Id,
+    /// `event.type`: the type it is named by outside.
+    Type,
+    /// `event.message`: [`queue_message`], what a queue is sent for it.
+    Message,
+}
+
+/// How a part is sent: as text, or as its UTF-8 bytes, which the wire
+/// carries in Base64.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PartForm {
+    Text,
+    Bytes,
+}
+
 /// One event `publishing:` chooses for one connection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublishedPlan {

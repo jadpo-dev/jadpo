@@ -3383,8 +3383,9 @@ off with `settle:`
 An outside queue is never how events reach your subscribers. A
 connection can *publish* chosen public events outward, so other systems
 can react to them. That is a bridge fed from the outbox after the
-commit, at least once, with the trace context attached, to a webhook or,
-from a Worker, a queue on Cloudflare Queues, and later to SQS or Pub/Sub. Reading a queue the
+commit, at least once, with the trace context attached, to a webhook,
+from a Worker to a queue on Cloudflare Queues, or through a package, to
+SQS, Pub/Sub or Cloudflare Queues from a native server. Reading a queue the
 other way, through `receiving`, turns each message into one of the app's
 own events in its own outbox ([Events from outside](#events-from-outside)),
 so the runtime still delivers it to subscribers.
@@ -3514,7 +3515,13 @@ action ship_parcel(tracking_code: TrackingCode) -> Unit {
   ([The Cloudflare Queues driver](11-integrations.md#the-cloudflare-queues-driver)):
   it names no dead-letter queue, since whatever consumes the queue owns
   that, and a queue the app receives is never published to, since its
-  messages would come back as the app's own events.
+  messages would come back as the app's own events. One with `package:`
+  names a package that provides `publishing`, such as SQS's, each event
+  sent through the operation its `provides/publishing.jadpo` maps
+  ([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
+  and runs on every target; it needs no `domains:`, since only the
+  runtime calls it, and a queue the app receives through it is never
+  published to either.
 - **What is sent.** A `POST` of `application/json`, the body holding the
   event's id, the type it is named by outside and its payload as the
   contract's JSON:
@@ -3532,7 +3539,9 @@ action ship_parcel(tracking_code: TrackingCode) -> Unit {
   message, unsigned, since only the Worker's binding can send to it, its
   content type `json`, so a Worker consuming it is handed
   the object; a message carries no headers, so the trace context is its
-  `traceparent` member, after `data`, as CloudEvents carries it.
+  `traceparent` member, after `data`, as CloudEvents carries it. Through
+  a package, that JSON is `event.message`, sent where the mapping puts it:
+  SQS's `MessageBody` as text, Pub/Sub's `data` as its bytes.
 - **At least once, then retried.** Each event's delivery to each
   connection is tried as a subscriber's is: 10 attempts within 24 hours,
   each wait longer than the last
@@ -3546,7 +3555,13 @@ action ship_parcel(tracking_code: TrackingCode) -> Unit {
   refused again. A failed one waits in `jadpo deliveries` for an operator.
   A queue's send that settles ends it; one Cloudflare refuses, or that
   doesn't settle within 15 seconds, is tried again the same way, and a
-  Worker without the producer binding fails it as `misconfigured`.
+  Worker without the producer binding fails it as `misconfigured`. A
+  package's answer ends it, and its failures are the delivery's, as a
+  subscriber's call's are: `unavailable` and `rate_limited` tried again,
+  any other failing it under the package's own code, such as
+  `queue_does_not_exist`. Its call is sent again whatever its operation
+  says, since the message carries the event's id, so no answer is tried
+  again too.
 - **In development and tests nothing leaves.** `jadpo dev` logs each
   event in place of sending it, and a test's host catches it; neither
   needs the connection's settings. Each API's OpenAPI document lists the
@@ -3557,8 +3572,28 @@ Addresses your customers register, on the records of each entity whose
 `webhooks:` lists events, are posted to the same way, each signed with
 its own secret, through the runtime's one network exception
 ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)).
-Publishing to SQS or Pub/Sub, or to Cloudflare Queues from a native
-server, through a package isn't built yet.
+Through a package, the connection is the package's and nothing else
+changes. Here the SQS package sends each `ParcelShipped` to a queue:
+
+```jadpo fragment
+// app.jadpo
+connections: {
+    partner_queue: {
+        package: AmazonSqs.v2012_11_05
+        credential: {
+            key_id: config.aws_key_id
+            secret: config.aws_secret_key
+        }
+        host: config.sqs_endpoint
+        queue_url: config.partner_queue_url
+    }
+}
+publishing: {
+    partner_queue: {
+        events: [ParcelShipped]
+    }
+}
+```
 
 ### Running background work
 
@@ -4262,7 +4297,7 @@ These limits may change once they have been measured on real runs.
 | Feature | Status |
 |---|---|
 | Everything else on this page | Built. |
-| Publishing chosen public events outward | Partly built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried, and through `Driver.cloudflare_queues` to a queue from a Worker. Not built yet: through a package, to SQS, Pub/Sub, or Cloudflare Queues from a native server ([Publishing events outward](#publishing-events-outward)). |
+| Publishing chosen public events outward | Built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried; through `Driver.cloudflare_queues` to a queue from a Worker; and through a package that provides `publishing`, such as SQS's, on every target ([Publishing events outward](#publishing-events-outward)). |
 | `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Partly built: both walk the list a page at a time. Not built yet: a `batches.each` whose `each:` action makes outside calls, which is `toolchain.not_built_yet` ([How a run is kept](#how-a-run-is-kept)). |
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Not built yet: waits for [telemetry](16-built-in-services.md). |

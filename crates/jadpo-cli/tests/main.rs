@@ -167,6 +167,7 @@ mod provider_protocols;
 mod provider_sign_in;
 mod provider_wire;
 mod publishing;
+mod publishing_packages;
 mod purge_schedule;
 mod queries;
 mod read_only_get;

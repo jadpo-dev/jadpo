@@ -894,6 +894,14 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             .expect("it checks"),
         ),
         (
+            "an event published through a package".into(),
+            corpus_project(
+                &crate::publishing_packages::files(),
+                "compiled-package-publishing",
+            )
+            .expect("it checks"),
+        ),
+        (
             "addresses customers register".into(),
             corpus_project(
                 &crate::outgoing_webhooks::files(),

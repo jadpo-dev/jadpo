@@ -397,6 +397,17 @@ fn events_plan(
     // through its connection: tried as a subscriber is by default, then
     // left for an operator (area 12, "Where events travel").
     for published in &jadpo_check::published::publishing(db, project).list {
+        // Through a package's mapped operation (chunk J5b), each setting
+        // it reads by the number of the app's setting its connection gives.
+        let package = published.package.as_ref().and_then(|package| {
+            Some(jadpo_std::publishing::PackagePublish {
+                operation: package.operation.clone(),
+                called: numbering
+                    .number(&published.connection, &package.operation)
+                    .unwrap_or(u32::MAX),
+                input: publish_inputs(&package.input, setting)?,
+            })
+        });
         for event in &published.events {
             let subscriber = SubscriberPlan {
                 key: jadpo_std::publishing::subscriber(&published.connection, event.key.as_str()),
@@ -405,6 +416,7 @@ fn events_plan(
                 target: Target::Publish {
                     connection: published.connection.clone(),
                     type_name: event.type_name.clone(),
+                    package: package.clone(),
                 },
                 attempts: defaults.attempts,
                 within_ms: defaults.within_ms,
@@ -506,6 +518,42 @@ fn events_plan(
 
 /// What a data request's steps need (area 15, "Data requests"), when the
 /// application takes them.
+/// A package's publishing input as the plan holds it, each setting by its
+/// number: `None` when one isn't a setting the plan has.
+fn publish_inputs(
+    input: &[(String, jadpo_check::published::PublishInput)],
+    setting: &dyn Fn(&str) -> Option<u32>,
+) -> Option<Vec<(String, jadpo_std::publishing::PublishInput)>> {
+    use jadpo_check::publish_mapping::{Form, Part};
+    use jadpo_check::published::PublishInput as Given;
+    use jadpo_std::publishing::{EventPart, PartForm, PublishInput};
+    input
+        .iter()
+        .map(|(name, given)| {
+            let planned = match given {
+                Given::Event(part, form) => PublishInput::Event(
+                    match part {
+                        Part::Id => EventPart::Id,
+                        Part::Type => EventPart::Type,
+                        Part::Message => EventPart::Message,
+                    },
+                    match form {
+                        Form::Text => PartForm::Text,
+                        Form::Bytes => PartForm::Bytes,
+                    },
+                ),
+                Given::Config(name) => PublishInput::Setting(setting(name)?),
+                Given::Text(text) => PublishInput::Text(text.clone()),
+                Given::Int(n) => PublishInput::Int(*n),
+                Given::Bool(flag) => PublishInput::Bool(*flag),
+                Given::Object(fields) => PublishInput::Object(publish_inputs(fields, setting)?),
+                Given::One(fields) => PublishInput::One(publish_inputs(fields, setting)?),
+            };
+            Some((name.clone(), planned))
+        })
+        .collect()
+}
+
 fn privacy_steps(
     db: &dyn Db,
     project: Project,

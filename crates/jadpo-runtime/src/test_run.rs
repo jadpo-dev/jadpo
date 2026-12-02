@@ -240,6 +240,9 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     let fake = Rc::new(ProviderFake::new());
     let ai = Rc::new(AiFake::new());
     let mail = plan.mail_connections();
+    // An event published through a package is caught whole by the host,
+    // as a webhook's is (chunk J5b).
+    let publishers = plan.package_publishers();
     let faked = match plan.ai_connection() {
         Some(models) => Faked::new(host).with(models, Rc::clone(&ai) as Rc<dyn Capability>),
         None => Faked::new(host),
@@ -263,7 +266,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     let faked = plan
         .provider_connections()
         .into_iter()
-        .filter(|connection| !mail.contains(connection))
+        .filter(|connection| !mail.contains(connection) && !publishers.contains(connection))
         .fold(faked, |faked, connection| {
             faked.with(connection, Rc::clone(&answering))
         });
@@ -953,6 +956,10 @@ impl Capability for Published {
         call: &'a crate::capability::Call,
     ) -> crate::LocalFuture<'a, crate::capability::Answer> {
         self.0.call(call)
+    }
+
+    fn catches_published(&self) -> bool {
+        true
     }
 
     fn source(&self) -> crate::capability::Source {

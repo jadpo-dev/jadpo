@@ -1906,13 +1906,13 @@ nothing (`recording.failed`). A missing or wrong
 `conform <package> <capability>` runs a capability's conformance suite
 ([Proving a package works](11-integrations.md#proving-a-package-works))
 in a scratch app holding the package as installed. By default it uses the
-package's recordings and a local fake, so nothing leaves your machine. `ai` runs six cases ([AI](21-ai.md)), `email` four
-and `receiving` three.
+package's recordings and a local fake, so nothing leaves your machine. `ai` runs six cases ([AI](21-ai.md)), `email` four,
+`receiving` three and `publishing` three.
 
 `--live` runs them against the provider's API through the app's
 connection to the package, and is refused without it, its credential or
 address, or `ai:` or `email:` through it (`conform.refused`). `receiving`
-has no live run. A case that fails is `conform.failed`.
+and `publishing` have no live run. A case that fails is `conform.failed`.
 
 ### `jadpo package protocol`
 
@@ -4659,7 +4659,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `acceptance.no_reason` | `check`, `build` | An acceptance this change adds has no `///` line above `acceptance` saying why a person accepted the changes it lists |
 | `acceptance.unmatched` | `check`, `build` | Acceptance lists a change this change doesn't make |
 | `conform.failed` | `package conform`, `test` | A package's answers to `jadpo package conform` don't fit the capability it fills, or the suite couldn't run |
-| `conform.refused` | `package conform`, `test` | The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, which has no live run |
+| `conform.refused` | `package conform`, `test` | The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving` or `publishing`, which have no live run |
 | `protocol.mismatch` | `package protocol` | A registry's OpenAPI document differs from the registry protocol |
 | `protocol.unreadable` | `package protocol` | The document given to `jadpo package protocol` couldn't be read as OpenAPI's JSON |
 | `recording.failed` | `package record`, `ai record` | A recording by `jadpo package record` or `jadpo ai record` got no answer worth keeping from the sandbox or the model, or its call couldn't be made |

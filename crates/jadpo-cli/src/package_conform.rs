@@ -266,6 +266,7 @@ fn conformed(call: &Call) -> Reply {
         AI => {}
         jadpo_std::email::NAMESPACE => return crate::conform_suites::email(&found),
         "receiving" => return crate::conform_suites::receiving(&found),
+        "publishing" => return crate::conform_suites::publishing(&found),
         _ => {
             return Reply::failed(
                 Diagnostic::new(
@@ -273,7 +274,7 @@ fn conformed(call: &Call) -> Reply {
                     format!("`jadpo package conform` has no suite for `{capability}` yet"),
                 )
                 .reason(format!(
-                    "A package fills `{capability}` once its mapping is read, and its suite comes with it; the suites built are `ai`'s, `email`'s and `receiving`'s."
+                    "A package fills `{capability}` once its mapping is read, and its suite comes with it; the suites built are `ai`'s, `email`'s, `receiving`'s and `publishing`'s."
                 ))
                 .next(format!(
                     "Run `jadpo package conform {} <capability>` for a capability whose suite is built",
@@ -570,7 +571,7 @@ pub(crate) fn supplies(against: &Against) -> jadpo_drivers::factory::Supplies {
 }
 
 /// The capabilities whose suites are built.
-pub(crate) const SUITES: [&str; 3] = [AI, jadpo_std::email::NAMESPACE, "receiving"];
+pub(crate) const SUITES: [&str; 4] = [AI, jadpo_std::email::NAMESPACE, "receiving", "publishing"];
 
 /// One suite's run against a package as a release holds it (chunk K4b):
 /// what `jadpo package check` shows and the verifier's answer pins to the

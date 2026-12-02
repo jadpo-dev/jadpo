@@ -228,6 +228,10 @@ impl jadpo_runtime::capability::Capability for PublishLog {
     fn source(&self) -> jadpo_runtime::capability::Source {
         jadpo_runtime::capability::Source::Fake
     }
+
+    fn catches_published(&self) -> bool {
+        true
+    }
 }
 
 /// A delivery's attempt with steps, for its line (chunk 7.5f).
@@ -1322,6 +1326,7 @@ pub fn serve_unwatched_to(
                 if connection == jadpo_std::outgoing::CONNECTION
                     || jadpo_std::connections::publishers(plan.connections())
                         .any(|name| name == connection)
+                    || plan.events().package_publishers().contains(&connection)
                 {
                     return Some(2);
                 }

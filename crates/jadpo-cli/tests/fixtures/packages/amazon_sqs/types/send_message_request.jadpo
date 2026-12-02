@@ -1,0 +1,12 @@
+/// One message to send to a queue: its body, the event the app publishes.
+public type SendMessageRequest = Object {
+    queue_url: Text {
+        wire_name: "QueueUrl"
+        personal: none
+    }
+    message_body: Text {
+        wire_name: "MessageBody"
+        min_length: 1
+        personal: none
+    }
+}

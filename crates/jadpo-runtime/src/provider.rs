@@ -946,6 +946,19 @@ async fn made(
             "a provider's operation the plan doesn't have".into(),
         ));
     };
+    // A published event's call is safe to send again whatever its
+    // operation says, since its message carries the event's id (chunk
+    // J5b): no answer is tried again, never parked.
+    let again;
+    let op = if site.call.again && op.repeat == Repeat::Unkeyed {
+        again = OperationPlan {
+            repeat: Repeat::Safe,
+            ..op.clone()
+        };
+        &again
+    } else {
+        op
+    };
     let operation = op.name.as_str();
     let name = format!("{connection}.{operation}");
     let at = op.connection;
