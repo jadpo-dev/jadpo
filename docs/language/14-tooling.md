@@ -1103,15 +1103,11 @@ are (`kept`).
   something behind. The screen gives the seam it cut along: `moved 4
   declarations`, `stayed 5, with no reference across`. Calls into what
   moved name the new domain, and a setting that lists the domain lists the
-  new one beside it. The domain's own files go with what they name: each
-  threshold in its `monitoring.jadpo` that watches what moves goes to the
-  new domain's, and the wording of each message, email, enum and failure
-  that moves goes to the new domain's language file of the same locale,
-  with its lines of `sources.jadpo_record`, so a translation keeps what it
-  was made from and who accepted it; each keeps the key it was born with,
-  `threshold planning.keeping_notes -> notes.keeping_notes`. A file every
-  part of which moves goes whole; the screen shows each part that leaves a
-  file that stays as a row of its own,
+  new one beside it. Each threshold in the domain's `monitoring.jadpo`
+  watching what moves, and the wording of each message, email, enum and
+  failure that moves, with its `sources.jadpo_record` lines, go to the new
+  domain's files of the same name, keeping their keys; a file whose every
+  part moves goes whole, and each part leaving a file is its own row,
   `- keeping_notes  threshold, moved to notes`.
 
 The records the move changes are written again. A renamed domain needs a
