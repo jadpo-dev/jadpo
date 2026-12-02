@@ -1094,6 +1094,24 @@ pub const FILES: SystemTable = SystemTable {
     }],
 };
 
+/// Each record searched in an engine that changed since its change was
+/// last turned into an event (area 16, "An engine instead of PostgreSQL";
+/// chunk C4), by its entity's born name and its `id`: a trigger on its
+/// table notes it as the row changes, and the commit's end, or the tick's
+/// sweep, takes it out and leaves `jadpo.SearchChanged` for it in the
+/// outbox.
+pub const SEARCH_PENDING: SystemTable = SystemTable {
+    table: crate::search::PENDING,
+    columns: &[
+        column("entity", SqlType::Text, false),
+        column("id", SqlType::Uuid, false),
+    ],
+    primary_key: &["entity", "id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
 /// Each feature flag's current state (area 16, "Changing a flag"; chunk
 /// B9), in `flags: { store: }`: the value everyone gets, `NULL` for the
 /// flag's `default:`; the named users' fixed values, a JSON object of
@@ -1236,7 +1254,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 36] = [
+pub const ALL: [&SystemTable; 37] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1270,6 +1288,7 @@ pub const ALL: [&SystemTable; 36] = [
     &FLAG_CHANGES,
     &HOUSEKEEPING,
     &FILES,
+    &SEARCH_PENDING,
     &WEBHOOK_ADDRESSES,
     &WEBHOOK_SENDS,
     &UNSUBSCRIBES,

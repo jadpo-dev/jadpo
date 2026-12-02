@@ -52,6 +52,8 @@ pub struct Started {
     /// Each person entity's erasure past its statement, and where the log
     /// is kept (area 15; chunk P4c).
     erasure: jadpo_std::erasure::ErasurePlan,
+    /// Each entity whose words an engine keeps (area 16; chunk C4).
+    search: jadpo_std::search::EnginesPlan,
     /// The flags, and the state of them it last read (area 16; chunk B9).
     flags: crate::flags::Held,
 }
@@ -107,12 +109,17 @@ impl Started {
             .events
             .map(|events| events.erasure.clone())
             .unwrap_or_default();
+        let search = plan
+            .events
+            .map(|events| events.search.clone())
+            .unwrap_or_default();
         let flags = crate::flags::Held::new(plan.flags.cloned().unwrap_or_default());
         let Some(values) = values else {
             return Started {
                 purge_after,
                 files,
                 erasure,
+                search,
                 flags,
                 ..Started::default()
             };
@@ -164,8 +171,14 @@ impl Started {
             purge_after,
             files,
             erasure,
+            search,
             flags,
         }
+    }
+
+    /// Each entity whose words an engine keeps.
+    pub fn search(&self) -> &jadpo_std::search::EnginesPlan {
+        &self.search
     }
 
     /// Where each store of files keeps its record of which files are held.

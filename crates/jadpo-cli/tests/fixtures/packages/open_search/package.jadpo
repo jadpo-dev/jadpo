@@ -1,0 +1,6 @@
+/// OpenSearch: an entity's words kept in an OpenSearch index, as the
+/// `search` capability.
+package OpenSearch.v1 {
+    licence: Licence.apache_2_0
+    jadpo: "1.0"
+}

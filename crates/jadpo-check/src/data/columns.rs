@@ -540,6 +540,7 @@ fn column(position: u32, sql_type: &str, nullable: bool) -> Column {
         retired: false,
         sealed: false,
         version: false,
+        searched: false,
         allows: None,
         comment: None,
         generated: None,

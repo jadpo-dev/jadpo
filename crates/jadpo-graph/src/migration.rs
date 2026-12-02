@@ -1759,6 +1759,50 @@ pub fn migration_sql(
             }
         }
     }
+    // Each table searched in an engine notes the records whose kept
+    // columns change, for the engine (area 16, "An engine instead of
+    // PostgreSQL"; chunk C4): a trigger made again whenever those columns
+    // change, after the function it runs, made once the store keeps the
+    // table it notes them in.
+    let stores: BTreeSet<&String> = before.stores.keys().chain(after.stores.keys()).collect();
+    for store in stores {
+        let had = searched_tables(before, store);
+        let has = searched_tables(after, store);
+        if had == has {
+            continue;
+        }
+        let plan = plans.entry(store.clone()).or_default();
+        if had.is_empty() {
+            plan.files.push(Statement {
+                sql: jadpo_sql::search::create_pending_function(),
+                does: "create the function that notes records an engine keeps",
+            });
+        }
+        for (name, kept) in &has {
+            let was = had.get(name);
+            if was == Some(kept) {
+                continue;
+            }
+            if was.is_some() {
+                plan.files.push(Statement {
+                    sql: jadpo_sql::search::drop_pending_trigger(name),
+                    does: "drop the trigger that notes records an engine keeps",
+                });
+            }
+            plan.files.push(Statement {
+                sql: jadpo_sql::search::create_pending_trigger(name, &kept.2, &kept.0, &kept.1),
+                does: "note the records an engine keeps as they change",
+            });
+        }
+        for name in had.keys() {
+            if !has.contains_key(name) && table_in(after, store, name).is_some() {
+                plan.files.push(Statement {
+                    sql: jadpo_sql::search::drop_pending_trigger(name),
+                    does: "drop the trigger that notes records an engine keeps",
+                });
+            }
+        }
+    }
     // Each total the database keeps (area 5, "Totals the runtime keeps";
     // chunk Q17): a function on each counted table, run by its three
     // triggers after each statement, made again whenever what it keeps
@@ -2036,6 +2080,41 @@ pub fn held_files(schema: &Schema, store: &str) -> Option<BTreeMap<String, Vec<t
         }
     }
     Some(out)
+}
+
+/// Each entity table of `store` in `schema` an engine keeps columns of
+/// (area 16, "An engine instead of PostgreSQL"; chunk C4), by table: its
+/// entity's born name, its `id` column and the kept columns, in the order
+/// they stand. Empty for a store that notes none.
+pub fn searched_tables(
+    schema: &Schema,
+    store: &str,
+) -> BTreeMap<String, (String, String, Vec<String>)> {
+    let mut out = BTreeMap::new();
+    let Some(held) = schema.stores.get(store) else {
+        return out;
+    };
+    if !held.tables.contains_key(jadpo_std::search::PENDING) {
+        return out;
+    }
+    for (name, table) in &held.tables {
+        let Holds::Entity(born) = &table.holds else {
+            continue;
+        };
+        let kept: Vec<String> = table
+            .ordered()
+            .into_iter()
+            .filter(|(_, column)| column.searched && !column.retired)
+            .map(|(name, _)| name.clone())
+            .collect();
+        let Some(id) = table.primary_key.columns.first() else {
+            continue;
+        };
+        if !kept.is_empty() {
+            out.insert(name.clone(), (born.clone(), id.clone(), kept));
+        }
+    }
+    out
 }
 
 /// What `column` holds of stored files: a `File` as its JSON, or a
@@ -2754,6 +2833,7 @@ mod tests {
                     retired: *retired,
                     sealed: false,
                     version: false,
+                    searched: false,
                     allows: None,
                     comment: None,
                     generated: None,
@@ -3397,6 +3477,7 @@ mod tests {
                     retired: false,
                     sealed: false,
                     version: false,
+                    searched: false,
                     allows: None,
                     comment: None,
                     generated: Some(expression.into()),
