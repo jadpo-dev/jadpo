@@ -580,7 +580,8 @@ fn a_filtered_nearest_query_returns_the_five_code_works_out_through_its_index() 
         .iter()
         .map(|param| match &param.source {
             jadpo_std::read::Source::Arg { .. } => bits(&question),
-            jadpo_std::read::Source::Stored(value) => value.clone(),
+            jadpo_std::read::Source::Stored(value)
+            | jadpo_std::read::Source::StoredVariant(value) => value.clone(),
             other => panic!("a parameter from {other:?}"),
         })
         .collect();
@@ -854,7 +855,8 @@ fn explained(root: &Path, url: &str, question: &[f32], more: &[&str]) -> Vec<Str
         .iter()
         .map(|param| match &param.source {
             jadpo_std::read::Source::Arg { .. } => bits(question),
-            jadpo_std::read::Source::Stored(value) => value.clone(),
+            jadpo_std::read::Source::Stored(value)
+            | jadpo_std::read::Source::StoredVariant(value) => value.clone(),
             other => panic!("a parameter from {other:?}"),
         })
         .collect();
@@ -1265,7 +1267,8 @@ fn a_filtered_nearest_query_fills_its_limit_past_twenty_thousand_records() {
         .iter()
         .map(|param| match &param.source {
             jadpo_std::read::Source::Arg { .. } => bits(&[1.0, 0.0]),
-            jadpo_std::read::Source::Stored(value) => value.clone(),
+            jadpo_std::read::Source::Stored(value)
+            | jadpo_std::read::Source::StoredVariant(value) => value.clone(),
             other => panic!("a parameter from {other:?}"),
         })
         .collect();

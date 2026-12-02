@@ -336,19 +336,7 @@ work below (Richard, 2026-11-08).
    - [x] **E1 Path IDs on requests and `jadpo path`**: area 16, "Path IDs" and "The manifest protocol", and its notes, "How a request's path is written" to "`jadpo path`"; area 14, "`jadpo path`"; compiler-runtime §2.6, "Request paths".
    - [x] **E1b Path coverage in `jadpo test` and `jadpo replay`**: area 17, "Coverage by path" and "Replaying a production request", and its notes, "How path coverage is counted" to "How `jadpo replay` runs"; area 14, "`jadpo replay`"; compiler-runtime §2.6, "Path coverage and recorded requests".
    - [x] **E1c Production evidence in review**: area 17, "Coverage by path", "Production in review" and "Query cost of a change", and its notes, "Production path counts as an input" to "Metrics for each flag value's path"; area 16, "Where path IDs go"; area 14, "`jadpo test`" and "`jadpo approval`"; compiler-runtime §2.6, "Webhook paths, per-path metrics and production counts"; `cli.production_counts`.
-   - [ ] **E2 What a timeline doesn't show yet** `opus · high`: area 17,
-     "The request timeline in `jadpo dev`" and "Running a query or action:
-     `jadpo call`"; area 12, "Several changing calls in one action". An
-     enum's variant among a statement's parameters shown as its variant
-     rather than hashed as text is; each step's state as its record keeps it
-     while it is under way (answered, replayed, failed, in doubt, diverged,
-     outcome unknown); a write refused for a changed revision showing both
-     revisions; a subscriber's run showing its own queries; and the
-     subscribers a committed `jadpo call`'s events run listed under its
-     timeline. Done when `jadpo trace` shows each of these for a request a
-     test makes.
-     Rows: area 17, "The request timeline and `jadpo trace`", "`jadpo
-     call`".
+   - [x] **E2 What a timeline doesn't show yet**: area 17, "What is built", and its notes, "What a timeline shows, as built"; compiler-runtime, "Request timelines".
    - [ ] **E3 The rest of `jadpo why`** `opus · high`: area 17, "`jadpo
      why`: why the language decided something"; area 9, "The system and
      `actions:` lines"; area 8, "How a session started". A role or a field

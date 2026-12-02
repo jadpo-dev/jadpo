@@ -3230,6 +3230,25 @@ trace` reads. Every delivery attempt reaches the call log
 (`DeliveryAttempt`, with its event, trace and time), which `jadpo dev`
 keeps for the timeline of the request whose trace it carries.
 
+What else the timeline shows (chunk E2). A statement's parameters carry
+only SQL types, so the store's caller says which hold an enum's variant:
+the plan marks a variant a condition compares with
+(`Source::StoredVariant`, `WriteSource::StoredVariant`, through
+`jadpo_sql::Bind::variant`), and a read or a write tells a transaction
+that is watched (`Transaction::watched`) which parameters, those or an
+argument or input that is a variant, before it runs the statement
+(`Transaction::variants`), which only `Watched` keeps; a store ignores
+both. A change made from an old copy's probe selects the version the
+record holds (`VersionCheck::expected` names the parameter holding the
+one expected), and both are kept under the write's span
+(`Ctx::timeline_version`, on PostgreSQL and Redis). A step's record
+notes `recorded` as its row is written and `sent` as it goes out, each
+kept on the step's trail as a later state replaces it
+(`steps::Shown::trail`). A delivery attempt carries its run's spans
+(`timeline::attempt_spans`, from the span it began at), and `jadpo
+call` gives its invocation a trace of its own and keeps each attempt it
+set off, as `jadpo dev` does, so its timeline lists them.
+
 **`jadpo why`** (area 17; chunk E0b) reads those documents, the compiler's
 view of the project and the local database, in the CLI alone. The
 timeline keeps three more things for it: whether the failure that ended

@@ -197,6 +197,10 @@ impl Bind for Laying<'_, '_, '_> {
         self.statement.stored(value)
     }
 
+    fn variant(&mut self, value: jadpo_std::SqlValue) -> Option<String> {
+        self.statement.variant(value)
+    }
+
     fn envelope(&mut self, bounds: &Value, part: EnvelopePart) -> Option<String> {
         self.statement.envelope(bounds, part)
     }
@@ -268,6 +272,13 @@ impl Bind for Statement {
     fn stored(&mut self, value: jadpo_std::SqlValue) -> Option<String> {
         let ty = value.ty();
         Some(self.param(Source::Stored(value), ty))
+    }
+
+    /// An enum's variant, bound as a literal is, marked so a development
+    /// timeline shows it (chunk E2).
+    fn variant(&mut self, value: jadpo_std::SqlValue) -> Option<String> {
+        let ty = value.ty();
+        Some(self.param(Source::StoredVariant(value), ty))
     }
 
     /// A side of a `BoundingBox` filter's envelopes, worked out from the
