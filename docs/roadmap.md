@@ -363,14 +363,7 @@ work below (Richard, 2026-11-08).
 4. Tooling completeness (area 14): interactive tests, full completion.
    - [x] **T5 Generated CI**: area 14, "Generated CI" and "Building, running and CI"; its notes, "What generates a project's CI" to "Where `jadpo ci` is written".
    - [x] **T6 Ledger lines checked against the base**: area 18, "Checking a record"; its notes, "Which ledger lines the base can judge".
-   - [ ] **T7 A domain split that moves its thresholds and wording**
-     `opus · high`: area 14, "`jadpo domain`"; area 16, "Writing a
-     threshold"; area 10, "Where translations live". `jadpo domain split`
-     moving a domain's `monitoring.jadpo` thresholds and language files with
-     what they name, so a split whose thresholds watch, or whose wordings
-     word, what moves no longer stops with the error it would leave. Done
-     when such a split passes `jadpo check`.
-     Rows: area 14, "Commands".
+   - [x] **T7 A domain split that moves its thresholds and wording**: area 14, "`jadpo domain`", and its notes, "How a split divides a domain's thresholds and wording"; area 16, "Writing a threshold"; area 10, "Where translations live".
    - [ ] **T8 A scheduled contract run in generated CI** `opus · high`
      **needs a maintainer** to decide what the generated workflow holds,
      since today it holds no secrets: area 14, "Generated CI"; area 11,
