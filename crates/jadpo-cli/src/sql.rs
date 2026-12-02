@@ -956,6 +956,7 @@ impl Names<'_> {
                 "as many rows as it keeps, more if the code's recheck leaves it short".to_string()
             }
             Source::Kept => "the ids of the records the code kept".to_string(),
+            Source::SearchIds => "the ids of the records the engine found, best first".to_string(),
             Source::Envelope { index, path, part } => {
                 let bounds = self.source(&Source::Arg {
                     index: *index,
