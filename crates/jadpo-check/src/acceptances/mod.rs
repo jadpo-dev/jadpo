@@ -317,20 +317,44 @@ fn threshold_needs(
         };
         // The domain's thresholds where they are now: under its name now,
         // or, merged into another, among every domain's.
-        let now = match moves.domain_now(domain) {
-            Some(now) => thresholds::written(&texts(
-                db,
-                project,
-                &format!("domains/{now}/monitoring.jadpo"),
-            ))
-            .unwrap_or_default(),
-            None => project
+        let every = || -> Vec<thresholds::Written> {
+            project
                 .files(db)
                 .iter()
                 .filter(|file| thresholds::domain_of(file.path(db)).is_some())
                 .filter_map(|file| thresholds::written(file.text(db)))
                 .flatten()
-                .collect(),
+                .collect()
+        };
+        let now = match moves.domain_now(domain) {
+            Some(now) => {
+                let mut found = thresholds::written(&texts(
+                    db,
+                    project,
+                    &format!("domains/{now}/monitoring.jadpo"),
+                ))
+                .unwrap_or_default();
+                // Split, a threshold went with what it watches: the one
+                // of its name in another domain watching the same thing.
+                let gone: Vec<&thresholds::Written> = was
+                    .iter()
+                    .filter(|was| !found.iter().any(|now| now.name == was.name))
+                    .collect();
+                if !gone.is_empty() {
+                    let elsewhere = every();
+                    for was in gone {
+                        if let Some(moved) = elsewhere.iter().find(|now| {
+                            now.name == was.name
+                                && now.watches.is_some()
+                                && now.watches == was.watches
+                        }) {
+                            found.push(moved.clone());
+                        }
+                    }
+                }
+                found
+            }
+            None => every(),
         };
         for (subject, change) in thresholds::loosened(Some(domain), &was, &now) {
             out.push(Need {

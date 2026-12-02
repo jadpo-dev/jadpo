@@ -3716,6 +3716,9 @@ names nothing in its domain is
 any other mistake in one, such as a limit that doesn't apply to what it
 watches, is
 [`threshold.declaration_invalid`](../errors/threshold.declaration_invalid.md).
+A [`jadpo domain split`](14-tooling.md#jadpo-domain) that moves what a
+threshold watches takes the threshold with it, to the new domain's
+monitoring file, and an acceptance reads it there as kept.
 
 ### Thresholds per request
 
