@@ -80,10 +80,13 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 }
 
 fn list(call: &Call) -> Reply {
-    let (_, loaded) = match load(call) {
+    let (_, mut loaded) = match load(call) {
         Ok(found) => found,
         Err(reply) => return reply,
     };
+    // A ledger's lines added since the base are judged against it, as
+    // `jadpo check` judges them (chunk T6).
+    crate::check::judge_acceptances(call, &mut loaded);
     let all = standings(&loaded.db, loaded.project);
     let mut screen = Screen::new();
     let mut groups: BTreeMap<String, Vec<&Standing>> = BTreeMap::new();
