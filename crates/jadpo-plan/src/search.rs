@@ -78,16 +78,8 @@ pub(crate) fn engines(
         ) else {
             continue;
         };
-        let read = format!(
-            "SELECT {} FROM {} WHERE {} = $1",
-            fields
-                .iter()
-                .map(|(_, column)| format!("{}::text", jadpo_sql::ident(column)))
-                .collect::<Vec<_>>()
-                .join(", "),
-            jadpo_sql::ident(&entity.table),
-            jadpo_sql::ident(&id),
-        );
+        let columns: Vec<String> = fields.iter().map(|(_, column)| column.clone()).collect();
+        let read = jadpo_sql::search::read_document(&entity.table, &id, &columns);
         out.engines.push(EnginePlan {
             read,
             entity: entity.name.clone(),

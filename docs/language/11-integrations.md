@@ -6333,7 +6333,7 @@ support can't arise.
 
 This table is the whole design. Built so far: `database` on PostgreSQL, `cache`
 on Redis and in memory, `email`, `receiving`, `schedules`, `ai`, `files` on the
-disk and S3, `search` on PostgreSQL and through a package, and `publishing` through `Driver.webhook`
+disk and S3, `search` and `publishing` through `Driver.webhook`
 and Cloudflare Queues.
 The others aren't built yet ([What is built](#what-is-built)).
 
@@ -6471,8 +6471,7 @@ provide email {
   own drivers fill, is `package.provider_invalid`. A mapping for a
   capability whose mapping isn't read yet (`files`, `publishing`,
   `bot_check`, `documents`, `scanning`) is
-  `toolchain.not_built_yet`; `email`'s, `receiving`'s, `search`'s and
-  `ai`'s are read.
+  `toolchain.not_built_yet`.
 - **Email attachments are part of the capability.** A `File` field on an
   `EmailMessage` is an attachment. It is read from its store when the
   message is sent, and checked against the mapping's
@@ -6583,13 +6582,9 @@ address isn't set. A case that fails is `conform.failed`.
   messages read as none; and *acknowledge*, a message acknowledged with
   its handle sent. `receiving` has no live run: it would take the app's
   own messages off its queue (`conform.refused`).
-- **`search`** has four. *Keep*, a record's id and its document's texts
-  sent where `upsert:` maps them; *search*, what was typed and a filter
-  sent where `find:` maps them and two ids read, best first, where
-  `hits:` and `id:` say; *no hits*, an answer that found nothing read as
-  none; and *remove*, a record taken out by its id. `search` has no live
-  run: it would keep its records in the app's own index, where the app's
-  searches would find them (`conform.refused`).
+- **`search`** has four: *keep*, *search* (two ids read, best first),
+  *no hits* and *remove*. It has no live run, which would fill the app's
+  own index.
 
 **The run a release shows.** `jadpo package check` and the
 [verifier](#the-verifier) run the suite of each capability a package fills,

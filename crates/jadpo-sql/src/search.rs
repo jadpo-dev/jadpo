@@ -117,6 +117,21 @@ pub fn drop_pending_trigger(table: &str) -> String {
     )
 }
 
+/// One record of `table` as an engine is given it, by its `id` column
+/// `id`, `$1`: each of `columns` as text, in turn; no row once it is gone.
+pub fn read_document(table: &str, id: &str, columns: &[String]) -> String {
+    let selected: Vec<String> = columns
+        .iter()
+        .map(|column| format!("{}::text", ident(column)))
+        .collect();
+    format!(
+        "SELECT {} FROM {} WHERE {} = $1",
+        selected.join(", "),
+        ident(table),
+        ident(id)
+    )
+}
+
 /// PostgreSQL's search of `table` in an engine's place, as `jadpo dev` and
 /// tests ask it (area 16, "Development and tests use PostgreSQL search"):
 /// the `id`s, as text, of the records whose words in `language` meet `$1`,

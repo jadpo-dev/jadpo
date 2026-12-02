@@ -187,13 +187,11 @@ pub(crate) async fn ask(
     }
 }
 
-/// A filter's value as the engine is given it: text, an id or a number as
-/// written; `None` for `none`, which leaves the filter out.
+/// A filter's value as the engine is given it: its canonical text, as
+/// `text.from` writes it; `None` for `none`, which leaves the filter out.
 fn filter_text(value: &Value) -> Option<String> {
-    match value {
-        Value::Text(text) | Value::Uuid(text) => Some(text.to_string()),
-        Value::Int(n) => Some(n.to_string()),
-        Value::Bool(flag) => Some(flag.to_string()),
+    match jadpo_value::standard::from(value) {
+        Ok(Value::Text(text)) => Some(text.to_string()),
         _ => None,
     }
 }
@@ -244,7 +242,7 @@ fn hit_ids(engine: &EnginePlan, answer: &Value) -> Vec<[u8; 16]> {
     };
     hits.iter()
         .filter_map(|hit| match at(hit, &engine.hit_id) {
-            Some(Value::Text(id) | Value::Uuid(id)) => crate::http::magic_links::parse_uuid(id),
+            Some(Value::Text(id)) => crate::http::magic_links::parse_uuid(id),
             _ => None,
         })
         .collect()

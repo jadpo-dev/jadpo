@@ -866,7 +866,7 @@ const SEARCH_IDS: [&str; 2] = [
 ];
 /// What the search cases keep and look for.
 const SEARCH_TITLE: &str = "Jadpo conformance check";
-const SEARCH_SHELF: &str = "conformance-shelf";
+const SEARCH_TOPIC: &str = "conformance-topic";
 const SEARCH_PHRASE: &str = "conformance check";
 
 pub(crate) fn search(found: &Found<'_>) -> Reply {
@@ -1052,7 +1052,7 @@ impl Searched<'_> {
             .iter()
             .enumerate()
             .map(|(at, (name, _))| {
-                let text = if at == 0 { SEARCH_TITLE } else { SEARCH_SHELF };
+                let text = if at == 0 { SEARCH_TITLE } else { SEARCH_TOPIC };
                 (name.clone(), Some(text.to_string()))
             })
             .collect();
@@ -1072,7 +1072,7 @@ impl Searched<'_> {
                 "search",
             );
         }
-        if !self.sent(SEARCH_IDS[0]) || !self.sent(SEARCH_TITLE) || !self.sent(SEARCH_SHELF) {
+        if !self.sent(SEARCH_IDS[0]) || !self.sent(SEARCH_TITLE) || !self.sent(SEARCH_TOPIC) {
             return self.run.misread(
                 NAME,
                 "not all sent".into(),
@@ -1090,7 +1090,7 @@ impl Searched<'_> {
             Err(why) => return self.run.unrecorded(NAME, why),
         }
         let mut ctx = self.run.ctx();
-        let filters = vec![(self.filter_field(), SEARCH_SHELF.to_string())];
+        let filters = vec![(self.filter_field(), SEARCH_TOPIC.to_string())];
         let found = self.run.runtime.block_on(jadpo_runtime::search::query(
             self.run.program,
             &mut ctx,
@@ -1113,7 +1113,7 @@ impl Searched<'_> {
                 );
             }
         };
-        if !self.sent(SEARCH_PHRASE) || !self.sent(SEARCH_SHELF) {
+        if !self.sent(SEARCH_PHRASE) || !self.sent(SEARCH_TOPIC) {
             return self.run.misread(
                 NAME,
                 "not all sent".into(),
@@ -1410,7 +1410,7 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
         files.push((
             "domains/conformance/entities/conformance_note.jadpo".to_string(),
             format!(
-                "/// What the suite's app keeps its words in the engine.\nentity ConformanceNote {{\n    id: Uuid\n    title: Text {{\n        max_length: 200\n    }}\n    shelf: Text {{\n        max_length: 200\n    }}\n\n    policy: {{\n        read: [Access.public]\n    }}\n\n    search: {{\n        fields: [title, shelf]\n        language: SearchLanguage.english\n        store: {CONNECTION}\n    }}\n}}\n"
+                "/// What the suite's app keeps its words in the engine.\nentity ConformanceNote {{\n    id: Uuid\n    title: Text {{\n        max_length: 200\n    }}\n    topic: Text {{\n        max_length: 200\n    }}\n\n    policy: {{\n        read: [Access.public]\n    }}\n\n    search: {{\n        fields: [title, topic]\n        language: SearchLanguage.english\n        store: {CONNECTION}\n    }}\n}}\n"
             ),
         ));
     } else {
