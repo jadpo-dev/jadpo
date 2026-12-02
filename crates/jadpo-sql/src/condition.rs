@@ -615,6 +615,14 @@ pub trait Bind {
     /// `None` when neither can hold it.
     fn stored(&mut self, value: SqlValue) -> Option<String>;
 
+    /// `$n` for an enum's variant, as the storage codec made it: as
+    /// [`Bind::stored`] binds it, marked as a variant so a development
+    /// timeline shows it as it is rather than hashed as text is (area 17,
+    /// "What the SQL shows"; chunk E2).
+    fn variant(&mut self, value: SqlValue) -> Option<String> {
+        self.stored(value)
+    }
+
     /// `$n` for one side of the envelopes a `BoundingBox` filter searches,
     /// worked out from the box `bounds` when the statement runs (area 20,
     /// chunk 5.5u5). `None` when the statement can't take it.
@@ -1446,7 +1454,7 @@ pub fn value(bind: &mut dyn Bind, value: &Value, column: &Column<'_>) -> Option<
         return match value {
             Value::Variant { variant, .. } => {
                 let (_, stored) = variants.iter().find(|(now, _)| now == variant)?;
-                bind.stored(SqlValue::Text(stored.clone()))
+                bind.variant(SqlValue::Text(stored.clone()))
             }
             Value::Literal(_) | Value::List(_) => None,
             Value::Now => bind.bind(value, ty),
@@ -1458,7 +1466,7 @@ pub fn value(bind: &mut dyn Bind, value: &Value, column: &Column<'_>) -> Option<
         Value::Variant {
             ty: enum_ty,
             variant,
-        } => bind.stored(
+        } => bind.variant(
             storage::bind(
                 &Stored::Variant {
                     ty: enum_ty,

@@ -7,7 +7,7 @@ WHERE ($4 IS NULL OR ("name" COLLATE "C", "id") > ($4 COLLATE "C", $5))
   AND ("project"."owner_id" = $2 OR $3)
 ORDER BY "name" COLLATE "C" ASC, "id" ASC
 LIMIT 21
--- $1: literal Text("open") as Text
+-- $1: variant Text("open") as Text
 -- $2: caller User as Uuid
 -- $3: caller Signed as Bool
 -- $4: cursor 0 as Text

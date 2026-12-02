@@ -787,9 +787,20 @@ impl<'p> Ctx<'p> {
     pub fn timeline(&self) -> Option<Box<crate::timeline::Timeline>> {
         let watch = self.capabilities.timeline()?;
         if let Some(caller) = &self.caller {
-            watch.set_caller(Some(caller.key.clone()));
+            watch.set_caller(Some(caller));
         }
         Some(Box::new(watch.taken()))
+    }
+
+    /// Keeps in its timeline, under the write running now, the version a
+    /// write made from an old copy expected and the one its record holds
+    /// (area 6, "A change made from an old copy"; chunk E2).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_version(&self, expected: i64, found: i64) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.version(expected, found);
+        }
     }
 
     /// Keeps the failure that ended the invocation in its timeline.
@@ -1161,7 +1172,7 @@ impl<'p> Ctx<'p> {
     #[inline(never)]
     fn timeline_caller(&self, caller: Option<&Caller>) {
         if let (Some(watch), Some(caller)) = (self.capabilities.timeline(), caller) {
-            watch.set_caller(Some(caller.key.clone()));
+            watch.set_caller(Some(caller));
         }
     }
 

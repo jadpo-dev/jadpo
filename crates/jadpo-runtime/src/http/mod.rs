@@ -1650,7 +1650,8 @@ async fn tenant_member(
         .iter()
         .map(|param| match &param.source {
             jadpo_std::read::Source::Caller(part) => ctx.caller_param(*part),
-            jadpo_std::read::Source::Stored(value) => value.clone(),
+            jadpo_std::read::Source::Stored(value)
+            | jadpo_std::read::Source::StoredVariant(value) => value.clone(),
             jadpo_std::read::Source::Arg { .. } => crate::SqlValue::Uuid(tenant),
             _ => crate::SqlValue::Timestamp(ctx.now().saturating_mul(1000)),
         })

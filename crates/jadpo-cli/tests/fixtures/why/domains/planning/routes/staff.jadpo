@@ -1,0 +1,13 @@
+use planning/types { StaffMessage }
+use planning/actions { staff_note }
+
+/// What the staff see.
+routes Staff {
+    prefix: /staff
+
+    /// The note for the staff.
+    POST /note {
+        output: StaffMessage
+        run: staff_note()
+    }
+}

@@ -492,6 +492,38 @@ enum Problem {
     Refused,
 }
 
+/// Which of `params`, from 0, hold an enum's variant: a variant the plan
+/// wrote, one laid out by the name its column stores, or an argument that
+/// is one, or a list of them.
+pub(crate) fn variants(params: &[jadpo_std::read::Param], args: &[Value]) -> Vec<u32> {
+    params
+        .iter()
+        .enumerate()
+        .filter(|(_, param)| match &param.source {
+            Source::StoredVariant(_)
+            | Source::Laid {
+                laying: Laying::Variant(_),
+                ..
+            } => true,
+            source @ Source::Arg { .. } => {
+                value_at(source, args).is_some_and(|value| is_variant(&value))
+            }
+            _ => false,
+        })
+        .map(|(at, _)| at as u32)
+        .collect()
+}
+
+/// Whether `value` is a variant of an enum without data, or a list or a
+/// set of them.
+pub(crate) fn is_variant(value: &Value) -> bool {
+    match value {
+        Value::Variant(variant) => variant.fields.is_empty(),
+        Value::List(items) | Value::Set(items) => !items.is_empty() && items.iter().all(is_variant),
+        _ => false,
+    }
+}
+
 /// One parameter's value.
 fn bind(param: &jadpo_std::read::Param, env: &Env<'_>) -> Result<SqlValue, Problem> {
     Ok(match &param.source {
@@ -514,7 +546,7 @@ fn bind(param: &jadpo_std::read::Param, env: &Env<'_>) -> Result<SqlValue, Probl
         Source::Caller(part) => caller_of(&env.callers, *part),
         // A literal or an enum value, as the storage codec bound it when
         // the plan was made (chunk 5.5w3b).
-        Source::Stored(value) => value.clone(),
+        Source::Stored(value) | Source::StoredVariant(value) => value.clone(),
         Source::Fetch => SqlValue::Int8(env.fetch.get()),
         Source::Kept => env
             .kept
@@ -955,6 +987,13 @@ async fn run(
         (Some(unpoliced), true) => unpoliced,
         _ => &select.sql,
     };
+    // A development timeline shows an enum's variant as it is (chunk E2).
+    if transaction.watched() {
+        let at = variants(&select.params, env.args);
+        if !at.is_empty() {
+            transaction.variants(&at);
+        }
+    }
     transaction
         .query(sql, &params)
         .await

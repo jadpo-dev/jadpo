@@ -24,10 +24,12 @@
 //! and its `Debug` shows no value.
 //!
 //! A parameter is shown by area 4's rule for a failure's internal fields
-//! in logs: an identifier, a number, a boolean or a time as its value,
-//! text as its keyed hash, so two values can be told apart without either
-//! being seen. A statement's parameters carry no type of their own, so an
-//! enum's variant, held as text, is hashed as text is.
+//! in logs: an identifier, a number, a boolean, a time or an enum's
+//! variant as its value, text as its keyed hash, so two values can be told
+//! apart without either being seen. A statement's parameters carry no type
+//! of their own, so the store that runs it says which hold a variant
+//! ([`crate::Transaction::variants`]; chunk E2), as the name its column
+//! stores; every other text is hashed.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -104,6 +106,13 @@ pub enum Seen {
     /// A route's display read a cache was asked for (area 6, "Where a read
     /// comes from"; chunk E0b).
     Cache(Cached),
+    /// A write made from an old copy refused inside span `span`: the
+    /// version it expected and the one its record holds (chunk E2).
+    Version {
+        span: Option<u32>,
+        expected: i64,
+        found: i64,
+    },
 }
 
 /// What a cache did for a display read.
@@ -173,6 +182,13 @@ pub struct Timeline {
     pub names: BTreeMap<u32, String>,
     /// Who it ran as: `user 0192…`, `service …`.
     pub caller: Option<String>,
+    /// How the caller signed in (area 8, "How a session started"; chunk
+    /// E3): the `SignInMethod` its session recorded, by name, `None` for
+    /// one that recorded none; and whether a second factor was proved. A
+    /// role's `requires:` is judged against these, so `jadpo why` says
+    /// whether it counted.
+    pub sign_in: Option<String>,
+    pub multi_factor: bool,
     pub raised: Option<Raised>,
     /// The path the request took (area 16, "Path IDs"; chunk E1).
     pub path: Option<crate::path_ids::PathId>,
@@ -239,8 +255,11 @@ impl Watch {
         self.0.timeline.borrow_mut().names.insert(span, name);
     }
 
-    pub(crate) fn set_caller(&self, caller: Option<String>) {
-        self.0.timeline.borrow_mut().caller = caller;
+    pub(crate) fn set_caller(&self, caller: Option<&crate::Caller>) {
+        let mut timeline = self.0.timeline.borrow_mut();
+        timeline.caller = caller.map(|caller| caller.key.clone());
+        timeline.sign_in = caller.and_then(|caller| caller.sign_in.clone());
+        timeline.multi_factor = caller.is_some_and(|caller| caller.multi_factor);
     }
 
     /// Keeps the failure that ended it, unless one already did: the
@@ -322,6 +341,17 @@ impl Watch {
             .push((operation, answer));
     }
 
+    /// Keeps the versions a write made from an old copy was refused for,
+    /// under the span running now.
+    pub(crate) fn version(&self, expected: i64, found: i64) {
+        let span = self.0.current.get();
+        self.0.timeline.borrow_mut().seen.push(Seen::Version {
+            span,
+            expected,
+            found,
+        });
+    }
+
     /// Keeps what a cache did for a display read.
     pub(crate) fn cached(&self, cached: Cached) {
         self.0.timeline.borrow_mut().seen.push(Seen::Cache(cached));
@@ -338,10 +368,11 @@ impl Watch {
             inner: transaction,
             watch: self.clone(),
             wrote: false,
+            variants: Vec::new(),
         })
     }
 
-    fn statement(&self, sql: &str, params: &[SqlValue], rows: Option<u64>) {
+    fn statement(&self, sql: &str, params: &[SqlValue], rows: Option<u64>, variants: &[u32]) {
         let mut timeline = self.0.timeline.borrow_mut();
         if sql == crate::outbox::INSERT_OUTBOX {
             if let Some(SqlValue::Array(_, keys)) = params.get(1) {
@@ -368,7 +399,14 @@ impl Watch {
         }
         let params = params
             .iter()
-            .map(|param| shown(param, &self.0.hasher))
+            .enumerate()
+            .map(|(at, param)| {
+                if variants.contains(&(at as u32)) {
+                    variant(param, &self.0.hasher)
+                } else {
+                    shown(param, &self.0.hasher)
+                }
+            })
             .collect();
         timeline.seen.push(Seen::Statement {
             span: self.0.current.get(),
@@ -427,11 +465,27 @@ fn shown(param: &SqlValue, hasher: &Hasher) -> String {
     }
 }
 
+/// A parameter that holds an enum's variant, as a timeline shows it: the
+/// name its column stores, or each of a list's; anything else as
+/// [`shown`] shows it.
+fn variant(param: &SqlValue, hasher: &Hasher) -> String {
+    match param {
+        SqlValue::Text(name) => name.clone(),
+        SqlValue::Array(_, items) => {
+            let items: Vec<String> = items.iter().map(|item| variant(item, hasher)).collect();
+            format!("[{}]", items.join(", "))
+        }
+        other => shown(other, hasher),
+    }
+}
+
 /// A transaction whose statements a timeline keeps.
 struct Watched {
     inner: Box<dyn Transaction>,
     watch: Watch,
     wrote: bool,
+    /// The parameters of the next statement that hold a variant.
+    variants: Vec<u32>,
 }
 
 /// Whether `sql` changes something.
@@ -453,10 +507,11 @@ impl Transaction for Watched {
         params: &'a [SqlValue],
     ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
         Box::pin(async move {
+            let variants = std::mem::take(&mut self.variants);
             let rows = self.inner.query(sql, params).await;
             self.wrote |= writes(sql) && sql != crate::outbox::INSERT_OUTBOX;
             let count = rows.as_ref().ok().map(|rows| rows.len() as u64);
-            self.watch.statement(sql, params, count);
+            self.watch.statement(sql, params, count, &variants);
             rows
         })
     }
@@ -467,10 +522,11 @@ impl Transaction for Watched {
         params: &'a [SqlValue],
     ) -> LocalFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
+            let variants = std::mem::take(&mut self.variants);
             let changed = self.inner.execute(sql, params).await;
             self.wrote |= writes(sql) && sql != crate::outbox::INSERT_OUTBOX;
             self.watch
-                .statement(sql, params, changed.as_ref().ok().copied());
+                .statement(sql, params, changed.as_ref().ok().copied(), &variants);
             changed
         })
     }
@@ -491,11 +547,20 @@ impl Transaction for Watched {
         self.inner.rollback_to_savepoint()
     }
 
+    fn watched(&self) -> bool {
+        true
+    }
+
+    fn variants(&mut self, at: &[u32]) {
+        self.variants = at.to_vec();
+    }
+
     fn commit(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>> {
         let Watched {
             inner,
             watch,
             wrote,
+            ..
         } = *self;
         Box::pin(async move {
             let committed = inner.commit().await;
@@ -509,6 +574,7 @@ impl Transaction for Watched {
             inner,
             watch,
             wrote,
+            ..
         } = *self;
         Box::pin(async move {
             watch.ended(false, wrote);
@@ -612,6 +678,7 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
     let mut emitted = Vec::new();
     let mut events = Vec::new();
     let mut caches = Vec::new();
+    let mut versions: BTreeMap<u32, Json> = BTreeMap::new();
     for seen in &timeline.seen {
         match seen {
             Seen::Statement {
@@ -632,6 +699,15 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
             Seen::Emitted { event, id } => {
                 emitted.push(Json::from(bare(event)));
                 events.push(json!({ "id": id, "event": bare(event) }));
+            }
+            Seen::Version {
+                span,
+                expected,
+                found,
+            } => {
+                if let Some(span) = span {
+                    versions.insert(*span, json!({ "expected": expected, "found": found }));
+                }
             }
             Seen::Cache(cached) => {
                 let age = match cached.how {
@@ -693,7 +769,7 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
                 .frame()
                 .and_then(|frame| places.site(frame))
                 .map(|(file, site)| json!({ "file": file, "start": site.start, "end": site.end }));
-            json!({
+            let mut one = json!({
                 "kind": kind,
                 "name": name,
                 "place": place(span.frame()),
@@ -704,12 +780,21 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
                 "ended": ended,
                 "code": code,
                 "statements": kept.remove(&at).unwrap_or_default(),
-            })
+            });
+            // Both versions of a write refused for a changed one.
+            if let (Some(version), Some(object)) = (versions.remove(&at), one.as_object_mut()) {
+                object.insert("version".to_string(), version);
+            }
+            one
         })
         .collect();
     json!({
         "schemaVersion": SCHEMA_VERSION,
         "caller": timeline.caller,
+        "signIn": timeline.sign_in,
+        "strength": timeline.caller.as_ref().map(|_| {
+            if timeline.multi_factor { "multi_factor" } else { "primary" }
+        }),
         "spans": list,
         "spansDropped": spans.dropped(),
         "runtimeStatements": outside,
@@ -726,4 +811,74 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
         "pathId": timeline.path.as_ref().map(|id| id.path.clone()),
         "pathKey": timeline.path.as_ref().map(|id| id.key.clone()),
     })
+}
+
+/// What one attempt at a delivery did, its spans from `from` on as
+/// [`document`] gives them (area 17, "The request timeline in `jadpo
+/// dev`"; chunk E2): the subscriber's action, its queries and writes with
+/// their statements, and its calls, each parent counted from `from`, so a
+/// request's timeline can list it under the subscriber's `then` line.
+#[inline(never)]
+pub fn attempt_spans(spans: &Spans, timeline: &Timeline, places: &Places, from: usize) -> Json {
+    let whole = document(spans, timeline, places);
+    let list: Vec<Json> = whole
+        .get("spans")
+        .and_then(Json::as_array)
+        .map(|list| list.get(from..).unwrap_or(&[]).to_vec())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut span| {
+            if let Some(object) = span.as_object_mut() {
+                let parent = object
+                    .get("parent")
+                    .and_then(Json::as_u64)
+                    .and_then(|parent| parent.checked_sub(from as u64));
+                object.insert("parent".to_string(), json!(parent));
+            }
+            span
+        })
+        .collect();
+    Json::Array(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Ctx, Env, MemoryHost};
+
+    /// The timeline keeps how its caller signed in, for a role's
+    /// `requires:` (area 9, "Roles that need a way in"; chunk E3).
+    #[test]
+    fn a_timeline_keeps_how_its_caller_signed_in() {
+        let places = Places::new();
+        let host = MemoryHost::new();
+        let mut ctx = Ctx::new(&places, &host, Env::default());
+        ctx.keep_timeline();
+        ctx.set_caller(Some(crate::Caller {
+            value: jadpo_value::Value::Unit,
+            key: "user 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7".to_string(),
+            session: None,
+            sign_in: Some("google".to_string()),
+            multi_factor: true,
+            scopes: None,
+        }));
+        let timeline = ctx.timeline().expect("kept");
+        let kept = document(ctx.spans(), &timeline, &places);
+        assert_eq!(kept["caller"], "user 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7");
+        assert_eq!(kept["signIn"], "google");
+        assert_eq!(kept["strength"], "multi_factor");
+        // A session that recorded no way in, with one factor.
+        ctx.set_caller(Some(crate::Caller {
+            value: jadpo_value::Value::Unit,
+            key: "user 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7".to_string(),
+            session: None,
+            sign_in: None,
+            multi_factor: false,
+            scopes: None,
+        }));
+        let timeline = ctx.timeline().expect("kept");
+        let kept = document(ctx.spans(), &timeline, &places);
+        assert_eq!(kept["signIn"], Json::Null);
+        assert_eq!(kept["strength"], "primary");
+    }
 }

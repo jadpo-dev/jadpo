@@ -1,8 +1,12 @@
+use planning/types { StaffRole }
+use planning/entities { Todo }
 use planning
 
 policy {
     actions: {
         planning.count_completion: [Access.system]
         planning.note_reminder: [Access.system]
+        planning.staff_note: [StaffRole.admin]
+        planning.tidy_title: [Todo.owner_id, StaffRole.support]
     }
 }
