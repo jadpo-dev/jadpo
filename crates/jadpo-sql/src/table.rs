@@ -244,11 +244,26 @@ pub fn backfill_in_jadpo(
     columns: &[(&str, &str)],
     reads: &[String],
     code: &str,
+    held: &[String],
 ) -> String {
     let column = columns.first().map_or("", |(column, _)| *column);
     let (t, c) = (ident(table), ident(column));
+    // Why it isn't by `UPDATE`: each record is held to a rule across its
+    // entity's fields first (chunk Q18), or something in it has no SQL
+    // form.
+    let why = match held {
+        [] => "something in it has no SQL form".to_string(),
+        [rule] => format!("each record is first held to the rule `{rule}`"),
+        [rest @ .., last] => format!(
+            "each record is first held to the rules {} and `{last}`",
+            rest.iter()
+                .map(|rule| format!("`{rule}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
     format!(
-        "{marker}{field}: {how}, {BATCH_ROWS} rows a batch, each batch its own transaction, slower than by UPDATE since something in it has no SQL form; its code's digest {code}\n\
+        "{marker}{field}: {how}, {BATCH_ROWS} rows a batch, each batch its own transaction, slower than by UPDATE since {why}; its code's digest {code}\n\
          SELECT count(*) FROM {t} WHERE {c} IS NULL;\n\
          {read} WHERE {k} > $1 AND {c} IS NULL ORDER BY {k} LIMIT {BATCH_ROWS} FOR NO KEY UPDATE;\n\
          {write}",
@@ -1163,7 +1178,15 @@ mod tests {
             "UPDATE \"todo\" SET \"rank\" = 3, \"version\" = \"todo\".\"version\" + 1 FROM \"batch\""
         ));
         let in_jadpo = with_bump(
-            &backfill_in_jadpo("Todo.rank", "todo", "id", &[("rank", "bigint")], &[], "d"),
+            &backfill_in_jadpo(
+                "Todo.rank",
+                "todo",
+                "id",
+                &[("rank", "bigint")],
+                &[],
+                "d",
+                &[],
+            ),
             &bump,
         );
         // The marker line's words are left alone; only the write changes.

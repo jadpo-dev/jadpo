@@ -738,15 +738,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
     - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
     - [x] **Q17 Totals the runtime keeps**: area 5, "Totals the runtime keeps", and its notes, "Totals the runtime keeps, as built"; area 6, "A one-step update that refuses"; area 9, "What else shows a field"; area 18, "Acceptances"; compiler-runtime §2.6, "The runtime"; `docs/errors/data.total_invalid.md` and `docs/errors/data.total_type.md`.
-    - [ ] **Q18 Backfills held to rules, and money backfilled**
-      `opus · high`: area 5, "Rules across an entity's fields", "Computed
-      backfills" and "How a backfill runs"; area 19, "Money". A backfill
-      worked out in Jadpo held to an entity's `rule` before it writes, as a
-      write is, and a new required amount of money filled by a computed
-      backfill. Done when `jadpo migrate new` writes both and a backfill
-      that breaks a rule stops naming the record.
-      Rows: area 5, "Rules across an entity's fields"; area 19, "A backfill
-      of a new required amount of money".
+    - [x] **Q18 Backfills held to rules, and money backfilled**: area 5, "Rules across an entity's fields" and "How a backfill runs", and its notes, "Backfills held to rules across an entity's fields, as built"; area 19, "Storing money", and its notes, "A new required amount of money, as built".
     - [ ] **Q19 The rest of a swap under stored data** `opus · high` after
       Q18: area 19, "Swap to the standard type"; area 5, "Changing a
       column's type" and "Computed backfills". A swapped type held inside a

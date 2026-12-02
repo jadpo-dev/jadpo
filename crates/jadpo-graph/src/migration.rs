@@ -101,10 +101,14 @@ pub enum Decided {
     /// A computed backfill with an operation that has no SQL form (chunk
     /// 5.6b2): `jadpo migrate apply` reads each batch's `reads` columns,
     /// works the values out in Jadpo with the code whose digest is `code`,
-    /// and writes them back.
+    /// and writes them back. `held` names each rule across the entity's
+    /// fields each record it would write is first held to (chunk Q18),
+    /// `Course.enough_seats`, which puts even a backfill with a SQL form
+    /// here, since only Jadpo holds a record to every rule.
     InJadpo {
         reads: Vec<String>,
         code: String,
+        held: Vec<String>,
     },
     Retired,
     /// A retired column or table goes for good, its data with it.
@@ -1425,18 +1429,20 @@ pub fn migration_sql(
                     let field =
                         need.map_or_else(|| format!("{}.{column}", entity_of(new)), Needed::key);
                     match need.and_then(decided) {
-                        Some(Decided::InJadpo { reads, code }) => plan.batches.push(Statement {
-                            sql: table::rewrite_in_jadpo(
-                                &field,
-                                table,
-                                key,
-                                column,
-                                &now.sql_type,
-                                &reads,
-                                &code,
-                            ),
-                            does: "rewrite values no longer read in batches in Jadpo",
-                        }),
+                        Some(Decided::InJadpo { reads, code, .. }) => {
+                            plan.batches.push(Statement {
+                                sql: table::rewrite_in_jadpo(
+                                    &field,
+                                    table,
+                                    key,
+                                    column,
+                                    &now.sql_type,
+                                    &reads,
+                                    &code,
+                                ),
+                                does: "rewrite values no longer read in batches in Jadpo",
+                            })
+                        }
                         _ => plan.checks.push(Statement {
                             sql: table::check_in_jadpo(&field, table, key, column),
                             does: "check stored values in batches in Jadpo",
@@ -2314,7 +2320,7 @@ fn filling(
         // The same steps, each batch read, worked out in Jadpo and written
         // back by `jadpo migrate apply`, and the rows written meanwhile
         // too (chunk 5.6b2).
-        (NeededKind::Backfill, Some(Decided::InJadpo { reads, code })) if key.len() == 1 => {
+        (NeededKind::Backfill, Some(Decided::InJadpo { reads, code, held })) if key.len() == 1 => {
             Filled {
                 batches: vec![Statement {
                     sql: table::backfill_in_jadpo(
@@ -2324,6 +2330,7 @@ fn filling(
                         &written,
                         &reads,
                         &code,
+                        &held,
                     ),
                     does: "fill existing rows in batches in Jadpo",
                 }],
@@ -2393,21 +2400,23 @@ fn filling(
         // values of (a new `pattern:`): every stored value read in
         // batches, checked with the field's rules now, and those they
         // refuse given the backfill's value (chunk Q3).
-        (NeededKind::Refit, Some(Decided::InJadpo { reads, code })) if key.len() == 1 => Filled {
-            batches: vec![Statement {
-                sql: table::refit_in_jadpo(
-                    &need.key(),
-                    table,
-                    &key[0],
-                    column,
-                    sql_type,
-                    &reads,
-                    &code,
-                ),
-                does: "replace values no longer allowed in batches in Jadpo",
-            }],
-            ..Filled::default()
-        },
+        (NeededKind::Refit, Some(Decided::InJadpo { reads, code, .. })) if key.len() == 1 => {
+            Filled {
+                batches: vec![Statement {
+                    sql: table::refit_in_jadpo(
+                        &need.key(),
+                        table,
+                        &key[0],
+                        column,
+                        sql_type,
+                        &reads,
+                        &code,
+                    ),
+                    does: "replace values no longer allowed in batches in Jadpo",
+                }],
+                ..Filled::default()
+            }
+        }
         // A computed refit with a SQL form, in batches by `UPDATE` of the
         // rows breaking what the field allows now (chunk Q3).
         (NeededKind::Refit, Some(Decided::Computed(value)))
@@ -2990,6 +2999,7 @@ mod tests {
             Some(Decided::InJadpo {
                 reads: vec!["flag".into()],
                 code: "0123456789abcdef".into(),
+                held: Vec::new(),
             })
         })
         .expect("sql");
@@ -3519,6 +3529,7 @@ mod tests {
             Some(Decided::InJadpo {
                 reads: Vec::new(),
                 code: "abc".into(),
+                held: Vec::new(),
             })
         };
         let sql = migration_sql(&before, &narrower, &decided).expect("sql");
