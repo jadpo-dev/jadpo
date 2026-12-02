@@ -210,6 +210,9 @@ pub struct Wrangler<'a> {
     pub rate_limits: &'a [jadpo_std::http::RateLimitBinding],
     /// The queues it receives, those on Cloudflare Queues consumed.
     pub queues: &'a [jadpo_std::receiving::QueuePlan],
+    /// The queues on Cloudflare Queues it publishes to (chunk J5), each a
+    /// producer.
+    pub producers: &'a [jadpo_std::publishing::QueueProducer],
 }
 
 /// The Wrangler file `file` says, as JSON, built as one value and written
@@ -232,10 +235,12 @@ pub struct Wrangler<'a> {
 ///   limits"; chunk 8.2m2): each its name, its namespace id, as text as
 ///   Wrangler takes it, and the limit it counts, `simple: { limit, period
 ///   }`, the period in seconds;
-/// - `queues: { consumers }`, a consumer for each queue on Cloudflare
-///   Queues and for its dead-letter queue, as
-///   [`jadpo_std::receiving::wrangler_queues`] writes them (area 11,
-///   "The Cloudflare Queues driver").
+/// - `queues: { producers, consumers }`: a producer for each queue on
+///   Cloudflare Queues it publishes to, its binding and its queue, as
+///   [`jadpo_std::publishing::wrangler_producers`] writes them (chunk J5),
+///   and a consumer for each queue it receives and for that queue's
+///   dead-letter queue, as [`jadpo_std::receiving::wrangler_queues`]
+///   writes them (area 11, "The Cloudflare Queues driver").
 ///
 /// Each part it has nothing for is left out.
 pub fn wrangler(file: &Wrangler<'_>) -> String {
@@ -310,8 +315,17 @@ pub fn wrangler(file: &Wrangler<'_>) -> String {
         });
         entries.push(("ratelimits", Json::List(bindings.collect())));
     }
-    if let Some(queues) = jadpo_std::receiving::wrangler_queues(file.queues) {
-        entries.push(("queues", Json::from(queues)));
+    let producers = jadpo_std::publishing::wrangler_producers(file.producers);
+    let consumers = jadpo_std::receiving::wrangler_queues(file.queues);
+    if !producers.is_empty() || consumers.is_some() {
+        let mut queues = Vec::new();
+        if !producers.is_empty() {
+            queues.push(("producers", Json::from(serde_json::Value::Array(producers))));
+        }
+        if let Some(consumers) = consumers.and_then(|queues| queues.get("consumers").cloned()) {
+            queues.push(("consumers", Json::from(consumers)));
+        }
+        entries.push(("queues", object(queues)));
     }
     let mut out = String::new();
     object(entries).write(0, 0, &mut out);

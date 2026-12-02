@@ -306,7 +306,7 @@ impl Publishing {
     }
 }
 
-const REASON: &str = "`publishing:` names each connection with `driver: Driver.webhook` that events leave the app through, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.";
+const REASON: &str = "`publishing:` names each connection events leave the app through, one with `driver: Driver.webhook` or, on Workers, `driver: Driver.cloudflare_queues`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.";
 
 /// The connections `publishing:` names, read.
 #[salsa::tracked(returns(ref))]
@@ -315,6 +315,7 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
     let hooks = webhook_connections(db, project);
     let kinds = crate::data::connections(db, project);
     let lookup = Lookup::within(db, project, &Ownership::Root);
+    let received = named_in(db, project, "receiving");
     for found in singletons(db, project, "application") {
         for (key, member) in tree::members(found.list.clone()) {
             if name_text(&key).as_deref() != Some("publishing") {
@@ -344,17 +345,31 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
                     continue;
                 };
                 let span = node_span(&found.path, name.syntax());
-                if !hooks.list.iter().any(|hook| hook.name == connection) {
+                let queue = kinds.kind(&connection) == Some(ConnectionKind::CloudflareQueue);
+                // A queue the app receives turns each message into one of
+                // its own events, so publishing to it would reach the
+                // app's own subscribers through an outside queue (chunk
+                // J5).
+                if queue && received.contains(&connection) {
+                    reader.invalid(
+                        span,
+                        format!("`{connection}` is a queue the app receives, so it can't publish to it"),
+                        "received in `receiving:`",
+                        &format!("Publish through a connection of its own, naming another queue, or take `{connection}` out of `receiving:`"),
+                    );
+                    continue;
+                }
+                if !queue && !hooks.list.iter().any(|hook| hook.name == connection) {
                     let next = match kinds.kind(&connection) {
                         None => format!(
-                            "Add `{connection}` to `connections:` with `driver: Driver.webhook`, or name one that has it"
+                            "Add `{connection}` to `connections:` with `driver: Driver.webhook` or `driver: Driver.cloudflare_queues`, or name one that has it"
                         ),
-                        Some(_) => "Name a connection with `driver: Driver.webhook`".to_string(),
+                        Some(_) => "Name a connection with `driver: Driver.webhook` or `driver: Driver.cloudflare_queues`".to_string(),
                     };
                     reader.invalid(
                         span,
                         format!("`{connection}` isn't a connection events are published through"),
-                        "not a webhook's connection",
+                        "not a webhook's or a queue's connection",
                         &next,
                     );
                     continue;
@@ -369,6 +384,24 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
         }
     }
     out.list.sort_by(|a, b| a.connection.cmp(&b.connection));
+    out
+}
+
+/// The connections `application { <section>: }` names, as written.
+pub(crate) fn named_in(db: &dyn Db, project: Project, section: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for found in singletons(db, project, "application") {
+        for (key, member) in tree::members(found.list.clone()) {
+            if name_text(&key).as_deref() != Some(section) {
+                continue;
+            }
+            out.extend(
+                tree::members(member.block())
+                    .iter()
+                    .filter_map(|(name, _)| name_text(name)),
+            );
+        }
+    }
     out
 }
 
