@@ -5881,16 +5881,13 @@ searched.
 
 ### An engine instead of PostgreSQL
 
-Not built yet: `store:` is `toolchain.not_built_yet` where it is written
-([What is built](#what-is-built)), so every search today is PostgreSQL's.
-What follows is the design.
-
 Search is the `search` capability, so an engine's package, such as
 Meilisearch, Typesense, Algolia or OpenSearch, can fill it.
-`search: { fields: [...]  store: products_index }` names a connection whose
-package provides `search`. The engine's package does the whole job: it
-upserts a record's searchable fields, removes a record, and queries by words
-with equality filters.
+`search: { fields: [...]  language: ...  store: products_index }` names a
+connection whose package provides `search`. The engine's package does the
+whole job: it upserts a record's searchable fields, removes a record, and
+queries by words with equality filters
+([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)).
 
 ```jadpo fragment
 // domains/catalogue/entities/product.jadpo
@@ -5898,33 +5895,56 @@ entity Product {
     ...
     search: {
         fields: [name, description]
+        language: SearchLanguage.english
         store: products_index
     }
 }
 ```
 
+- **What the engine holds.** Each record is one document, kept under its
+  `id`, which must be a `Uuid`: each field `fields:` lists, by its name,
+  and, for a record that belongs to a tenant, its tenancy reference
+  ([Tenancy](09-policy.md#tenancy)). One connection is one index, so it
+  keeps one entity's records. `language:` is still written: development
+  and tests search on PostgreSQL, below. Anything wrong with `store:` is
+  `search.settings_invalid`.
 - **Only equality filters reach an engine.** A `matches` query on an
-  entity whose search uses an engine may only have `where:` lines that
-  test equality on fields the index holds. Anything else is a compile
-  error naming PostgreSQL search, which can filter any way.
+  entity whose search uses an engine may only have `where:` and
+  `where_present:` lines that test `==` on what a document holds, against
+  a parameter or text, and gives its records best first, with no
+  `order:`. Anything else is `query.condition_unsupported` naming
+  PostgreSQL search, which can filter any way. A filter whose
+  `where_present:` value is `none` is left out.
 - **Ids from the engine, records through policy.** The engine returns
-  ranked ids, already filtered by tenant. Jadpo then reads those records
-  through the query, with policy applied as for any query
-  ([Policy](09-policy.md)), so a result is never one the caller couldn't
-  read.
+  ranked ids, filtered by the query's equality filters, a tenant's among
+  them. Jadpo then reads those records through the query, by `id`, with
+  policy, the lifecycle's `visible:` and every line applied as for any
+  query ([Policy](09-policy.md)), so a result is never one the caller
+  couldn't read, and keeps the engine's order. When policy hides some,
+  the engine is asked for more until the page is full or the engine has
+  no more, up to its 1,000 best. A page's cursor says how many of the
+  engine's best it has passed, so a record the caller can't see never
+  moves one they can. An engine that can't be reached, or refuses, makes
+  the search `unavailable`.
 - **Kept up to date after commit.** Every committed change to a
-  searchable field reaches the engine through the outbox, and is retried
-  like any delivery
+  document's fields, the record's create and delete included, a cascade's
+  and a purge's too, reaches the engine through the outbox as the
+  mapping's upsert or remove, and is retried like any delivery
   ([Delivery: at least once, safe to repeat](12-jobs-and-events.md#delivery-at-least-once-safe-to-repeat)).
-  Erasing a person removes their records from the index
-  ([Erasure](15-personal-data.md#erasure)). `jadpo search reindex <entity>`,
-  not built yet, will rebuild the index.
-- **Engine features** (synonyms, ranking rules, typo tolerance settings)
-  are the package's own operations, called from a domain the connection
-  lists.
+  The delivery reads the record as it is then, so a repeat sends the same
+  again. Erasing a person removes their records from the index
+  ([Erasure](15-personal-data.md#erasure)), as their deletion does.
+  `jadpo search reindex <entity>`, not built yet, will rebuild the index.
+- **Engine features** (synonyms, ranking rules, typo tolerance settings,
+  which fields can be filtered) are the package's own operations, called
+  from a domain the connection lists.
 - **Development and tests use PostgreSQL search** whatever production
   uses, so nothing leaves the machine and no engine is needed to run a
-  test.
+  test: the `search` capability's fake answers each search with
+  PostgreSQL's ranked ids of the same records, filtered the same way, and
+  they are read back through the query as an engine's are. The words'
+  column and its index are kept for it, in every database, from the same
+  migrations.
 
 ## Bot protection
 <!-- topic: bot-protection -->
@@ -8071,7 +8091,7 @@ The errors this page describes are built with the feature they belong to.
 | Files | Partly built. Built: the `files` capability's first part, its calls made the same way: `Driver.disk` and [`Driver.s3`](#the-s3-driver) connections, `File` fields, `store.put`, `store.read` with its whole-read cap and its two errors, the disk driver `jadpo dev` keeps files with and the in-memory store a test's are in, which the file helpers' reads walk ([Data formats](19-standard-library.md#data-formats-json-csv-tsv-and-json-lines); [File fields, `put`, `read` and the disk driver](#file-fields-put-read-and-the-disk-driver)); every write of a `File` field holding the file to the field's `store:`, `types:` and `max_size:` ([What a write checks](#what-a-write-checks)); the pieces the file helpers' writes put, joined into one file or dropped by the store ([How an export writes its file](#how-an-export-writes-its-file)); and a gzip file unpacked as the file helpers read it, up to `max_unpacked_size:` ([Reading gzip](#reading-gzip)). A native deployable's disk driver keeps each store at its `path:`, made the app's user's alone as it starts, a root other users can write to not built, and a write below `free_space_floor:` answering `storage_full`, in `jadpo dev` too; `jadpo check` refuses a `path:` that is relative or inside the project ([`connection.disk_path_invalid`](../errors/connection.disk_path_invalid.md)); and the manifest lists the disk stores that keep a deployable on one server ([The disk driver](#the-disk-driver)). A file's bytes are deleted once no record holds it, after the change commits, through the generated subscriber `files <store>`, and a day after a `put` when no record ever held them, a person's erasure and retention included, a `File` inside a structured field held as a `File` field's is ([Deleting and erasing](#deleting-and-erasing)). The floor is a monitoring threshold ([Monitoring](#monitoring)). A `File` an `Output` or a person's export reaches goes out as a signed link valid for five minutes, served from the disk with single ranges, `If-Range` and an ETag from the file's hash ([Downloading](#downloading)). A client's file reaches a store through a [slot](#uploading), single or [in parts](#large-uploads-go-in-parts): `Entity.field_upload()`, the disk driver's upload address, and a `FileUpload` attached by an ordinary create or update. A test keeps a fixture file in its in-memory store with `fixture_file`, and tells the store to fail every call or every write ([Files](13-testing.md#files)). `jadpo files` lists a store's files on either driver, or `jadpo dev`'s copy, shows, gets and puts one, and copies every file and the erasure log from one store into another, a disk store's folder among them ([`jadpo files`](14-tooling.md#jadpo-files)). A `File` an operation's `input:` or a webhook's `reply:` holds is sent as its bytes ([What a `File` holds](#what-a-file-holds)), and fields in entities of two databases may name one store of files, each counting its own records' holders ([Deleting and erasing](#deleting-and-erasing)). Not built yet: image variants and scanning when an app needs them, the application's `scanning:` being `toolchain.not_built_yet` where it is written. |
 | Flags | Built: `flags { }` of `Bool` and enum flags with their `default:`, `owner:` and `expires:`; `flags.<name>` in actions, tests and a route's `run:` arguments, worked out for the caller from `jadpo_flags` in `flags: { store: }`, held in each server's memory and fixed for the operation; a test's `flags:`; `flag.unknown`, `flag.read_context` and `flag.expired` ([Flag rules: declaring, reading, testing](#flag-rules-declaring-reading-testing)). `jadpo flags list`, `set`, `reset` and `remove`, each change logged in `jadpo_flag_changes`; `flag.value_untested`; and `client: true` with each API's `GET /flags` ([Flag rules: changing, listing, removing](#flag-rules-changing-listing-removing)). A person's erasure takes their `id` out of `jadpo_flags` and `jadpo_flag_changes`, and `jadpo migrate new --drop jadpo_flags` drops both once the last flag has gone ([The log](#the-log), [Removing](#removing)). Flags decided by tenant, `by: FlagKey.tenant`: each read naming the tenant (`flag.tenant_read`), named tenants and a share of tenants, `jadpo flags set --tenants`, and `GET /flags?tenant=` for a member ([A flag for each tenant](#a-flag-for-each-tenant)). |
 | Audit | Built, interpreted and compiled: an entity's `audit:`, an entry in the same transaction as each change, a change a delete's cascade makes included, linked to the delete by `cause_entity` and `cause_id` ([Changes a delete's cascade makes](#changes-a-deletes-cascade-makes)); `history` with the record's `read` grant and the fields the caller can read; retention by the purge schedule, and a field's own retention blanking the history's copies of it ([A field with its own retention](#a-field-with-its-own-retention)); a `File` kept as its id, name, size and digest ([Files in a history](#files-in-a-history)); a marked field as a keyed hash, and a sealed field and a `PasswordHash` as changed with no value ([Personal data in a history](#personal-data-in-a-history)); a person's records deleted in code ([Deleting a person's records](#deleting-a-persons-records)); entries deleted with their record by erasure, and `<erased>` in place of the person's values in the history of each record it keeps ([Erasure and the records it keeps](#erasure-and-the-records-it-keeps)); `AuditEntryRecorded` to subscribers and through `publishing` ([Sending audit entries elsewhere](#sending-audit-entries-elsewhere)); and the permissions report's line ([Audit trail](#audit-trail)). |
-| Search | Partly built: on PostgreSQL, `search: { fields: language: }` with its generated column, GIN index and migrations, `matches` with a `SearchText`, the best matches first in keyset pages, and policy over every search ([Search](#search)). Not built yet: an engine's `store:`, `toolchain.not_built_yet` where it is written, and `jadpo search reindex`, which come with the `search` capability's packages. |
+| Search | Partly built: on PostgreSQL, `search: { fields: language: }` with its generated column, GIN index and migrations, `matches` with a `SearchText`, the best matches first in keyset pages, and policy over every search ([Search](#search)); in an engine, `store:` naming a connection whose package provides `search`, only equality filters reaching it, its ranked ids read back through the query under policy, a page at a time, every committed change and every erasure reaching it through the outbox, and PostgreSQL's search in its place in `jadpo dev` and tests ([An engine instead of PostgreSQL](#an-engine-instead-of-postgresql)), interpreted and compiled. Not built yet: `jadpo search reindex`. |
 | Documents | Not built yet: the application's `documents:` is `toolchain.not_built_yet` where it is written. |
 | Bot protection | Not built yet: the application's `bot_check:` and a route's are `toolchain.not_built_yet` where they are written. |
 | Outgoing webhooks | Built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on each entity whose `webhooks:` lists them, the records of any number of entities each receiving only their own events, each address with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). |

@@ -1964,6 +1964,7 @@ mod tests {
                 limit: None,
             })),
             every: None,
+            engine: None,
         }
     }
 

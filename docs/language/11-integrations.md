@@ -6333,7 +6333,7 @@ support can't arise.
 
 This table is the whole design. Built so far: `database` on PostgreSQL, `cache`
 on Redis and in memory, `email`, `receiving`, `schedules`, `ai`, `files` on the
-disk and S3, `search` on PostgreSQL and `publishing` through `Driver.webhook`
+disk and S3, `search` on PostgreSQL and through a package, and `publishing` through `Driver.webhook`
 and Cloudflare Queues.
 The others aren't built yet ([What is built](#what-is-built)).
 
@@ -6470,8 +6470,9 @@ provide email {
   capability, or `database`, `cache` or `schedules`, which only Jadpo's
   own drivers fill, is `package.provider_invalid`. A mapping for a
   capability whose mapping isn't read yet (`files`, `publishing`,
-  `search`, `bot_check`, `documents`, `scanning`) is
-  `toolchain.not_built_yet`; `email`'s, `receiving`'s and `ai`'s are read.
+  `bot_check`, `documents`, `scanning`) is
+  `toolchain.not_built_yet`; `email`'s, `receiving`'s, `search`'s and
+  `ai`'s are read.
 - **Email attachments are part of the capability.** A `File` field on an
   `EmailMessage` is an attachment. It is read from its store when the
   message is sent, and checked against the mapping's
@@ -6582,6 +6583,13 @@ address isn't set. A case that fails is `conform.failed`.
   messages read as none; and *acknowledge*, a message acknowledged with
   its handle sent. `receiving` has no live run: it would take the app's
   own messages off its queue (`conform.refused`).
+- **`search`** has four. *Keep*, a record's id and its document's texts
+  sent where `upsert:` maps them; *search*, what was typed and a filter
+  sent where `find:` maps them and two ids read, best first, where
+  `hits:` and `id:` say; *no hits*, an answer that found nothing read as
+  none; and *remove*, a record taken out by its id. `search` has no live
+  run: it would keep its records in the app's own index, where the app's
+  searches would find them (`conform.refused`).
 
 **The run a release shows.** `jadpo package check` and the
 [verifier](#the-verifier) run the suite of each capability a package fills,
@@ -6592,7 +6600,7 @@ holds each run with the release's digest, so a run speaks only for the
 files it ran against. A suite that fails refuses nothing: the release can
 be published, and the registry leaves it out of that capability's listing.
 
-> The suites of `ai`, `email` and `receiving` are built, the
+> The suites of `ai`, `email`, `receiving` and `search` are built, the
 > capabilities whose mappings are read, and so is the run a release shows,
 > pinned to its digest; the registry's listing reads it from the
 > verifier's answer. So is the app's own integrations' run of the suite
@@ -7142,8 +7150,9 @@ it when you write a package by hand or a check refuses one.
   line names a checkout, which every check compiles in the installed
   folder's place ("How packages are installed and linked").
 
-> Capability mappings other than `receiving`'s and `email`'s aren't built
-> yet: one is `toolchain.not_built_yet` where it is declared.
+> Capability mappings other than `receiving`'s, `email`'s, `search`'s and
+> `ai`'s aren't built yet: one is `toolchain.not_built_yet` where it is
+> declared.
 
 ## How the surface and the publishing bar work
 <!-- topic: how-the-surface-and-the-publishing-bar-work -->
@@ -8929,8 +8938,8 @@ a package provides `receiving`. The Cloudflare Queues driver is under
   other messages for a while. Its tests run against a local fake of SQS's
   JSON API that checks each signature.
 
-> Capability mappings other than `receiving`'s and `email`'s aren't built
-> yet: one is `toolchain.not_built_yet`.
+> Capability mappings other than `receiving`'s, `email`'s, `search`'s and
+> `ai`'s aren't built yet: one is `toolchain.not_built_yet`.
 
 ## Webhook replies, handshakes and further signature schemes
 <!-- topic: webhook-replies-handshakes-and-further-signature-schemes -->

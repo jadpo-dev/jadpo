@@ -408,6 +408,10 @@ pub enum Source {
     /// inside it, `path`) holds, as `websearch_to_tsquery` is given it
     /// ([`crate::search::phrase`]), so `or` is a word, never an operator.
     SearchPhrase { index: u32, path: Vec<String> },
+    /// The ids of the records an engine found for a search, as an array
+    /// of the `id` column's type (area 16, "An engine instead of
+    /// PostgreSQL"; chunk C4), given by the runtime as it asks.
+    SearchIds,
     /// The `LIKE` pattern a search inside text looks for (area 6,
     /// "Searching inside text"; chunk 10.3): made from the text the read's
     /// argument at `index` (or a field inside it, `path`) holds by
@@ -853,6 +857,12 @@ pub struct ReadPlan {
     /// `too_many_records`.
     #[serde(default)]
     pub every: Option<u64>,
+    /// For a search of an entity whose words an engine keeps (area 16,
+    /// "An engine instead of PostgreSQL"; chunk C4): what the engine is
+    /// asked, whose ranked ids `select` then reads by [`Source::SearchIds`],
+    /// best first, through the query and its policy.
+    #[serde(default)]
+    pub engine: Option<Box<crate::search::EngineRead>>,
 }
 
 impl ReadPlan {

@@ -180,6 +180,7 @@ impl Planner<'_> {
                 gate: self.query_gate(&query.name),
                 redis: None,
                 every: None,
+                engine: None,
             },
             records: None,
         })

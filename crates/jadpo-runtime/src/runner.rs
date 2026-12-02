@@ -873,6 +873,30 @@ async fn attempt(
                 )),
             }
         }
+        // A record searched in an engine, kept there as it now is or
+        // taken out once gone (area 16; chunk C4), settled as any delivery
+        // is.
+        Target::Search { entity, .. } => {
+            let keeping = async {
+                match crate::search::deliver(executor, ctx, entity, &delivery.value).await {
+                    crate::search::Kept::Done => Outcome::Value(Value::Unit),
+                    crate::search::Kept::Failed(failure) => Outcome::Failed(failure),
+                    crate::search::Kept::Fault(kind) => {
+                        Outcome::Fault(ctx.fault(kind, Frame::ENTRY))
+                    }
+                }
+            };
+            match within {
+                Some(stop) => match race(keeping, stop).await {
+                    First::Left(outcome) => Ok(outcome),
+                    First::Right(()) => Err(Cut::ShuttingDown),
+                },
+                None => match race(keeping, budget.cut()).await {
+                    First::Left(outcome) => Ok(outcome),
+                    First::Right(cut) => Err(cut),
+                },
+            }
+        }
         // A person's erasure asked of a provider, after the main commit
         // (area 15, "Erasure at providers"), settled as any delivery is.
         Target::ErasureAt { connection } => {

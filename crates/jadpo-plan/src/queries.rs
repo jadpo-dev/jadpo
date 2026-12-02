@@ -115,6 +115,57 @@ impl Reach {
     }
 }
 
+/// `filter` without its `matches`, which an engine answers.
+fn without_matches(filter: &[Condition]) -> Vec<Condition> {
+    filter
+        .iter()
+        .filter_map(|line| match line {
+            Condition::Matches(_) => None,
+            Condition::And(parts) => {
+                let kept = without_matches(parts);
+                (!kept.is_empty()).then_some(Condition::And(kept))
+            }
+            other => Some(other.clone()),
+        })
+        .collect()
+}
+
+/// The equality filters `line` asks an engine for, each a field's name and
+/// where its text comes from, and its column, in turn.
+fn engine_filters(
+    line: &Condition,
+    entity: &EntityModel,
+    filters: &mut Vec<(String, jadpo_std::search::FilterValue)>,
+    columns: &mut Vec<String>,
+) {
+    use jadpo_std::search::FilterValue;
+    match line {
+        Condition::And(parts) => {
+            for part in parts {
+                engine_filters(part, entity, filters, columns);
+            }
+        }
+        Condition::Present { condition, .. } => engine_filters(condition, entity, filters, columns),
+        Condition::Compare {
+            field: name,
+            op: jadpo_sql::Compare::Equal,
+            value,
+        } => {
+            let given = match value {
+                Value::Param { index, path } => FilterValue::Param(*index, path.clone()),
+                Value::Literal(jadpo_std::Literal::Text(text)) => FilterValue::Text(text.clone()),
+                _ => return,
+            };
+            let Some(found) = entity.fields.iter().find(|f| &f.name == name) else {
+                return;
+            };
+            filters.push((name.clone(), given));
+            columns.push(found.column.clone());
+        }
+        _ => {}
+    }
+}
+
 /// Builds the plans of a project's queries and entities.
 pub(crate) struct Planner<'a> {
     pub model: &'a DataModel,
@@ -423,15 +474,35 @@ impl Planner<'_> {
     // --- queries -----------------------------------------------------------------
 
     pub fn query(&mut self, query: &QueryModel) -> Option<QueryPlan> {
+        self.query_with(query, false)
+    }
+
+    /// A query's plan; with `by_ids`, its statement reads only the records
+    /// an engine found, by [`Source::SearchIds`], selecting each one's `id`
+    /// (area 16, "An engine instead of PostgreSQL"; chunk C4).
+    fn query_with(&mut self, query: &QueryModel, by_ids: bool) -> Option<QueryPlan> {
         // `limit: every` (area 6, "Every record that matches") reads one
         // more than the most it gives, so the runtime knows when more
         // match, on PostgreSQL and in Redis alike.
         if query.limit == Some(Bound::Every) {
             let mut asked = query.clone();
             asked.limit = Some(Bound::Literal(EVERY_MOST + 1));
-            let mut plan = self.query(&asked)?;
+            let mut plan = self.query_with(&asked, by_ids)?;
             plan.read.every = Some(EVERY_MOST);
             return Some(plan);
+        }
+        // A search of an entity whose words an engine keeps asks the
+        // engine, then reads the records it found through the query.
+        if !by_ids
+            && let Some(entity) = self.model.entity(&query.entity)
+            && entity
+                .search
+                .as_ref()
+                .is_some_and(|search| search.store.is_some())
+            && !model::searches(&query.filter).is_empty()
+        {
+            let entity = entity.clone();
+            return self.engine_query(query, &entity);
         }
         // A query of an entity kept in Redis runs no statement (chunk Q10).
         if let Some(entity) = self.model.entity(&query.entity)
@@ -452,6 +523,16 @@ impl Planner<'_> {
         let mut columns = Columns::default();
         // The record's own columns first, in its type's order.
         let mut record = self.record(entity, &query.element, &query.includes, &mut columns)?;
+        // Each record an engine found, by its `id`, which orders them.
+        let by_ids = if by_ids {
+            let id = field(entity, "id")?;
+            Some((
+                columns.add(&id.name, self.column(entity, id)?),
+                id.column.clone(),
+            ))
+        } else {
+            None
+        };
         // An access record for each record a read of a sensitive field
         // reads (area 15, "Access records"), a search's words among them.
         let sensitive = self.sensitive_read(
@@ -595,6 +676,10 @@ impl Planner<'_> {
         // A record whose vector is `none` is never near anything.
         if let Some((_, _, column, _)) = &nearest {
             conditions.push(jadpo_sql::condition::present(column));
+        }
+        if let Some((_, id)) = &by_ids {
+            let ids = statement.param(Source::SearchIds, SqlType::Uuid.array());
+            conditions.push(text::any(id, &ids));
         }
         let reach = Reach::of_query(query.include_erased, query.include_hidden);
         conditions.extend(self.access(&mut statement, entity, reach)?);
@@ -818,8 +903,70 @@ impl Planner<'_> {
                 gate,
                 redis: None,
                 every: None,
+                engine: by_ids.map(|(id_column, _)| {
+                    Box::new(jadpo_std::search::EngineRead {
+                        entity: entity.name.clone(),
+                        phrase: (0, Vec::new()),
+                        filters: Vec::new(),
+                        id_column,
+                        limit: None,
+                        on_postgres: String::new(),
+                    })
+                }),
             },
         })
+    }
+
+    /// A search of `entity`, whose words an engine keeps (area 16, "An
+    /// engine instead of PostgreSQL"; chunk C4): the engine is asked for
+    /// the records' ids, best first, with the query's equality filters,
+    /// and the query's statement reads those records by `id`, its policy,
+    /// lifecycle and every line applied again, a page or list made of them
+    /// in the engine's order by the runtime.
+    fn engine_query(&mut self, query: &QueryModel, entity: &EntityModel) -> Option<QueryPlan> {
+        let search = entity.search.as_ref()?;
+        let phrase = model::searches(&query.filter)
+            .first()
+            .map(|found| found.value.clone())?;
+        let Value::Param { index, path } = phrase else {
+            return None;
+        };
+        let mut filters = Vec::new();
+        let mut columns = Vec::new();
+        for line in &query.filter {
+            engine_filters(line, entity, &mut filters, &mut columns);
+        }
+        let mut asked = query.clone();
+        asked.filter = without_matches(&query.filter);
+        asked.cardinality = Cardinality::List;
+        asked.limit = None;
+        asked.after = None;
+        asked.order = Vec::new();
+        let mut plan = self.query_with(&asked, true)?;
+        let limit = match &query.limit {
+            Some(Bound::Literal(n)) => Some(Size::Fixed(*n)),
+            Some(Bound::Value(value)) => Some(Size::From(self.source(value)?)),
+            _ => None,
+        };
+        plan.read.cardinality = query.cardinality;
+        plan.read.page = if query.cardinality == Cardinality::Page {
+            Some(PageRead {
+                size: limit.clone()?,
+                after: self.source(query.after.as_ref()?)?,
+                cursor: Vec::new(),
+                tag: tag(&query.key),
+            })
+        } else {
+            None
+        };
+        let id = field(entity, "id")?;
+        let read = plan.read.engine.as_mut()?;
+        read.phrase = (index, path);
+        read.filters = filters;
+        read.limit = limit;
+        read.on_postgres =
+            jadpo_sql::search::on_postgres(&entity.table, &id.column, search.language, &columns);
+        Some(plan)
     }
 
     /// The record a row becomes: each field from its column, or from an
@@ -1615,6 +1762,7 @@ impl Planner<'_> {
             gate: None,
             redis: None,
             every: None,
+            engine: None,
         };
         Some(EntityPlan {
             key,
@@ -1696,6 +1844,7 @@ impl Planner<'_> {
             gate,
             redis: None,
             every: None,
+            engine: None,
         };
         let key = lookup_key(&entity.name, by);
         Some(QueryPlan {

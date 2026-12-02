@@ -1,0 +1,10 @@
+/// What a search asks for: the words someone typed, and the text each
+/// filtered field must hold.
+public type SearchAsked = Object {
+    phrase: Text {
+        personal: PersonalData.identifying
+    }
+    filters: Map<Text, Text> {
+        personal: PersonalData.identifying
+    }
+}

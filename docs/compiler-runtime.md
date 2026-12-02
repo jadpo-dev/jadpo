@@ -2668,6 +2668,47 @@ so the next page starts exactly after it. `ts_rank` reads only the row's
 own words, so policy's conditions in the same `WHERE` are all a search
 needs to keep hidden records out of every result, rank and page.
 
+**Search in an engine** (area 16, "An engine instead of PostgreSQL";
+chunk C4). `search: { store: }` is read into `SearchModel::store`;
+`jadpo_check::search_engines` checks it names a package connection whose
+`provides/search.jadpo` `jadpo_check::search_mapping` reads (`upsert:`,
+`remove:` with `gone:`, `find:` with `hits:` and `id:`, inputs given
+`record.id`, `record.document`, `search.phrase`, `search.filters`,
+`search.limit` and `search.offset`), one entity a connection and a
+`Uuid` id, and that a `matches` query on it filters only by `==` on a
+searched field or the tenancy reference, with no `order:`.
+`jadpo-plan`'s `search::engines` makes each `jadpo_std::search::EnginePlan`
+(the mapping's calls by operation number, the document's columns and a
+statement reading them by `id`) in the events plan, with the generated
+subscriber `search <Entity>` (`Target::Search`). A query is planned by
+`Planner::engine_query` as its own statement without the `matches` and
+reading `"id" = ANY($n)` of `Source::SearchIds`, the record's `id`
+selected, with a `ReadPlan::engine` (`EngineRead`) holding the phrase's
+and filters' sources, the page's or list's size and
+`jadpo_sql::search::on_postgres`, PostgreSQL's ranked ids of the same
+records with no policy. `jadpo_runtime::read::engine_read` asks
+`jadpo_runtime::search::ask` for at least 20 ids at a time from the
+page's cursor (an `int8` count of the engine's best passed), reads them
+through the statement, keeps the engine's order, and asks again while
+policy leaves the page short, up to 1,000. `ask` calls the mapped query
+through `provider::call`, its encoders run by the executor the `Ctx` was
+made for (`Ctx::executor`), or, where the host's capability for the
+connection `searches_on_postgres` (`search::PostgresSearch`, which `jadpo
+test` and `jadpo dev` put in the connection's place over the package's
+fake), runs `on_postgres` instead. The schema marks each kept column
+`searched`; `jadpo_graph::migration` gives such a table the trigger
+`jadpo_search` running `jadpo_search_changed`, which notes the row in the
+system table `jadpo_search_pending`; `boundary::seal` takes the rows of a
+store that wrote (`TAKE_PENDING`) into `jadpo.SearchChanged` events in the
+same commit, and `search::sweep`, on the tick beside the files' sweep,
+takes those a statement outside an action left. `search::deliver` reads
+the record by `id` and sends the upsert, or the remove once it is gone, a
+`gone:` failure counting as done. `jadpo package conform <package> search`
+runs `upsert`, `query` and `remove` against the recordings and a local
+fake. `crates/jadpo-cli/tests/search_engines.rs` runs area 16's search
+under policy through `jadpo test`, compiled too in the gate's compiled
+step, and OpenSearch's package against a provider on this machine.
+
 **Writes.** The runtime runs a write plan
 (`jadpo_std::write`, one per write site, planned in `jadpo-plan`'s
 `writes`). A create inserts every column, with a new identity and the

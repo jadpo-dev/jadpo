@@ -224,6 +224,10 @@ pub enum EmitRefused {
 /// One invocation's context.
 pub struct Ctx<'p> {
     places: &'p Places,
+    /// The executor running it, when it was made for one ([`Ctx::of`]):
+    /// what a search in an engine runs the package's encoders with (area
+    /// 16; chunk C4).
+    executor: Option<&'p dyn crate::Executor>,
     env: Env,
     /// Outermost first.
     frames: Vec<Frame>,
@@ -410,6 +414,7 @@ impl<'p> Ctx<'p> {
         }
         Ctx {
             places,
+            executor: None,
             env,
             frames: Vec::new(),
             recording: None,
@@ -467,10 +472,16 @@ impl<'p> Ctx<'p> {
     /// delivery, a tick.
     pub fn of(executor: &'p dyn crate::Executor, host: &'p dyn Host, env: Env) -> Ctx<'p> {
         let mut ctx = Ctx::new(executor.places(), host, env);
+        ctx.executor = Some(executor);
         if let Some(started) = executor.started() {
             ctx.start(started);
         }
         ctx
+    }
+
+    /// The executor it was made for, when it was.
+    pub(crate) fn executor(&self) -> Option<&'p dyn crate::Executor> {
+        self.executor
     }
 
     /// Gives it what the program running in it started with: its

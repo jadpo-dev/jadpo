@@ -84,6 +84,8 @@ pub mod review;
 pub mod routes;
 pub mod s3;
 pub mod schedules;
+pub mod search_engines;
+pub mod search_mapping;
 pub mod setting_move;
 pub mod sign_in_providers;
 mod std_lib;
@@ -507,6 +509,18 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(mail::mappings(db, project).problems.iter().cloned());
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
+        out.extend(
+            search_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            search_engines::engines(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(receiving::receiving(db, project).problems.iter().cloned());
         out.extend(
             published::webhook_connections(db, project)

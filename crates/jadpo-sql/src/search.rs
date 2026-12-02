@@ -16,7 +16,7 @@
 //!   `real` exactly, so a page's cursor carries it unchanged.
 
 use jadpo_std::SearchLanguage;
-use jadpo_std::search::{COLUMN, weight};
+use jadpo_std::search::{COLUMN, PENDING, PENDING_FUNCTION, PENDING_TRIGGER, weight};
 
 use crate::{ident, text_literal};
 
@@ -66,6 +66,81 @@ pub fn matches(query: &str) -> String {
 /// How well the record matches the query, as a `float8`.
 pub fn rank(query: &str) -> String {
     format!("ts_rank({}, {query})::float8", ident(COLUMN))
+}
+
+// --- an engine instead of PostgreSQL (area 16; chunk C4) ---------------------
+
+/// Creates the function each table searched in an engine runs after a row
+/// changes: it notes the row's entity, by the born name the trigger gives
+/// first, and its `id`, read from the column the trigger gives second, in
+/// [`PENDING`], once however often the row changes before the commit's end
+/// takes it. Its `RETURN NULL` changes no row.
+pub fn create_pending_function() -> String {
+    format!(
+        "CREATE OR REPLACE FUNCTION {}() RETURNS trigger LANGUAGE plpgsql AS $jadpo$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        INSERT INTO {pending} (\"entity\", \"id\") VALUES (TG_ARGV[0], (to_jsonb(OLD) ->> TG_ARGV[1])::uuid) ON CONFLICT DO NOTHING;
+    ELSE
+        INSERT INTO {pending} (\"entity\", \"id\") VALUES (TG_ARGV[0], (to_jsonb(NEW) ->> TG_ARGV[1])::uuid) ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN NULL;
+END
+$jadpo$",
+        ident(PENDING_FUNCTION),
+        pending = ident(PENDING),
+    )
+}
+
+/// Notes each row of `table` whose `columns` an engine keeps as it is
+/// added, changed in one of them or deleted, cascades included: the
+/// entity by its born name `born` and the row by its `id` column `id`.
+pub fn create_pending_trigger(table: &str, columns: &[String], born: &str, id: &str) -> String {
+    format!(
+        "CREATE TRIGGER {} AFTER INSERT OR UPDATE OF {} OR DELETE ON {} FOR EACH ROW EXECUTE FUNCTION {}({}, {})",
+        ident(PENDING_TRIGGER),
+        crate::idents(columns),
+        ident(table),
+        ident(PENDING_FUNCTION),
+        text_literal(born),
+        text_literal(id),
+    )
+}
+
+/// Drops `table`'s trigger, so one naming other columns can take its
+/// place, or none.
+pub fn drop_pending_trigger(table: &str) -> String {
+    format!(
+        "DROP TRIGGER IF EXISTS {} ON {}",
+        ident(PENDING_TRIGGER),
+        ident(table)
+    )
+}
+
+/// PostgreSQL's search of `table` in an engine's place, as `jadpo dev` and
+/// tests ask it (area 16, "Development and tests use PostgreSQL search"):
+/// the `id`s, as text, of the records whose words in `language` meet `$1`,
+/// each of `filters` (a column) holding the text given after `$3` in turn,
+/// best first, then by `id`, `$2` of them after passing over `$3`. Like an
+/// engine's index, it holds every record, whatever policy or a lifecycle
+/// says: the query reads those it finds again under both.
+pub fn on_postgres(table: &str, id: &str, language: SearchLanguage, filters: &[String]) -> String {
+    let asked = query(language, "$1");
+    let mut conditions = vec![matches(&asked)];
+    for (at, column) in filters.iter().enumerate() {
+        let n = at + 4;
+        conditions.push(format!(
+            "(${n}::text IS NULL OR {}::text = ${n})",
+            ident(column)
+        ));
+    }
+    format!(
+        "SELECT {id}::text FROM {} WHERE {} ORDER BY {} DESC, {id} LIMIT $2 OFFSET $3",
+        ident(table),
+        conditions.join(" AND "),
+        rank(&asked),
+        id = ident(id),
+    )
 }
 
 #[cfg(test)]

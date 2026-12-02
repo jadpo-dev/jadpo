@@ -1271,8 +1271,14 @@ pub fn serve_unwatched_to(
         // Every event published outward, logged in place of being sent.
         let publish: Rc<dyn jadpo_runtime::capability::Capability> =
             Rc::new(PublishLog(Arc::clone(&make_shared)));
+        // A search engine's connection searches on PostgreSQL in the
+        // engine's place, its own operations faked as any provider's
+        // (area 16, "An engine instead of PostgreSQL"; chunk C4).
+        let searching: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
+            jadpo_runtime::search::PostgresSearch::new(Rc::clone(&fakes)),
+        );
         let host = jadpo_runtime::capability::Faked::new(native).choosing(
-            vec![catcher, fakes, publish],
+            vec![catcher, fakes, publish, searching],
             move |connection| {
                 let current = lock_current(&chosen);
                 let plan = current.plan();
@@ -1293,6 +1299,15 @@ pub fn serve_unwatched_to(
                         .any(|name| name == connection)
                 {
                     return Some(2);
+                }
+                if plan
+                    .events()
+                    .search
+                    .engines
+                    .iter()
+                    .any(|engine| engine.connection == connection)
+                {
+                    return Some(3);
                 }
                 plan.package_connection(connection).is_some().then_some(1)
             },

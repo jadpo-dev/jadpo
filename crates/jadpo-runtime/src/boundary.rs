@@ -957,6 +957,23 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
             boundary.outbox.extend(released);
         }
     }
+    // Each record searched in an engine its writes changed, with the event
+    // that keeps it there, in the same commit (area 16, "An engine instead
+    // of PostgreSQL"; chunk C4).
+    let searched = ctx.boundary().and_then(|boundary| {
+        boundary
+            .store
+            .clone()
+            .filter(|_| boundary.wrote && !boundary.read_only && boundary.transaction.is_some())
+    });
+    if let Some(store) = searched.filter(|store| ctx.started().search().keeps(store)) {
+        let started = ctx.started();
+        let transaction = ctx.transaction(&store).await?;
+        let changed = crate::search::take(transaction, started.search()).await?;
+        if let Some(boundary) = ctx.boundary_mut() {
+            boundary.outbox.extend(changed);
+        }
+    }
     // What a test's `assert emitted` reads (area 13).
     #[cfg(feature = "testing")]
     let noting = ctx.background().between_steps().is_some();

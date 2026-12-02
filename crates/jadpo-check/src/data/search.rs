@@ -5,8 +5,11 @@
 //! which the schema adds ([`super::table_of`]); a query finds records with
 //! `where: Entity matches phrase` ([`super::queries`]).
 //!
-//! `store:`, an engine's connection instead of PostgreSQL, isn't built:
-//! it is `toolchain.not_built_yet` where it is written. A personal field
+//! `store:` names an engine's connection instead (area 16, "An engine
+//! instead of PostgreSQL"; chunk C4): its package's `provide search`
+//! keeps the words, which [`crate::search_engines`] checks against the
+//! application's connections. The column and its index are kept either
+//! way, since development and tests search on PostgreSQL. A personal field
 //! may be searched: its words live in the record's own row, worked out
 //! from the field, so whatever clears or deletes the field clears its
 //! words too. Searching a field of a sensitive category (area 15) leaves
@@ -27,12 +30,16 @@ pub struct SearchModel {
     /// the first weighs most.
     pub fields: Vec<String>,
     pub language: SearchLanguage,
+    /// The connection of the engine its words are kept in, `store:`;
+    /// `None` for PostgreSQL's search alone. Where it is written is
+    /// [`super::EntitySpans::search_store`].
+    pub store: Option<String>,
 }
 
 /// The settings `search:` takes.
 const SETTINGS: [&str; 3] = ["fields", "language", "store"];
 
-const TAKES: &str = "`search:` lists the text fields people search its records by, `fields: [title, notes]`, the first counting most, and the language their words are in, `language: SearchLanguage.english`.";
+const TAKES: &str = "`search:` lists the text fields people search its records by, `fields: [title, notes]`, the first counting most, and the language their words are in, `language: SearchLanguage.english`; `store:` may name the connection of an engine that keeps them instead.";
 
 /// `search:` as written, read once every field is: `None` with each
 /// problem reported, so nothing searches what it couldn't read.
@@ -43,6 +50,7 @@ pub(super) fn read(
     member: &ast::Member,
     key_span: &Span,
     out: &mut Vec<Diagnostic>,
+    store_span: &mut Option<Span>,
 ) -> Option<SearchModel> {
     let name = &entity.name;
     let invalid = |span: Span, title: String, label: &str, reason: String, next: String| {
@@ -67,6 +75,7 @@ pub(super) fn read(
     let mut problems = false;
     let mut fields_member = None;
     let mut language_member = None;
+    let mut store = None;
     for (key, setting) in &members {
         let Some(word) = tree::name_text(key) else {
             continue;
@@ -76,18 +85,34 @@ pub(super) fn read(
             "fields" => fields_member = Some((at, setting.clone())),
             "language" => language_member = Some((at, setting.clone())),
             // An engine's connection (area 16, "An engine instead of
-            // PostgreSQL"): decided, not built.
+            // PostgreSQL"; chunk C4): what it names is checked against
+            // the application's connections by `crate::search_engines`.
             "store" => {
-                out.push(
-                    Diagnostic::new(
-                        &rule::TOOLCHAIN_NOT_BUILT_YET,
-                        format!("`{name}`'s search in an engine isn't built yet"),
-                    )
-                    .at(at, "decided, not built")
-                    .reason("`store:` names a connection whose package provides `search`, an engine such as Meilisearch, Typesense, Algolia or OpenSearch, in place of PostgreSQL. That isn't built yet: accepted, the records would never reach the engine.")
-                    .next("Leave `store:` out, and the search is PostgreSQL's"),
-                );
-                problems = true;
+                let named = match setting.value() {
+                    Some(Expr::NameRef(name)) => tree::name_ref_text(&name),
+                    _ => None,
+                };
+                match named {
+                    Some(connection) => {
+                        let span = setting
+                            .value()
+                            .map_or_else(|| at.clone(), |v| node_span(path, v.syntax()));
+                        store = Some(connection);
+                        *store_span = Some(span);
+                    }
+                    None => {
+                        out.push(invalid(
+                            setting
+                                .value()
+                                .map_or_else(|| at.clone(), |v| node_span(path, v.syntax())),
+                            format!("`{name}`'s `search:` `store:` isn't a connection's name"),
+                            "not a connection",
+                            "`store:` names the connection in `app.jadpo` whose package provides `search`, an engine that keeps the words in place of PostgreSQL, such as `store: products_index`.".to_string(),
+                            "Write the connection's name alone, `store: products_index`".to_string(),
+                        ));
+                        problems = true;
+                    }
+                }
             }
             other => {
                 let near = nearest(other, SETTINGS.iter().copied());
@@ -329,5 +354,6 @@ pub(super) fn read(
     Some(SearchModel {
         fields,
         language: language?,
+        store,
     })
 }

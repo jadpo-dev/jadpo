@@ -437,18 +437,7 @@ work below (Richard, 2026-11-08).
    - [x] **K7 What a package reads, and `jadpo package outdated`**: area 11, "What package code may do" and its notes, "What `package.reads_app` covers, as built" to "Planning a downgrade"; area 18, "Which packages have a newer release"; area 14, "Commands for packages" and "Commands for making and publishing packages".
    - [x] **K8 Personal-data labels on what a package sends**: area 15, "What a package sends" and "What the compiler checks", and its notes, "Personal-data labels on what a package sends, as built"; area 11, "How a release's facts, change record and fingerprints are worked out".
    - [x] **C1c Webhook addresses on a second entity**: area 16, "Outgoing webhooks" and "Addresses customers register", and its notes, "Addresses on more than one entity"; compiler-runtime, "Addresses customers register".
-   - [ ] **C4 Search in an engine** `opus · high`: area 16, "An engine
-     instead of PostgreSQL" and "Search and policy"; area 11, "How a package
-     provides a capability" and "Proving a package works"; area 13,
-     "Provider calls and capabilities in tests". `search: { store: }` naming
-     a connection whose package provides `search`, only equality filters
-     reaching the engine, its ranked ids read back through the query under
-     policy, every committed change and every erasure reaching the index
-     through the outbox, PostgreSQL search in `jadpo dev` and tests, and the
-     `search` capability's mapping and conformance suite. Done when a
-     `matches` query on such an entity answers through an engine package's
-     fake, under policy, on both executors.
-     Rows: area 16, "Search"; area 13, "Integration fakes".
+   - [x] **C4 Search in an engine**: area 16, "An engine instead of PostgreSQL" and its notes, "What an engine holds and is asked" to "`provide search`, as built"; area 11, "How a package provides a capability" and "Proving a package works"; area 13, "Search"; compiler-runtime, "Search in an engine".
    - [ ] **C4b `jadpo search reindex`** `opus · high` after C4: area 16, "An
      engine instead of PostgreSQL"; area 14, "Commands for services, calls,
      email and stored data". Rebuilding an entity's index in its engine from

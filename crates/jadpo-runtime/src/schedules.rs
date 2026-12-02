@@ -492,6 +492,16 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
             .deliveries
             .extend(runner::run_within(executor, host, &budget, sweeping.deferred).await);
     }
+    // Records searched in an engine that a statement outside an action
+    // changed, kept there within what is left of the budget (area 16;
+    // chunk C4).
+    if !budget.spent() && runs.subscribers {
+        let sweeping = crate::search::sweep(executor, &budget, now).await;
+        ticked.problems.extend(sweeping.problems);
+        ticked
+            .deliveries
+            .extend(runner::run_within(executor, host, &budget, sweeping.deferred).await);
+    }
     // Unfinished-record metrics and alerts remain prompt; their retention
     // work belongs to hourly housekeeping (chunk 9.1b2).
     for store in &plan.steps {
