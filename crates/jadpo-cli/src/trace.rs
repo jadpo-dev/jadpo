@@ -10,7 +10,10 @@
 //!   flagged on its line ([`Flags`]).
 //! - `jadpo test --keep-failed` keeps a failed test's timeline in
 //!   `build/test/traces/<id>.json`, which its report names
-//!   ([`jadpo_test::kept_trace`]).
+//!   ([`jadpo_test::kept_trace`]); so does the differential run for a test
+//!   that fails compiled, natively or inside workerd, and a run crashed at
+//!   a step boundary keeps its trace with its crash (chunk E5), which the
+//!   screen says under the test's line.
 //! - `jadpo trace <id>` prints one: a request's by any start of its id or
 //!   of its trace's, or a kept test's: the route, the caller, each action,
 //!   query and write with its time, its rows and its SQL, each provider
@@ -636,6 +639,23 @@ impl Shown<'_> {
             let mut line = label(2, "test", None);
             line.push(text(test["location"].as_str().unwrap_or_default()));
             out.push(line);
+            // How it ran when not interpreted, and the crash it was made
+            // with (chunk E5).
+            let ran = match test["ran"].as_str() {
+                Some("compiled") => Some("natively compiled"),
+                Some("workerd") => Some("inside workerd"),
+                _ => None,
+            };
+            if let Some(ran) = ran {
+                let mut line = label(2, "ran", None);
+                line.push(text(ran));
+                out.push(line);
+            }
+            if let Some(crash) = jadpo_test::kept_trace::crash_said(test) {
+                let mut line = label(2, "crash", None);
+                line.push(text(crash));
+                out.push(line);
+            }
         }
         if let Some(place) = document["routePlace"].as_str() {
             let mut line = label(2, "route", None);

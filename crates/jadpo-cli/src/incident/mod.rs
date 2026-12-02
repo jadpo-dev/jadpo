@@ -471,7 +471,7 @@ enum Path {
 
 /// Text from the event or a file, with nothing that moves a terminal:
 /// every control character shown as `�`.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     text.chars()
         .map(|c| {
             if c == '\t' {
