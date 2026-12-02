@@ -419,7 +419,7 @@ impl Live {
                     Some(jadpo_std::read::Size::Fixed(n)) => SqlValue::Int8(*n as i64),
                     _ => SqlValue::Int8(20),
                 },
-                Source::Stored(value) => value.clone(),
+                Source::Stored(value) | Source::StoredVariant(value) => value.clone(),
                 other => panic!("a parameter from {other:?}"),
             })
             .collect();

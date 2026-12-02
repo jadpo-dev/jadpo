@@ -807,6 +807,13 @@ impl jadpo_sql::Bind for After {
         let ty = value.ty();
         Some(self.param(Source::Stored(value), ty))
     }
+
+    /// An enum's variant, bound as a literal is, marked so a development
+    /// timeline shows it (chunk E2).
+    fn variant(&mut self, value: jadpo_std::SqlValue) -> Option<String> {
+        let ty = value.ty();
+        Some(self.param(Source::StoredVariant(value), ty))
+    }
 }
 
 impl CallerBind for After {

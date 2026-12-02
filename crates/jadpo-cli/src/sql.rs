@@ -630,7 +630,7 @@ fn input_name(source: &WriteSource, write: &WriteSitePlan, body: &Body, text: &s
         WriteSource::Json { of, .. } => {
             format!("{} as JSON", input_name(of, write, body, text))
         }
-        WriteSource::Stored(value) => stored(value),
+        WriteSource::Stored(value) | WriteSource::StoredVariant(value) => stored(value),
         // A variant, by the name it was born with (area 5).
         WriteSource::Variant { of, .. } => {
             format!("{} by its born name", input_name(of, write, body, text))
@@ -951,7 +951,7 @@ impl Names<'_> {
                 format!("after: the cursor's {field}, or none")
             }
             Source::SizePlusOne => "the page size + 1, to see if more follow".to_string(),
-            Source::Stored(value) => stored(value),
+            Source::Stored(value) | Source::StoredVariant(value) => stored(value),
             Source::Fetch => {
                 "as many rows as it keeps, more if the code's recheck leaves it short".to_string()
             }

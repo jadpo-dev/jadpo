@@ -320,7 +320,7 @@ impl Live {
                 Source::Arg { index, path } if path.is_empty() => {
                     jadpo_runtime::to_sql(&args[*index as usize], param.ty).expect("a parameter")
                 }
-                Source::Stored(value) => value.clone(),
+                Source::Stored(value) | Source::StoredVariant(value) => value.clone(),
                 // A search's pattern, and how many rows a rechecked read
                 // asks for (chunk 10.3).
                 Source::Substring { index, path } if path.is_empty() => {
