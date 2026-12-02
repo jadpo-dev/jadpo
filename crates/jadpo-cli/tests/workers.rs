@@ -53,6 +53,8 @@ mod kiosk;
 mod limits;
 /// After the response (chunk 8.2h) and a Worker's limits (chunk 8.4a).
 mod newsroom;
+/// Publishing to Cloudflare Queues (chunk J5).
+mod publishing;
 /// Cloudflare Queues' consumer (chunk 8.2k).
 mod queues;
 /// A route that sends raw bytes (chunk G3).
@@ -255,7 +257,11 @@ struct Workerd {
 /// (chunk 8.2k, `queues.rs`), and answers with how each message was; and
 /// a request to `/memory` answers with the size of the bound Worker's
 /// linear memory, through the test's own entrypoint ([`MEMORY_MAIN`]).
-const CRON: &str = "export default {\n  async fetch(request, env) {\n    if (new URL(request.url).pathname === \"/memory\") {\n      return Response.json({ bytes: await env.MEMORY.bytes() });\n    }\n    if (new URL(request.url).pathname === \"/queue\") {\n      const { queue, messages } = await request.json();\n      const answered = await env.WORKER.queue(queue, messages.map((message) => ({ ...message, timestamp: new Date() })));\n      return Response.json(answered);\n    }\n    const at = Number(new URL(request.url).searchParams.get(\"at\"));\n    const ended = await env.WORKER.scheduled({ scheduledTime: new Date(at), cron: \"* * * * *\" });\n    return Response.json(ended);\n  },\n};\n";
+/// It is also the queue each producer binding sends to (chunk J5): workerd
+/// posts each message to `/message`, which it keeps, or refuses with a
+/// `500` while `/refuse?count=` says to, and `/queued` answers with what
+/// it kept.
+const CRON: &str = "const queued = [];\nlet refusing = 0;\nexport default {\n  async fetch(request, env) {\n    if (new URL(request.url).pathname === \"/message\") {\n      if (refusing > 0) {\n        refusing -= 1;\n        return new Response(\"refused\", { status: 500 });\n      }\n      queued.push({ format: request.headers.get(\"x-msg-fmt\"), body: await request.text() });\n      return Response.json({ metadata: { metrics: { backlogCount: queued.length, backlogBytes: 0, oldestMessageTimestamp: 0 } } });\n    }\n    if (new URL(request.url).pathname === \"/queued\") {\n      return Response.json(queued);\n    }\n    if (new URL(request.url).pathname === \"/refuse\") {\n      refusing = Number(new URL(request.url).searchParams.get(\"count\"));\n      return Response.json({ refusing });\n    }\n    if (new URL(request.url).pathname === \"/memory\") {\n      return Response.json({ bytes: await env.MEMORY.bytes() });\n    }\n    if (new URL(request.url).pathname === \"/queue\") {\n      const { queue, messages } = await request.json();\n      const answered = await env.WORKER.queue(queue, messages.map((message) => ({ ...message, timestamp: new Date() })));\n      return Response.json(answered);\n    }\n    const at = Number(new URL(request.url).searchParams.get(\"at\"));\n    const ended = await env.WORKER.scheduled({ scheduledTime: new Date(at), cron: \"* * * * *\" });\n    return Response.json(ended);\n  },\n};\n";
 
 /// The built Worker's main module as the test serves it (chunk 8.4e): the
 /// shim `jadpo build` wrote, re-exported whole, with one entrypoint more,
@@ -382,6 +388,19 @@ impl Workerd {
                 binding["name"].as_str().expect("a binding's name"),
                 binding["simple"]["limit"],
                 binding["simple"]["period"],
+            ));
+        }
+        // Each queue it publishes to is a producer binding sending to the
+        // test's cron, which keeps each message as Cloudflare Queues would
+        // (chunk J5): workerd posts it to `/message`.
+        for producer in wrangler["queues"]["producers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            bindings.push(format!(
+                "(name = \"{}\", queue = \"cron\")",
+                producer["binding"].as_str().expect("a producer's binding"),
             ));
         }
         let date = wrangler["compatibility_date"].as_str().expect("a date");

@@ -315,6 +315,7 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
         public_identity: false,
         rate_limits: &[],
         queues: &[],
+        producers: &[],
     };
     let written = workers::wrangler(&file);
     let wrangler: serde_json::Value = serde_json::from_str(&written).expect("JSON");
@@ -381,6 +382,7 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
         public_identity: false,
         rate_limits: &[],
         queues: &[],
+        producers: &[],
     }))
     .expect("JSON");
     assert_eq!(bare["name"], "web-web");
@@ -449,6 +451,7 @@ fn a_worker_is_given_a_rate_limiting_binding_for_each_limit() {
             public_identity: false,
             rate_limits: &bindings,
             queues: &[],
+            producers: &[],
         }))
         .expect("JSON");
     assert_eq!(
@@ -506,6 +509,7 @@ fn a_worker_consumes_each_cloudflare_queue_it_receives() {
         public_identity: false,
         rate_limits: &bindings,
         queues: &[queue("warehouse_queue", "warehouse-events")],
+        producers: &[],
     };
     let written = workers::wrangler(&file);
     let wrangler: serde_json::Value = serde_json::from_str(&written).expect("JSON");
@@ -553,6 +557,62 @@ fn a_worker_consumes_each_cloudflare_queue_it_receives() {
     assert_eq!(none["ratelimits"].as_array().map(Vec::len), Some(2));
 }
 
+/// Each queue on Cloudflare Queues the Worker publishes to is a producer
+/// in the Wrangler file, by Wrangler's own setting names (chunk J5),
+/// beside the consumers of the queues it receives.
+#[test]
+fn a_worker_produces_to_each_cloudflare_queue_it_publishes_to() {
+    let producers = [jadpo_std::publishing::QueueProducer {
+        queue: "parcel-events".into(),
+        binding: jadpo_std::publishing::producer_binding("partner_queue"),
+    }];
+    let file = workers::Wrangler {
+        app: "depot",
+        deployable: "depot",
+        required: &[],
+        hyperdrive: &[],
+        ticks: true,
+        public_identity: false,
+        rate_limits: &[],
+        queues: &[],
+        producers: &producers,
+    };
+    let wrangler: serde_json::Value =
+        serde_json::from_str(&workers::wrangler(&file)).expect("JSON");
+    assert_eq!(
+        wrangler["queues"],
+        serde_json::json!({
+            "producers": [{ "queue": "parcel-events", "binding": "PARTNER_QUEUE" }]
+        })
+    );
+    // Beside a consumer, both under `queues`.
+    use jadpo_std::receiving::{CloudflareQueue, QueuePlan, QueueSource};
+    let received = [QueuePlan {
+        connection: "warehouse_queue".into(),
+        type_at: None,
+        id_at: "id".into(),
+        events: Vec::new(),
+        store: "main".into(),
+        source: QueueSource::Cloudflare(CloudflareQueue {
+            queue: "warehouse-events".into(),
+            dead_letter_queue: "warehouse-events-dead".into(),
+        }),
+    }];
+    let both: serde_json::Value = serde_json::from_str(&workers::wrangler(&workers::Wrangler {
+        queues: &received,
+        ..file
+    }))
+    .expect("JSON");
+    assert_eq!(
+        both["queues"]["producers"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        both["queues"]["consumers"].as_array().map(Vec::len),
+        Some(2)
+    );
+}
+
 #[test]
 fn external_identity_fetches_are_strictly_public_on_workers() {
     let written = workers::wrangler(&workers::Wrangler {
@@ -564,6 +624,7 @@ fn external_identity_fetches_are_strictly_public_on_workers() {
         public_identity: true,
         rate_limits: &[],
         queues: &[],
+        producers: &[],
     });
     let config: serde_json::Value = serde_json::from_str(&written).expect("JSON");
     assert_eq!(

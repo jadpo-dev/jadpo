@@ -353,6 +353,29 @@ fn a_cloudflare_queue_is_refused_in_a_native_deployable_that_receives_it() {
     assert_eq!(problems_with(&application(WASM), &[low]), CLEAN);
 }
 
+#[test]
+fn a_cloudflare_queue_is_refused_in_a_native_deployable_that_publishes_to_it() {
+    let queue = "        partner_queue: {\n            driver: Driver.cloudflare_queues\n            queue: \"stock-events\"\n        }\n";
+    let publishing = "    publishing: {\n        partner_queue: {\n            events: [StockLow]\n        }\n    }\n";
+    let low = (
+        "domains/cafe/events/stock_low.jadpo",
+        "/// A product is running out.\npublic type StockLow = Event {\n    wire_name: \"stock.low\"\n    sku: Text {\n        max_length: 40\n    }\n}\n",
+    );
+    let application = |kiosk: &str| {
+        app(&format!("{publishing}{}", declared(kiosk, NATIVE)), queue).replace(
+            "application {",
+            "use cafe/events { StockLow }\n\napplication {",
+        )
+    };
+    assert_eq!(
+        problems_with(&application(NATIVE), &[low]),
+        [
+            "app.jadpo deployable.target_unsupported: `kiosk` can't publish to `partner_queue` natively: a queue's producer binding is only a Worker's"
+        ]
+    );
+    assert_eq!(problems_with(&application(WASM), &[low]), CLEAN);
+}
+
 /// A provider package whose API is a service Jadpo runs beside the app
 /// (area 11, "Services").
 const PDF: &[(&str, &str)] = &[

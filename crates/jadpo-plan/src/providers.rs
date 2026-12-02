@@ -359,7 +359,9 @@ pub(crate) fn plan(
             // Pushed to the consumer on Workers (chunk 7.7c2).
             SourceModel::Cloudflare(cloudflare) => QueueSource::Cloudflare(CloudflareQueue {
                 queue: cloudflare.queue.clone(),
-                dead_letter_queue: cloudflare.dead_letter_queue.clone(),
+                // A queue `receiving:` takes always names one; one the app
+                // publishes to, naming none, is never received (chunk J5).
+                dead_letter_queue: cloudflare.dead_letter_queue.clone().unwrap_or_default(),
             }),
         };
         out.queues.push(QueuePlan {
