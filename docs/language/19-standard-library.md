@@ -3318,6 +3318,69 @@ A type that fixes the currency also adds a check constraint,
 `<table>_<column>_currency_check`, holding the currency column to that
 code. A migration adds or drops it as the type changes.
 
+A new required amount of money is filled by a computed backfill, as any
+new required field is filled
+([Computed backfills](05-data.md#computed-backfills)). Money has no
+literal, so `0` alone is refused (`` an amount of money has no literal,
+so work one out, such as `CakePrice(money.from_minor(0, Currency.gbp))` ``),
+and `jadpo migrate new` suggests that amount where the type fixes the
+currency, the one nearest zero its bounds allow. Here the orders taken
+before delivery was offered are recorded as delivered free:
+
+```jadpo check project=money-backfill file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=money-backfill file=domains/bakery/types/cake_price.jadpo hidden
+/// What a cake costs, in pounds.
+type CakePrice = Money {
+    currency: Currency.gbp
+    min: 0
+}
+```
+
+```jadpo check project=money-backfill file=domains/bakery/entities/order.jadpo hidden migrate=initial
+use bakery/types { CakePrice }
+
+/// A cake ordered for collection.
+entity Order {
+    id: Uuid
+    total: CakePrice
+}
+```
+
+```jadpo check project=money-backfill file=domains/bakery/entities/order.jadpo migrate=delivery
+use bakery/types { CakePrice }
+
+/// A cake ordered for collection or delivery.
+entity Order {
+    id: Uuid
+    total: CakePrice
+    delivery: CakePrice  // columns `delivery_amount` and `delivery_currency`
+}
+```
+
+database/migrations/20261020T1401_delivery/changes.jadpo:
+
+```jadpo check project=money-backfill file=database/migrations/20261020T1401_delivery/changes.jadpo migrate=finish
+// changes.jadpo
+/// Records the orders taken before delivery as delivered free.
+migration {
+    Order.delivery: {
+        backfill: CakePrice(money.from_minor(0, Currency.gbp))
+    }
+}
+```
+
+The amount is worked out in Jadpo, since it is held in two columns, and
+each batch fills both from arrays of their own (`UPDATE "order" SET
+"delivery_amount" = …, "delivery_currency" = …`) before either is made
+required. Each keeps every minor unit as code keeps it: one worked out
+from a stored total, such as `CakePrice(Order.total * 2.5%)`, is rounded
+to a whole minor unit by the type's `rounding:`, half to even where it
+declares none, so 2.5% of £11.00, 27.5p, is kept as 28p, exactly as code
+works it out.
+
 ### Money in JSON
 
 Money is sent in one fixed shape, the amount in integer minor units as
@@ -3502,9 +3565,6 @@ A query compares an amount by both its columns, so £10 and €10 are
 unequal, and orders amounts by their minor units only where the field's
 type fixes its currency
 ([Values kept in several columns or as JSON](06-reads-and-writes.md#values-kept-in-several-columns-or-as-json)).
-
-Not built yet: a backfill of a new required money field, reported as
-`toolchain.not_built_yet`.
 
 ## Prices, discounts and rates
 <!-- topic: prices-discounts-and-rates -->
@@ -13635,7 +13695,7 @@ what Jadpo took from each, is in the
 | What keys held as data allow: `crypto.verify_totp` and HS256 in `crypto.verify_jwt` | Not built yet |
 | A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Not built yet: the migration checks those values and refuses while one is stored |
 | Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Not built yet: its migration asks for the `backfill:` any column changing type takes |
-| A backfill of a new required amount of money | Not built yet: `toolchain.not_built_yet` names it |
+| A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |
 | What [Personal data](15-personal-data.md) does with each standard type's personal data category | Built: a field of such a type is hashed in logs and histories, and when its category is sensitive it is kept out of caches and its reads are recorded ([What is built: Personal data](15-personal-data.md#what-is-built)) |
 | The rest of geospatial and AI | Partly built: [What is built: Geospatial](20-geospatial.md#what-is-built) and [What is built: AI](21-ai.md#what-is-built) say which parts |
 

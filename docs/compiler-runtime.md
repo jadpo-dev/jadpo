@@ -2333,7 +2333,11 @@ provider calls), the spans of what it did (§2.6, "What an invocation
 did"), the paths each body took and the final database diff;
 any difference fails the gate and prints both sides. Fuzzed function
 bodies are compared too, as Cranelift compares its own generated
-functions against its interpreter (below, "Fuzzed bodies").
+functions against its interpreter (below, "Fuzzed bodies"). A test that
+fails compiled keeps its trace in its project's `build/test/traces/` for
+`jadpo trace`, saying it ran natively compiled or inside workerd, whose
+test Worker sends the run's timeline back with its answer
+(`jadpo_test::kept_trace`; chunk E5).
 
 The record each run is compared by is
 `jadpo_runtime::record::Record`, written by the runtime whichever
@@ -6297,23 +6301,53 @@ runs subscribers reaches the connection (`Via::Publishing`) and keeps
 each published event's codec. Each API's OpenAPI document carries
 `x-jadpo-events` (`openapi::published_events`).
 
-**Addresses customers register** (area 16, "Outgoing webhooks"; chunk
-C1b). `jadpo_check::outgoing::webhooks` reads the one entity whose
-`webhooks:` lists events (`EntityModel::webhooks`), each read by
-`published::Reader` as `publishing:`'s are and given the one field typed
-`<Entity>.id` that names its record (`WebhookEvent::holder`). The
-generated operations are `SessionOp::RegisterWebhook`, `Webhooks` and
-`RemoveWebhook`, typed by `types::body::identity::webhook_call` and
-reaching the entity's store (`stores::Reach::Addresses`) and its
-`update` or `read` grant (`policy::reach`); `register_webhook`'s response
-is never kept for a repeat (`unkept_responses`). The plan's
-`jadpo_std::outgoing::WebhooksPlan` (in `EventsPlan::webhooks`) holds
-the statements of `jadpo_sql::outgoing`, gated by the entity's grants as
-a service's keys are (`Planner::gated`): `register_webhook` first holds
-the record `FOR NO KEY UPDATE` and counts its addresses, and each event
-has a subscriber `webhooks <Entity> <event>` whose target is
-`Target::Webhooks`. Both executors reach `jadpo_runtime::outgoing`
-through `http::session`: an address `address_problem` refuses is
+**Publishing to Cloudflare Queues** (area 12, "Publishing events
+outward"; area 11, "The Cloudflare Queues driver"; chunk J5). A
+`Driver.cloudflare_queues` connection `publishing:` names is read by
+`receiving::cloudflare_queues` with no dead-letter queue
+(`CloudflareQueueModel::dead_letter_queue` is `None`), and planned as
+`ConnectionDriver::CloudflareQueueProducer(QueueProducer)`: its queue and
+its producer binding, the connection's name in capitals
+(`publishing::producer_binding`). `jadpo build` writes each into the
+Wrangler file under `queues: { producers }`
+(`publishing::wrangler_producers`), beside the consumers. The delivery
+is the webhook's, `Target::Publish`; the factory builds
+`jadpo_drivers::cloudflare_queues::Producer` over `Supplies::queues`,
+which only the Workers host gives (`queues::WorkersQueues`, the Worker's
+`env`): it sends `publishing::queue_message`, the body with the
+delivery's `traceparent` as a member, through the binding's
+`send(body, { contentType: "json" })`, bounded by the webhook's 15
+seconds, and reads the result as `Value` when it settles,
+`Misconfigured` without the binding, `Unavailable` when refused and
+`TimedOut` unsettled. A test's host and `jadpo dev` catch it as any
+published event (`connections::publishers`). Live under workerd in
+`crates/jadpo-cli/tests/workers/publishing.rs`, the producer binding a
+queue binding to the test's own Worker.
+
+**Addresses customers register** (area 16, "Outgoing webhooks"; chunks
+C1b and C1c). `jadpo_check::outgoing::webhooks` reads every entity whose
+`webhooks:` lists events (`EntityModel::webhooks`), in name order, each
+event read by `published::Reader` as `publishing:`'s are and given the
+one field typed `<Entity>.id` that names its record
+(`WebhookEvent::holder`); `Webhooks::of_event` gives each entity an event
+goes to. The generated operations are `SessionOp::RegisterWebhook`,
+`Webhooks` and `RemoveWebhook`, typed by
+`types::body::identity::webhook_call` and lowered to
+`Callee::Webhooks { entity, op }` (`Fact::Webhooks`), reaching that
+entity's store (`stores::Reach::Addresses`) and its `update` or `read`
+grant (`policy::reach`); `register_webhook`'s response is never kept for
+a repeat (`unkept_responses`). The plan's
+`jadpo_std::outgoing::WebhooksPlan`s (`EventsPlan::webhooks`, one an
+entity) hold the statements of `jadpo_sql::outgoing`, gated by the
+entity's grants as a service's keys are (`Planner::gated`), and those
+without policy scoped to the entity's own records
+(`jadpo_sql::outgoing::own`), since the entities of one store share its
+`jadpo_webhook_addresses`: `register_webhook` first holds the record
+`FOR NO KEY UPDATE` and counts its addresses, and each event has a
+subscriber `webhooks <Entity> <event>` whose target is
+`Target::Webhooks` naming the entity. Both executors reach
+`jadpo_runtime::outgoing` through `http::webhooks`, given the entity
+from the call's site: an address `address_problem` refuses is
 `webhook_address_invalid`, an eleventh `webhook_addresses_full`, and a
 kept one is sealed with `Started::field_ring` bound to
 `jadpo_webhook_addresses.secret` and its `id`, the secret made from the
@@ -6332,9 +6366,10 @@ connects only to a public address the name resolves to at that
 connection; on Workers `WorkersOutbound`'s, with
 `global_fetch_strictly_public` in the generated Wrangler file. `jadpo
 dev` logs it (`PublishLog`), a test's host catches it
-(`Plan::publishing_connections`), and the secrets are re-sealed with the
-sealed fields (`purge::reseals`). The network report's row and
-`network.jadpo_record`'s entry come from `connections::Row::registered`.
+(`Plan::publishing_connections`), and each entity's secrets are
+re-sealed and counted with the sealed fields (`purge::reseals`). The
+network report's row and `network.jadpo_record`'s host, one an entity,
+come from `connections::Row::registered`.
 
 **Files and a file's run** (area 16; area 12, "How a file's run is kept"). The `files` capability's
 first part is on the seam: `jadpo_runtime::files` sends a store's `put`

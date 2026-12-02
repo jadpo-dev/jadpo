@@ -554,11 +554,14 @@ pub fn backfill_problem(lookup: &dyn TypeView, ty: &Ty, value: &Const) -> Option
             Some(Def::Enum { .. }) => Some(format!("it isn't a plain variant of `{name}`")),
             _ => Some(format!("a `{name}` can't be written as a literal here")),
         },
-        // An amount of money has no literal, and is stored in two columns
-        // a backfill would have to fill (area 19).
-        (Ty::Prim(Builtin::Money), _) => Some(
-            "an amount of money has no literal, so a required one can't be backfilled yet: add it optional and set it in an action".into(),
-        ),
+        // An amount of money has no literal: one is worked out, and fills
+        // both its columns in Jadpo (area 19, "Storing money"; chunk Q18).
+        (Ty::Prim(Builtin::Money), _) => Some(match money_example(lookup, ty) {
+            Some(example) => {
+                format!("an amount of money has no literal, so work one out, such as `{example}`")
+            }
+            None => "an amount of money has no literal, so work one out with `money.from_minor`, in the currency the records are in".into(),
+        }),
         // Every other built-in type's literal (an instant or a date from
         // its text, a duration, a quantity, a percentage), checked as any
         // literal of it is (chunk 5.5w3b).
@@ -637,6 +640,7 @@ pub fn example_backfill(lookup: &dyn TypeView, ty: &Ty) -> Option<String> {
             _ => return None,
         },
         Ty::Prim(Builtin::Bool) => "false".into(),
+        Ty::Prim(Builtin::Money) => return money_example(lookup, ty),
         Ty::Prim(Builtin::Int | Builtin::Decimal) => rules
             .iter()
             .find_map(|r| r.min)
@@ -652,6 +656,44 @@ pub fn example_backfill(lookup: &dyn TypeView, ty: &Ty) -> Option<String> {
             format!("\"{}\"", "x".repeat(usize::try_from(min).unwrap_or(0)))
         }
         _ => return None,
+    })
+}
+
+/// A computed backfill for an amount of money of type `ty`, for a type
+/// that fixes its currency (area 19, "Storing money"; chunk Q18): the
+/// amount nearest zero its bounds allow, in minor units, made a value of
+/// the named type, `CakePrice(money.from_minor(0, Currency.gbp))`. `None`
+/// where the type leaves the currency open, since only the records' own
+/// currency would be right.
+fn money_example(lookup: &dyn TypeView, ty: &Ty) -> Option<String> {
+    let rules: Vec<_> = lookup
+        .rule_chain(ty)
+        .into_iter()
+        .map(|(_, r)| r.clone())
+        .collect();
+    let currency = rules.iter().find_map(|r| r.currency)?;
+    let variant = jadpo_std::money::variant(currency)?;
+    let whole = |value: Num| (value.scale == 0).then_some(value.mantissa);
+    let mut amount: i128 = 0;
+    for rules in &rules {
+        if let Some(min) = rules.min {
+            amount = amount.max(whole(min)?);
+        }
+        if let Some(max) = rules.max {
+            amount = amount.min(whole(max)?);
+        }
+    }
+    let fits = rules.iter().all(|rules| {
+        rules.min.and_then(whole).is_none_or(|min| amount >= min)
+            && rules.max.and_then(whole).is_none_or(|max| amount <= max)
+    });
+    if !fits {
+        return None;
+    }
+    let made = format!("money.from_minor({amount}, Currency.{variant})");
+    Some(match ty.strip_nullable() {
+        Ty::Named(name) => format!("{name}({made})"),
+        _ => made,
     })
 }
 
@@ -714,11 +756,8 @@ impl Decide<'_> {
             .iter()
             .find(|d| d.key == need.key() && !matches!(d.value, DecisionValue::Pending))
         else {
-            let (column, swap) = self.swapped(need)?;
-            return Some(Decided::InJadpo {
-                reads: vec![column],
-                code: swap_digest(&swap),
-            });
+            let plan = self.swap_plan(need)?;
+            return Some(in_jadpo_decided(plan));
         };
         match (&decision.value, need.kind) {
             (
@@ -731,14 +770,7 @@ impl Decide<'_> {
                 }
                 match (computed.sql, computed.jadpo) {
                     (Some(sql), _) => Some(Decided::Computed(sql)),
-                    (None, Some(jadpo)) => Some(Decided::InJadpo {
-                        reads: jadpo
-                            .reads
-                            .iter()
-                            .flat_map(|read| read.columns.iter().cloned())
-                            .collect(),
-                        code: jadpo.code,
-                    }),
+                    (None, Some(jadpo)) => Some(in_jadpo_decided(jadpo)),
                     (None, None) => None,
                 }
             }
@@ -834,18 +866,22 @@ impl Decide<'_> {
         if write.is_empty() {
             return None;
         }
+        let mut reads = vec![super::backfill::Read {
+            field: need.field.clone(),
+            columns: vec![column],
+            decode: vec![jadpo_std::read::Column::Text],
+            name: None,
+        }];
+        let rules = self.held_rules(need, &mut reads)?;
         Some(super::backfill::InJadpo {
             body: Arc::new(jadpo_graph::body::Body::default()),
-            reads: vec![super::backfill::Read {
-                field: need.field.clone(),
-                columns: vec![column],
-                decode: vec![jadpo_std::read::Column::Text],
-                name: None,
-            }],
+            reads,
+            params: 1,
+            rules,
             write,
             scale: field.scale,
             fills: (entity.name.clone(), field.name.clone()),
-            code: swap_digest(&swap),
+            code: held_code(swap_digest(&swap), &self.rules_reading(need)),
             refits: None,
             stored: Vec::new(),
             swap: Some(swap),
@@ -880,7 +916,10 @@ impl Decide<'_> {
         }
         // Only Jadpo finds the stored values a new pattern refuses, so even
         // a literal replacing them is written back from Jadpo (chunk Q3).
-        if need.in_jadpo {
+        // And only Jadpo holds a record to every rule across its entity's
+        // fields, so a value written out for a field one reads is too
+        // (chunk Q18).
+        if need.in_jadpo || !self.rules_reading(need).is_empty() {
             return true;
         }
         match value {
@@ -963,7 +1002,10 @@ impl Decide<'_> {
         // codec's, written in Jadpo (chunk 5.9c).
         let json =
             field_model(self.model, &need.entity, &need.field).is_some_and(|f| f.json.is_some());
-        let sql = (!json && !need.in_jadpo)
+        // A field a rule across the entity's fields reads is filled in
+        // Jadpo, which holds each record to the rule first (chunk Q18).
+        let held = !self.rules_reading(need).is_empty();
+        let sql = (!json && !need.in_jadpo && !held)
             .then(|| super::backfill::sql(self.db, self.project, &checked.body, &row, scale))
             .flatten();
         let jadpo = match sql {
@@ -975,6 +1017,115 @@ impl Decide<'_> {
             sql,
             jadpo,
         })
+    }
+
+    /// The rules across the entity's fields that read the field `need`
+    /// fills (area 5, "Rules across an entity's fields"; chunk Q18): every
+    /// write keeps each rule over the fields it writes, a backfill's
+    /// included.
+    pub fn rules_reading(&self, need: &Needed) -> Vec<&super::entity_rules::RuleModel> {
+        let Some(entity) = self.model.entities.iter().find(|e| e.born == need.entity) else {
+            return Vec::new();
+        };
+        let Some(field) = entity.fields.iter().find(|f| f.born == need.field) else {
+            return Vec::new();
+        };
+        entity
+            .rules
+            .iter()
+            .filter(|rule| rule.reads.contains(&field.name))
+            .collect()
+    }
+
+    /// Each rule that reads the field `need` fills, with where each of the
+    /// entity's fields comes from for it (chunk Q18): the value worked out,
+    /// or a stored field the batch reads, added to `reads` after what the
+    /// backfill itself reads unless it reads that field already, by the
+    /// columns that hold it now. `None` when one can't be read, a sealed
+    /// value or a vector, as a backfill can't read one.
+    fn held_rules(
+        &self,
+        need: &Needed,
+        reads: &mut Vec<super::backfill::Read>,
+    ) -> Option<Vec<super::backfill::HeldTo>> {
+        use jadpo_std::migration::RuleField;
+        let rules = self.rules_reading(need);
+        if rules.is_empty() {
+            return Some(Vec::new());
+        }
+        let entity = self.model.entities.iter().find(|e| e.born == need.entity)?;
+        // Each field's columns before the migration, by born name.
+        let before: BTreeMap<String, Vec<String>> = self
+            .before
+            .stores
+            .get(&need.store)
+            .and_then(|store| store.tables.get(&need.table))
+            .map(|table| {
+                let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                for (column, def) in table.ordered() {
+                    if let Some(field) = &def.field
+                        && !def.retired
+                    {
+                        out.entry(field.clone()).or_default().push(column.clone());
+                    }
+                }
+                out
+            })
+            .unwrap_or_default();
+        let refitted: Vec<String> = refitted_fields(self.db, self.project, &need.entity)
+            .into_iter()
+            .filter(|(_, _, converted)| !converted)
+            .map(|(field, ..)| field)
+            .collect();
+        let mut out = Vec::new();
+        for rule in rules {
+            let mut fields = Vec::with_capacity(entity.fields.len());
+            for field in &entity.fields {
+                if field.born == need.field {
+                    fields.push(RuleField::Written);
+                    continue;
+                }
+                if !rule.reads.contains(&field.name) {
+                    fields.push(RuleField::Unread);
+                    continue;
+                }
+                let columns: Vec<String> = field.columns().into_iter().map(|(c, _)| c).collect();
+                let refit = refitted.contains(&field.born);
+                // A field this migration fills too: one added as required,
+                // or moved to new columns.
+                let was = before.get(&field.born);
+                let filled = was != Some(&columns) && (!field.nullable || was.is_some());
+                let known = reads.iter().position(|read| {
+                    read.name.as_deref() == Some(field.name.as_str()) && read.columns == columns
+                });
+                let at = match known {
+                    Some(at) if !refit => at,
+                    _ => {
+                        let decode = decode_columns(self.lookup, &entity.name, field)?;
+                        if decode.len() != columns.len() {
+                            return None;
+                        }
+                        reads.push(super::backfill::Read {
+                            field: field.born.clone(),
+                            columns,
+                            decode,
+                            name: Some(field.name.clone()),
+                        });
+                        reads.len() - 1
+                    }
+                };
+                fields.push(RuleField::Read {
+                    at: u32::try_from(at).ok()?,
+                    filled,
+                    refit,
+                });
+            }
+            out.push(super::backfill::HeldTo {
+                name: rule.name.clone(),
+                fields,
+            });
+        }
+        Some(out)
     }
 
     /// How `jadpo migrate apply` works out in Jadpo a computed backfill
@@ -1073,13 +1224,21 @@ impl Decide<'_> {
                 name: now,
             });
         }
+        let params = reads.len();
+        let rules = self.held_rules(need, &mut reads)?;
+        let code = held_code(
+            super::backfill::fingerprint(self.db, self.project, body),
+            &self.rules_reading(need),
+        );
         Some(super::backfill::InJadpo {
             body: Arc::new(function),
             reads,
+            params,
+            rules,
             write,
             scale,
             fills: (entity.name.clone(), field.name.clone()),
-            code: super::backfill::fingerprint(self.db, self.project, body),
+            code,
             refits,
             stored: field
                 .born_variants
@@ -1089,6 +1248,41 @@ impl Decide<'_> {
                 .collect(),
             swap: None,
         })
+    }
+}
+
+/// The digest `code` of what a backfill worked out in Jadpo runs, with
+/// each rule it holds records to (chunk Q18): a rule changed since the
+/// migration was written changes its SQL, as a change to the code does,
+/// so a resumed backfill never holds some records to one condition and
+/// the rest to another.
+fn held_code(code: String, rules: &[&super::entity_rules::RuleModel]) -> String {
+    if rules.is_empty() {
+        return code;
+    }
+    let mut text = code;
+    for rule in rules {
+        text.push_str(&format!("\nrule {}: {}", rule.name, rule.written));
+    }
+    jadpo_graph::migration::section_digest(&text)
+}
+
+/// How the migration's SQL runs a backfill worked out in Jadpo: the
+/// columns each batch reads, the digest of what it runs, and the rules
+/// each record it would write is held to (chunk Q18).
+fn in_jadpo_decided(plan: super::backfill::InJadpo) -> Decided {
+    Decided::InJadpo {
+        reads: plan
+            .reads
+            .iter()
+            .flat_map(|read| read.columns.iter().cloned())
+            .collect(),
+        held: plan
+            .rules
+            .iter()
+            .map(|rule| format!("{}.{}", plan.fills.0, rule.name))
+            .collect(),
+        code: plan.code,
     }
 }
 

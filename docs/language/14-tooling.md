@@ -2463,9 +2463,10 @@ Not built yet:
 
 `jadpo why` explains one decision and ends with the `.jadpo` place that
 made it, and takes `--json`. It takes a request's id (`req_…`), with
-`--query <name>` for where one query's read came from; an event's
-(`evt_…`); a delivery's; a record and a caller (`<Entity> <id> --as
-<user>`); or a schedule's name
+`--query <name>` for where one query's read came from, or `--log <file>`
+(`-` for standard input) to read the request from a production log, as
+`jadpo incident` does; an event's (`evt_…`); a delivery's; a record and a
+caller (`<Entity> <id> --as <user>`); or a schedule's name
 ([`jadpo why`](17-debugging-and-review.md#jadpo-why-why-the-language-decided-something);
 [Watching schedules](12-jobs-and-events.md#watching-schedules)). An id
 nothing kept, or a name nothing declares, is `cli.why_arguments`, naming
@@ -4409,12 +4410,15 @@ for another. Its fields:
   binding for each limit, with its name, its `namespace_id` and
   `simple: { limit, period }` ([Rate
   limits](16-built-in-services.md#rate-limits)).
-- **`queues: { consumers: [ ] }`**: each queue on Cloudflare Queues the
-  Worker receives, with its `queue`, `max_batch_size` 10,
-  `max_batch_timeout` 5, `max_retries` 30 and its `dead_letter_queue`. The
-  dead-letter queue is a consumer too, with `max_retries` 100 and no
-  dead-letter queue of its own; the Worker parks its messages for an
-  operator ([External services](11-integrations.md)).
+- **`queues: { producers: [ ], consumers: [ ] }`**: each queue on
+  Cloudflare Queues the Worker publishes to, a producer with its `queue`
+  and its `binding`, the connection's name in capitals
+  ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward));
+  and each queue it receives, a consumer with its `queue`,
+  `max_batch_size` 10, `max_batch_timeout` 5, `max_retries` 30 and its
+  `dead_letter_queue`. The dead-letter queue is a consumer too, with
+  `max_retries` 100 and no dead-letter queue of its own; the Worker parks
+  its messages for an operator ([External services](11-integrations.md)).
 
 No binding names the Worker itself. What one invocation's 30 seconds
 didn't reach is handed on to a fresh one through the loopback binding
@@ -4856,7 +4860,7 @@ other commands replace.
 | `cli.watch_input_read_failed` | `watch` | Watched project inputs could not be read |
 | `cli.watch_output_failed` | `watch` | Watch lifecycle event could not be written |
 | `cli.verifier_start_failed` | `package verify` | The verifier won't start, for want of its credential or a sandbox to run packages in, or because it can't listen |
-| `cli.why_arguments` | `why` | A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, or more than one thing |
+| `cli.why_arguments` | `why` | A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, a production log that doesn't hold the request, or more than one thing |
 
 ## Database command errors
 <!-- topic: database-command-errors -->

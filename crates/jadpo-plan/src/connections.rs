@@ -120,10 +120,21 @@ pub(crate) fn table(
                 }
                 ConnectionKind::CloudflareQueue => {
                     let queue = queues.iter().find(|queue| queue.name == *name)?;
-                    ConnectionDriver::CloudflareQueues(CloudflareQueue {
-                        queue: queue.queue.clone(),
-                        dead_letter_queue: queue.dead_letter_queue.clone(),
-                    })
+                    match &queue.dead_letter_queue {
+                        Some(dead_letter_queue) => {
+                            ConnectionDriver::CloudflareQueues(CloudflareQueue {
+                                queue: queue.queue.clone(),
+                                dead_letter_queue: dead_letter_queue.clone(),
+                            })
+                        }
+                        // A queue the app publishes to (chunk J5).
+                        None => ConnectionDriver::CloudflareQueueProducer(
+                            jadpo_std::publishing::QueueProducer {
+                                queue: queue.queue.clone(),
+                                binding: jadpo_std::publishing::producer_binding(name),
+                            },
+                        ),
+                    }
                 }
                 ConnectionKind::CloudflareRateLimits => ConnectionDriver::CloudflareRateLimits {
                     namespace: limits

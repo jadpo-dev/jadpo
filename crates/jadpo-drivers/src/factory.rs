@@ -16,8 +16,11 @@
 //! - `Driver.disk`: what the host's disk gives for its `path:`.
 //! - `Driver.webhook`: [`crate::webhook::Webhook`] for its address and
 //!   secret, over the host's HTTP and clock.
-//! - `Driver.cloudflare_queues`: nothing to build, since Cloudflare pushes
-//!   its batches to the Workers host's consumer, which calls no driver.
+//! - `Driver.cloudflare_queues`: nothing to build for a queue the app
+//!   receives, since Cloudflare pushes its batches to the Workers host's
+//!   consumer, which calls no driver; for one it publishes to,
+//!   [`crate::cloudflare_queues::Producer`] over the Worker's producer
+//!   binding, which the Workers host gives (chunk J5).
 //! - `Driver.cloudflare_rate_limits`: nothing to build, since the Workers
 //!   host counts rate limits in the Worker's bindings itself (chunk 8.2m2).
 //! - `Driver.redis`: [`crate::redis::Redis`] at its `url:`'s address, over
@@ -82,6 +85,10 @@ pub struct Supplies {
     /// What a request signed for now reads the time from (the S3 driver).
     #[cfg(feature = "package")]
     pub clock: Option<crate::s3::Clock>,
+    /// The Worker's producer bindings, which a queue the app publishes to
+    /// is sent to through (chunk J5): only the Workers host gives them.
+    #[cfg(feature = "package")]
+    pub queues: Option<Rc<dyn crate::cloudflare_queues::QueueSend>>,
 }
 
 impl fmt::Debug for Supplies {
@@ -94,7 +101,8 @@ impl fmt::Debug for Supplies {
             .field("outward", &self.outward.is_some());
         out.field("disk", &self.disk.is_some());
         #[cfg(feature = "package")]
-        out.field("clock", &self.clock.is_some());
+        out.field("clock", &self.clock.is_some())
+            .field("queues", &self.queues.is_some());
         out.finish()
     }
 }
@@ -112,6 +120,8 @@ impl Supplies {
             disk: None,
             #[cfg(feature = "package")]
             clock: None,
+            #[cfg(feature = "package")]
+            queues: None,
         }
     }
 
@@ -135,6 +145,13 @@ impl Supplies {
 
     pub fn with_disk(mut self, disk: Rc<dyn Disk>) -> Supplies {
         self.disk = Some(disk);
+        self
+    }
+
+    /// `queues`, the Worker's producer bindings (chunk J5).
+    #[cfg(feature = "package")]
+    pub fn with_queues(mut self, queues: Rc<dyn crate::cloudflare_queues::QueueSend>) -> Supplies {
+        self.queues = Some(queues);
         self
     }
 
@@ -453,8 +470,34 @@ fn build_one(
         ConnectionDriver::CloudflareQueues(_) | ConnectionDriver::CloudflareRateLimits { .. } => {
             Ok(Built::Nothing)
         }
+        ConnectionDriver::CloudflareQueueProducer(producer) => queue_producer(producer, supplies),
         ConnectionDriver::Webhook(target) => webhook(target, started, supplies),
     }
+}
+
+/// The producer for a queue the app publishes to, over the Worker's
+/// producer bindings (chunk J5).
+#[cfg(feature = "package")]
+fn queue_producer(
+    producer: &jadpo_std::publishing::QueueProducer,
+    supplies: &Supplies,
+) -> Result<Built, Why> {
+    let queues = supplies
+        .queues
+        .clone()
+        .ok_or(Why::NotSupplied("a Worker's queue bindings"))?;
+    Ok(Built::Capability(Rc::new(
+        crate::cloudflare_queues::Producer::new(queues, &producer.binding),
+    )))
+}
+
+/// Without the `publishing` drivers in this build there is no producer.
+#[cfg(not(feature = "package"))]
+fn queue_producer(
+    _producer: &jadpo_std::publishing::QueueProducer,
+    _supplies: &Supplies,
+) -> Result<Built, Why> {
+    Err(Why::NotInThisBuild)
 }
 
 /// The webhook driver for a connection's address, over the host's HTTP
@@ -828,5 +871,45 @@ mod tests {
         assert!(native.capability("assets").is_some());
         let kept = native.keeping(|name| name == "assets");
         assert!(kept.unbuilt().is_empty() && kept.capability("assets").is_some());
+    }
+
+    /// A queue the app publishes to is a producer over the Worker's
+    /// bindings (chunk J5): unbuilt natively, and on a host that gives no
+    /// bindings.
+    #[test]
+    fn a_queue_the_app_publishes_to_is_a_producer_on_workers() {
+        struct Bindings;
+        impl crate::cloudflare_queues::QueueSend for Bindings {
+            fn send<'a>(
+                &'a self,
+                _binding: &'a str,
+                _message: &'a str,
+                _timeout_ms: u64,
+            ) -> jadpo_runtime::LocalFuture<'a, Result<(), crate::cloudflare_queues::QueueError>>
+            {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        let table = [Connection::new(
+            "outbound",
+            ConnectionDriver::CloudflareQueueProducer(jadpo_std::publishing::QueueProducer {
+                queue: "outbound-events".into(),
+                binding: "OUTBOUND".into(),
+            }),
+        )];
+        let workers = Drivers::build(
+            &table,
+            &Started::default(),
+            &Supplies::on(Target::Workers).with_queues(Rc::new(Bindings)),
+        );
+        assert!(workers.capability("outbound").is_some());
+        assert!(workers.unbuilt().is_empty());
+        let bare = Drivers::build(&table, &Started::default(), &Supplies::on(Target::Workers));
+        assert_eq!(
+            bare.unbuilt()[0].why,
+            Why::NotSupplied("a Worker's queue bindings")
+        );
+        let native = Drivers::build(&table, &Started::default(), &Supplies::on(Target::Native));
+        assert_eq!(native.unbuilt()[0].why, Why::NotOnTarget(Target::Native));
     }
 }

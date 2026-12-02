@@ -308,6 +308,10 @@ pub fn build(call: &Call) -> Reply {
                             .any(|binding| &binding.binding == variable)
                     })
                     .collect();
+                let producers: Vec<jadpo_std::publishing::QueueProducer> =
+                    jadpo_std::connections::queue_producers(plan.connections())
+                        .cloned()
+                        .collect();
                 let module = format!("{out}/{name}.wasm");
                 let wrangler = format!("{out}/{}", workers::WRANGLER);
                 let (bytes, gzip) = (bound.wasm.len(), gzipped(&bound.wasm));
@@ -334,7 +338,7 @@ pub fn build(call: &Call) -> Reply {
                                 // And the addresses customers register for
                                 // outgoing webhooks, which only public
                                 // addresses may answer (chunk C1b).
-                                || plan.events().webhooks.is_some(),
+                                || !plan.events().webhooks.is_empty(),
                             required: &required,
                             hyperdrive: &hyperdrive,
                             ticks: plan.schedules().ticks(),
@@ -346,6 +350,9 @@ pub fn build(call: &Call) -> Reply {
                             // Its queues on Cloudflare Queues, kept where
                             // it runs the subscribers (chunk 8.2k).
                             queues: &plan.providers().queues,
+                            // And the queues it publishes to, where its
+                            // deliveries run (chunk J5).
+                            producers: &producers,
                         })
                         .into_bytes(),
                     ),

@@ -949,13 +949,15 @@ fn reach(
             connection(&mut out, &published.connection, Via::Publishing);
         }
         // A delivery to the addresses customers register reads them from
-        // the store of the records registering them (area 16; chunk C1b).
-        if let Some(entity) = &crate::outgoing::webhooks(db, project).entity
-            && let Some(store) = crate::data::data_model(db, project)
+        // the store of the records registering them (area 16; chunks C1b
+        // and C1c).
+        for entity in &crate::outgoing::webhooks(db, project).entities {
+            if let Some(store) = crate::data::data_model(db, project)
                 .entity(&entity.entity)
                 .and_then(|model| model.store.clone())
-        {
-            connection(&mut out, &store, Via::Addresses);
+            {
+                connection(&mut out, &store, Via::Addresses);
+            }
         }
     }
     roots.extend(named_by_the_runtime(db, project, deployable));
@@ -1214,6 +1216,25 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                         next: format!(
                             "Count rate limits in a connection with `driver: Driver.redis`, which every target reaches, or build `{}` for `Target.wasm`",
                             deployable.name
+                        ),
+                    })
+                }
+                (DeployTarget::Native, Some(ConnectionKind::CloudflareQueue))
+                    if matches!(via, Via::Publishing) =>
+                {
+                    Some(Refusal {
+                        message: format!(
+                            "`{}` can't publish to `{name}` natively: a queue's producer binding is only a Worker's",
+                            deployable.name
+                        ),
+                        label: "`Driver.cloudflare_queues`",
+                        reason: format!(
+                            "Cloudflare gives a Worker a binding that sends to a queue, and a native server has none; a deployable that runs `Trigger.subscribers` delivers the app's published events, and `{}` reaches `{name}` {}.",
+                            deployable.name,
+                            via.words()
+                        ),
+                        next: format!(
+                            "Publish to `{name}` from a `Target.wasm` deployable that runs `Trigger.subscribers`, or through a package over Cloudflare's HTTP API"
                         ),
                     })
                 }

@@ -1166,6 +1166,17 @@ impl Emitter<'_> {
                     false,
                 )
             }
+            Callee::Webhooks { entity, op } => {
+                let (lets, names) = self.arguments(args, id);
+                let op = format_ident!("{}", format!("{op:?}"));
+                let (entity, at) = (text(entity.name()), number(id.0));
+                self.waited(
+                    id,
+                    lets,
+                    quote!(rt::webhooks(cx, p, #entity, jadpo_std::http::SessionOp::#op, &[#(#names),*], #at).await),
+                    false,
+                )
+            }
             Callee::Batch(op) => self.batch(id, *op, args),
             Callee::AdvanceClock => {
                 let [Some(arg)] = args else {

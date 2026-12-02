@@ -1296,7 +1296,7 @@ pub fn serve_unwatched_to(
                 // Every event published outward, the addresses customers
                 // register among them, is logged, never sent.
                 if connection == jadpo_std::outgoing::CONNECTION
-                    || jadpo_std::connections::webhooks(plan.connections())
+                    || jadpo_std::connections::publishers(plan.connections())
                         .any(|name| name == connection)
                 {
                     return Some(2);

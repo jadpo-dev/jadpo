@@ -337,15 +337,7 @@ work below (Richard, 2026-11-08).
    - [x] **E1b Path coverage in `jadpo test` and `jadpo replay`**: area 17, "Coverage by path" and "Replaying a production request", and its notes, "How path coverage is counted" to "How `jadpo replay` runs"; area 14, "`jadpo replay`"; compiler-runtime §2.6, "Path coverage and recorded requests".
    - [x] **E1c Production evidence in review**: area 17, "Coverage by path", "Production in review" and "Query cost of a change", and its notes, "Production path counts as an input" to "Metrics for each flag value's path"; area 16, "Where path IDs go"; area 14, "`jadpo test`" and "`jadpo approval`"; compiler-runtime §2.6, "Webhook paths, per-path metrics and production counts"; `cli.production_counts`.
    - [x] **E2 What a timeline doesn't show yet**: area 17, "What is built", and its notes, "What a timeline shows, as built"; compiler-runtime, "Request timelines".
-   - [ ] **E3 The rest of `jadpo why`** `opus · high`: area 17, "`jadpo
-     why`: why the language decided something"; area 9, "The system and
-     `actions:` lines"; area 8, "How a session started". A role or a field
-     on a line under root `policy { actions: }` explained rather than said
-     to be unread; how a role's holder signed in, which `requires:` asks
-     for; and a production log event, read from an exported log as `jadpo
-     incident` reads one. Done when each answers with the `.jadpo` place
-     that decided it.
-     Rows: area 17, "The other forms of `jadpo why`".
+   - [x] **E3 The rest of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` explains action lines, sign-in and production"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
    - [ ] **E4 `jadpo incident` for another release's build** `opus · high`:
      area 17, "Production incidents after the code has changed"; area 18, "A
      production incident traced to source"; area 14, "Fetching a release".
@@ -355,13 +347,7 @@ work below (Richard, 2026-11-08).
      event from a build made by an older release is explained with its path.
      Rows: area 17, "Mapped `.jadpo` stacks and `jadpo incident`"; area 18,
      "`jadpo incident`".
-   - [ ] **E5 Kept traces from compiled and workerd test runs**
-     `opus · high`: area 13, "Keeping a failed test's database:
-     `--keep-failed`"; area 17, "The request timeline in `jadpo dev`". A
-     failed test run compiled or under workerd, and a run with a crash at a
-     step boundary, keeping its trace in `build/test/traces/` as an
-     interpreted run does. Done when `jadpo trace` opens each kind.
-     Rows: area 13, "The trace `--keep-failed` keeps".
+   - [x] **E5 Kept traces from compiled and workerd test runs**: area 13, "Keeping a failed test's database: `--keep-failed`" and its "What is built", and its notes, "Traces kept from compiled runs and runs with a crash"; compiler-runtime §2.5, "Differential test".
    - [ ] **E6 `jadpo watch`** `opus · high`: area 17, "Watching code run:
      `jadpo watch`"; area 12, "Several changing calls in one action"; area
      14, "Commands for debugging, editors and help". Watching a route,
@@ -424,14 +410,7 @@ work below (Richard, 2026-11-08).
    - [x] **K6 What's left of `ai`**: area 21, "Keeping prompts and answers" and "Streams, embeddings and the OpenAI and Anthropic packages"; and the notes for area 21.
    - [x] **K7 What a package reads, and `jadpo package outdated`**: area 11, "What package code may do" and its notes, "What `package.reads_app` covers, as built" to "Planning a downgrade"; area 18, "Which packages have a newer release"; area 14, "Commands for packages" and "Commands for making and publishing packages".
    - [x] **K8 Personal-data labels on what a package sends**: area 15, "What a package sends" and "What the compiler checks", and its notes, "Personal-data labels on what a package sends, as built"; area 11, "How a release's facts, change record and fingerprints are worked out".
-   - [ ] **C1c Webhook addresses on a second entity** `opus · high`: area
-     16, "Addresses customers register"; area 12, "Publishing events
-     outward". `webhooks:` on more than one entity, each naming the record
-     whose addresses receive an event by one field typed `<Entity>.id`, as
-     one entity's do now, so an event still reaches only that record's
-     addresses. Done when two entities' records each receive only their own
-     events.
-     Rows: area 16, "Outgoing webhooks".
+   - [x] **C1c Webhook addresses on a second entity**: area 16, "Outgoing webhooks" and "Addresses customers register", and its notes, "Addresses on more than one entity"; compiler-runtime, "Addresses customers register".
    - [ ] **C4 Search in an engine** `opus · high`: area 16, "An engine
      instead of PostgreSQL" and "Search and policy"; area 11, "How a package
      provides a capability" and "Proving a package works"; area 13,
@@ -733,15 +712,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q16 A record's version and conditional headers**: area 6, "A change made from an old copy", and its notes, "A record's version, as built"; area 7, "Conditional headers" and "A `GET` that runs an action", and its notes; area 5, "Fields and their settings", and its notes; area 2, "Other built-in types"; compiler-runtime, §2.5 and §2.6; `docs/errors/data.record_version_invalid.md` and `docs/errors/data.expected_version_unversioned.md`.
     - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
     - [x] **Q17 Totals the runtime keeps**: area 5, "Totals the runtime keeps", and its notes, "Totals the runtime keeps, as built"; area 6, "A one-step update that refuses"; area 9, "What else shows a field"; area 18, "Acceptances"; compiler-runtime §2.6, "The runtime"; `docs/errors/data.total_invalid.md` and `docs/errors/data.total_type.md`.
-    - [ ] **Q18 Backfills held to rules, and money backfilled**
-      `opus · high`: area 5, "Rules across an entity's fields", "Computed
-      backfills" and "How a backfill runs"; area 19, "Money". A backfill
-      worked out in Jadpo held to an entity's `rule` before it writes, as a
-      write is, and a new required amount of money filled by a computed
-      backfill. Done when `jadpo migrate new` writes both and a backfill
-      that breaks a rule stops naming the record.
-      Rows: area 5, "Rules across an entity's fields"; area 19, "A backfill
-      of a new required amount of money".
+    - [x] **Q18 Backfills held to rules, and money backfilled**: area 5, "Rules across an entity's fields" and "How a backfill runs", and its notes, "Backfills held to rules across an entity's fields, as built"; area 19, "Storing money", and its notes, "A new required amount of money, as built".
     - [ ] **Q19 The rest of a swap under stored data** `opus · high` after
       Q18: area 19, "Swap to the standard type"; area 5, "Changing a
       column's type" and "Computed backfills". A swapped type held inside a
@@ -759,14 +730,7 @@ work below (Richard, 2026-11-08).
     - [x] **W2 Generated tests**: area 13, "Tests generated for each route" and its notes; compiler-runtime §2.5, "Generated tests".
     - [x] **W2b The generated erasure test**: area 13, "Tests generated for each route" and its notes; area 15, "Export"; compiler-runtime §2.5, "The generated erasure test", and §2.6, "Route tests on workerd".
     - [x] **W3 What a failed test reports**: area 13, "What a failed test reports" and its notes; compiler-runtime §2.5, "What a failed test reports".
-    - [ ] **J5 Publishing to Cloudflare Queues** `opus · high`: area 12,
-      "Publishing events outward" and "Events from outside"; area 11, "The
-      Cloudflare Queues driver"; area 14, "The Wrangler file". `publishing:`
-      through the Cloudflare Queues driver from a Workers deployable, its
-      producer in the Wrangler file, fed from the outbox after commit, at
-      least once, with the trace context attached. Done when an event a
-      Worker publishes reaches a queue under workerd.
-      Rows: area 12, "Publishing chosen public events outward".
+    - [x] **J5 Publishing to Cloudflare Queues**: area 12, "Publishing events outward", and its notes; area 11, "The Cloudflare Queues driver"; area 14, "The Wrangler file"; compiler-runtime, "Publishing to Cloudflare Queues".
     - [ ] **J5b Publishing through a package** `opus · high`: area 12,
       "Publishing events outward"; area 11, "Capabilities" and "How a
       package provides a capability". A package filling `publishing`, as

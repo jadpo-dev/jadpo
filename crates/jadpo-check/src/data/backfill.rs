@@ -74,7 +74,14 @@ pub struct InJadpo {
     /// The backfill's body as a function, each stored field it reads a
     /// parameter, in the order of [`InJadpo::reads`].
     pub body: Arc<Body>,
+    /// The stored fields each batch reads: the body's parameters first,
+    /// `params` of them, then any other field a rule in `rules` reads.
     pub reads: Vec<Read>,
+    pub params: usize,
+    /// The rules across the entity's fields that read the field it fills,
+    /// each record it would write held to them before it writes (chunk
+    /// Q18).
+    pub rules: Vec<HeldTo>,
     /// The column types its value is written as, through the storage
     /// codec: one, or each of a compound standard type's columns in its
     /// entry's order, an amount of money's two (chunk Q3b).
@@ -98,6 +105,15 @@ pub struct InJadpo {
     /// conversion by its shape that takes the place of a body: `body` is
     /// then empty, and the one column read is the old one's JSON.
     pub swap: Option<jadpo_std::migration::Swap>,
+}
+
+/// A rule across an entity's fields a backfill worked out in Jadpo holds
+/// each record it would write to (chunk Q18): its name, and where each of
+/// the entity's fields comes from, in the order it declares them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldTo {
+    pub name: String,
+    pub fields: Vec<jadpo_std::migration::RuleField>,
 }
 
 /// A stored field a backfill worked out in Jadpo reads.

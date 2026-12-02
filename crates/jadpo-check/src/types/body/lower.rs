@@ -486,6 +486,7 @@ impl Lower<'_> {
                     | Callee::Query(_)
                     | Callee::Entity { .. }
                     | Callee::Session(_)
+                    | Callee::Webhooks { .. }
                     | Callee::Batch(_)
                     | Callee::Files { .. }
                     | Callee::Provider { .. }
@@ -1533,6 +1534,13 @@ impl Lower<'_> {
             },
             Reach::Caller(kind) => Callee::Caller(*kind),
             Reach::Session(op) => Callee::Session(*op),
+            Reach::Webhooks { entity, op } => match self.type_key(entity) {
+                Some(key) => Callee::Webhooks {
+                    entity: key,
+                    op: *op,
+                },
+                None => Callee::Unknown,
+            },
             Reach::Batch(op) => Callee::Batch(*op),
             Reach::Files(connection, op) => Callee::Files {
                 connection: connection.clone(),
@@ -1881,6 +1889,7 @@ impl Lower<'_> {
             }
             Reach::Std(_)
             | Reach::Session(_)
+            | Reach::Webhooks { .. }
             | Reach::Batch(_)
             | Reach::Files(..)
             | Reach::Provider { .. }
