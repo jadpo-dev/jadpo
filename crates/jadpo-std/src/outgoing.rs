@@ -3,7 +3,8 @@
 //! section chooses, the operations generated on that entity, and the one
 //! runtime-owned network exception every delivery leaves through.
 //!
-//! An entity whose `webhooks:` section lists events is the customer's: each
+//! An entity whose `webhooks:` section lists events is a customer's (more
+//! than one may be, chunk C1c): each
 //! of its records registers addresses with `<Entity>.register_webhook(id,
 //! url)`, which gives the address's own Standard Webhooks secret once
 //! ([`SECRET_PREFIX`] and the Base64 of [`SECRET_BYTES`] random bytes),
@@ -82,8 +83,12 @@ pub fn subscriber(entity: &str, event: &str) -> String {
     format!("webhooks {entity} {event}")
 }
 
-/// The entity whose records register addresses, and the statements its
-/// generated operations and each delivery run (chunk C1b).
+/// An entity whose records register addresses, and the statements its
+/// generated operations and each delivery run (chunks C1b and C1c). The
+/// records of several entities may register addresses, each entity with a
+/// plan of its own; those kept in one store share its
+/// `jadpo_webhook_addresses`, and every statement here reaches only the
+/// addresses of this entity's records.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct WebhooksPlan {
     /// `Shop`.
@@ -100,9 +105,16 @@ pub struct WebhooksPlan {
     /// `webhooks(id)`: `$1` the record, its addresses oldest first, when
     /// the caller may read it.
     pub list: Option<crate::policy::Gated>,
+    /// The same without policy: `$1` the record, still only one of this
+    /// entity's (chunk C1c).
+    pub list_plain: String,
     /// `remove_webhook(webhook_id)`: `$1` the address, when the caller may
     /// update its record.
     pub remove: Option<crate::policy::Gated>,
+    /// The same without policy: `$1` the address, only when one of this
+    /// entity's records registered it, so another entity's operation
+    /// never removes it (chunk C1c).
+    pub remove_plain: String,
     /// What a delivery reads, as the system: `$1` the record, each of its
     /// addresses' `id`, `url` and sealed secret, oldest first, none once
     /// the record is gone.

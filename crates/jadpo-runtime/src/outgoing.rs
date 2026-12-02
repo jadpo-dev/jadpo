@@ -1,7 +1,9 @@
 //! Outgoing webhooks to the addresses customers register (area 16,
-//! "Outgoing webhooks"; chunk C1b): the operations generated on the
-//! entity whose `webhooks:` lists events, which both executors call through
-//! [`crate::http::session`], and what each delivery of one of those events
+//! "Outgoing webhooks"; chunks C1b and C1c): the operations generated on
+//! each entity whose `webhooks:` lists events, which both executors call
+//! through [`crate::http::webhooks`] naming the entity, each reaching only
+//! the addresses of that entity's records, and what each delivery of one
+//! of those events
 //! hands the runtime-owned exception, [`jadpo_std::outgoing::CONNECTION`].
 //!
 //! - **Registering.** `register_webhook(id, url)` refuses an address that
@@ -161,21 +163,28 @@ fn defect(ctx: &mut Ctx<'_>, what: &str, site: u32) -> Box<Fault> {
     ctx.fault(FaultKind::Defect(what.to_string()), site)
 }
 
-/// The webhooks entity's plan, when the program has one.
-fn plan(executor: &dyn crate::Executor) -> Option<&WebhooksPlan> {
-    executor.plan().events?.webhooks.as_ref()
+/// The plan of `entity`, whose records register addresses, when the
+/// program has one.
+pub fn plan<'a>(plans: &'a [WebhooksPlan], entity: &str) -> Option<&'a WebhooksPlan> {
+    plans.iter().find(|plan| plan.entity == entity)
 }
 
-/// `<Entity>.register_webhook(id, url)` at site `site`: keeps the address
-/// in the running action's transaction and gives its secret, the one time
-/// anyone sees it.
+/// `entity`'s plan in the program `executor` runs.
+fn plan_of<'a>(executor: &'a dyn crate::Executor, entity: &str) -> Option<&'a WebhooksPlan> {
+    plan(&executor.plan().events?.webhooks, entity)
+}
+
+/// `<Entity>.register_webhook(id, url)` on `entity` at site `site`: keeps
+/// the address in the running action's transaction and gives its secret,
+/// the one time anyone sees it.
 pub async fn register(
     executor: &dyn crate::Executor,
     ctx: &mut Ctx<'_>,
+    entity: &str,
     args: &[Value],
     site: u32,
 ) -> Stored {
-    let Some(plan) = plan(executor) else {
+    let Some(plan) = plan_of(executor, entity) else {
         return Stored::Fault(defect(
             ctx,
             "a webhook registered with no `webhooks:`",
@@ -287,13 +296,6 @@ pub async fn register(
 /// its sealed secret and when it was registered.
 pub const REGISTER: &str = "INSERT INTO \"jadpo_webhook_addresses\" (\"id\", \"holder_id\", \"url\", \"secret\", \"registered_at\") VALUES ($1, $2, $3, $4, $5)";
 
-/// A record's addresses without policy, for a call a test makes without a
-/// caller: `$1` the record.
-pub const LIST: &str = "SELECT \"id\", \"url\", \"registered_at\" FROM \"jadpo_webhook_addresses\" WHERE \"holder_id\" = $1 ORDER BY \"registered_at\", \"id\"";
-
-/// Deletes one address without policy: `$1` the address.
-pub const REMOVE: &str = "DELETE FROM \"jadpo_webhook_addresses\" WHERE \"id\" = $1";
-
 /// The addresses a delivery has reached already: `$1` the delivery.
 pub const SENT: &str = "SELECT \"address_id\" FROM \"jadpo_webhook_sends\" WHERE \"delivery\" = $1";
 
@@ -301,15 +303,16 @@ pub const SENT: &str = "SELECT \"address_id\" FROM \"jadpo_webhook_sends\" WHERE
 /// address, `$3` when.
 pub const RECORD_SENT: &str = "INSERT INTO \"jadpo_webhook_sends\" (\"delivery\", \"address_id\", \"reached_at\") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING";
 
-/// `<Entity>.webhooks(id)` at site `site`: the record's addresses, oldest
-/// first, as `RegisteredWebhook`s, never their secrets.
+/// `<Entity>.webhooks(id)` on `entity` at site `site`: the record's
+/// addresses, oldest first, as `RegisteredWebhook`s, never their secrets.
 pub async fn listed(
     executor: &dyn crate::Executor,
     ctx: &mut Ctx<'_>,
+    entity: &str,
     holder: &Value,
     site: u32,
 ) -> Stored {
-    let Some(plan) = plan(executor) else {
+    let Some(plan) = plan_of(executor, entity) else {
         return Stored::Fault(defect(ctx, "webhooks listed with no `webhooks:`", site));
     };
     let Ok(holder) = crate::to_sql(holder, SqlType::Uuid) else {
@@ -319,7 +322,9 @@ pub async fn listed(
             site,
         ));
     };
-    let Some((statement, params)) = policed(ctx, LIST, plan.list.as_ref(), vec![holder]) else {
+    let Some((statement, params)) =
+        policed(ctx, &plan.list_plain, plan.list.as_ref(), vec![holder])
+    else {
         return Stored::Fault(unpoliced(ctx, site));
     };
     let rows = match ctx.read_transaction(&plan.store).await {
@@ -351,15 +356,17 @@ pub async fn listed(
     Stored::Value(Value::list(items))
 }
 
-/// `<Entity>.remove_webhook(webhook_id)` at site `site`: deletes it in the
-/// running action's transaction; an `id` no address has removes nothing.
+/// `<Entity>.remove_webhook(webhook_id)` on `entity` at site `site`:
+/// deletes it in the running action's transaction; an `id` no address of
+/// `entity`'s records has removes nothing, another entity's included.
 pub async fn remove(
     executor: &dyn crate::Executor,
     ctx: &mut Ctx<'_>,
+    entity: &str,
     id: &Value,
     site: u32,
 ) -> Stored {
-    let Some(plan) = plan(executor) else {
+    let Some(plan) = plan_of(executor, entity) else {
         return Stored::Fault(defect(ctx, "a webhook removed with no `webhooks:`", site));
     };
     let Ok(id) = crate::to_sql(id, SqlType::Uuid) else {
@@ -369,7 +376,9 @@ pub async fn remove(
             site,
         ));
     };
-    let Some((statement, params)) = policed(ctx, REMOVE, plan.remove.as_ref(), vec![id]) else {
+    let Some((statement, params)) =
+        policed(ctx, &plan.remove_plain, plan.remove.as_ref(), vec![id])
+    else {
         return Stored::Fault(unpoliced(ctx, site));
     };
     if let Err(error) = execute(ctx, &plan.store, &statement, &params).await {

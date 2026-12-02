@@ -202,6 +202,7 @@ impl Body<'_> {
             Some(
                 Reach::Caller(_)
                 | Reach::Session(_)
+                | Reach::Webhooks { .. }
                 | Reach::Batch(_)
                 | Reach::Files(..)
                 | Reach::AdvanceClock

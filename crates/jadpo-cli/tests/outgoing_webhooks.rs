@@ -9,6 +9,9 @@
 //! isn't sent it again when another is retried. A private address is
 //! refused when it is registered, and one whose name resolves somewhere
 //! private by the time it is sent is refused then, nothing connected to.
+//! A second entity, `Seller`, registers addresses of its own (chunk C1c),
+//! hearing of its payouts and of the orders placed with it, and each
+//! event reaches only the addresses of the records it names.
 //!
 //! The same project runs compiled: its `jadpo test` both ways in the
 //! gate's compiled step (`compiled.rs`, "addresses customers register"),
@@ -187,13 +190,19 @@ type HandleTaken = Failure {
         ),
         file(
             "domains/market/entities/seller.jadpo",
-            "use market/types { Handle }
+            "use market/events { OrderPlaced, PayoutSent }
+use market/types { Handle }
 
-/// Someone who sells on the market.
+/// Someone who sells on the market, whose own systems hear of their
+/// payouts and of every order placed with them.
 public entity Seller {
     id: Uuid
     handle: Handle {
         unique: true
+    }
+
+    webhooks: {
+        events: [PayoutSent, OrderPlaced]
     }
 
     policy: {
@@ -232,15 +241,95 @@ public entity Shop {
         ),
         file(
             "domains/market/events/order_placed.jadpo",
-            "use market/entities { Shop }
+            "use market/entities { Seller, Shop }
 use market/types { OrderReference }
 
 /// An order was placed with a shop.
 public type OrderPlaced = Event {
     wire_name: \"order.placed\"
     shop_id: Shop.id
+    seller_id: Seller.id
     reference: OrderReference
     placed_at: Instant
+}
+",
+        ),
+        file(
+            "domains/market/events/payout_sent.jadpo",
+            "use market/entities { Seller }
+use market/types { OrderReference }
+
+/// A seller was paid what an order earned.
+public type PayoutSent = Event {
+    wire_name: \"payout.sent\"
+    seller_id: Seller.id
+    reference: OrderReference
+    paid_at: Instant
+}
+",
+        ),
+        file(
+            "domains/market/types/new_seller_webhook.jadpo",
+            "use market/entities { Seller }
+
+/// Where a seller wants their payouts sent.
+type NewSellerWebhook = Input {
+    seller_id: Seller.id
+    url: Url
+}
+",
+        ),
+        file(
+            "domains/market/actions/add_seller_webhook.jadpo",
+            "use market/entities { Seller }
+use market/types { NewSellerWebhook, WebhookAdded }
+
+/// Registers an address a seller's payouts are sent to, and gives its
+/// secret, the one time anyone sees it.
+action add_seller_webhook(input: NewSellerWebhook) -> WebhookAdded {
+    return WebhookAdded {
+        secret: Seller.register_webhook(input.seller_id, input.url)
+    }
+}
+",
+        ),
+        file(
+            "domains/market/actions/list_seller_webhooks.jadpo",
+            "use market/entities { Seller }
+use market/types { WebhookList }
+
+/// A seller's addresses.
+action list_seller_webhooks(seller_id: Seller.id) -> WebhookList {
+    return WebhookList {
+        webhooks: Seller.webhooks(seller_id)
+    }
+}
+",
+        ),
+        file(
+            "domains/market/actions/drop_seller_webhook.jadpo",
+            "use market/entities { Seller }
+use market/types { WebhookId }
+
+/// Removes one of a seller's addresses.
+action drop_seller_webhook(webhook: WebhookId) -> Unit {
+    Seller.remove_webhook(webhook)
+}
+",
+        ),
+        file(
+            "domains/market/actions/pay_out.jadpo",
+            "use market/entities { Seller }
+use market/types { OrderReference }
+use market/events { PayoutSent }
+
+/// Pays a seller, which their addresses hear of.
+action pay_out(seller_id: Seller.id, reference: OrderReference) -> Unit {
+    emit PayoutSent {
+        seller_id: seller_id
+        reference: reference
+        paid_at: clock.now
+    }
 }
 ",
         ),
@@ -327,14 +416,16 @@ action drop_webhook(webhook: WebhookId) -> Unit {
         ),
         file(
             "domains/market/actions/place_order.jadpo",
-            "use market/entities { Shop }
+            "use market/entities { Seller, Shop }
 use market/types { OrderReference }
 use market/events { OrderPlaced }
 
-/// Places an order with a shop, which its addresses hear of.
-action place_order(shop_id: Shop.id, reference: OrderReference) -> Unit {
+/// Places an order with a shop, which its addresses and its seller's
+/// hear of.
+action place_order(shop_id: Shop.id, seller_id: Seller.id, reference: OrderReference) -> Unit {
     emit OrderPlaced {
         shop_id: shop_id
+        seller_id: seller_id
         reference: reference
         placed_at: clock.now
     }
@@ -344,8 +435,8 @@ action place_order(shop_id: Shop.id, reference: OrderReference) -> Unit {
         file(
             "domains/market/actions/add_webhook.test.jadpo",
             "use market/entities { Seller }
-use market/types { NewWebhook, SellerView, ShopView, WebhookAdded, WebhookId, WebhookList }
-use market/actions { drop_webhook, join, list_webhooks, open_shop, place_order }
+use market/types { NewSellerWebhook, NewWebhook, SellerView, ShopView, WebhookAdded, WebhookId, WebhookList }
+use market/actions { add_seller_webhook, drop_seller_webhook, drop_webhook, join, list_seller_webhooks, list_webhooks, open_shop, pay_out, place_order }
 
 test \"a shop's address is registered, hears of its orders and is removed\" {
     var joined: SellerView = attempt join(\"corner-books\")
@@ -360,12 +451,48 @@ test \"a shop's address is registered, hears of its orders and is removed\" {
     assert text.starts_with(added.secret, \"whsec_\")
     var listed: WebhookList = list_webhooks(shop.id)
     assert list.count(listed.webhooks) == 1
-    place_order(shop.id, \"A-1001\")
+    place_order(shop.id, joined.id, \"A-1001\")
     for webhook in listed.webhooks {
         drop_webhook(WebhookId(webhook.id))
     }
     var after: WebhookList = list_webhooks(shop.id)
     assert list.count(after.webhooks) == 0
+}
+
+test \"a seller's addresses and their shop's are each their own\" {
+    var joined: SellerView = attempt join(\"corner-books\")
+    var seller: Seller = attempt Seller.get(joined.id)
+    var shop: ShopView = open_shop(\"Corner Books\", Principal.user(seller))
+    var for_shop: WebhookAdded = add_webhook(
+        NewWebhook {
+            shop_id: shop.id
+            url: \"https://hooks.corner-books.example/orders\"
+        }
+    )
+    var for_seller: WebhookAdded = add_seller_webhook(
+        NewSellerWebhook {
+            seller_id: joined.id
+            url: \"https://hooks.corner-books.example/payouts\"
+        }
+    )
+    assert text.starts_with(for_shop.secret, \"whsec_\")
+    assert text.starts_with(for_seller.secret, \"whsec_\")
+    var shops: WebhookList = list_webhooks(shop.id)
+    var sellers: WebhookList = list_seller_webhooks(joined.id)
+    assert list.count(shops.webhooks) == 1
+    assert list.count(sellers.webhooks) == 1
+    for webhook in shops.webhooks {
+        drop_seller_webhook(WebhookId(webhook.id))
+    }
+    var kept: WebhookList = list_webhooks(shop.id)
+    assert list.count(kept.webhooks) == 1
+    place_order(shop.id, joined.id, \"A-1002\")
+    pay_out(joined.id, \"P-1\")
+    for webhook in sellers.webhooks {
+        drop_seller_webhook(WebhookId(webhook.id))
+    }
+    var gone: WebhookList = list_seller_webhooks(joined.id)
+    assert list.count(gone.webhooks) == 0
 }
 ",
         ),
@@ -601,13 +728,14 @@ fn secret(outcome: Outcome) -> String {
     text(&field(&value(outcome), "secret"))
 }
 
-/// The order delivery's state, attempts and last failure's code.
+/// The state, attempts and last failure's code of each delivery to the
+/// addresses shops register.
 async fn deliveries(
     harness: &Harness<jadpo_host_native::Postgres>,
 ) -> Vec<(String, i32, Option<String>)> {
     harness
         .rows(
-            "SELECT \"status\", \"attempts\", \"last_failure\" ->> 'code' FROM \"jadpo_deliveries\" WHERE \"subscriber\" LIKE 'webhooks %' ORDER BY \"status\"",
+            "SELECT \"status\", \"attempts\", \"last_failure\" ->> 'code' FROM \"jadpo_deliveries\" WHERE \"subscriber\" LIKE 'webhooks Shop %' ORDER BY \"status\"",
         )
         .await
         .into_iter()
@@ -743,7 +871,7 @@ fn an_order_reaches_each_address_signed_with_its_own_secret() {
             &harness,
             &host,
             "place_order",
-            vec![field(&prints, "id"), Value::text("P-7")],
+            vec![field(&prints, "id"), field(&bob, "id"), Value::text("P-7")],
             Some(&bob),
         )
         .await;
@@ -759,7 +887,7 @@ fn an_order_reaches_each_address_signed_with_its_own_secret() {
                 &harness,
                 &host,
                 "place_order",
-                vec![field(&books, "id"), Value::text("A-1001")],
+                vec![field(&books, "id"), field(&ann, "id"), Value::text("A-1001")],
                 Some(&ann),
             )
             .await,
@@ -941,7 +1069,7 @@ fn a_private_address_is_refused() {
                 &harness,
                 &host,
                 "place_order",
-                vec![field(&books, "id"), Value::text("A-2002")],
+                vec![field(&books, "id"), field(&ann, "id"), Value::text("A-2002")],
                 Some(&ann),
             )
             .await,
@@ -951,6 +1079,232 @@ fn a_private_address_is_refused() {
         assert_eq!(
             deliveries(&harness).await,
             vec![("failed".to_string(), 1, Some("misconfigured".to_string()))]
+        );
+    });
+}
+
+/// A seller registering an address on their own record, as `seller`.
+async fn register_seller(
+    program: &Program,
+    harness: &Harness<jadpo_host_native::Postgres>,
+    host: &dyn Host,
+    caller: &Value,
+    seller: &Value,
+    url: &str,
+) -> Outcome {
+    let input = Value::record(
+        "NewSellerWebhook",
+        vec![
+            (Rc::from("seller_id"), field(seller, "id")),
+            (Rc::from("url"), Value::text(url)),
+        ],
+    );
+    call(
+        program,
+        harness,
+        host,
+        "add_seller_webhook",
+        vec![input],
+        Some(caller),
+    )
+    .await
+}
+
+/// The ids of what `received` holds, by the address each went to.
+fn by_path(received: &[Received]) -> Vec<(String, String, String)> {
+    let mut out: Vec<(String, String, String)> = received
+        .iter()
+        .map(|received| {
+            let body: serde_json::Value = serde_json::from_slice(&received.body).expect("JSON");
+            (
+                received.path.clone(),
+                body["type"].as_str().unwrap_or_default().to_string(),
+                body["data"]["reference"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The records of two entities register addresses (chunk C1c): a shop's
+/// hear of its orders, a seller's of their payouts and of the orders
+/// placed with them, each event reaching only the addresses of the
+/// records it names, each signed with that address's own secret. One
+/// entity's operations never reach the other's addresses: a seller's
+/// `remove_webhook` given a shop's address removes nothing, and listing
+/// shows each record only its own.
+#[test]
+fn each_entitys_records_receive_only_their_own_events() {
+    let hooks = FakeHooks::start(&[]);
+    let Some(loaded) = load("two-entities") else {
+        return;
+    };
+    let harness = Harness::postgres(&loaded.url).at(T0).random_from(0);
+    let host = Faked::new(&harness).with(jadpo_std::outgoing::CONNECTION, outgoing(&hooks));
+    let runtime = Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let program = &loaded.program;
+        let ann = seller(program, &harness, &host, "corner-books").await;
+        let bob = seller(program, &harness, &host, "bob-prints").await;
+        let books = shop(program, &harness, &host, &ann, "Corner Books").await;
+        let prints = shop(program, &harness, &host, &bob, "Bob's Prints").await;
+        let shop_secret = secret(
+            register(program, &harness, &host, &ann, &books, &format!("https://{HOOKS}/books")).await,
+        );
+        let ann_secret = secret(
+            register_seller(program, &harness, &host, &ann, &ann, &format!("https://{HOOKS}/ann")).await,
+        );
+        let bob_secret = secret(
+            register_seller(program, &harness, &host, &bob, &bob, &format!("https://{HOOKS}/bob")).await,
+        );
+        assert_ne!(shop_secret, ann_secret);
+
+        // Only a seller registers on their own record.
+        let elsewhere =
+            register_seller(program, &harness, &host, &ann, &bob, &format!("https://{HOOKS}/x")).await;
+        assert_eq!(failed(&elsewhere), "not_permitted");
+
+        // Each record lists only its own.
+        let urls = |listed: Value| -> Vec<String> {
+            let Value::List(addresses) = field(&listed, "webhooks") else {
+                panic!("not a list");
+            };
+            addresses
+                .iter()
+                .map(|address| text(&field(address, "url")))
+                .collect()
+        };
+        let anns = value(
+            call(program, &harness, &host, "list_seller_webhooks", vec![field(&ann, "id")], Some(&ann))
+                .await,
+        );
+        assert_eq!(urls(anns.clone()), vec![format!("https://{HOOKS}/ann")]);
+        let books_listed = value(
+            call(program, &harness, &host, "list_webhooks", vec![field(&books, "id")], Some(&ann))
+                .await,
+        );
+        assert_eq!(urls(books_listed.clone()), vec![format!("https://{HOOKS}/books")]);
+
+        // A seller's `remove_webhook` given their shop's address removes
+        // nothing: it is the shop's.
+        let Value::List(shop_addresses) = field(&books_listed, "webhooks") else {
+            panic!("not a list");
+        };
+        value(
+            call(
+                program,
+                &harness,
+                &host,
+                "drop_seller_webhook",
+                vec![field(&shop_addresses[0], "id")],
+                Some(&ann),
+            )
+            .await,
+        );
+        assert_eq!(
+            harness
+                .rows("SELECT count(*) FROM \"jadpo_webhook_addresses\"")
+                .await,
+            vec![vec![SqlValue::Int8(3)]],
+            "nothing removed"
+        );
+
+        // Ann's order: her shop's address and hers, each signed with its
+        // own secret; nothing to Bob.
+        value(
+            call(
+                program,
+                &harness,
+                &host,
+                "place_order",
+                vec![field(&books, "id"), field(&ann, "id"), Value::text("A-1")],
+                Some(&ann),
+            )
+            .await,
+        );
+        let sent = hooks.received();
+        assert_eq!(
+            by_path(&sent),
+            vec![
+                ("/ann".to_string(), "order.placed".to_string(), "A-1".to_string()),
+                ("/books".to_string(), "order.placed".to_string(), "A-1".to_string()),
+            ]
+        );
+        for received in &sent {
+            let (own, others) = if received.path == "/ann" {
+                (&ann_secret, [&shop_secret, &bob_secret])
+            } else {
+                (&shop_secret, [&ann_secret, &bob_secret])
+            };
+            assert!(signed_with(received, own, T0), "{}", received.path);
+            for other in others {
+                assert!(!signed_with(received, other, T0), "{}", received.path);
+            }
+        }
+
+        // A payout to Ann reaches only her address; one to Bob only his.
+        value(
+            call(program, &harness, &host, "pay_out", vec![field(&ann, "id"), Value::text("P-1")], None)
+                .await,
+        );
+        value(
+            call(program, &harness, &host, "pay_out", vec![field(&bob, "id"), Value::text("P-2")], None)
+                .await,
+        );
+        // And Bob's order, his shop having no address, reaches only him.
+        value(
+            call(
+                program,
+                &harness,
+                &host,
+                "place_order",
+                vec![field(&prints, "id"), field(&bob, "id"), Value::text("B-1")],
+                Some(&bob),
+            )
+            .await,
+        );
+        let sent = hooks.received();
+        assert_eq!(
+            by_path(&sent[2..]),
+            vec![
+                ("/ann".to_string(), "payout.sent".to_string(), "P-1".to_string()),
+                ("/bob".to_string(), "order.placed".to_string(), "B-1".to_string()),
+                ("/bob".to_string(), "payout.sent".to_string(), "P-2".to_string()),
+            ]
+        );
+        for received in &sent[2..] {
+            let own = if received.path == "/ann" { &ann_secret } else { &bob_secret };
+            assert!(signed_with(received, own, T0), "{}", received.path);
+        }
+        let mut states: Vec<(String, String)> = harness
+            .rows(
+                "SELECT \"subscriber\", \"status\" FROM \"jadpo_deliveries\" WHERE \"subscriber\" LIKE 'webhooks %'",
+            )
+            .await
+            .into_iter()
+            .map(|row| match row.as_slice() {
+                [SqlValue::Text(subscriber), SqlValue::Text(status)] => {
+                    (subscriber.clone(), status.clone())
+                }
+                other => panic!("not a delivery: {other:?}"),
+            })
+            .collect();
+        states.sort();
+        assert!(
+            states.iter().all(|(_, status)| status == "succeeded"),
+            "{states:?}"
+        );
+        assert_eq!(
+            states
+                .iter()
+                .filter(|(subscriber, _)| subscriber.starts_with("webhooks Seller "))
+                .count(),
+            4,
+            "two orders and two payouts, each to its seller: {states:?}"
         );
     });
 }

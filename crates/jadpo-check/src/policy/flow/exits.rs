@@ -592,6 +592,7 @@ impl Walk<'_> {
         // can't be asked to erase either.
         if crate::outgoing::webhooks(flow.db, flow.project)
             .of_event(event.as_str())
+            .next()
             .is_some()
         {
             connections.push(jadpo_std::outgoing::CONNECTION.to_string());

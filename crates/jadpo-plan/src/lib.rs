@@ -426,8 +426,10 @@ fn events_plan(
     // Each event the addresses customers register receive, with the
     // subscriber that posts it to each address the record it names has:
     // tried as a subscriber is by default, then left for an operator (area
-    // 16, "Outgoing webhooks"; chunk C1b).
-    if let Some(entity) = &jadpo_check::outgoing::webhooks(db, project).entity {
+    // 16, "Outgoing webhooks"; chunk C1b). Each entity whose records
+    // register addresses has its own (chunk C1c), so an event two entities
+    // list is delivered to each one's addresses apart.
+    for entity in &jadpo_check::outgoing::webhooks(db, project).entities {
         for event in &entity.events {
             let subscriber = SubscriberPlan {
                 key: jadpo_std::outgoing::subscriber(&entity.entity, event.key.as_str()),
@@ -437,6 +439,7 @@ fn events_plan(
                 ),
                 event: event.key.as_str().to_string(),
                 target: Target::Webhooks {
+                    entity: entity.entity.clone(),
                     type_name: event.type_name.clone(),
                     holder: event.holder.clone(),
                 },
@@ -497,7 +500,7 @@ fn events_plan(
         erasure,
         privacy,
         // The planner's, set where the routes' plans are made.
-        webhooks: None,
+        webhooks: Vec::new(),
     }
 }
 
@@ -861,6 +864,13 @@ pub struct BackfillPlan {
     /// For a field `jadpo fix` swapped for a standard type (chunk Q7), the
     /// conversion that takes the place of a callable, which is then none.
     pub swap: Option<jadpo_std::migration::Swap>,
+    /// How many of the fields read, first, are the callable's parameters
+    /// (or the swap's one column); the rest are read only for `rules`.
+    pub params: u32,
+    /// The rules across the entity's fields each record it would write is
+    /// held to before it writes (area 5, "Rules across an entity's
+    /// fields"; chunk Q18).
+    pub rules: Vec<jadpo_std::migration::HeldRule>,
 }
 
 impl Plan {
@@ -976,6 +986,8 @@ impl Plan {
         // The fields each reads, by their names now.
         let mut backfill_reads: Vec<Vec<Option<String>>> = Vec::new();
         let mut backfill_lines: HashMap<Key, (String, u32)> = HashMap::new();
+        // The rules across its entity's fields each holds records to.
+        let mut backfill_rules: Vec<Vec<jadpo_check::data::backfill::HeldTo>> = Vec::new();
         if with_backfills {
             for backfill in jadpo_check::data::migrations::jadpo_backfills(db, project) {
                 let key = Key::new(
@@ -1005,7 +1017,10 @@ impl Plan {
                     refits: backfill.plan.refits.clone(),
                     stored: backfill.plan.stored.clone(),
                     swap: swap.clone(),
+                    params: u32::try_from(backfill.plan.params).unwrap_or(u32::MAX),
+                    rules: Vec::new(),
                 });
+                backfill_rules.push(backfill.plan.rules.clone());
                 backfill_reads.push(
                     backfill
                         .plan
@@ -1071,14 +1086,33 @@ impl Plan {
             );
         if !backfills.is_empty() {
             let lookup = jadpo_check::lookups::Lookup::new(db, project);
-            for ((backfill, (entity, field)), reads) in backfills
+            for (((backfill, (entity, field)), reads), held) in backfills
                 .iter_mut()
                 .zip(&backfill_fields)
                 .zip(&backfill_reads)
+                .zip(&backfill_rules)
             {
                 let key =
                     jadpo_check::graph::field_key(&lookup, entity, std::slice::from_ref(field));
                 backfill.validator = types.validator_id(&TypeRef::Field(key));
+                // Each rule across the entity's fields it holds records to,
+                // lowered as a write's is (chunk Q18).
+                if !held.is_empty() {
+                    let across = types
+                        .named(entity)
+                        .map(|key| types.across(&TypeRef::Node(key)))
+                        .unwrap_or_default();
+                    backfill.rules = held
+                        .iter()
+                        .filter_map(|held| {
+                            Some(jadpo_std::migration::HeldRule {
+                                name: format!("{entity}.{}", held.name),
+                                rule: across.iter().find(|r| r.name == held.name)?.clone(),
+                                fields: held.fields.clone(),
+                            })
+                        })
+                        .collect();
+                }
                 // Each stored value it reads is held to its field's rules,
                 // as a query's read is (chunk 5.9d).
                 // A field kept as JSON, by its codec (chunk Q3b).
@@ -1992,8 +2026,9 @@ impl Plan {
             &setting_number,
             running,
         );
-        // What the webhooks entity's operations run, which a deployable
-        // serving its routes needs whether or not it delivers (chunk C1b).
+        // What each webhooks entity's operations run, which a deployable
+        // serving its routes needs whether or not it delivers (chunks C1b
+        // and C1c).
         events.webhooks = webhooks;
         // Each store's share of an erasure clears everything every cache
         // holds (area 15, "What erasure reaches"; chunk Q9).

@@ -501,7 +501,10 @@ impl<'a> Plan<'a> {
         let mut out: Vec<&'a str> = jadpo_std::connections::webhooks(self.connections).collect();
         // And the runtime-owned exception the addresses customers register
         // are reached through (area 16; chunk C1b).
-        if self.events.is_some_and(|events| events.webhooks.is_some()) {
+        if self
+            .events
+            .is_some_and(|events| !events.webhooks.is_empty())
+        {
             out.push(jadpo_std::outgoing::CONNECTION);
         }
         out

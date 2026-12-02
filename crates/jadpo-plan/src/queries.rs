@@ -1831,7 +1831,7 @@ pub(crate) fn plans(
     Vec<QueryPlan>,
     Vec<EntityPlan>,
     Option<jadpo_std::http::IdentityPlan>,
-    Option<jadpo_std::outgoing::WebhooksPlan>,
+    Vec<jadpo_std::outgoing::WebhooksPlan>,
 ) {
     let model = jadpo_check::data::data_model(db, project);
     let queries = jadpo_check::data::queries::query_models(db, project);
