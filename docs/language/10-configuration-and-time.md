@@ -549,7 +549,8 @@ the file both set a variable, the environment wins, and nothing else is
 read.
 
 Tests use each field's `test:` value, then its default, and `jadpo test`
-makes a random throwaway value for every secret. A single test can override
+makes a throwaway value for every secret, drawn from the run's seed, so a
+run repeated with its `--seed` signs with the same keys. A single test can override
 a value with its `config:` setting
 ([Configuration in tests](13-testing.md#configuration-in-tests)).
 

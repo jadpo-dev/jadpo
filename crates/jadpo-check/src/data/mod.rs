@@ -4026,6 +4026,23 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             tables.insert(table.table.to_string(), columns::system_table(table));
         }
     }
+    // The addresses that unsubscribed from bulk mail go in `email: { bulk:
+    // { store: } }`, or the only database (area 16, "Bulk mail"; chunk
+    // L2e).
+    if let Some(store) = crate::emails::bulk_store(db, project) {
+        schema
+            .stores
+            .entry(store)
+            .or_insert_with(|| physical::Store {
+                driver: Driver::Postgres.name().to_string(),
+                tables: BTreeMap::new(),
+            })
+            .tables
+            .insert(
+                system::UNSUBSCRIBES.table.to_string(),
+                columns::system_table(&system::UNSUBSCRIBES),
+            );
+    }
     // With runs kept in several stores, every store keeps the run tables,
     // so a cancel an action keeps beside its events finds its table there,
     // and `batches.status` may look in each (area 12; chunk J2).

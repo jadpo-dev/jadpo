@@ -974,7 +974,9 @@ async fn attempt(
                         .host()
                         .capability(connection)
                         .is_some_and(|driver| driver.catches_mail());
-                    match (&emails.package, caught) {
+                    // Each kind of mail through its own connection's
+                    // package (chunk L2e).
+                    match (emails.package_of(connection), caught) {
                         (Some(package), false) => {
                             let sending = crate::email::send_package(
                                 executor, ctx, connection, package, &message,

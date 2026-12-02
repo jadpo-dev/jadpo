@@ -929,6 +929,15 @@ fn reach(
         {
             connection(&mut out, &email, Via::Email);
         }
+        // Bulk mail through its own connection (chunk L2e).
+        if crate::emails::analysis(db, project)
+            .emails
+            .iter()
+            .any(|email| email.bulk)
+            && let Some(bulk) = crate::emails::written_bulk_connection(db, project)
+        {
+            connection(&mut out, &bulk, Via::Email);
+        }
         // A delivery of `PersonErased` asks each provider that can erase
         // someone to (area 15, "Erasure at providers").
         for key in crate::provider_erasure::provider_keys(db, project) {

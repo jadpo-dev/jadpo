@@ -4095,8 +4095,9 @@ be rendered fails the test. A test reads what it has sent so far as
 `email.sent`, a `List<SentEmail>`. Each has its `to`, `from`, `subject`,
 `html` and `text` (`none` without that template), every link in it
 (`links`), its attachments' file names (`attachments`), the sign-in
-email's token and code (`sign_in_token`, `sign_in_code`) and the privacy
-address check's token (`privacy_token`). Only a test
+email's token and code (`sign_in_token`, `sign_in_code`), the privacy
+address check's token (`privacy_token`) and a bulk email's unsubscribe
+token (`unsubscribe_token`, [Bulk mail](#bulk-mail)). Only a test
 can read `email.sent` (`email.sent_context`). The mail is caught whole
 whichever connection `email:` names, a mail package's included.
 
@@ -4363,8 +4364,9 @@ read for its other fields, and a file it holds isn't attached.
 Every mail in the dev inbox, and `jadpo email show <id>`, shows what
 Jadpo's own checks found and how to fix each problem: no plain-text
 part, content that is only images, broken HTML, links that aren't
-absolute HTTPS, link shorteners, a subject in capitals, and more than
-102 KB, where Gmail clips a mail. `jadpo check` reports templates that would fail as
+absolute HTTPS, link shorteners, a subject in capitals, more than
+102 KB, where Gmail clips a mail, and bulk mail without a working one-click
+unsubscribe. `jadpo check` reports templates that would fail as
 [`email.health_problem`](../errors/email.health_problem.md), an error
 you can decline
 ([Keeping code as it is, with a reason](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason)).
@@ -4388,8 +4390,9 @@ Everything specific to one provider is the package's own:
 - Per-send values, such as Postmark's message streams or SES
   configuration sets, are typed settings on the connection.
 - Hosted templates with variables
-  (`postmark.email.send_with_template(...)`), suppression lists and
-  marketing sends are the package's operations. You call them from an
+  (`postmark.email.send_with_template(...)`), suppression lists and a
+  provider's own campaign sends are the package's operations. Bulk mail
+  your app sends itself is [Bulk mail](#bulk-mail). You call them from an
   action or subscriber in a domain the connection lists. One connection
   serves both: `email:` uses it, and the listed domains call it. Mail
   sent from a hosted template gets no dev inbox entry, no health score
@@ -4501,6 +4504,418 @@ The driver classifies what happened as every driver does
 - A recipient refused for good (`5xx`) fails as `recipient_rejected`, and
   a refused message as `message_rejected`.
 - A refused credential or sender is `misconfigured`.
+
+## Bulk mail
+<!-- topic: bulk-mail -->
+
+Most of an app's mail is transactional: it tells one person about their own
+account, order or request, and they need it whether or not they want
+newsletters. Bulk mail is the same news sent to many people: a newsletter,
+an announcement, a product update. Mail providers treat the two apart, and
+so does Jadpo:
+
+- A bulk email is `type X = BulkEmailMessage { ... }`. Everything this page
+  says of an email holds for it: its folder, its templates, its subject and
+  `emit`.
+- It goes through a connection of its own, which `email: { bulk: }` names,
+  so complaints about a newsletter never hold up a sign-in link.
+- It carries a one-click unsubscribe, and it isn't sent to an address that
+  used one.
+
+Jadpo's own emails, the sign-in and privacy emails, are always
+transactional, and so is your own version of one
+([Built-in emails](#built-in-emails), level 4).
+
+### Sending a newsletter
+
+Here members of a notes app say whether they want the monthly news, and an
+action sends it to each one who does. The email is declared on
+`BulkEmailMessage`.
+
+`domains/notes/emails/news_issue.jadpo`:
+
+```jadpo check project=email-bulk file=domains/notes/emails/news_issue.jadpo
+use notes/types { Headline }
+
+/// This month's news, sent to every member who asked for it.
+type NewsIssue = BulkEmailMessage {
+    headline: Headline
+}
+```
+
+Each of its templates writes `{{ unsubscribe_link }}`, a `Url` every bulk
+email's templates are given beside its fields.
+
+`domains/notes/emails/news_issue.html`:
+
+```jadpo check project=email-bulk file=domains/notes/emails/news_issue.html
+<h1>{{ headline }}</h1>
+<p><a href="{{ unsubscribe_link }}">Unsubscribe</a></p>
+```
+
+`domains/notes/emails/news_issue.txt`:
+
+```jadpo check project=email-bulk file=domains/notes/emails/news_issue.txt
+{{ headline }}
+
+Unsubscribe: {{ unsubscribe_link }}
+```
+
+```jadpo check project=email-bulk file=domains/notes/translations/en_gb.jadpo hidden
+translations {
+    news_issue: "News from Notes"
+}
+```
+
+```jadpo check project=email-bulk file=domains/notes/types/headline.jadpo hidden
+type Headline = Text {
+    min_length: 1
+    max_length: 120
+}
+```
+
+```jadpo check project=email-bulk file=domains/notes/failures/already_a_member.jadpo hidden
+/// Someone joined with this address before.
+type AlreadyAMember = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+Whether someone asked for bulk mail is your app's own data, as consent is
+([What this does not cover](15-personal-data.md#what-this-does-not-cover)).
+Here it is a field on the member, and the query that picks the readers
+honours it.
+
+`domains/notes/entities/member.jadpo`:
+
+```jadpo check project=email-bulk file=domains/notes/entities/member.jadpo
+/// Someone who reads the notes, and whether they asked for the news.
+entity Member {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+    wants_news: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public, Access.system]
+    }
+}
+```
+
+`domains/notes/queries/news_readers.jadpo`:
+
+```jadpo check project=email-bulk file=domains/notes/queries/news_readers.jadpo
+use notes/entities { Member }
+
+/// Every member who asked for the news.
+query news_readers() -> List<Member> {
+    from: Member
+    where: Member.wants_news == true
+    order: [Member.email asc]
+    limit: every
+}
+```
+
+```jadpo check project=email-bulk file=domains/notes/actions/become_member.jadpo hidden
+use notes/entities { Member }
+use notes/failures { AlreadyAMember }
+
+/// Makes a member, who may ask for the news.
+action become_member(
+    email: Member.email,
+    wants_news: Member.wants_news
+) fails AlreadyAMember -> Member {
+    return attempt Member.create {
+        set: {
+            email: email
+            wants_news: wants_news
+        }
+        conflict: {
+            Member.email: AlreadyAMember
+        }
+    }
+}
+```
+
+The action emits one email for each reader. Each goes once the action
+commits, as any email does ([Sending](#sending)).
+
+`domains/notes/actions/send_news.jadpo`:
+
+```jadpo check project=email-bulk file=domains/notes/actions/send_news.jadpo
+use notes/types { Headline }
+use notes/queries { news_readers }
+use notes/emails { NewsIssue }
+
+/// Sends this month's news to every member who asked for it.
+action send_news(headline: Headline) -> Unit {
+    for reader in news_readers() {
+        emit NewsIssue {
+            to: reader.email
+            locale: Locale.en_gb
+            headline: headline
+        }
+    }
+}
+```
+
+`app.jadpo` names a second connection for bulk mail, and the `SigningKey`
+setting its unsubscribe links are signed with:
+
+```jadpo check project=email-bulk file=app.jadpo
+use notes/entities { Member }
+
+application {
+    display_name: "Notes"
+    connections: {
+        mail: {
+            driver: Driver.smtp
+            host: config.smtp_host
+        }
+        news: {
+            driver: Driver.smtp
+            host: config.news_host
+        }
+    }
+    email: {
+        connection: mail
+        from: config.mail_sender
+        bulk: {
+            connection: news
+            from: config.news_sender
+            signing_key: config.unsubscribe_key
+        }
+    }
+    events: {
+        store: main
+    }
+}
+
+principal {
+    user: {
+        subject: Member.email
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=email-bulk file=config.jadpo
+config {
+    mail_sender: Email {
+        default: "hello@notes.example"
+    }
+    news_host: Hostname {
+        default: "localhost"
+    }
+    news_sender: Email {
+        default: "news@notes.example"
+    }
+    site: Url {
+        default: "https://notes.example"
+    }
+    smtp_host: Hostname {
+        default: "localhost"
+    }
+    unsubscribe_key: SigningKey
+}
+```
+
+The links point at the browser session's `origin:`, as the privacy links do
+([Data requests](15-personal-data.md#data-requests)).
+
+`authentication.jadpo`:
+
+```jadpo check project=email-bulk file=authentication.jadpo
+authentication {
+    browser_session: {
+        cookie: "notes_session"
+        origin: config.site
+    }
+}
+```
+
+```jadpo check project=email-bulk file=api/main.jadpo_record hidden
+// Generated by Jadpo from the routes of API main; update it with `jadpo api update`, never by hand.
+record api 1
+
+api main
+    authentication browser_session
+
+POST /email/unsubscribe
+    generated unsubscribe
+    authentication none
+    input EmailUnsubscribe (body)
+    status 204
+```
+
+A test reads the news it sent from `email.sent`, and unsubscribes with the
+token each one carries, `unsubscribe_token`, as a mail reader's one-click
+unsubscribe would. The next issue isn't sent to that reader.
+
+`domains/notes/actions/send_news.test.jadpo`:
+
+```jadpo check project=email-bulk file=domains/notes/actions/send_news.test.jadpo migrate=initial
+use notes/entities { Member }
+use notes/actions { become_member }
+
+test "the news goes to each reader who asked, with a way to stop it" {
+    var ada: Member = attempt become_member("ada@notes.example", true)
+    var bob: Member = attempt become_member("bob@notes.example", false)
+    assert bob.wants_news == false
+    send_news("Notes can be shared")
+    var sent: List<SentEmail> = email.sent
+    assert list.count(sent) == 1
+    assert list.all(sent, item -> item.to == ada.email and item.from == "news@notes.example")
+    assert list.all(sent, item -> item.unsubscribe_token != none)
+}
+
+test "a reader who unsubscribes gets no more news" {
+    var ada: Member = attempt become_member("ada@notes.example", true)
+    send_news("Notes can be shared")
+    match list.first(email.sent) {
+        none -> {
+            assert list.count(email.sent) == 1
+        }
+        some(sent) -> {
+            assert sent.to == ada.email
+            var opted_out: Response = request {
+                method: HttpMethod.post
+                path: "/email/unsubscribe"
+                input: EmailUnsubscribe {
+                    token: sent.unsubscribe_token
+                }
+            }
+            assert opted_out.status == 204
+        }
+    }
+    send_news("Notes in folders")
+    assert list.count(email.sent) == 1
+}
+
+test "a link this app didn't send is refused" {
+    var opted_out: Response = request {
+        method: HttpMethod.post
+        path: "/email/unsubscribe"
+        input: EmailUnsubscribe {
+            token: "AAAA"
+        }
+    }
+    assert opted_out.status == 404
+    assert opted_out.code == "unsubscribe_link_invalid"
+}
+```
+
+### `bulk:`
+
+`email: { bulk: }` in `application { }` says how bulk mail is sent:
+
+| Setting | Required | What it is |
+|---|---|---|
+| `connection:` | Yes | The connection bulk mail goes through: one with `driver: Driver.smtp`, or a mail package's that can send the unsubscribe headers ([Through a mail package](#through-a-mail-package)). It can't be the one `email: { connection: }` names. |
+| `signing_key:` | Yes | A `SigningKey` setting, which signs each unsubscribe link. Its `_PREVIOUS` value still checks a link while the key is rotated ([Signing keys](10-configuration-and-time.md#signing-keys)). |
+| `from:` | No | Who bulk mail is from, as `email: { from: }` is written. Without it, `email:`'s address. |
+| `store:` | No | The database the addresses that unsubscribed are kept in. Without it, the app's only database. |
+| `link:` | No | The frontend's page the visible unsubscribe link opens: `"/unsubscribe"` unless it says. |
+
+A mistake in any of them is
+[`email.settings_invalid`](../errors/email.settings_invalid.md). Emitting
+a bulk email when `email:` has no `bulk:` is
+[`email.connection_required`](../errors/email.connection_required.md),
+and `bulk:` needs `browser_session:` with its `origin:`
+(`semantic.auth_setting_required`).
+
+Two connections can be one provider. For a Postmark account they are two
+connections to the same package, each with its own message stream, since
+Postmark keeps transactional and broadcast mail on separate streams.
+
+### The unsubscribe
+
+Every bulk email carries a one-click unsubscribe, as Gmail and Yahoo ask of
+bulk senders, written as RFC 8058 says:
+
+```text
+List-Unsubscribe: <https://notes.example/email/unsubscribe?token=…>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+```
+
+- **The mail reader's button** posts that address, and the runtime answers
+  `POST /email/unsubscribe` itself, in the first API that accepts browser
+  sessions. It needs no cookie and no sign-in, since the reader's provider
+  posts it from its own servers. It answers `204` however often it is asked,
+  and `404` with `unsubscribe_link_invalid` for a token the app didn't send.
+- **The visible link**, `{{ unsubscribe_link }}`, opens your frontend's page
+  at the same origin, `bulk: { link: }`, with `?token=`. Loading the page
+  unsubscribes nothing, so a mail scanner that follows links changes
+  nothing. The page posts the token to `POST /email/unsubscribe`, in its
+  query or as `{ "token": "…" }`.
+- **The token** names the address by a digest of it, never the address
+  itself, with a signature made with `signing_key:`, so a link can't be made
+  for someone else's address. It never expires.
+- **An unsubscribe is honoured as each email is sent.** A bulk email to an
+  address that unsubscribed is sent to nobody, and its delivery is done.
+  One unsubscribe stops all of the app's bulk mail to that address, and
+  none of its transactional mail.
+
+A bulk email's template that doesn't write `{{ unsubscribe_link }}` is
+[`email.unsubscribe_missing`](../errors/email.unsubscribe_missing.md), and
+the health score checks the headers and the link in every bulk mail the dev
+inbox catches ([The score's checks](#the-scores-checks)).
+
+### Bulk mail and personal data
+
+The addresses that unsubscribed are kept in `jadpo_unsubscribes` in
+`bulk: { store: }`, each as the digest of its lower-cased text, never as the
+address. The list is kept when a person is erased, so an erased person who
+said no is never sent bulk mail again. The personal-data report lists the
+bulk connection, as it lists the email connection, as receiving every
+marked field a mail carries.
+
+Jadpo doesn't decide who may be sent bulk mail. Whether a person consented,
+or is a customer you may write to under a soft opt-in, is your app's data,
+and the query that picks the readers is where you honour it. The
+unsubscribe is the one rule Jadpo keeps for you.
+
+### Through a mail package
+
+A mail package's `provides/email.jadpo` gives the two headers as two more
+parts of the message, `message.list_unsubscribe` and
+`message.list_unsubscribe_post`, both `none` on transactional mail. A
+package that maps both can be the bulk connection, and one that doesn't
+can't, which is `email.settings_invalid`. Resend's package doesn't map
+them yet.
+
+For a provider that takes its headers as an object, as Resend's API does,
+the mapping gives them to an object of the package's own:
+
+```jadpo fragment
+// in provides/email.jadpo's send: { input: { } }
+headers: {
+    list_unsubscribe: message.list_unsubscribe
+    list_unsubscribe_post: message.list_unsubscribe_post
+}
+```
+
+The object's fields take their wire names from the package's type,
+`List-Unsubscribe` and `List-Unsubscribe-Post`, as every mapping's do, and
+both may be `none`, which leaves them out of what is sent.
+
+### Transactional mail sent as bulk mail
+
+Declaring a newsletter as `EmailMessage` would send it without an
+unsubscribe. The compiler can't tell what an email means, but it can see
+one sent the way bulk mail is: emitted for each item of a `for` loop, or by
+the action a batch's `each:` calls, with every field but `to:` and
+`locale:` the same for every item. That is
+[`email.sent_in_bulk`](../errors/email.sent_in_bulk.md), an error you can
+decline with a reason, since a notice can rightly tell everyone the same
+thing, such as a service outage. A reminder that names each person's own
+book, or an invoice with their own total, is never reported.
 
 ## Built-in emails
 <!-- topic: built-in-emails -->
@@ -6315,7 +6730,7 @@ An id is written `mail_3` or `3`.
 
 ### The score's checks
 
-The score runs seven checks. Each gives the same answer every time, and
+The score runs eight checks. Each gives the same answer every time, and
 each comes with its fix:
 
 1. No plain-text part beside the HTML.
@@ -6330,10 +6745,15 @@ each comes with its fix:
 6. A subject of four or more letters that have a case, none of them
    lower case.
 7. HTML over 102 KB.
+8. Bulk mail without a working one-click unsubscribe
+   ([Bulk mail](#bulk-mail)): its `List-Unsubscribe` isn't one `https://`
+   address, its `List-Unsubscribe-Post` isn't
+   `List-Unsubscribe=One-Click`, or its HTML or text shows no link carrying
+   the same token. In the dev inbox a link to this machine passes. A mail
+   with neither header isn't bulk mail, and passes.
 
-A score is the problems found and "N of 7 checks pass", with the note
-that it can't predict inbox placement. The check for an unsubscribe
-header waits for bulk mail, which no email is yet.
+A score is the problems found and "N of 8 checks pass", with the note
+that it can't predict inbox placement.
 [SpamAssassin in the health score](#spamassassin-in-the-health-score)
 adds SpamAssassin's rules.
 
@@ -6441,7 +6861,7 @@ command exits 0 with its verdicts, and `--json` says whether every record
 
 When SpamAssassin is installed on your machine, `jadpo dev` adds its
 rules to each mail's health score. Without it, the score is Jadpo's own
-seven checks ([The dev inbox and the health score](#the-dev-inbox-and-the-health-score)).
+eight checks ([The dev inbox and the health score](#the-dev-inbox-and-the-health-score)).
 
 ### When it runs
 
@@ -6469,7 +6889,7 @@ text in `--json`.
 ### How it changes the score
 
 A mail SpamAssassin calls spam, its score at or over its threshold, has
-one more problem. "N of 7 checks pass" stays Jadpo's own count.
+one more problem. "N of 8 checks pass" stays Jadpo's own count.
 `jadpo email show` and the page's health view list SpamAssassin's rules
 after Jadpo's checks, with points over zero in the warning colour. The
 score's line and the page's strip name SpamAssassin's verdict. A mail is
@@ -6541,6 +6961,10 @@ order it was sent. A `SentEmail` holds:
   ([Sign-in in development and tests](08-identity.md#sign-in-in-development-and-tests)).
   Both are `none` on every other email. Only a host that catches mail
   is handed them, beside the message, so no driver ever sees them.
+- `unsubscribe_token`, a `Text?`: a bulk email's unsubscribe token, read
+  from its `List-Unsubscribe` header, which a route test posts to `POST
+  /email/unsubscribe` ([Bulk mail](#bulk-mail)). It is `none` on
+  transactional mail.
 
 A local variable named `email` is read before the namespace, since an
 address is often called that. A test that reaches no store reads an
@@ -6567,6 +6991,10 @@ A mail package fills `email` with a `provides/email.jadpo`, which gives
   and `item.content`. Its media type, `item.content_type`, is optional.
   `html` and `text` go only to fields that may be `none`, the content
   only to `Bytes`, sent in base64, and the rest to text.
+- **The unsubscribe headers**, `message.list_unsubscribe` and
+  `message.list_unsubscribe_post`, are optional, and go only to fields
+  that may be `none`, since only bulk mail has them. A package that maps
+  both can be the bulk connection ([Bulk mail](#bulk-mail)).
 - **`receipt:`** is optional and names text in the answer. It is read,
   and not kept anywhere yet.
 - **`failures:`** maps the operation's failure codes onto
@@ -7590,7 +8018,7 @@ The errors this page describes are built with the feature they belong to.
 
 | Feature | Status |
 |---|---|
-| Email | Built: email's templates, the shared layout, `email:`, sending after commit through the SMTP driver, attachments and parking ([Email rules: templates and sending](#email-rules-templates-and-sending)). The SMTP conversation runs in the driver, over the host's transport and its TLS upgrade. |
+| Email | Built: email's templates, the shared layout, `email:`, sending after commit through the SMTP driver, attachments and parking ([Email rules: templates and sending](#email-rules-templates-and-sending)). The SMTP conversation runs in the driver, over the host's transport and its TLS upgrade. Bulk mail through a connection of its own, with its one-click unsubscribe, honoured as each is sent ([Bulk mail](#bulk-mail)). |
 | Jadpo's own magic-link email | Built: at all five levels, worded by Jadpo or reworded by the app, wrapped in the app's layout, the app's own email filled with the link and the code, or the app's own sending given them ([Jadpo's own magic-link email](#jadpos-own-magic-link-email), [Your own magic-link email](#your-own-magic-link-email)). |
 | The privacy emails | Built: the address check, export ready, erasure confirmed and erasure completed, each at the five levels ([Every built-in email](#every-built-in-email)), interpreted and compiled. |
 | Mail packages | Built: a mail package as the connection, partials and `email.sent` ([Mail packages, partials and `email.sent`](#mail-packages-partials-and-emailsent)). |

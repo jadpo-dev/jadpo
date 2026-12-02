@@ -131,6 +131,7 @@ pub(crate) fn sent_email_fields(ty: &Ty) -> Option<Vec<(&'static str, Ty)>> {
                     "sign_in_token" => Ty::Prim(Prim::SignInToken).nullable(),
                     "sign_in_code" => Ty::Prim(Prim::SignInCode).nullable(),
                     "privacy_token" => Ty::Prim(Prim::SignInToken).nullable(),
+                    "unsubscribe_token" => text().nullable(),
                     _ => text(),
                 };
                 (*field, ty)

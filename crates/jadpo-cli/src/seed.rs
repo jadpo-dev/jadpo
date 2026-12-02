@@ -643,18 +643,23 @@ pub(crate) fn dev_host(
             spam: Rc::new(crate::spam::SystemSpamAssassin),
         });
     let plan = prepared.plan();
-    let mail = plan.events().emails.connection.clone();
+    let mail: Vec<String> = plan
+        .events()
+        .emails
+        .connections()
+        .map(str::to_string)
+        .collect();
     let mut host = jadpo_runtime::capability::Faked::new(native);
     // With `ai_fake`, every `ai` call answered by the `ai` fake, ahead of
     // a package's, as in a test (area 21, "The fake"; chunk E0d).
     if ai_fake && let Some(ai) = plan.ai() {
         host = host.with(&ai.connection, Rc::new(jadpo_runtime::ai::AiFake::new()));
     }
-    if let Some(mail) = &mail {
+    for mail in &mail {
         host = host.with(mail, Rc::clone(&catcher));
     }
     for (_, connection, _) in jadpo_std::connections::packages(plan.connections()) {
-        if Some(connection) != mail.as_deref() {
+        if !mail.iter().any(|mail| mail == connection) {
             host = host.with(connection, Rc::clone(&fakes));
         }
     }

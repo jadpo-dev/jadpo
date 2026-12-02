@@ -795,6 +795,29 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 continue;
             }
         }
+        // The runtime answers a bulk email's unsubscribe (area 16, "Bulk
+        // mail"; chunk L2e).
+        if crate::emails::settings(db, project).bulk.is_some()
+            && route.method == jadpo_std::HttpMethod::Post
+            && overlaps(
+                &route.segments,
+                &jadpo_std::email::UNSUBSCRIBE_PATH
+                    .iter()
+                    .map(|text| Segment::Fixed(text.to_string()))
+                    .collect::<Vec<_>>(),
+            )
+        {
+            out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_PATH_OVERLAP,
+                    format!("`{}` is the runtime's unsubscribe", route.label()),
+                )
+                .at(span.clone(), "answered by the runtime")
+                .reason("With `bulk:` in `email:`, the runtime answers `POST /email/unsubscribe` itself, the one-click unsubscribe every bulk email carries, so this route would never run.")
+                .next(format!("Give `{}` in `{group}` another path", route.label())),
+            );
+            continue;
+        }
         // The runtime answers the routes `privacy:` generates (area 15,
         // "Data requests").
         {

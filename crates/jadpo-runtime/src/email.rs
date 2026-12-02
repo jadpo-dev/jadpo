@@ -66,7 +66,89 @@ pub async fn message(
         }
         None => {}
     }
+    if email.bulk {
+        return Ok((
+            Box::pin(bulk(executor, ctx, emails, email, value)).await?,
+            None,
+        ));
+    }
     Ok((rendered(executor, ctx, emails, email, value).await?, None))
+}
+
+/// A bulk email (area 16, "Bulk mail"; chunk L2e), as it is sent: nothing
+/// to an address that unsubscribed; otherwise rendered with its
+/// unsubscribe link, from bulk mail's sender, and carrying the one-click
+/// unsubscribe headers (RFC 8058).
+async fn bulk(
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    emails: &EmailsPlan,
+    email: &EmailPlan,
+    value: &Value,
+) -> Result<Value, Outcome> {
+    let Some(plan) = &emails.bulk else {
+        return Err(defect(ctx, "a bulk email with no `bulk:` to send it"));
+    };
+    let Value::Record(record) = value else {
+        return Err(defect(ctx, "an email that isn't a record"));
+    };
+    let Some(Value::Text(address)) = record.get("to") else {
+        return Err(defect(ctx, "a bulk email with no address"));
+    };
+    let address = address.to_string();
+    // An address that unsubscribed is sent nothing: its delivery is done.
+    match crate::http::unsubscribe::unsubscribed(ctx, &plan.store, &address).await {
+        Ok(true) => return Err(Outcome::Value(Value::Unit)),
+        Ok(false) => {}
+        Err("unavailable") => return Err(Outcome::Failed(Box::new(crate::unavailable()))),
+        Err(what) => return Err(defect(ctx, what)),
+    }
+    let origin = match plan.origin.and_then(|at| ctx.setting(at)) {
+        Some(Value::Text(origin)) => crate::http::signed::origin_of(origin),
+        _ => None,
+    };
+    let Some(origin) = origin else {
+        return Err(defect(
+            ctx,
+            "a bulk email whose origin setting has no value",
+        ));
+    };
+    let ring = plan
+        .key
+        .and_then(|at| ctx.started().keys().get(at).cloned());
+    let Some(token) = ring.and_then(|ring| crate::http::unsubscribe::token(&ring, &address)) else {
+        return Err(Outcome::Failed(Box::new(crate::misconfigured())));
+    };
+    let link = format!("{origin}{}?token={token}", plan.link);
+    let header = format!(
+        "<{origin}/{}?token={token}>",
+        jadpo_std::email::UNSUBSCRIBE_PATH.join("/")
+    );
+    // Its templates read the link after its fields.
+    let mut given = (**record).clone();
+    given.fields.push((
+        Rc::from(jadpo_std::email::UNSUBSCRIBE_LINK),
+        Value::text(&link),
+    ));
+    let given = Value::Record(Rc::new(given));
+    let from = match &plan.from {
+        Some(from) => Some(from),
+        None => emails.from.as_ref(),
+    };
+    let message = rendered_from(executor, ctx, emails, email, &given, from).await?;
+    let Value::Record(message) = message else {
+        return Err(defect(ctx, "a message that isn't a record"));
+    };
+    let mut message = (*message).clone();
+    message.fields.push((
+        Rc::from(jadpo_std::email::LIST_UNSUBSCRIBE),
+        Value::text(&header),
+    ));
+    message.fields.push((
+        Rc::from(jadpo_std::email::LIST_UNSUBSCRIBE_POST),
+        Value::text(jadpo_std::email::ONE_CLICK),
+    ));
+    Ok(Value::Record(Rc::new(message)))
 }
 
 /// Jadpo's own address-check email (area 15, "Self-service by email"), at
@@ -674,6 +756,18 @@ async fn rendered(
     email: &EmailPlan,
     value: &Value,
 ) -> Result<Value, Outcome> {
+    rendered_from(executor, ctx, emails, email, value, emails.from.as_ref()).await
+}
+
+/// `value`, an email, rendered whole, from the address `from` gives.
+async fn rendered_from(
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    emails: &EmailsPlan,
+    email: &EmailPlan,
+    value: &Value,
+    from: Option<&Sender>,
+) -> Result<Value, Outcome> {
     let Value::Record(record) = value else {
         return Err(defect(ctx, "an email that isn't a record"));
     };
@@ -696,7 +790,7 @@ async fn rendered(
         }
         _ => return Err(defect(ctx, "an email with no subject")),
     };
-    let from = sender(ctx, emails)?;
+    let from = sender_of(ctx, from)?;
     let html = render(
         executor,
         ctx,
@@ -826,7 +920,12 @@ async fn attachment(ctx: &mut Ctx<'_>, name: &str, file: &Value) -> Result<Value
 
 /// Who every email is from: `email: { from: }`.
 fn sender(ctx: &mut Ctx<'_>, emails: &EmailsPlan) -> Result<Value, Outcome> {
-    match &emails.from {
+    sender_of(ctx, emails.from.as_ref())
+}
+
+/// The address `from` gives.
+fn sender_of(ctx: &mut Ctx<'_>, from: Option<&Sender>) -> Result<Value, Outcome> {
+    match from {
         Some(Sender::Address(address)) => Ok(Value::text(address)),
         Some(Sender::Setting(at)) => match ctx.setting(*at).cloned() {
             Some(value) => Ok(value),
@@ -1324,10 +1423,25 @@ pub fn sent_email(message: &Value) -> Value {
                 field(jadpo_std::email::SIGN_IN_TOKEN),
                 field(jadpo_std::email::SIGN_IN_CODE),
                 field(jadpo_std::email::PRIVACY_TOKEN),
+                unsubscribe_token(&field(jadpo_std::email::LIST_UNSUBSCRIBE)),
             ])
             .map(|(name, value)| (Rc::from(*name), value))
             .collect(),
     )
+}
+
+/// The token a bulk email's `List-Unsubscribe` header carries, which a
+/// route test posts to `POST /email/unsubscribe` (chunk L2e); `none` on
+/// any other email.
+fn unsubscribe_token(header: &Value) -> Value {
+    let Value::Text(header) = header else {
+        return Value::None;
+    };
+    header
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .split_once("?token=")
+        .map_or(Value::None, |(_, token)| Value::text(token))
 }
 
 /// Every `href` in `html`, its character references read back, in order.

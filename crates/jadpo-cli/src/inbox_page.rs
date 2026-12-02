@@ -531,6 +531,7 @@ fn passed_title(check: Check) -> String {
         Check::LinkShortener => "No link shorteners",
         Check::CapitalSubject => "Subject not in capitals",
         Check::TooLarge => "Under Gmail's 102 KB clip",
+        Check::Unsubscribe => "One-click unsubscribe, if bulk mail",
     }
     .to_string()
 }
@@ -732,6 +733,8 @@ mod tests {
             html: None,
             text: Some(text.to_string()),
             attachments: Vec::new(),
+            list_unsubscribe: None,
+            list_unsubscribe_post: None,
             spam: Spam::NotRun,
         };
         assert_eq!(
@@ -795,7 +798,7 @@ mod tests {
         let page = body(&get(&root, "/", None));
         assert!(page.contains("Sign in &lt;now&gt;"), "{page}");
         assert!(
-            page.contains("Health: <strong>1 problem</strong> · 6 of 7 checks pass"),
+            page.contains("Health: <strong>1 problem</strong> · 7 of 8 checks pass"),
             "{page}"
         );
         assert!(page.contains("can&#39;t predict"), "{page}");
@@ -843,7 +846,7 @@ mod tests {
         dev_inbox::keep(&root, &message, None, 1, Spam::Ran(report)).expect("kept");
         let page = body(&get(&root, "/mail/mail_2", Some("view=health")));
         assert!(
-            page.contains("Health: <strong>2 problems</strong> · 6 of 7 checks pass"),
+            page.contains("Health: <strong>2 problems</strong> · 7 of 8 checks pass"),
             "{page}"
         );
         assert!(

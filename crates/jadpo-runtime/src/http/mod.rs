@@ -74,6 +74,7 @@ pub mod test_passkeys;
 #[cfg(feature = "testing")]
 pub mod test_providers;
 mod trie;
+pub(crate) mod unsubscribe;
 pub mod uploads;
 
 use std::cell::Cell;
@@ -1430,6 +1431,15 @@ async fn run_route(
                 First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
             }
         }
+        // A bulk email's one-click unsubscribe (area 16, "Bulk mail"; chunk
+        // L2e), with no idempotency key: asking twice keeps one row.
+        (None, Run::Unsubscribe { store, key }) => {
+            let answered = unsubscribe::answer(ctx, request, request_id, store, *key);
+            match race(Box::pin(answered), &mut deadline).await {
+                First::Left(response) => response,
+                First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
+            }
+        }
         // Each API's own OpenAPI document (area 7, "OpenAPI"), as it is.
         (None, Run::OpenApi(document)) => openapi(request, request_id, document),
         // A confirmed route's options (area 8, "Confirm one request with a
@@ -1907,6 +1917,7 @@ async fn run_with_caller(
                 | Run::Passkey(_)
                 | Run::MagicLink(_)
                 | Run::Privacy(_)
+                | Run::Unsubscribe { .. }
                 | Run::Provider(..)
                 | Run::OpenApi(_)
                 | Run::Confirmation(_)
@@ -3097,7 +3108,10 @@ fn written_request(app: &App<'_>, route: u32, args: &[Value]) -> Option<Request>
                 .headers
                 .push(("content-type".to_string(), "application/json".to_string()));
         }
-    } else if matches!(plan.run, Run::MagicLink(_) | Run::Privacy(_)) {
+    } else if matches!(
+        plan.run,
+        Run::MagicLink(_) | Run::Privacy(_) | Run::Unsubscribe { .. }
+    ) {
         // A generated magic-link or privacy route's built-in input (area 8, "In
         // development and tests"): its fields as the body names them, a
         // locale by its name and each left `none` out.

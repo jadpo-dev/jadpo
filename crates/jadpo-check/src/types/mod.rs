@@ -90,6 +90,7 @@ pub use facts::{
     BodyFacts, Fact, Write, body_facts, fact_of, facts_at, named, resolve, run_places,
 };
 pub use loading::{Decided, Loading, Loads, file_loading, has_isolation, isolation};
+pub(crate) use outside::children as site_children;
 pub use outside::{Outside, call_order_problems, outside_calls};
 pub use read_only::{Change, NotReadOnly, not_read_only, read_only_problems};
 pub use recursion::{Cycles, action_calls, action_cycles, recursion_problems};

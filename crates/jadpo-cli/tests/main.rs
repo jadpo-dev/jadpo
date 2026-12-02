@@ -39,6 +39,7 @@ mod binary;
 mod blank_bodies;
 mod build;
 mod build_reports;
+mod bulk_mail;
 mod caches;
 mod call;
 mod call_snapshots;

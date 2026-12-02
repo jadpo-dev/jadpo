@@ -1276,7 +1276,14 @@ pub fn serve_unwatched_to(
             move |connection| {
                 let current = lock_current(&chosen);
                 let plan = current.plan();
-                if plan.events().emails.connection.as_deref() == Some(connection) {
+                // Every kind of mail is caught, bulk mail's with the rest
+                // (chunk L2e).
+                if plan
+                    .events()
+                    .emails
+                    .connections()
+                    .any(|mail| mail == connection)
+                {
                     return Some(0);
                 }
                 // Every event published outward, the addresses customers

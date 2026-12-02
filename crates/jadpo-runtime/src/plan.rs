@@ -538,6 +538,14 @@ impl<'a> Plan<'a> {
         self.events?.emails.connection.as_deref()
     }
 
+    /// Every connection mail goes through, `email:`'s and bulk mail's
+    /// (chunk L2e): what a test's host catches the mail of.
+    pub fn mail_connections(self) -> Vec<&'a str> {
+        self.events
+            .map(|events| events.emails.connections().collect())
+            .unwrap_or_default()
+    }
+
     /// The connections a route's query keeps its cache in (area 5,
     /// "Caches"; chunk Q9), each once, in name order: what a test's host
     /// keeps a cache of its own in memory for.

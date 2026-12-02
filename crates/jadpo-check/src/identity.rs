@@ -550,6 +550,19 @@ pub fn own_magic_link_email(db: &dyn Db, project: Project) -> (Option<String>, V
         .next("Name an email type, written `<domain>.<Email>`, declared in the domain's `emails/` folder");
         return (None, vec![problem]);
     };
+    if crate::emails::is_bulk(db, project, &symbol.canonical) {
+        let problem = Diagnostic::new(
+            &rule::SEMANTIC_AUTH_SETTING_INVALID,
+            format!("`{shown}` is bulk mail"),
+        )
+        .at(span, "a `BulkEmailMessage`")
+        .reason(format!("{shape} The sign-in email goes to whoever asks for it, whether or not they unsubscribed from bulk mail, so it is never bulk mail."))
+        .next(format!(
+            "Declare `type {} = EmailMessage {{ ... }}`",
+            symbol.name
+        ));
+        return (None, vec![problem]);
+    }
     let fields = match lookup.def(&symbol.canonical) {
         Some(Def::Fields {
             base: crate::types::FieldsBase::EmailMessage,
@@ -681,6 +694,14 @@ pub(crate) fn own_email_named(
                 .next("Name an email type, written `<domain>.<Email>`, declared in the domain's `emails/` folder"),
         ));
     };
+    if crate::emails::is_bulk(lookup.db(), lookup.project(), &symbol.canonical) {
+        return Err(Box::new(
+            Diagnostic::new(rule, format!("`{shown}` is bulk mail"))
+                .at(span, "a `BulkEmailMessage`")
+                .reason(format!("{shape} Jadpo's own emails go to whoever they are for, whether or not they unsubscribed from bulk mail, so none is bulk mail."))
+                .next(format!("Declare `type {} = EmailMessage {{ ... }}`", symbol.name)),
+        ));
+    }
     let fields = match lookup.def(&symbol.canonical) {
         Some(Def::Fields {
             base: crate::types::FieldsBase::EmailMessage,

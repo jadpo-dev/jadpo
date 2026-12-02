@@ -142,9 +142,7 @@ fn email_live(found: &Found<'_>) -> Reply {
     };
     let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
     let emails = program.runtime_plan().events.map(|events| &events.emails);
-    let through = emails.is_some_and(|emails| {
-        emails.connection.as_deref() == Some(name) && emails.package.is_some()
-    });
+    let through = emails.is_some_and(|emails| emails.package_of(name).is_some());
     if !through {
         return Reply::failed(*refused(
             format!("`email:` doesn't send through `{name}`"),
@@ -185,7 +183,7 @@ fn run_email(
     let Some(package) = program
         .runtime_plan()
         .events
-        .and_then(|events| events.emails.package.clone())
+        .and_then(|events| events.emails.package_of(connection).cloned())
     else {
         return defect("The suite's app sends no email through the package");
     };

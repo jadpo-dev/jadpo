@@ -738,6 +738,8 @@ mod tests {
             html: None,
             text: Some("Hello, Ada.\n".into()),
             attachments: Vec::new(),
+            list_unsubscribe: None,
+            list_unsubscribe_post: None,
             spam,
         }
     }
@@ -765,7 +767,7 @@ mod tests {
             "{plain}"
         );
         assert!(
-            plain.contains("no problems found · 7 of 7 checks pass · SpamAssassin wasn't run: it isn't installed."),
+            plain.contains("no problems found · 8 of 8 checks pass · SpamAssassin wasn't run: it isn't installed."),
             "{plain}"
         );
         assert!(
@@ -808,7 +810,7 @@ mod tests {
         );
         assert!(plain.contains("MISSING_DATE"), "{plain}");
         assert!(plain.contains("Missing Date: header"), "{plain}");
-        assert!(plain.contains("1 problem · 7 of 7 checks pass"), "{plain}");
+        assert!(plain.contains("1 problem · 8 of 8 checks pass"), "{plain}");
         assert!(
             data.contains("\"rules\":[{\"rule\":\"MISSING_DATE\",\"points\":\"1.4\",\"description\":\"Missing Date: header\"}"),
             "{data}"

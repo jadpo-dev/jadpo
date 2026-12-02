@@ -881,6 +881,13 @@ impl Part<'_> {
             .unwrap_or_default();
         let def = self.lookup.def(&name);
         let base = match def {
+            // A bulk email is an email to every rule, and its own base in
+            // the graph, so changing an email's kind is a change a
+            // reviewer sees (area 16, "Bulk mail"; chunk L2e).
+            Some(Def::Fields {
+                base: crate::types::FieldsBase::EmailMessage,
+                ..
+            }) if written_base == jadpo_std::email::BULK_MESSAGE => Base::BulkEmailMessage,
             Some(Def::Scalar { parent, .. }) if !parent.has_error() => {
                 Base::Refines(type_ref(self.lookup, parent))
             }
@@ -894,6 +901,7 @@ impl Part<'_> {
                 "Failure" => Base::Failure,
                 "Event" => Base::Event,
                 "EmailMessage" => Base::EmailMessage,
+                "BulkEmailMessage" => Base::BulkEmailMessage,
                 "EmailPartial" => Base::EmailPartial,
                 "Message" => Base::Message,
                 "Prompt" => Base::Prompt,
