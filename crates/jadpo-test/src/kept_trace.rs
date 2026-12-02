@@ -4,11 +4,39 @@
 //! dev` keeps for a request, in `build/test/traces/<id>.json`, which its
 //! report names and `jadpo trace <id>` reads. Its id is `t-` and eight hex
 //! digits. The newest [`KEPT`] stay.
+//!
+//! A test run compiled, natively or inside workerd, keeps its trace the
+//! same way, saying how it ran, and so does a run crashed at a step
+//! boundary, with the crash it was made with (chunk E5).
 
 use std::path::{Path, PathBuf};
 
-use crate::outcome::TestFailure;
+use crate::outcome::{CrashPoint, TestFailure};
 use crate::{Rerun, Test};
+
+/// How a kept trace's test ran (chunk E5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Executed {
+    /// By the interpreter, as `jadpo test` runs every test.
+    #[default]
+    Interpreted,
+    /// Natively compiled, as the differential run runs it.
+    Compiled,
+    /// Compiled for WebAssembly, inside workerd.
+    Workerd,
+}
+
+impl Executed {
+    /// As the trace document says it: `interpreted`, `compiled` or
+    /// `workerd`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Executed::Interpreted => "interpreted",
+            Executed::Compiled => "compiled",
+            Executed::Workerd => "workerd",
+        }
+    }
+}
 
 /// Where failed tests' traces are kept, relative to the project.
 pub const FOLDER: &str = "build/test/traces";
@@ -29,24 +57,52 @@ pub(crate) fn keep(
         && let Some(document) = timeline
     {
         let location = format!("{}:{}", failure.location.path, failure.location.line);
-        failure.trace = kept(&rerun.project, &test.name, &location, *document);
+        failure.trace = kept(
+            &rerun.project,
+            &Kept {
+                name: &test.name,
+                location: &location,
+                ran: rerun.ran,
+                crash: failure.crash.as_ref(),
+            },
+            *document,
+        );
     }
     Some(failure)
 }
 
-/// Writes `document` as test `name`'s trace, failed at `location`: its id.
-fn kept(
+/// Whose trace is kept: the test's name, where it failed, how it ran and
+/// the crash its run was made with.
+pub(crate) struct Kept<'k> {
+    pub name: &'k str,
+    pub location: &'k str,
+    pub ran: Executed,
+    pub crash: Option<&'k CrashPoint>,
+}
+
+/// Writes `document` as the trace of the test `test` names in the project
+/// at `project`: its id.
+pub(crate) fn kept(
     project: &Path,
-    name: &str,
-    location: &str,
+    test: &Kept<'_>,
     mut document: serde_json::Value,
 ) -> Option<String> {
     let id = format!("t-{}", hex(&random()));
     if let Some(object) = document.as_object_mut() {
-        object.insert(
-            "test".to_string(),
-            serde_json::json!({ "name": name, "location": location }),
-        );
+        let mut said = serde_json::json!({
+            "name": test.name,
+            "location": test.location,
+            "ran": test.ran.word(),
+        });
+        if let Some(crash) = test.crash {
+            said["crash"] = serde_json::json!({
+                "action": crash.step.action,
+                "step": crash.step.position,
+                "operation": crash.step.operation,
+                "boundary": crash.boundary.word(),
+            });
+        }
+        object.insert("test".to_string(), said);
         object.insert("traceId".to_string(), serde_json::json!(id));
     }
     let folder = project.join(FOLDER);
@@ -65,6 +121,25 @@ fn kept(
         }
     }
     Some(id)
+}
+
+/// The crash a kept trace's test, `test` (its document's `test`), was
+/// made with, as a failed test's report says it: `before step 1 of
+/// `subscribe`, `pay.customers.create`, went out; then it ran again`.
+pub fn crash_said(test: &serde_json::Value) -> Option<String> {
+    let crash = test.get("crash")?;
+    let boundary = jadpo_runtime::crashes::Boundary::ALL
+        .into_iter()
+        .find(|boundary| crash["boundary"].as_str() == Some(boundary.word()))?;
+    let point = CrashPoint {
+        step: jadpo_runtime::crashes::Reached {
+            action: crash["action"].as_str()?.to_string(),
+            position: u32::try_from(crash["step"].as_u64()?).ok()?,
+            operation: crash["operation"].as_str()?.to_string(),
+        },
+        boundary,
+    };
+    Some(point.text())
 }
 
 fn hex(bytes: &[u8]) -> String {

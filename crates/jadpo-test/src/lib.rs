@@ -470,7 +470,10 @@ pub fn run(options: Options) -> Ran {
 
 /// Runs what `options` asks for as [`run`] does, each test through the
 /// executor `make` gives each thread, given the settings a test run reads,
-/// rather than the interpreter: compiled code (chunk 8.1f).
+/// rather than the interpreter: compiled code (chunk 8.1f). Each test that
+/// fails keeps its trace for `jadpo trace`, saying it ran compiled, as
+/// `--keep-failed` keeps an interpreted one's, without keeping its
+/// database unless `--keep-failed` asks (chunk E5).
 pub fn run_with<E: jadpo_runtime::Executor + 'static>(
     options: Options,
     make: impl Fn(Option<&jadpo_runtime::config::ConfigValues>) -> E + Sync,
@@ -809,7 +812,14 @@ pub(crate) fn choose_and_run(
         root: root.clone(),
         seed,
         project: loaded.root.clone(),
-        keep_trace: options.keep_failed,
+        // A run on compiled code, which only the differential run makes,
+        // keeps each failed test's trace (chunk E5).
+        keep_trace: options.keep_failed || maker.is_some(),
+        ran: if maker.is_some() {
+            kept_trace::Executed::Compiled
+        } else {
+            kept_trace::Executed::Interpreted
+        },
         random: options.replay.as_ref().map(|replay| replay.random.clone()),
     };
     // Only tests that call actions, queries or fixtures use a store.
@@ -936,6 +946,8 @@ pub(crate) struct Rerun {
     /// Whether a failed test's trace is kept for `jadpo trace`
     /// (`--keep-failed`; area 13; chunk E0).
     pub keep_trace: bool,
+    /// How its tests run, which a kept trace says (chunk E5).
+    pub ran: kept_trace::Executed,
     /// For a production request `jadpo replay` replays, the random bytes
     /// its recording gave it (area 17; chunk E1b).
     pub random: Option<Vec<u8>>,

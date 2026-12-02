@@ -359,13 +359,7 @@ work below (Richard, 2026-11-08).
      event from a build made by an older release is explained with its path.
      Rows: area 17, "Mapped `.jadpo` stacks and `jadpo incident`"; area 18,
      "`jadpo incident`".
-   - [ ] **E5 Kept traces from compiled and workerd test runs**
-     `opus · high`: area 13, "Keeping a failed test's database:
-     `--keep-failed`"; area 17, "The request timeline in `jadpo dev`". A
-     failed test run compiled or under workerd, and a run with a crash at a
-     step boundary, keeping its trace in `build/test/traces/` as an
-     interpreted run does. Done when `jadpo trace` opens each kind.
-     Rows: area 13, "The trace `--keep-failed` keeps".
+   - [x] **E5 Kept traces from compiled and workerd test runs**: area 13, "Keeping a failed test's database: `--keep-failed`" and its "What is built", and its notes, "Traces kept from compiled runs and runs with a crash"; compiler-runtime §2.5, "Differential test".
    - [ ] **E6 `jadpo watch`** `opus · high`: area 17, "Watching code run:
      `jadpo watch`"; area 12, "Several changing calls in one action"; area
      14, "Commands for debugging, editors and help". Watching a route,
@@ -748,14 +742,7 @@ work below (Richard, 2026-11-08).
     - [x] **W2 Generated tests**: area 13, "Tests generated for each route" and its notes; compiler-runtime §2.5, "Generated tests".
     - [x] **W2b The generated erasure test**: area 13, "Tests generated for each route" and its notes; area 15, "Export"; compiler-runtime §2.5, "The generated erasure test", and §2.6, "Route tests on workerd".
     - [x] **W3 What a failed test reports**: area 13, "What a failed test reports" and its notes; compiler-runtime §2.5, "What a failed test reports".
-    - [ ] **J5 Publishing to Cloudflare Queues** `opus · high`: area 12,
-      "Publishing events outward" and "Events from outside"; area 11, "The
-      Cloudflare Queues driver"; area 14, "The Wrangler file". `publishing:`
-      through the Cloudflare Queues driver from a Workers deployable, its
-      producer in the Wrangler file, fed from the outbox after commit, at
-      least once, with the trace context attached. Done when an event a
-      Worker publishes reaches a queue under workerd.
-      Rows: area 12, "Publishing chosen public events outward".
+    - [x] **J5 Publishing to Cloudflare Queues**: area 12, "Publishing events outward", and its notes; area 11, "The Cloudflare Queues driver"; area 14, "The Wrangler file"; compiler-runtime, "Publishing to Cloudflare Queues".
     - [ ] **J5b Publishing through a package** `opus · high`: area 12,
       "Publishing events outward"; area 11, "Capabilities" and "How a
       package provides a capability". A package filling `publishing`, as

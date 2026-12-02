@@ -886,6 +886,14 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             corpus_project(&crate::publishing::files(), "compiled-publishing").expect("it checks"),
         ),
         (
+            "an event published to a Cloudflare queue".into(),
+            corpus_project(
+                &crate::publishing::queue_files(),
+                "compiled-queue-publishing",
+            )
+            .expect("it checks"),
+        ),
+        (
             "addresses customers register".into(),
             corpus_project(
                 &crate::outgoing_webhooks::files(),
@@ -1052,6 +1060,82 @@ fn export_project() -> PathBuf {
     corpus_project(&files, "compiled-export").expect("it checks")
 }
 
+/// A route test of area 7's todos that fails after its action wrote and
+/// its query read, so its compiled run's trace has both (chunk E5): added
+/// to the routes' own test file, whose `use` lines it reads.
+const KEPT_TRACE_TEST: &str = r#"
+test "a todo read back is not found" {
+    var basil: TodoView = create_todo(
+        CreateTodo {
+            title: "Water the basil"
+        }
+    )
+    var response: Response = request {
+        method: HttpMethod.get
+        path: "/todos/{todo_id}"
+        params: {
+            todo_id: basil.id
+        }
+    }
+    assert response.status == 404
+}
+"#;
+
+/// Area 7's todos with [`KEPT_TRACE_TEST`] among its own route tests,
+/// written into a folder of its own, `folder`.
+fn kept_trace_project(folder: &str) -> PathBuf {
+    let mut files = examples::projects()
+        .into_iter()
+        .find(|(name, _)| name == "docs/language/07-http.md todos")
+        .map(|(_, files)| files)
+        .expect("area 7's todos");
+    let (_, tests) = files
+        .iter_mut()
+        .find(|(path, _)| path == "domains/planning/routes/todos.test.jadpo")
+        .expect("its route tests");
+    tests.push_str(KEPT_TRACE_TEST);
+    corpus_project(&files, folder).expect("it checks")
+}
+
+/// The trace the differential run kept in the project at `folder` for
+/// [`KEPT_TRACE_TEST`] run `ran` (`compiled` or `workerd`), as `jadpo
+/// trace` shows it (area 13, "Keeping a failed test's database:
+/// `--keep-failed`"; chunk E5).
+fn kept_trace_shown(folder: &Path, ran: &str) -> String {
+    let kept: Vec<serde_json::Value> = fs::read_dir(folder.join("build/test/traces"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| fs::read_to_string(entry.path()).ok())
+                .filter_map(|text| serde_json::from_str(&text).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let document = kept
+        .iter()
+        .find(|document| {
+            document["test"]["name"] == "a todo read back is not found"
+                && document["test"]["ran"] == ran
+        })
+        .unwrap_or_else(|| panic!("no {ran} trace kept: {kept:?}"));
+    let id = document["traceId"].as_str().expect("its id");
+    let shown = jadpo(folder, &["trace", id]);
+    assert_eq!(shown.code, 0, "{}{}", shown.stdout, shown.stderr);
+    let shown = shown.stdout;
+    assert!(
+        shown.starts_with("test \"a todo read back is not found\""),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("  test      domains/planning/routes/todos.test.jadpo:"),
+        "{shown}"
+    );
+    assert!(shown.contains("create_todo"), "{shown}");
+    assert!(shown.contains("Todo.create"), "{shown}");
+    assert!(shown.contains("TodoView.get"), "{shown}");
+    shown
+}
+
 /// Every project of the specification corpus, the pages' and the
 /// teaching examples', built as modules of one crate (chunk 8.1j) and
 /// compared (chunks 8.1f to 8.1i): every one compiles (since chunk 8.1i,
@@ -1096,6 +1180,10 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
         "a key kept without key_ops".into(),
         corpus_project(&key_ops, "compiled-jwk-key-ops").expect("it checks"),
     ));
+    // A route test that fails, whose compiled run keeps its trace (chunk
+    // E5).
+    let kept_trace = kept_trace_project("compiled-kept-trace");
+    projects.push(("a failed test's kept trace".into(), kept_trace.clone()));
     let fuzzed = fuzzed_projects();
     projects.extend(fuzzed.iter().cloned());
     let (done, skipped) = compared(&projects, "corpus");
@@ -1238,6 +1326,11 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
     // run over a provider's list kept in the other store (chunk J2).
     assert_eq!(counted("runs kept in several stores"), Some((2, 2)));
     assert_eq!(counted("each kind of choice's paths"), Some((2, 2)));
+    // Area 7's tests and the one that fails, whose natively compiled run
+    // kept its trace for `jadpo trace` (chunk E5).
+    assert_eq!(counted("a failed test's kept trace"), Some((9, 8)));
+    let shown = kept_trace_shown(&kept_trace, "compiled");
+    assert!(shown.contains("  ran       natively compiled"), "{shown}");
     // A fixture file read, and a store told to fail a read and a write
     // (area 13, "Files").
     assert_eq!(
@@ -1470,6 +1563,12 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             "a person no test erases",
             corpus_project(&crate::generated_erasure::files(), "workerd-person"),
         ),
+        // A route test that fails, whose run inside workerd keeps its
+        // trace (chunk E5).
+        (
+            "a failed test's kept trace",
+            Some(kept_trace_project("workerd-kept-trace")),
+        ),
     ];
     let folders: Vec<PathBuf> = projects
         .iter()
@@ -1539,11 +1638,20 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             (3, 3),
             (6, 6),
             (3, 3),
-            (1, 1)
+            (1, 1),
+            (9, 8)
         ]
     );
+    // Its run inside workerd kept its trace for `jadpo trace` (chunk E5).
+    let kept_trace = projects
+        .iter()
+        .find(|(name, _)| *name == "a failed test's kept trace")
+        .and_then(|(_, folder)| folder.clone())
+        .expect("its folder");
+    let shown = kept_trace_shown(&kept_trace, "workerd");
+    assert!(shown.contains("  ran       inside workerd"), "{shown}");
     println!(
-        "compared on workerd: {} route and generated tests of {} projects with the interpreter's records, every one passing, in {:.0?}",
+        "compared on workerd: {} route and generated tests of {} projects with the interpreter's records, every one passing but the one meant to fail, in {:.0?}",
         counts.iter().map(|(tests, _)| tests).sum::<usize>(),
         counts.len(),
         started.elapsed()

@@ -470,28 +470,34 @@ fn tested<E: Executor>(
         // again with a crash at each boundary of each step it reached, and
         // must pass every time, its fake's effects those of the run
         // without one (area 13; chunk 7.5d).
-        return match crash_runs(&first.reached, &first.effects, |at, boundary| {
+        // The timeline of the last run with a crash, the one that failed
+        // the test when one did, kept as its trace (chunk E5).
+        let mut last = None;
+        let crashed = crash_runs(&first.reached, &first.effects, |at, boundary| {
             let ran = stored.run(Some((at, boundary)), None);
+            last = ran.timeline;
             CrashRun {
                 failure: ran.failure,
                 effects: ran.effects,
                 crashed: ran.crashed,
             }
-        }) {
-            None => None,
+        });
+        let failure = match crashed {
+            None => return None,
             Some(Crashed::Failed(point, mut failure)) => {
                 failure.crash = Some(point);
-                Some(failure)
+                failure
             }
-            Some(Crashed::Acted(point, effects)) => Some(Box::new(outcome::effects_differ(
+            Some(Crashed::Acted(point, effects)) => Box::new(outcome::effects_differ(
                 sources,
                 test,
                 point,
                 &first.effects,
                 &effects,
                 rerun,
-            ))),
+            )),
         };
+        return crate::kept_trace::keep(rerun, test, Some(failure), last);
     }
     let places = executor.places();
     let record = recording(kept.as_deref());
@@ -613,6 +619,10 @@ struct Ran {
     crashed: bool,
     /// What a generated test's requests were answered with.
     answers: Vec<test_run::Answer>,
+    /// A run with a crash's timeline, when the run keeps failed tests'
+    /// traces: kept as the test's trace once its crash is known to fail
+    /// it (chunk E5).
+    timeline: Option<Box<serde_json::Value>>,
 }
 
 impl<E: Executor> Stored<'_, E> {
@@ -638,7 +648,7 @@ impl<E: Executor> Stored<'_, E> {
                 record: record.clone(),
                 exchanges: self.exchanges,
                 erasing: self.erasing,
-                timeline: self.rerun.keep_trace && crash.is_none(),
+                timeline: self.rerun.keep_trace,
                 sandbox: self.sandbox,
                 random: self.rerun.random.as_deref(),
             },
@@ -679,13 +689,22 @@ impl<E: Executor> Stored<'_, E> {
             failure
         });
         let failure = crate::what_ran::tell(failure, test, &ran, places, self.sources);
-        let failure = crate::kept_trace::keep(self.rerun, test, failure, ran.timeline);
+        // A run with a crash keeps its trace once its crash is known to
+        // fail the test, with the crash (chunk E5).
+        let (failure, timeline) = match crash {
+            None => (
+                crate::kept_trace::keep(self.rerun, test, failure, ran.timeline),
+                None,
+            ),
+            Some(_) => (failure, ran.timeline),
+        };
         Ran {
             failure,
             reached: ran.reached,
             effects: ran.effects,
             crashed: ran.crashed,
             answers: ran.answers,
+            timeline,
         }
     }
 }
@@ -897,6 +916,7 @@ mod tests {
             seed: 1,
             project: std::path::PathBuf::new(),
             keep_trace: false,
+            ran: crate::kept_trace::Executed::Interpreted,
             random: None,
         };
         let sources: BTreeMap<String, String> = BTreeMap::new();

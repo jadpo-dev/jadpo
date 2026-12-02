@@ -5983,8 +5983,9 @@ a platform binding is a built-in driver. So:
   its calls in AWS's JSON protocol, signed with AWS Signature Version 4.
 - SNS and Pub/Sub push are webhooks, through a package with a handshake.
 - Cloudflare Queues is a built-in driver on Workers, a binding whose
-  consumer is generated into the Wrangler configuration. From a native
-  server it is a package, over its HTTP pull API. The driver is a
+  consumer, or producer for a queue the app publishes to, is generated
+  into the Wrangler configuration. From a native server it is a package,
+  over its HTTP pull API. The driver is a
   connection with `driver: Driver.cloudflare_queues`, `queue:` and
   `dead_letter_queue:` ([The Cloudflare Queues driver](#the-cloudflare-queues-driver)).
 - Kafka becomes a built-in driver in a later release.
@@ -6321,7 +6322,7 @@ support can't arise.
 | `cache` | `caches:` ([Caches](05-data.md#caches)) | Redis (Upstash, Valkey and ElastiCache through it, on Workers too); in memory, a warning in production and an error on Workers | No |
 | `files` | `File` fields, `store.read` and `store.put` ([Files](16-built-in-services.md#files)) | Disk, native only, one server; S3 (R2, B2, MinIO and the rest through its settings) | Only one that does the whole job |
 | `email` | `type X = EmailMessage`, emitted, and Jadpo's own emails ([Email](16-built-in-services.md#email)) | SMTP; the local inbox | Yes |
-| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; the local log in development and tests | Yes, later |
+| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Cloudflare Queues on Workers; the local log in development and tests | Yes, later |
 | `receiving` | Queue messages arriving as events | Cloudflare Queues on Workers; Kafka later | Yes (SQS, Pub/Sub pull) |
 | `schedules` | `schedule` ([Schedules](12-jobs-and-events.md#schedules)) | Timer; Cloudflare cron; external tick | No |
 | `search` | `search:` on an entity ([Search](16-built-in-services.md#search)) | PostgreSQL full-text search, the default | Yes (hosted engines) |
@@ -6332,7 +6333,8 @@ support can't arise.
 
 This table is the whole design. Built so far: `database` on PostgreSQL, `cache`
 on Redis and in memory, `email`, `receiving`, `schedules`, `ai`, `files` on the
-disk and S3, `search` on PostgreSQL and `publishing` through `Driver.webhook`.
+disk and S3, `search` on PostgreSQL and `publishing` through `Driver.webhook`
+and Cloudflare Queues.
 The others aren't built yet ([What is built](#what-is-built)).
 
 Some things are not capabilities:
@@ -8714,9 +8716,9 @@ and queues under [How queues are received](#how-queues-are-received).
 <!-- topic: the-cloudflare-queues-driver -->
 
 Use the Cloudflare Queues driver to receive a Cloudflare queue in an app
-deployed to Workers. Cloudflare pushes each batch of messages to the
-Worker, and each message becomes its event for your subscribers, as with
-any queue ([Queues](#queues)):
+deployed to Workers, or to publish your events to one. Cloudflare pushes
+each batch of messages to the Worker, and each message becomes its event
+for your subscribers, as with any queue ([Queues](#queues)):
 
 ```jadpo fragment
 // app.jadpo
@@ -8738,8 +8740,8 @@ connections: {
   at most 63 characters (Jadpo's own form, since Wrangler checks no queue
   name and takes any text). The two differ, and no two
   connections name one queue. It takes no `domains:`, since nothing but
-  `receiving:` reads it, and reaches no host, so the network report lists
-  none. Problems are `connection.key_missing`, `connection.key_invalid`
+  `receiving:` and `publishing:` use it, and reaches no host, so the
+  network report lists none. Problems are `connection.key_missing`, `connection.key_invalid`
   and `connection.value_invalid`; `receiving:` takes it as it takes a
   package's connection.
 - **A batch.** The Workers host's queue consumer, the Worker's `queue`,
@@ -8794,6 +8796,38 @@ connections: {
   setting names are Wrangler's own: `jadpo build` writes them into the
   Wrangler file as JSON, and Wrangler's `deploy --dry-run` accepts it
   without a warning.
+- **Publishing to a queue.** A connection `publishing:` names gives
+  `queue:` alone, since whatever consumes the queue owns its dead-letter
+  queue (`connection.key_invalid` for a `dead_letter_queue:`), and the
+  Worker sends each event it publishes there after the commit
+  ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)):
+
+  ```jadpo fragment
+  // app.jadpo
+  connections: {
+      partner_queue: {
+          driver: Driver.cloudflare_queues
+          queue: "parcel-events"
+      }
+  }
+  publishing: {
+      partner_queue: {
+          events: [ParcelPacked]
+      }
+  }
+  ```
+
+  Its producer is written into the Wrangler file under `queues: {
+  producers: [] }`, its `queue` and its `binding`, the connection's name
+  in capitals (`PARTNER_QUEUE`), as a rate-limiting binding is named; the
+  Worker calls `send()` on that binding with the event's JSON, content
+  type `json`, which settles once Cloudflare has written the message. A
+  queue the app receives is never one it publishes to
+  (`publishing.invalid`), since its messages would come back as the app's
+  own events, and no two connections name one queue. A native deployable
+  that runs `Trigger.subscribers`, where published events are delivered,
+  is refused the driver ([Targets](#targets)); a native server publishes
+  to a Cloudflare queue through a package over its HTTP API instead.
 - **Natively.** A server off Workers can't receive the binding: it reads
   no message from the queue, only the parked ones an operator retried.
   A native deployable that runs `Trigger.subscribers`, where the app's
