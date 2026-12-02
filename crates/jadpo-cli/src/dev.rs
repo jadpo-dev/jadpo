@@ -251,6 +251,23 @@ impl jadpo_runtime::call_log::CallLog for DevCalls {
         self.log.seen(seen);
     }
 
+    fn watched(&self, watched: &jadpo_runtime::call_log::Watched<'_>) {
+        let mut document = watched.document.clone();
+        // Each read named as the code calls it, as a request's are.
+        let known = match self.shared.known.lock() {
+            Ok(known) => Arc::clone(&known),
+            Err(poisoned) => Arc::clone(&poisoned.into_inner()),
+        };
+        crate::trace::name_reads(&mut document, &|file| known.texts.get(file).cloned(), None);
+        if let Some(object) = document.as_object_mut() {
+            object.insert(
+                "steps".to_string(),
+                crate::trace::json_of(&steps_json(watched.steps)),
+            );
+        }
+        self.shared.timelines.watched(document);
+    }
+
     fn attempt_ended(&self, attempt: &jadpo_runtime::call_log::DeliveryAttempt<'_>) {
         self.shared
             .timelines
@@ -370,10 +387,10 @@ impl Observer for Lines {
         {
             self.shared.timelines.captured(&captured);
         }
-        let document = timeline.and_then(|timeline| {
+        let document = timeline.as_deref().and_then(|timeline| {
             crate::trace::request_document(
                 answered,
-                &timeline,
+                timeline,
                 &known,
                 now,
                 steps_json(&response.steps),
@@ -382,6 +399,13 @@ impl Observer for Lines {
         let flags = match document {
             Some((document, flags)) => {
                 self.shared.timelines.request(&document);
+                // The request whole, with its values, for `jadpo watch`
+                // (chunk E6).
+                if let Some(timeline) = timeline.as_deref() {
+                    self.shared
+                        .timelines
+                        .watched(crate::watching::request_run(document, timeline));
+                }
                 flags
             }
             None => crate::trace::Flags::default(),

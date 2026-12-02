@@ -278,6 +278,10 @@ rules! {
         "The verifier won't start, for want of its credential or a sandbox to run packages in, or because it can't listen";
     CLI_VERSION_ARGUMENTS: "cli.version_arguments", area 14, Error, Agent,
         "A `jadpo version` command is given an argument, which it doesn't take";
+    CLI_WATCH_ARGUMENTS: "cli.watch_arguments", area 14, Error, Agent,
+        "A `jadpo watch` command names a kind of code it can't watch, or a route, action, query, subscriber, schedule, provider operation, domain or file the project doesn't have";
+    CLI_WATCH_TIMED_OUT: "cli.watch_timed_out", area 14, Error, Agent,
+        "A `jadpo watch` command's `--timeout` passed before `jadpo dev` ran what it watches as often as it waited for";
     CLI_WHY_ARGUMENTS: "cli.why_arguments", area 14, Error, Agent,
         "A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, a production log that doesn't hold the request, or more than one thing";
     CONFIGURATION_BINDING_EMPTY: "configuration.binding_empty", area 10, Error, Agent,

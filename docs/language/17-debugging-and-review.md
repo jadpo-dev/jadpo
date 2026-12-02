@@ -432,8 +432,8 @@ answered, replayed or in doubt
 ## Watching code run: `jadpo watch`
 <!-- topic: watching-code-run-jadpo-watch -->
 
-Not built yet. Your agent will be able to wait for one part of the code to
-run and then see its inputs and outputs, without reading whole logs.
+Your agent can wait for one part of the code to run and then see its
+inputs and outputs, without reading whole logs.
 
 ```text
 jadpo watch action shipping.book_collection --once --json
@@ -475,6 +475,60 @@ waits, and `--json` gives the same output as data.
 what was sent to providers, read from data that `jadpo dev` keeps out of
 git. Secrets are never shown. In production, only the spans are kept, with
 no values ([Telemetry](16-built-in-services.md#telemetry)).
+
+> **Built.** `jadpo dev` keeps each request, each attempt at a delivery
+> and each schedule's run whole in `build/dev/watched.jsonl`, the last
+> 500, readable by its owner alone: its timeline with each action's,
+> query's, write's and provider call's arguments and what it gave,
+> written as code writes a value ([Values in reports](#values-in-reports)),
+> a secret as `<redacted …>`. `jadpo watch <kind> <name>` watches from
+> the moment it starts, so a flow triggered after it is never missed.
+> An action, query, subscriber or schedule is named `<domain>.<name>`, or
+> by its own name when one domain declares it; a route by its method and
+> path as declared; a provider operation as the code calls it; a domain
+> by its folder; a file by its path. A route, subscriber or schedule
+> matches its whole run; an action, query or call each time it runs;
+> and a domain or file the run whose route, subscriber or schedule it
+> holds, or else each outermost step written in it. Each match prints
+> one block:
+>
+> ```text
+> $ jadpo watch action planning.add_todo --once
+> jadpo watch  action planning.add_todo · until 1 match
+>
+> Waiting for `jadpo dev` to run it; values are shown in full, on this machine only.
+>
+> ✓ action planning.add_todo  succeeded  4 ms  req_0b1e
+>   at        domains/planning/actions/add_todo.jadpo:6
+>   input     NewTodo { title: "Buy oat milk" }
+>   output    TodoView { id: "0192f0c4-…", title: "Buy oat milk", status: TodoStatus.open }
+>   write     Todo.create                 2 ms  1 row
+>   emitted   TodoAdded
+>
+> ✓ 1 match
+>
+> → jadpo trace req_0b1e  shows the whole request
+> ```
+>
+> The header goes to standard error; each match, the footer and the
+> next command to standard output. A failed run reads `✗ … failed
+> todo_already_done` with a `failure` line naming where it was raised,
+> a faulted one `✗ … fault internal_fault`, and a provider call inside
+> shows where its answer came from and how it ended (`3 ms  generated
+> ✓ answered`), each step its action reached under a record following
+> with its state. `--full` shows each value whole, and the arguments,
+> output and SQL of what ran inside. With `--json` each match is one
+> document on a line of its own: `kind`, `name`, `place`, `outcome`
+> (`succeeded`, `failed` or `faulted`), `code`, `failure`, `ms`, `input`
+> (each argument), `output`, `inside` (each step inside it, by `depth`,
+> with its values and statements), `steps`, `events`, `requestId`,
+> `traceId`, `at` and `run`, what the run was. A kind or name the
+> project doesn't have is
+> [`cli.watch_arguments`](../errors/cli.watch_arguments.md), naming the
+> nearest; a `--timeout` that passes before enough runs is
+> [`cli.watch_timed_out`](../errors/cli.watch_timed_out.md). The
+> [design notes](notes/17-debugging-and-review.md) record the choices
+> behind it.
 
 ## Provider calls in development: `jadpo calls`
 <!-- topic: provider-calls-in-development-jadpo-calls -->
@@ -542,7 +596,7 @@ at a provider, for that owner
 ([OAuth grants](11-integrations.md#oauth-grants)). `jadpo dev` refuses it
 today, as it does any flag it doesn't have (`cli.unknown_flag`).
 
-> **Built**, except `jadpo dev grants add` and `jadpo watch call`. Each
+> **Built**, except `jadpo dev grants add`. Each
 > call also appears in its request's `jadpo trace`. `jadpo dev` logs each provider call as it ends in
 > `build/dev/calls.jsonl`, and logs an answer from a recording as
 > `recording`. `jadpo calls` reads that file. Here is the plain list after
@@ -1289,4 +1343,4 @@ personal value in a report follows the rules for
 | `jadpo traces`, `metrics` and `logs` | Built: what `jadpo dev` keeps of each request's telemetry, filtered by route, action, domain, failure, slowness, request and path, and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). |
 | Path coverage in `jadpo test` | Built: the footer counts the paths the run's tests took, `--full` lists each under its route with how it was answered, the tests that took it and its key, and `--json` gives the same; with `--production`, production path counts as an input, the paths production took that no test takes and those it hasn't used for 90 days. |
 | Recording failing requests and `jadpo replay` | Built: `JADPO_RECORD_FAILING_REQUESTS=true` logs each failing request as `request.recorded`, its personal data as keyed hashes, from either executor on a native server or on Workers; `jadpo replay` reads it from a log file or standard input and runs it as a route test it never saves, on a throwaway database with fakes, its clock and random bytes, and compares the status, code and path. |
-| `jadpo watch`; production counts in review and query cost | Partly built: the approval report says the queries a change adds to each route, schedule and subscriber, and with `--production` how much of what production uses the change touches ([Production in review](#production-in-review), [Query cost of a change](#query-cost-of-a-change)). Not built yet: `jadpo watch`. |
+| `jadpo watch`; production counts in review and query cost | Built: `jadpo watch` waits for a route, action, query, subscriber, schedule, provider operation, domain or file to run in `jadpo dev` and shows each run with its values in full ([Watching code run](#watching-code-run-jadpo-watch)); the approval report says the queries a change adds to each route, schedule and subscriber, and with `--production` how much of what production uses the change touches ([Production in review](#production-in-review), [Query cost of a change](#query-cost-of-a-change)). |
