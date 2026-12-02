@@ -1,0 +1,4 @@
+/// What the staff are told.
+type StaffMessage = Output {
+    said: Text
+}

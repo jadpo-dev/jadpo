@@ -1,0 +1,5 @@
+/// What someone who works on the app may do.
+type StaffRole = Enum {
+    admin
+    support
+}
