@@ -330,8 +330,9 @@ error: `jadpo.lock` was edited by hand: `Postcodes.v2` 2.1.0 had another digest 
 check failed: 1 error, 2 files
 ```
 
-`(human)` there tells your coding agent to stop and ask you, since
-restoring the package throws away the change made to it.
+`(human)` at the end of the `next:` line tells your coding agent to stop
+and ask you which fix you want, because the choice is yours to make: it
+decides whether the change to the package's files is kept.
 
 A view that Jadpo could have written, such as one whose `status 200` reads
 `status 201`, is never this error, however it came about: it is
