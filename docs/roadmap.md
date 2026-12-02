@@ -367,13 +367,7 @@ work below (Richard, 2026-11-08).
      event from a build made by an older release is explained with its path.
      Rows: area 17, "Mapped `.jadpo` stacks and `jadpo incident`"; area 18,
      "`jadpo incident`".
-   - [ ] **E5 Kept traces from compiled and workerd test runs**
-     `opus · high`: area 13, "Keeping a failed test's database:
-     `--keep-failed`"; area 17, "The request timeline in `jadpo dev`". A
-     failed test run compiled or under workerd, and a run with a crash at a
-     step boundary, keeping its trace in `build/test/traces/` as an
-     interpreted run does. Done when `jadpo trace` opens each kind.
-     Rows: area 13, "The trace `--keep-failed` keeps".
+   - [x] **E5 Kept traces from compiled and workerd test runs**: area 13, "Keeping a failed test's database: `--keep-failed`" and its "What is built", and its notes, "Traces kept from compiled runs and runs with a crash"; compiler-runtime §2.5, "Differential test".
    - [ ] **E6 `jadpo watch`** `opus · high`: area 17, "Watching code run:
      `jadpo watch`"; area 12, "Several changing calls in one action"; area
      14, "Commands for debugging, editors and help". Watching a route,

@@ -13,7 +13,8 @@
 //! `connect()`, a crash to make and whether to keep a record, and for a
 //! test the compiler generated, what it runs in place of a body: a route
 //! test's requests, or the person entity whose erasure it runs (area 13,
-//! "Tests generated for each route"; chunk W2b). The Worker runs it as `jadpo test` runs one
+//! "Tests generated for each route"; chunk W2b), and whether to keep its
+//! timeline for a failed test's trace (chunk E5). The Worker runs it as `jadpo test` runs one
 //! ([`jadpo_runtime::test_run::once`]): on a host of its own holding those
 //! stores, their statements kept in the record, with every file kept in
 //! memory and every email caught, as a test's host has them, no randomness
@@ -21,7 +22,8 @@
 //! used. It answers what the run did ([`Answered`]): the record's lines,
 //! the rows, how it ended, the fakes' use, the steps it reached and what
 //! its keyed calls did, so the runner judges it and crashes it again as it
-//! judges and crashes a run of its own.
+//! judges and crashes a run of its own; and its timeline when asked, which
+//! the runner keeps as the trace of a test that fails (chunk E5).
 //!
 //! The program is made once per isolate, with the settings a test run
 //! reads (`test:` values, defaults, and throwaway secrets from Web Crypto),
@@ -77,6 +79,9 @@ pub struct Asked {
     pub requests: Vec<Requested>,
     /// For the test generated for a person entity, its name.
     pub erasing: Option<String>,
+    /// Whether to keep the run's timeline, for a failed test's trace
+    /// (chunk E5).
+    pub timeline: bool,
 }
 
 impl Asked {
@@ -94,6 +99,7 @@ impl Asked {
             "record": self.record.map(|key| key.iter().map(|byte| format!("{byte:02x}")).collect::<String>()),
             "requests": self.requests.iter().map(requested_json).collect::<Vec<_>>(),
             "erasing": self.erasing,
+            "timeline": self.timeline,
         })
         .to_string()
     }
@@ -141,6 +147,7 @@ impl Asked {
                     .collect::<Result<_, _>>()?,
             },
             erasing: at(&value, "erasing").as_str().map(str::to_string),
+            timeline: at(&value, "timeline").as_bool().unwrap_or(false),
         })
     }
 }
@@ -246,6 +253,9 @@ pub struct Answered {
     /// The most of the module's own stack, in bytes, in use as a callable
     /// was entered during the run ([`jadpo_runtime::deepest_stack`]).
     pub stack: usize,
+    /// Its timeline as a document, when [`Asked::timeline`] asked for one
+    /// ([`jadpo_runtime::timeline::document`]; chunk E5).
+    pub timeline: Option<Value>,
 }
 
 impl Answered {
@@ -273,6 +283,7 @@ impl Answered {
                 "body": answer.body,
             })).collect::<Vec<_>>(),
             "stack": self.stack,
+            "timeline": self.timeline,
         })
         .to_string()
     }
@@ -346,6 +357,10 @@ impl Answered {
             stack: match at(&value, "stack") {
                 Value::Null => 0,
                 stack => number(stack, "stack")?,
+            },
+            timeline: match at(&value, "timeline") {
+                Value::Null => None,
+                timeline => Some(timeline.clone()),
             },
         })
     }
@@ -466,7 +481,7 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
     let exchanges = test_run::exchanges(executor, &asked.key, &asked.requests)?;
     let record = asked.record.map(|key| Rc::new(Record::new(key)));
     let once = Once {
-        timeline: false,
+        timeline: asked.timeline,
         key: &asked.key,
         callable,
         order: asked.order,
@@ -514,6 +529,7 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
         effects: ran.effects,
         answers: ran.answers,
         stack: jadpo_runtime::deepest_stack(),
+        timeline: ran.timeline.map(|timeline| *timeline),
     })
 }
 
@@ -731,6 +747,7 @@ mod tests {
                 },
             ],
             erasing: None,
+            timeline: false,
         };
         assert_eq!(Asked::read(&asked.to_json()), Ok(asked));
         let without = Asked {
@@ -742,6 +759,7 @@ mod tests {
             record: None,
             requests: Vec::new(),
             erasing: Some("User".into()),
+            timeline: true,
         };
         assert_eq!(Asked::read(&without.to_json()), Ok(without));
         let answered = Answered {
@@ -766,6 +784,7 @@ mod tests {
                 body: "{\"error\":{}}".into(),
             }],
             stack: 1_310_720,
+            timeline: Some(json!({ "schemaVersion": 1, "spans": [] })),
         };
         assert_eq!(Answered::read(&answered.to_json()), Ok(answered));
         assert!(Asked::read("{\"program\": \"one\"}").is_err());
