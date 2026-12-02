@@ -349,15 +349,7 @@ work below (Richard, 2026-11-08).
      test makes.
      Rows: area 17, "The request timeline and `jadpo trace`", "`jadpo
      call`".
-   - [ ] **E3 The rest of `jadpo why`** `opus · high`: area 17, "`jadpo
-     why`: why the language decided something"; area 9, "The system and
-     `actions:` lines"; area 8, "How a session started". A role or a field
-     on a line under root `policy { actions: }` explained rather than said
-     to be unread; how a role's holder signed in, which `requires:` asks
-     for; and a production log event, read from an exported log as `jadpo
-     incident` reads one. Done when each answers with the `.jadpo` place
-     that decided it.
-     Rows: area 17, "The other forms of `jadpo why`".
+   - [x] **E3 The rest of `jadpo why`**: area 17, "`jadpo why`: why the language decided something" and its "What is built", and its notes, "How `jadpo why` explains action lines, sign-in and production"; area 14, "Commands for debugging, editors and help"; `cli.why_arguments`.
    - [ ] **E4 `jadpo incident` for another release's build** `opus · high`:
      area 17, "Production incidents after the code has changed"; area 18, "A
      production incident traced to source"; area 14, "Fetching a release".
