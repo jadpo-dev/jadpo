@@ -51,6 +51,8 @@ pub enum Session {
     /// `jadpo traces`, `metrics` or `logs` with `--follow`, until it is
     /// stopped.
     Follow(Box<crate::telemetry::FollowArgs>),
+    /// `jadpo watch`, until it has what it waits for or is stopped.
+    WatchCode(Box<crate::watching::WatchCodeArgs>),
 }
 
 /// Everything a command's `run` function receives.
@@ -365,6 +367,16 @@ pub(crate) fn finish(
                 stderr: String::new(),
                 code: 0,
                 session: Some(Session::Follow(args)),
+            };
+        }
+        Reply::Session(Session::WatchCode(mut args)) => {
+            args.json = json;
+            args.choice = choice;
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::WatchCode(args)),
             };
         }
         Reply::Session(Session::Preview(mut args)) => {

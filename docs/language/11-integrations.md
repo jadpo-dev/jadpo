@@ -5268,7 +5268,7 @@ record ends.
   recording) and checks that the end state and the fake's effects match the
   run without one; this is on by default. `jadpo dev` and
   `jadpo deliveries show` list each step as sent (with its key), answered,
-  replayed or in doubt, and `jadpo watch` will once it is built.
+  replayed or in doubt, and so does `jadpo watch`.
 
 ```text
 $ jadpo deliveries show d_7Q2

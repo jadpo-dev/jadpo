@@ -7153,8 +7153,9 @@ release-please's and dist's workflows make releases
   an id. `jadpo check` writes each deployable's target and build id, with
   the commit and whether the tree was modified, in the manifest. `jadpo
   incident` therefore needs only `check` of the stamped commit with the
-  stamped compiler, not rustc: it keeps each commit's build ids and
-  placed declarations in `build/incident/<commit>.json` (chunk E0e).
+  stamped compiler, not rustc, fetching that release when it isn't the
+  one running: it keeps each commit's build ids, placed declarations and
+  decoded paths in `build/incident/<commit>.json` (chunks E0e and E4).
 - **Toolchain pinning.** Each Jadpo release pins one Rust toolchain and
   ships the runtime crates' `Cargo.lock`. `jadpo build` writes a
   `rust-toolchain.toml` into the generated crate, builds `--locked` and
