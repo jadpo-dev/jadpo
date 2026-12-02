@@ -429,20 +429,7 @@ work below (Richard, 2026-11-08).
      its records. Done when a reindex after the index is emptied answers
      every search as before.
      Rows: area 16, "Search"; area 14, "Commands".
-   - [ ] **C5 Bot protection** `opus · high`: area 16, "Bot protection";
-     area 1, "What `application { }` holds"; area 13, "Fakes for
-     integrations"; area 17, "Packages and services that need a person". The
-     `bot_check` capability and `application { bot_check: }`, a route's and
-     a generated feature's `bot_check: true`, the token in `X-Bot-Check`
-     checked before the action within the deadline, `bot_check_failed`,
-     Jadpo's own magic-link and privacy requests checked too, a provider
-     that can't be reached failing closed unless an acceptance lets requests
-     through, listed in the approval report, the local driver passing every
-     check in `jadpo dev` and tests, and a test scripting
-     `bot_check_failed`. Done when a route refuses a failed token and passes
-     a good one through a package's fake on both executors.
-     Rows: area 16, "Bot protection"; area 1, "`application { }`'s
-     sections"; area 13, "Integration fakes"; area 17, "`jadpo approval`".
+   - [x] **C5 Bot protection**: area 16, "Bot protection" and "How a package checks a token", and its notes, "Bot protection, as built"; area 13, "Bot checks"; area 18, "Acceptances"; compiler-runtime, "Bot checks".
    - [ ] **C6 Documents rendered to HTML** `opus · high`: area 16,
      "Documents"; area 1, "The layout in detail"; area 2, "Other built-in
      types". The `Document` base, a domain's `documents/` folder with each

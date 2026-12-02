@@ -1,0 +1,131 @@
+# `bot_check.settings_invalid`
+
+An application's `bot_check:`, or a route's, is invalid, or a route asks for a check with no connection to make it.
+
+## Why Jadpo refuses it
+
+A route with `bot_check: true` has the challenge widget's token checked
+before it runs, through the package `application { bot_check: }` names,
+such as Cloudflare Turnstile's. With no connection named, or one that
+can't check a token, every request would get through unchecked while
+the route looks protected, so Jadpo stops at the setting instead.
+
+## What it looks like
+
+The demo-request route asks for a check, and `app.jadpo` names no
+connection to make it through.
+
+```jadpo check project=e-bot-check-settings-invalid file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=e-bot-check-settings-invalid file=policy.jadpo hidden
+use sales
+
+policy {
+    actions: {
+        sales.request_demo: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid file=domains/sales/types/demo_form.jadpo hidden
+/// A demo request.
+type DemoForm = Input {
+    company: Text {
+        max_length: 80
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid file=domains/sales/types/demo_received.jadpo hidden
+/// A demo request taken.
+type DemoReceived = Output {
+    company: Text {
+        max_length: 80
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid file=domains/sales/actions/request_demo.jadpo hidden
+use sales/types { DemoForm, DemoReceived }
+
+/// Takes a demo request.
+action request_demo(form: DemoForm) -> DemoReceived {
+    return DemoReceived {
+        company: form.company
+    }
+}
+```
+
+`domains/sales/routes/demo_requests.jadpo`:
+
+```jadpo check project=e-bot-check-settings-invalid file=domains/sales/routes/demo_requests.jadpo expect=bot_check.settings_invalid
+use sales/actions { request_demo }
+use sales/types { DemoForm, DemoReceived }
+
+/// Demo requests, which scripts can't send.
+routes DemoRequests {
+    prefix: /demo-requests
+
+    POST / {
+        authentication: RouteAuthentication.none
+        input: DemoForm
+        output: DemoReceived
+        status: SuccessStatus.created
+        run: request_demo(input)
+        bot_check: true
+    }
+}
+```
+
+```text output
+error: `bot_check: true` has no connection to check through
+ --> domains/sales/routes/demo_requests.jadpo:14:20
+   |
+14 |         bot_check: true
+   |                    ^^^^ no `bot_check:` in `app.jadpo`
+  reason: A route's token is checked by the package `application { bot_check: { connection: } }` names, such as Cloudflare Turnstile's; with none named, every request would get through unchecked.
+  next: Add `bot_check: { connection: <name> }` to `application { }` in `app.jadpo`, naming a connection to a package that provides `bot_check` (agent)
+  rule: bot_check.settings_invalid
+  help: https://jadpo.dev/docs/errors/bot_check.settings_invalid
+
+check failed: 1 error, 6 files
+```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
+
+## How to fix it
+
+**Name the connection the check goes through.** Connect the package
+that checks a token, and name it in `bot_check:`. In `app.jadpo`:
+
+```jadpo fragment
+application {
+    connections: {
+        turnstile: {
+            package: Turnstile.v0
+            credential: config.turnstile_secret
+        }
+    }
+    bot_check: {
+        connection: turnstile
+    }
+}
+```
+
+The browser shows the provider's widget and sends its token in the
+`X-Bot-Check` header. A request without one, or with one the provider
+doesn't pass, is refused with `bot_check_failed` before the action
+runs.
+
+**If the route needs no check**, remove `bot_check: true`. Every public
+route already has a rate limit, which slows a script but doesn't stop
+one.
+
+## Related
+
+- [Bot protection](../language/16-built-in-services.md#bot-protection)
+- [How a package checks a token](../language/16-built-in-services.md#how-a-package-checks-a-token)
+- [Bot checks in tests](../language/13-testing.md#bot-checks)

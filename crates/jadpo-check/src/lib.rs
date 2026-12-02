@@ -20,6 +20,7 @@ pub mod approval;
 pub mod assets;
 pub mod batches;
 pub mod born_names;
+pub mod bot_check;
 mod bulk_sends;
 pub mod caches;
 mod case;
@@ -506,6 +507,8 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(receiving::mappings(db, project).problems.iter().cloned());
         out.extend(mail::mappings(db, project).problems.iter().cloned());
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
+        out.extend(bot_check::mappings(db, project).problems.iter().cloned());
+        out.extend(bot_check::settings(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
         out.extend(receiving::receiving(db, project).problems.iter().cloned());
         out.extend(

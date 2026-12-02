@@ -488,9 +488,9 @@ the page that covers each:
 | `field_encryption_key:` | The key encrypted fields are sealed with | [Encrypted fields](15-personal-data.md#encrypted-fields) |
 | `privacy:` | Where the erasure log is kept, and the data requests people make, with their routes and emails | [Data requests](15-personal-data.md#data-requests) |
 | `telemetry:` | Where traces, metrics and logs are sent | [Telemetry](16-built-in-services.md#telemetry) |
+| `bot_check:` | The connection bot checks are made through, and whether a request passes while its provider is down | [Bot protection](16-built-in-services.md#bot-protection) |
 
-Four more aren't built yet: `bot_check:`
-([Bot protection](16-built-in-services.md#bot-protection)), `documents:`
+Three more aren't built yet: `documents:`
 ([Documents](16-built-in-services.md#documents)), `grants:`
 ([OAuth grants](11-integrations.md#oauth-grants)) and
 `scanning:` ([Image variants and scanning](16-built-in-services.md#image-variants-and-scanning)). Each is
@@ -1212,7 +1212,7 @@ The compiler builds this layout, with each rule's real output under
 | Definition before use | Built: `jadpo fmt` writes each file's declarations before the first one that uses them, and `jadpo fmt --check` fails on a file out of that order. |
 | Referenced assets | Built: `layout.asset_unreferenced` for a file in `domains/` or `shared/` that isn't Jadpo and that no declaration refers to, with the ways [Built-in services](16-built-in-services.md#email) and [AI](21-ai.md) refer to one ([Tests and other files](#tests-and-other-files)). Each way still to be built, such as documents' templates and search mappings, refers to its files when it is. |
 | Jadpo version | Built: `application { jadpo: "X.Y" }`, with `toolchain.version_newer` refusing a project on a later line, `toolchain.version_older` one on an earlier line, each naming the release to install, and `toolchain.version_invalid`; the installed `jadpo` runs the release the line or `jadpo.lock`'s pin names ([Which jadpo runs](14-tooling.md#which-jadpo-runs)). `jadpo new` writes the line of the `jadpo` that ran it. |
-| `application { }`'s sections | Partly built: the one list of sections ([What `application { }` holds](#what-application---holds)), `semantic.application_section_unknown` for any other, with the edit to the section a near miss meant. Not built yet: the four more it names, each `toolchain.not_built_yet` where it is written. |
+| `application { }`'s sections | Partly built: the one list of sections ([What `application { }` holds](#what-application---holds)), `semantic.application_section_unknown` for any other, with the edit to the section a near miss meant. Not built yet: the three more it names, each `toolchain.not_built_yet` where it is written. |
 | Packages | Built: the root `packages/` and `jadpo.lock`, `shared/providers/`, packages checked as `shared/` is, `use packages/<name>`, and the reachable-from-public rule (`visibility.public_reaches_private`) in domains and packages; [External services](11-integrations.md) records the choices. |
 
 ## Errors

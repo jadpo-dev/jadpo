@@ -839,6 +839,7 @@ file (below).
 | A column or table dropped, an entity removed, an entity moved to another store | `DataChange` | [Removing data](05-data.md#removing-data) |
 | Any widening of who can do what, however it arises | `PolicyChange` | [Policy](09-policy.md) |
 | A sign-in setting loosened past its limit | `PolicyChange` | [Magic links](08-identity.md#settings) |
+| A bot check that lets requests through while its provider is down | `PolicyChange` | [Bot protection](16-built-in-services.md#bot-protection) |
 | Any change to how a role must be signed in to, tighter or looser, or a role's line added or removed | `PolicyChange` | [Roles that need a way in](09-policy.md#roles-that-need-a-way-in) |
 | A git location added to, or widened in, `packages:`'s `own_sources:` | `PolicyChange` | [Installing safely](11-integrations.md#installing-safely) |
 | A domain created or renamed | `DomainChange` | [Domains](01-project-layout-and-modules.md#domains) |
@@ -884,6 +885,7 @@ Each change the compiler reports, and the subject it names:
 | `PolicyChange.field_copied` | `"desk.Macro.body -> desk.Reply.body"`, a guard's `"desk.Customer.blocked -> desk.CustomerBlocked"`, or a total's `"news.Cheer.story_id -> news.Story.cheers"` | An acceptance approves storing the first field in the second, which people may read who may not read the first, letting every caller learn whether a guard on the field raises the failure ([What else shows a field](09-policy.md#what-else-shows-a-field)), or a total showing the records its reference counts, or a field it tests or sums ([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)); a new `copy` line in the access record |
 | `PolicyChange.call_ungranted_declined` | `lending.borrow` | A new `decline policy.call_ungranted:`, on the declaration it sits above |
 | `PolicyChange.sign_in_loosened` | `magic_link.expires_after` | A setting past its limit and looser than before |
+| `PolicyChange.bot_check_loosened` | `bot_check.pass_when_unreachable` | `bot_check:` now lets requests through while its provider can't be reached, which `access.jadpo_record`'s `bot_check <connection>` entry says |
 | `PolicyChange.scopes_loosened` | `external_token`, `OAuthScope.notes_read`, `notes.Note.read` | `external_token:`'s `scopes:` removed, a declared scope reading another scope-token, or an effect naming a scope it didn't, or another ([Scopes](09-policy.md#scopes)) |
 | `PolicyChange.role_requirements_changed` | `desk.StaffRole.admin` | A role's `requires:` line changed, tighter or looser, or a role's line added or removed |
 | `PolicyChange.own_source_added` | `"github.com/acme/"` | An entry in `packages:`'s `own_sources:` that wasn't there, or one that now covers more; not one below an entry already there, which lets nothing new in |

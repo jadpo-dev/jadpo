@@ -6371,6 +6371,23 @@ re-sealed and counted with the sealed fields (`purge::reseals`). The
 network report's row and `network.jadpo_record`'s host, one an entity,
 come from `connections::Row::registered`.
 
+**Bot checks** (area 16, "Bot protection"; chunk C5).
+`jadpo_check::bot_check` reads `application { bot_check: }` and each
+package's `provides/bot_check.jadpo`, and `model` resolves the mapping for
+the connection; `jadpo_plan` makes it the route table's
+`bot_check: Option<BotCheckPlan>` (each setting and the operation by
+number) once a route checks, and sets `RoutePlan::bot_check` on routes with
+`bot_check: true` and on the generated magic-link and data requests. The
+runtime's HTTP component checks before dispatch in `run_route`, raced with
+the deadline: `jadpo_runtime::bot_check::check` asks the host's driver for
+the connection, and where it `checks_bots()`, the local driver of tests and
+`jadpo dev` (`LocalBotChecks`, which a test's `fakes: { bot_check: }`
+scripts through `calls::fake`), answers there; otherwise the package's
+operation is called as `provider::call` calls any, its input built from the
+token, `Ctx::client` and settings and read back through its codec, and the
+verdict and score read from the answer. Both executors share it, the
+compiled corpus's "bot checks" project proving the same records.
+
 **Files and a file's run** (area 16; area 12, "How a file's run is kept"). The `files` capability's
 first part is on the seam: `jadpo_runtime::files` sends a store's `put`
 (a keyed call, its key `jadpo_std::files::key_for` made from the

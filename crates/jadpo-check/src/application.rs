@@ -16,7 +16,7 @@ use crate::tree::{self, node_span};
 
 /// The sections `application { }` holds and this compiler builds, in the
 /// order the error lists them, each read by its area's check.
-pub const SECTIONS: [&str; 21] = [
+pub const SECTIONS: [&str; 22] = [
     // Area 1: the Jadpo release line.
     "jadpo",
     // Area 8: the app's name, and how long a revoked caller may act.
@@ -51,15 +51,13 @@ pub const SECTIONS: [&str; 21] = [
     // written (`crate::privacy`).
     "field_encryption_key",
     "privacy",
+    // Area 16: the connection bot checks are made through.
+    "bot_check",
 ];
 
 /// The sections an area page decides that this compiler doesn't build,
 /// each with why accepting it would mislead.
-pub const NOT_BUILT: [(&str, &str); 4] = [
-    (
-        "bot_check",
-        "Checking a challenge token before a route or Jadpo's own public endpoints run is bot protection, which isn't built yet: accepted, every request would get through.",
-    ),
+pub const NOT_BUILT: [(&str, &str); 3] = [
     (
         "documents",
         "Turning the documents Jadpo renders into PDFs through a `documents` connection isn't built yet: accepted, no document would be made.",

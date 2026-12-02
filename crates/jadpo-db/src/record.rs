@@ -136,6 +136,9 @@ pub const ACCESS: Kind = Kind {
         "copy",
         "sign_in",
         "own_source",
+        // The bot check, and whether it lets requests through while its
+        // provider can't be reached (chunk C5).
+        "bot_check",
         // The scopes external tokens are narrowed to (chunk N2).
         "scopes",
     ],

@@ -235,6 +235,9 @@ pub fn document(
     let webhooks = crate::webhooks::declared_in(db, project, api);
     // A bulk email's unsubscribe (chunk L2e).
     let unsubscribe = super::served::unsubscribe_api(db, project).as_deref() == Some(api);
+    // Jadpo's own magic-link and data requests are checked for bots once
+    // `bot_check:` names a connection (area 16; chunk C5).
+    let bot_check = crate::bot_check::settings(db, project).connection.is_some();
     if routes.is_empty()
         && passkeys.is_none()
         && magic_links.is_none()
@@ -381,6 +384,9 @@ pub fn document(
                 .collect();
             let entry = paths.entry(path).or_insert_with(Value::object);
             let mut operation = magic_link_operation(step, &mut failure_schemas);
+            if step == jadpo_std::http::MagicLinkStep::Request && bot_check {
+                bot_checked(&mut operation, &mut failure_schemas);
+            }
             operation.set(
                 "x-jadpo-rate-limit",
                 limit_extension(&super::limit::magic_link(step, magic)),
@@ -410,6 +416,9 @@ pub fn document(
                     .collect();
                 let entry = paths.entry(path).or_insert_with(Value::object);
                 let mut operation = privacy_operation(step, &mut failure_schemas);
+                if step == jadpo_std::http::PrivacyStep::Request && bot_check {
+                    bot_checked(&mut operation, &mut failure_schemas);
+                }
                 operation.set(
                     "x-jadpo-rate-limit",
                     limit_extension(&super::limit::privacy(step)),
@@ -2348,6 +2357,61 @@ fn inputs(
     parameters
 }
 
+/// The schema name of a bot-checked route's refusal (area 16, "Bot
+/// protection"; chunk C5).
+const BOT_CHECK_FAILED: &str = "BotCheckFailed";
+
+/// When a bot-checked route answers `bot_check_failed`.
+const BOT_CHECK_FAILED_WHEN: &str = "The request came without the challenge widget's token in `X-Bot-Check`, or with one its provider didn't pass; nothing ran.";
+
+/// The `X-Bot-Check` header a bot-checked route reads (area 16).
+fn bot_check_parameter() -> Value {
+    let mut parameter = Value::object();
+    parameter.set("name", jadpo_std::bot_check::HEADER);
+    parameter.set("in", "header");
+    parameter.set(
+        "description",
+        "The token the challenge widget gave the browser, checked with its provider before anything runs; each token is used once.",
+    );
+    parameter.set("required", true);
+    let mut schema = Value::object();
+    schema.set("type", "string");
+    schema.set("maxLength", jadpo_std::bot_check::TOKEN_LIMIT as i64);
+    parameter.set("schema", schema);
+    parameter
+}
+
+/// A generated operation Jadpo checks for bots once `bot_check:` names a
+/// connection (area 16, "Bot protection"): it reads `X-Bot-Check`, and
+/// answers 403 `bot_check_failed`.
+fn bot_checked(operation: &mut Value, failure_schemas: &mut BTreeMap<String, Value>) {
+    failure_schemas.insert(
+        BOT_CHECK_FAILED.to_string(),
+        envelope(jadpo_std::bot_check::FAILED, BOT_CHECK_FAILED_WHEN, None),
+    );
+    let mut parameters: Vec<Value> = operation
+        .get("parameters")
+        .and_then(Value::as_array)
+        .map(<[Value]>::to_vec)
+        .unwrap_or_default();
+    parameters.push(bot_check_parameter());
+    operation.set("parameters", parameters);
+    let mut responses = operation
+        .get("responses")
+        .cloned()
+        .unwrap_or_else(Value::object);
+    if responses.get("403").is_none() {
+        responses.set(
+            "403",
+            response(
+                &format!("Fails with `{}`.", jadpo_std::bot_check::FAILED),
+                Some(reference(BOT_CHECK_FAILED)),
+            ),
+        );
+    }
+    operation.set("responses", responses);
+}
+
 /// The schema name of a confirmed route's refusal (area 8).
 const CONFIRMATION_REQUIRED: &str = "ConfirmationRequired";
 
@@ -2508,6 +2572,12 @@ fn operation(
         parameter.set("schema", schema);
         parameters.push(parameter);
         out.set("x-jadpo-confirm", jadpo_std::Confirmation::Passkey.name());
+    }
+    // The challenge widget's token, checked before it runs (area 16, "Bot
+    // protection").
+    if route.bot_check {
+        parameters.push(bot_check_parameter());
+        out.set("x-jadpo-bot-check", true);
     }
     // Every write honours an `Idempotency-Key` (area 7, "Idempotent writes").
     let writes = route.method != jadpo_std::HttpMethod::Get;
@@ -2712,6 +2782,17 @@ fn operation(
         by_status.entry("403".to_string()).or_default().push((
             jadpo_std::http::CONFIRMATION_REQUIRED.to_string(),
             CONFIRMATION_REQUIRED.to_string(),
+        ));
+    }
+    // A request whose challenge token didn't pass (area 16).
+    if route.bot_check {
+        failure_schemas.insert(
+            BOT_CHECK_FAILED.to_string(),
+            envelope(jadpo_std::bot_check::FAILED, BOT_CHECK_FAILED_WHEN, None),
+        );
+        by_status.entry("403".to_string()).or_default().push((
+            jadpo_std::bot_check::FAILED.to_string(),
+            BOT_CHECK_FAILED.to_string(),
         ));
     }
     // A store that can't answer, or a change found as the action commits

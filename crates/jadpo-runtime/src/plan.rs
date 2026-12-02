@@ -542,6 +542,16 @@ impl<'a> Plan<'a> {
         self.events?.emails.connection.as_deref()
     }
 
+    /// The connection bot checks are made through (area 16, "Bot
+    /// protection"; chunk C5), whose local driver a test's host and
+    /// `jadpo dev` give in its place.
+    pub fn bot_check_connection(self) -> Option<&'a str> {
+        self.routes?
+            .bot_check
+            .as_ref()
+            .map(|plan| plan.connection.as_str())
+    }
+
     /// Every connection mail goes through, `email:`'s and bulk mail's
     /// (chunk L2e): what a test's host catches the mail of.
     pub fn mail_connections(self) -> Vec<&'a str> {

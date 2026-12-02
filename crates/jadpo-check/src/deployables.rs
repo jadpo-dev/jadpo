@@ -728,6 +728,9 @@ pub enum Via {
     /// It keeps a query's cache there, or clears it as it writes (area 5,
     /// "Caches"; chunk Q9).
     Caches,
+    /// It checks the requests it answers for bots through it, the
+    /// connection `bot_check:` names (area 16, "Bot protection"; chunk C5).
+    BotChecks,
 }
 
 impl Via {
@@ -751,6 +754,7 @@ impl Via {
             Via::Caches => {
                 "by keeping its queries' results there and clearing them as it writes".to_string()
             }
+            Via::BotChecks => "by checking the requests it answers for bots".to_string(),
         }
     }
 }
@@ -899,6 +903,13 @@ fn reach(
         && let Some((store, _)) = &crate::rate_limits::rate_limits(db, project).store
     {
         connection(&mut out, store, Via::RateLimits);
+    }
+    // The requests it answers are checked for bots through the connection
+    // `bot_check:` names (chunk C5).
+    if !deployable.serves.is_empty()
+        && let Some(checking) = &crate::bot_check::settings(db, project).connection
+    {
+        connection(&mut out, checking, Via::BotChecks);
     }
     let packages = &crate::connections::package_connections(db, project).connections;
     if deployable.runs.subscribers {

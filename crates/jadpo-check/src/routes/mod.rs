@@ -50,7 +50,7 @@ const OUTPUT_ONLY: &str = "A route returns only an `Output` type (area 2), a `Li
 
 /// What a route entry may hold, in the order `jadpo fmt` writes them
 /// (area 14, "Formatting").
-pub const ROUTE_ITEMS: [&str; 11] = [
+pub const ROUTE_ITEMS: [&str; 12] = [
     "authentication",
     "confirm",
     "rate_limit",
@@ -62,6 +62,7 @@ pub const ROUTE_ITEMS: [&str; 11] = [
     "deadline",
     "run",
     "settle",
+    "bot_check",
 ];
 
 /// What a route group holds besides its routes.
@@ -230,6 +231,9 @@ pub struct RouteModel {
     /// their own passkeys before it runs (`confirm: Confirmation.passkey`,
     /// area 8).
     pub confirm: bool,
+    /// Whether the widget's token in `X-Bot-Check` is checked before it
+    /// runs (`bot_check: true`, area 16, "Bot protection"; chunk C5).
+    pub bot_check: bool,
     /// The limit it writes with `rate_limit:` (area 16, "Rate limits"), or
     /// `rate_limit: none`; its API's, or the defaults, when `None`.
     pub rate_limit: Option<limit::Written>,
@@ -1453,17 +1457,6 @@ impl Reader<'_> {
     /// An item a route or group doesn't take, with the one it probably
     /// means.
     fn unknown_word(&mut self, span: Span, written: &str, known: &[&str], what: &str) {
-        // Decided (area 16, "Bot protection"), not built: refused as such
-        // rather than as a misspelling.
-        if written == "bot_check" && what == "route" {
-            self.out.push(
-                Diagnostic::new(&rule::TOOLCHAIN_NOT_BUILT_YET, "A route's `bot_check:` isn't built yet")
-                    .at(span, "decided, not built")
-                    .reason("Checking a challenge token before a route runs is area 16's bot protection, which isn't built yet: accepted, every request would get through.")
-                    .next("Leave `bot_check:` out for now"),
-            );
-            return;
-        }
         let renamed = match written {
             "success" => Some((
                 "status",
@@ -1768,6 +1761,11 @@ impl Reader<'_> {
             Some(member) => self.confirm(member)?,
             None => false,
         };
+        // `bot_check:` (area 16, "Bot protection").
+        let bot_check = match items.get("bot_check") {
+            Some(member) => self.bot_check(member)?,
+            None => false,
+        };
         // `input:`.
         let input = items
             .get("input")
@@ -2036,6 +2034,7 @@ impl Reader<'_> {
             authentication: self.authentication,
             caller: self.caller.as_ref().map(|(kind, _)| *kind),
             confirm,
+            bot_check,
             rate_limit,
             run,
             settle: settle.map(|(settle, _, _)| settle),
@@ -2087,6 +2086,42 @@ impl Reader<'_> {
     /// `confirm:`: `Confirmation.passkey` (area 8, "Confirm one request
     /// with a passkey"), the only way a route asks a person to confirm a
     /// request. Anything else is refused, never read as no confirmation.
+    /// `bot_check:`: `true` or `false`; `true` needs `application {
+    /// bot_check: }` to name the connection the check is made through.
+    fn bot_check(&mut self, member: &ast::Member) -> Option<bool> {
+        let span = member
+            .value()
+            .map_or_else(|| self.span(member), |value| self.span(&value));
+        let flag = match member.value().as_ref().map(crate::types::Const::from_expr) {
+            Some(crate::types::Const::Bool(flag)) => flag,
+            _ => {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::BOT_CHECK_SETTINGS_INVALID,
+                        "A route's `bot_check:` isn't `true` or `false`",
+                    )
+                    .at(span, "not a flag")
+                    .reason("`bot_check: true` checks the challenge widget's token, sent in the `X-Bot-Check` header, before the route runs; a route without it isn't checked.")
+                    .next("Write `bot_check: true`, or remove it"),
+                );
+                return None;
+            }
+        };
+        if flag && !crate::bot_check::written(self.db, self.project) {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::BOT_CHECK_SETTINGS_INVALID,
+                    "`bot_check: true` has no connection to check through",
+                )
+                .at(span, "no `bot_check:` in `app.jadpo`")
+                .reason("A route's token is checked by the package `application { bot_check: { connection: } }` names, such as Cloudflare Turnstile's; with none named, every request would get through unchecked.")
+                .next("Add `bot_check: { connection: <name> }` to `application { }` in `app.jadpo`, naming a connection to a package that provides `bot_check`"),
+            );
+            return None;
+        }
+        Some(flag)
+    }
+
     fn confirm(&mut self, member: &ast::Member) -> Option<bool> {
         let value = member.value();
         let read = value.as_ref().and_then(|value| {

@@ -621,6 +621,10 @@ fn said(change: &str, family: &Family) -> (&'static str, &'static str) {
             "loosening sign-in past its limit weakens it",
             "Past its limit, a setting makes guessing or reusing a sign-in link or code easier.",
         ),
+        compare::BOT_CHECK_LOOSENED => (
+            "letting requests through while the bot check's provider is down weakens it",
+            "While the provider can't be reached, a script's requests run as a person's would, with no check at all.",
+        ),
         "PolicyChange.role_requirements_changed" => (
             "changing how a role must be signed in to needs a person",
             "Who keeps the role, and where their access is revoked, follows from it, whether it is tighter or looser.",

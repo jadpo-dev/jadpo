@@ -410,6 +410,27 @@ pub fn fake(
             Called::defect(ctx, "a store of files no test's store stands in for", at)
         };
     }
+    // The bot check's answers (area 13, "Bot checks"; chunk C5): its
+    // test's local driver takes them in order.
+    if operation == jadpo_std::bot_check::CHECK {
+        ctx.at(at);
+        let answer = match answer {
+            FakeAnswer::Unavailable => Answer::Unavailable,
+            FakeAnswer::Failed(word) => Answer::Failed(word),
+            _ => return Called::defect(ctx, "a bot check told something it can't answer", at),
+        };
+        let Some(frame) = ctx.frames().first().copied() else {
+            return Called::defect(ctx, "a bot check scripted outside a test", at);
+        };
+        let told = ctx.host().capability(connection).is_some_and(|driver| {
+            driver.checks_bots() && driver.script(connection, operation, answer, frame)
+        });
+        return if told {
+            Called::Value(Value::Unit)
+        } else {
+            Called::defect(ctx, "a bot check no test's local driver stands in for", at)
+        };
+    }
     let given = match answer {
         FakeAnswer::Value(value) => Script::Value(value),
         FakeAnswer::Failed(code) => Script::Failed(code),
