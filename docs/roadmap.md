@@ -358,15 +358,7 @@ work below (Richard, 2026-11-08).
      incident` reads one. Done when each answers with the `.jadpo` place
      that decided it.
      Rows: area 17, "The other forms of `jadpo why`".
-   - [ ] **E4 `jadpo incident` for another release's build** `opus · high`:
-     area 17, "Production incidents after the code has changed"; area 18, "A
-     production incident traced to source"; area 14, "Fetching a release".
-     Fetching the release of Jadpo a build names when it isn't this one, as
-     the launcher fetches a pinned release, and decoding the event's path
-     number on the incident screen, as `jadpo path` draws it. Done when an
-     event from a build made by an older release is explained with its path.
-     Rows: area 17, "Mapped `.jadpo` stacks and `jadpo incident`"; area 18,
-     "`jadpo incident`".
+   - [x] **E4 `jadpo incident` for another release's build**: area 17, "Production incidents after the code has changed" and its "What is built", and its notes, "How `jadpo incident` rebuilds another release's build and draws its path"; area 18, "Production builds" and "A production incident traced to source"; area 14, "Fetching a release".
    - [ ] **E5 Kept traces from compiled and workerd test runs**
      `opus · high`: area 13, "Keeping a failed test's database:
      `--keep-failed`"; area 17, "The request timeline in `jadpo dev`". A
