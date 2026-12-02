@@ -111,6 +111,9 @@ pub(crate) enum Target {
     Upload,
     /// `sessions.start` or `sessions.end` (area 8).
     Session(jadpo_std::http::SessionOp),
+    /// An operation on the addresses the records of the entity its site
+    /// names register for outgoing webhooks (area 16; chunks C1b and C1c).
+    Webhooks(jadpo_std::http::SessionOp),
     /// `batches.each`, by the number its site decodes, or with `None`
     /// `batches.status` and `batches.cancel` (area 12, chunk 6.4).
     Batch(jadpo_std::batch::BatchOp, Option<u32>),
@@ -573,6 +576,18 @@ impl<'p> Machine<'p> {
                 callee: Callee::Files { connection, .. },
                 ..
             }) => Some(connection.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The entity whose records' addresses the operation called at `at`
+    /// reaches (area 16; chunk C1c); `None` for any other call.
+    pub fn webhooks_entity(&self, at: SiteId) -> Option<&'p str> {
+        match &self.site(at)?.node {
+            Node::Expr(Expr::Call {
+                callee: Callee::Webhooks { entity, .. },
+                ..
+            }) => Some(entity.name()),
             _ => None,
         }
     }
@@ -1367,6 +1382,7 @@ impl<'p> Machine<'p> {
                     | Target::Download
                     | Target::Upload
                     | Target::Session(_)
+                    | Target::Webhooks(_)
                     | Target::Batch(..)
                     | Target::Files(..)
                     | Target::Provider
@@ -2674,6 +2690,16 @@ impl<'p> Machine<'p> {
             Callee::Session(op) => {
                 self.tasks.push(Task::Invoke {
                     target: Target::Session(*op),
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
+            // An entity's webhook addresses, in the action's transaction.
+            Callee::Webhooks { op, .. } => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::Webhooks(*op),
                     count: args.len(),
                     at: id,
                     then: None,

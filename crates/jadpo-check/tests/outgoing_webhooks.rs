@@ -6,7 +6,9 @@
 //! and `remove_webhook` are typed, only an action calls them, and each is
 //! limited by the record's grants. The secrets are sealed, so the app
 //! names a field key, and the one runtime-owned exception is listed once
-//! in the network report and kept in `network.jadpo_record`.
+//! in the network report and kept in `network.jadpo_record`. The records
+//! of more than one entity may register addresses (chunk C1c), each
+//! entity's events naming a record of its own.
 
 use crate::support;
 
@@ -203,23 +205,92 @@ fn the_operations_belong_to_the_webhooks_entity_and_an_action() {
     );
 }
 
+/// A seller's own payouts, which the addresses a seller registers hear of.
+const PAID: &str = "use market/entities { Seller }\n\n/// A seller was paid.\npublic type PayoutSent = Event {\n    wire_name: \"payout.sent\"\n    seller_id: Seller.id\n    paid_at: Instant\n}\n";
+
+const PAY: &str = "use market/entities { Seller }\nuse market/events { PayoutSent }\n\n/// Pays a seller.\naction pay_out(seller_id: Seller.id) -> Unit {\n    emit PayoutSent {\n        seller_id: seller_id\n        paid_at: clock.now\n    }\n}\n";
+
+const ADD_SELLERS: &str = "use market/entities { Seller }\n\n/// Registers an address a seller's payouts go to.\naction add_seller_webhook(seller_id: Seller.id, url: Url) -> WebhookSecret {\n    return Seller.register_webhook(seller_id, url)\n}\n";
+
+/// `Seller` registering addresses too, for `events`.
+fn seller_with(events: &str) -> String {
+    SELLER
+        .replace(
+            "    policy: {",
+            &format!("    webhooks: {{\n        events: [{events}]\n    }}\n\n    policy: {{"),
+        )
+        .replace(
+            "use market/types { Handle }",
+            &format!("use market/events {{ {events} }}\nuse market/types {{ Handle }}"),
+        )
+}
+
+/// The market with sellers' addresses hearing of their payouts beside
+/// shops' hearing of their orders.
+fn two(changes: &[(&str, &str)]) -> Vec<String> {
+    let seller = seller_with("PayoutSent");
+    let mut all = vec![
+        ("domains/market/entities/seller.jadpo", seller.as_str()),
+        ("domains/market/events/payout_sent.jadpo", PAID),
+        ("domains/market/actions/pay_out.jadpo", PAY),
+        (
+            "domains/market/actions/add_seller_webhook.jadpo",
+            ADD_SELLERS,
+        ),
+    ];
+    all.extend_from_slice(changes);
+    problems(&all)
+}
+
 #[test]
-fn one_entitys_records_register_addresses() {
-    let second = SELLER.replace(
-        "    policy: {",
-        "    webhooks: {\n        events: [OrderPlaced]\n    }\n\n    policy: {",
+fn a_second_entitys_records_register_addresses_of_their_own() {
+    assert_eq!(two(&[]), Vec::<String>::new());
+    // One event may go to the addresses of both records it names, each
+    // by its own field.
+    let both = seller_with("OrderPlaced, PayoutSent");
+    let placed = PLACED.replace(
+        "use market/entities { Shop }",
+        "use market/entities { Seller, Shop }",
     );
-    let second = second.replace(
-        "use market/types { Handle }",
-        "use market/events { OrderPlaced }\nuse market/types { Handle }",
+    let placed = placed.replace(
+        "    shop_id: Shop.id\n",
+        "    shop_id: Shop.id\n    seller_id: Seller.id\n",
     );
-    let found = problems(&[("domains/market/entities/seller.jadpo", &second)]);
-    assert!(
-        found.iter().any(|problem| problem.contains(
-            "domains/market/entities/shop.jadpo toolchain.not_built_yet: `Seller` and `Shop` both register addresses for outgoing webhooks"
-        )),
+    let place = "use market/entities { Seller, Shop }\nuse market/events { OrderPlaced }\n\n/// Places an order.\naction place_order(shop_id: Shop.id, seller_id: Seller.id) -> Unit {\n    emit OrderPlaced {\n        shop_id: shop_id\n        seller_id: seller_id\n        placed_at: clock.now\n    }\n}\n";
+    assert_eq!(
+        two(&[
+            ("domains/market/entities/seller.jadpo", &both),
+            ("domains/market/events/order_placed.jadpo", &placed),
+            ("domains/market/actions/place_order.jadpo", place),
+        ]),
+        Vec::<String>::new()
+    );
+    // Each entity's events name a record of its own.
+    let theirs = seller_with("OrderPlaced, PayoutSent");
+    let found = two(&[("domains/market/entities/seller.jadpo", &theirs)]);
+    assert_eq!(
+        with_rule(&found, "publishing.invalid"),
+        [
+            "domains/market/entities/seller.jadpo publishing.invalid: `OrderPlaced` names no `Seller` to send to"
+        ],
         "{found:?}"
     );
+    // Each entity's operations are its own.
+    let crossed = ADD_SELLERS.replace(
+        "Seller.register_webhook(seller_id",
+        "Shop.register_webhook(seller_id",
+    );
+    let found = two(&[("domains/market/actions/add_seller_webhook.jadpo", &crossed)]);
+    assert!(
+        found
+            .iter()
+            .any(|problem| problem.contains("add_seller_webhook.jadpo type.")),
+        "a seller's id isn't a shop's: {found:?}"
+    );
+}
+
+#[test]
+fn no_connection_takes_the_exceptions_name() {
     let clashing = APP.replace(
         "        main: {\n            driver: Driver.postgres\n        }\n",
         "        main: {\n            driver: Driver.postgres\n        }\n        outgoing_webhooks: {\n            driver: Driver.postgres\n        }\n",
@@ -229,6 +300,61 @@ fn one_entitys_records_register_addresses() {
         found.iter().any(|problem| problem
             .contains("publishing.invalid: A connection can't be called `outgoing_webhooks`")),
         "{found:?}"
+    );
+}
+
+/// Two entities' records registering addresses: the exception is listed
+/// once for each, and the record keeps a host for each, so the change
+/// that adds the second needs a person too.
+#[test]
+fn each_entity_registering_addresses_is_listed_in_the_network_report() {
+    let seller = seller_with("PayoutSent");
+    let files = files(&[
+        ("domains/market/entities/seller.jadpo", &seller),
+        ("domains/market/events/payout_sent.jadpo", PAID),
+        ("domains/market/actions/pay_out.jadpo", PAY),
+        (
+            "domains/market/actions/add_seller_webhook.jadpo",
+            ADD_SELLERS,
+        ),
+    ]);
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let db = jadpo_db::Database::default();
+    let project = support::project(&db, Layout::Project, &files);
+    let report = jadpo_check::connections::report(&db, project);
+    let rows: Vec<&str> = report
+        .markdown
+        .lines()
+        .filter(|line| line.starts_with("| `outgoing_webhooks`"))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "| `outgoing_webhooks` | any public HTTPS address a `Seller` registers | always | runtime outgoing webhooks: public HTTPS addresses only, checked as each is reached, no redirects | `market` |",
+            "| `outgoing_webhooks` | any public HTTPS address a `Shop` registers | always | runtime outgoing webhooks: public HTTPS addresses only, checked as each is reached, no redirects | `market` |",
+        ],
+        "{}",
+        report.markdown
+    );
+    assert!(
+        report
+            .markdown
+            .contains("each address a `Seller` or a `Shop` registers is reached"),
+        "{}",
+        report.markdown
+    );
+    let record = jadpo_check::acceptances::network::record_text(&db, project)
+        .clone()
+        .flatten()
+        .expect("a record");
+    assert!(
+        record.contains(
+            "connection outgoing_webhooks\n    for outgoing webhooks\n    host addresses Seller registers\n    host addresses Shop registers\n"
+        ),
+        "{record}"
     );
 }
 

@@ -192,6 +192,7 @@ pub fn file_loading(db: &dyn Db, project: Project, file: File) -> BTreeMap<Key, 
                 // (area 12).
                 Fact::Function(_)
                 | Fact::Session(_)
+                | Fact::Webhooks(..)
                 | Fact::Emits(_)
                 | Fact::Batch(_)
                 | Fact::Runs(_)

@@ -142,7 +142,10 @@ pub fn mentions(db: &dyn Db, project: Project, file: File) -> Mentions {
                 | Callee::Schedule { schedule: key, .. } => {
                     found.names.insert(host_of(key));
                 }
-                Callee::Object(key) | Callee::Variant(key) | Callee::Entity { entity: key, .. } => {
+                Callee::Object(key)
+                | Callee::Variant(key)
+                | Callee::Entity { entity: key, .. }
+                | Callee::Webhooks { entity: key, .. } => {
                     found.names.insert(host_of(key));
                 }
                 Callee::Construct(ty) => {

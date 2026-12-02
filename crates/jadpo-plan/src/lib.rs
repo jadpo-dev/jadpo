@@ -426,8 +426,10 @@ fn events_plan(
     // Each event the addresses customers register receive, with the
     // subscriber that posts it to each address the record it names has:
     // tried as a subscriber is by default, then left for an operator (area
-    // 16, "Outgoing webhooks"; chunk C1b).
-    if let Some(entity) = &jadpo_check::outgoing::webhooks(db, project).entity {
+    // 16, "Outgoing webhooks"; chunk C1b). Each entity whose records
+    // register addresses has its own (chunk C1c), so an event two entities
+    // list is delivered to each one's addresses apart.
+    for entity in &jadpo_check::outgoing::webhooks(db, project).entities {
         for event in &entity.events {
             let subscriber = SubscriberPlan {
                 key: jadpo_std::outgoing::subscriber(&entity.entity, event.key.as_str()),
@@ -437,6 +439,7 @@ fn events_plan(
                 ),
                 event: event.key.as_str().to_string(),
                 target: Target::Webhooks {
+                    entity: entity.entity.clone(),
                     type_name: event.type_name.clone(),
                     holder: event.holder.clone(),
                 },
@@ -497,7 +500,7 @@ fn events_plan(
         erasure,
         privacy,
         // The planner's, set where the routes' plans are made.
-        webhooks: None,
+        webhooks: Vec::new(),
     }
 }
 
@@ -2023,8 +2026,9 @@ impl Plan {
             &setting_number,
             running,
         );
-        // What the webhooks entity's operations run, which a deployable
-        // serving its routes needs whether or not it delivers (chunk C1b).
+        // What each webhooks entity's operations run, which a deployable
+        // serving its routes needs whether or not it delivers (chunks C1b
+        // and C1c).
         events.webhooks = webhooks;
         // Each store's share of an erasure clears everything every cache
         // holds (area 15, "What erasure reaches"; chunk Q9).

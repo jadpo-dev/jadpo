@@ -567,6 +567,14 @@ pub enum Callee {
     Caller(jadpo_std::http::PrincipalKind),
     /// `sessions.start(user_id)` or `sessions.end()` in an action (area 8).
     Session(jadpo_std::http::SessionOp),
+    /// `Entity.register_webhook(id, url)`, `Entity.webhooks(id)` or
+    /// `Entity.remove_webhook(webhook_id)` in an action (area 16,
+    /// "Outgoing webhooks"; chunks C1b and C1c): an operation generated on
+    /// the entity whose records register the addresses.
+    Webhooks {
+        entity: Key,
+        op: jadpo_std::http::SessionOp,
+    },
     /// `batches.each(...)`, `batches.status(run)` or `batches.cancel(run)`
     /// in an action (area 12, "Batches"): `each`'s arguments are its
     /// `from:` (the call of its query, whose arguments are saved with the
@@ -728,7 +736,7 @@ impl Callee {
             | Callee::LibraryFunction(key)
             | Callee::Object(key)
             | Callee::Variant(key) => Some(key),
-            Callee::Entity { entity, .. } => Some(entity),
+            Callee::Entity { entity, .. } | Callee::Webhooks { entity, .. } => Some(entity),
             Callee::Schedule { schedule, .. } => Some(schedule),
             Callee::PackageAction { action, .. } => Some(action),
             Callee::Std(_)
