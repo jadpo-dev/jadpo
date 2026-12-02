@@ -254,6 +254,42 @@ pub const API_ACTIONS: &[Value] = &[Value {
     description: "Rewrite each API's record from the routes",
 }];
 
+/// What `jadpo watch` watches (area 17).
+pub const WATCH_KINDS: &[Value] = &[
+    Value {
+        name: "route",
+        description: "A route, by its method and path: `POST /widgets`",
+    },
+    Value {
+        name: "action",
+        description: "An action: `widgets.make_widget`",
+    },
+    Value {
+        name: "query",
+        description: "A query: `widgets.find_widget`",
+    },
+    Value {
+        name: "subscriber",
+        description: "A subscriber's deliveries",
+    },
+    Value {
+        name: "schedule",
+        description: "A schedule's runs",
+    },
+    Value {
+        name: "call",
+        description: "A provider operation: `stripe.payment_intents.create`",
+    },
+    Value {
+        name: "domain",
+        description: "Everything a domain's code runs",
+    },
+    Value {
+        name: "file",
+        description: "Everything one file's code runs",
+    },
+];
+
 /// The kinds of test (area 13, "Kinds of test"); route and schedule tests
 /// come with their areas.
 pub const KINDS: &[Value] = &[
@@ -2416,6 +2452,100 @@ pub static COMMANDS: &[Command] = &[
         arguments_rule: &rule::CLI_TRACE_ARGUMENTS,
         raises: &[&rule::TOOLCHAIN_PROJECT_NOT_FOUND],
         run: commands::trace,
+    },
+    Command {
+        name: "watch",
+        synonyms: &[],
+        group: "Look things up",
+        summary: "Wait for code to run and show it",
+        description: "Waits for one part of the code to run in `jadpo dev` on this machine and \
+                      shows each run of it (area 17): a route, action, query, subscriber, schedule, \
+                      provider operation (`call`), domain or file, named as the compiler knows it. \
+                      Each match shows the step that ran: its inputs, its output or failure, the \
+                      queries, writes and calls inside it with their times and values, each step's \
+                      state, the events it emitted and its request id, which `jadpo trace` opens. \
+                      Values are shown in full, read from what `jadpo dev` keeps out of git, never a \
+                      secret. It watches from the moment it is run, so start it in the background, \
+                      trigger the flow, and wait for it to end: `--once` ends it after the first \
+                      match, `--count` after that many, and `--timeout` when that long passes, \
+                      which is an error when it saw too few. `--json` gives each match as a \
+                      document on a line of its own.",
+        arguments: &[
+            Argument {
+                name: "kind",
+                description: "What to watch",
+                required: true,
+                values: Values::Fixed(WATCH_KINDS),
+            },
+            Argument {
+                name: "name",
+                description: "Its name as the compiler knows it",
+                required: true,
+                values: Values::Fixed(&[]),
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--failed",
+                value: None,
+                description: "Show only runs that failed",
+                values: &[],
+            },
+            Flag {
+                name: "--faulted",
+                value: None,
+                description: "Show only runs that faulted",
+                values: &[],
+            },
+            Flag {
+                name: "--once",
+                value: None,
+                description: "Stop after the first match",
+                values: &[],
+            },
+            Flag {
+                name: "--count",
+                value: Some("n"),
+                description: "Stop after this many matches",
+                values: &[],
+            },
+            Flag {
+                name: "--timeout",
+                value: Some("duration"),
+                description: "Stop when this long has passed, as `30s`",
+                values: &[],
+            },
+            Flag {
+                name: "--full",
+                value: None,
+                description: "Show values whole, and what ran inside",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Wait for an action's next run, as data, then stop",
+                command: "jadpo watch action widgets.make_widget --once --json",
+            },
+            Example {
+                description: "Show everything a domain runs",
+                command: "jadpo watch domain billing",
+            },
+            Example {
+                description: "Show each failed call to a provider operation",
+                command: "jadpo watch call stripe.payment_intents.create --failed",
+            },
+            Example {
+                description: "Show what a file's code does when it runs",
+                command: "jadpo watch file domains/widgets/actions/make_widget.jadpo",
+            },
+        ],
+        arguments_rule: &rule::CLI_WATCH_ARGUMENTS,
+        raises: &[
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+            &rule::CLI_WATCH_TIMED_OUT,
+        ],
+        run: commands::watch,
     },
     Command {
         name: "incident",

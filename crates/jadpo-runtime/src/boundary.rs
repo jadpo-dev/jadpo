@@ -687,7 +687,16 @@ pub async fn action<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Out
         site: crate::Frame::ENTRY,
     };
     let begun = ctx.span_begin(crate::spans::Kind::Action, Some(frame));
+    // Its values, for `jadpo watch` (chunk E6).
+    if ctx.watching() {
+        ctx.timeline_input(begun, body.args());
+    }
     let outcome = bounded(ctx, body).await;
+    if let Outcome::Value(value) = &outcome
+        && ctx.watching()
+    {
+        ctx.timeline_output(begun, value);
+    }
     ctx.span_end(begun, None, ended(&outcome));
     outcome
 }

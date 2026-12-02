@@ -2994,9 +2994,8 @@ run resumed under a changed build still stops as `diverged`.
 Fakes honour keys and can answer `lost` and `in_use`. `jadpo test` runs
 every multi-step test again with a crash at each step boundary, on by
 default ([Fakes for integrations](13-testing.md#fakes-for-integrations)).
-`jadpo dev` and `jadpo deliveries show` list each step's state, and
-`jadpo watch` will once it is built
-([Debugging](17-debugging-and-review.md)).
+`jadpo dev`, `jadpo deliveries show` and `jadpo watch` list each step's
+state ([Debugging](17-debugging-and-review.md)).
 
 ### Providers that take no key
 
@@ -4292,7 +4291,7 @@ These limits may change once they have been measured on real runs.
 | Everything else on this page | Built. |
 | Publishing chosen public events outward | Partly built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried, and through `Driver.cloudflare_queues` to a queue from a Worker. Not built yet: through a package, to SQS, Pub/Sub, or Cloudflare Queues from a native server ([Publishing events outward](#publishing-events-outward)). |
 | `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Partly built: both walk the list a page at a time. Not built yet: a `batches.each` whose `each:` action makes outside calls, which is `toolchain.not_built_yet` ([How a run is kept](#how-a-run-is-kept)). |
-| Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Partly built: each step under its action in `jadpo trace`, with where its answer came from and its state. Not built yet: in `jadpo watch`. |
+| Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Not built yet: waits for [telemetry](16-built-in-services.md). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |
 
