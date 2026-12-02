@@ -77,6 +77,12 @@ pub struct Reach {
     pub runs: Option<String>,
     /// Whether it gives `runs:` at all.
     pub runs_written: bool,
+    /// `runs: { port: }`, the port its service listens on inside its
+    /// container, when it is one (chunk K11).
+    pub port: Option<u16>,
+    /// `runs: { asks: }`, the hosts its service asks to reach, as written
+    /// (chunk K11).
+    pub asks: Vec<String>,
     /// Its credential scheme, `bearer`, when it sends one.
     pub credential: Option<String>,
     /// `credential_header:`, the header `CredentialScheme.header` sends the
@@ -238,6 +244,9 @@ pub struct PackageConnection {
     pub erasure_key: Option<ErasureKey>,
     /// `max_concurrent:`, lowering its package's (chunk 7.6c).
     pub max_concurrent: Option<u32>,
+    /// `outbound:`, the hosts its package's service asks for that the
+    /// connection grants it, in the order written (chunk K11).
+    pub outbound: Vec<String>,
     pub reach: Reach,
 }
 
@@ -333,6 +342,63 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
                 }
             }
         }
+    }
+    out
+}
+
+/// Each host a package's service asks for that its connection doesn't
+/// grant (area 11, "Services"; chunk K11), named with the line that grants
+/// it, at the connection's name. Apart from [`connection_problems`], since
+/// a decline answers it and the connection reads cleanly either way. A
+/// service the connection gives `host:` for runs elsewhere, so Jadpo grants
+/// it nothing.
+#[salsa::tracked(returns(ref))]
+pub fn asks_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for connection in &package_connections(db, project).connections {
+        let reach = &connection.reach;
+        if !reach.runs_written || connection.host.is_some() {
+            continue;
+        }
+        // A host that isn't one is the package's mistake, reported there.
+        let ungranted: Vec<&String> = reach
+            .asks
+            .iter()
+            .filter(|host| jadpo_std::services::host_name(host))
+            .filter(|host| !connection.outbound.contains(host))
+            .collect();
+        if ungranted.is_empty() {
+            continue;
+        }
+        let package = &connection.package;
+        let named: Vec<String> = ungranted.iter().map(|host| format!("`{host}`")).collect();
+        let line: Vec<String> = connection
+            .outbound
+            .iter()
+            .chain(ungranted.iter().copied())
+            .map(|host| format!("\"{host}\""))
+            .collect();
+        let (path, start, end) = &connection.name_at;
+        out.push(
+            Diagnostic::new(
+                &rule::CONNECTION_ASKS_NOT_GRANTED,
+                format!(
+                    "`{package}`'s service asks to reach {}, which `{}` doesn't grant",
+                    crate::and_list(&named),
+                    connection.name
+                ),
+            )
+            .at(Span::new(path.clone(), *start, *end), "not granted")
+            .reason(format!(
+                "A service Jadpo runs reaches no host outside the machine until its connection grants it, and a new grant is a new outside host the app can send data to, which needs a person's acceptance. `{package}` says its service needs {} to work fully.",
+                crate::and_list(&named)
+            ))
+            .next(format!(
+                "Grant it with `outbound: [{}]` on `{}` once a person agrees the service may reach it",
+                line.join(", "),
+                connection.name
+            )),
+        );
     }
     out
 }
@@ -578,10 +644,28 @@ pub fn reach(db: &dyn Db, project: Project, home: &PackageHome) -> Option<Reach>
             }
             Some("runs") => {
                 reach.runs_written = true;
-                reach.runs = tree::members(member.block())
-                    .iter()
-                    .find(|(key, _)| name_text(key).as_deref() == Some("image"))
-                    .and_then(|(_, inner)| text_of(inner));
+                for (key, inner) in tree::members(member.block()) {
+                    match name_text(&key).as_deref() {
+                        Some("image") => reach.runs = text_of(&inner),
+                        Some("port") => {
+                            reach.port = whole(&inner).and_then(|port| u16::try_from(port).ok());
+                        }
+                        Some("asks") => {
+                            if let Some(Const::List(items)) =
+                                inner.value().as_ref().map(Const::from_expr)
+                            {
+                                reach.asks = items
+                                    .into_iter()
+                                    .filter_map(|item| match item {
+                                        Const::Str(text) => Some(text),
+                                        _ => None,
+                                    })
+                                    .collect();
+                            }
+                        }
+                        _ => {}
+                    }
+                }
             }
             Some("protocol") => {
                 reach.protocol = member.value().map(|value| {
@@ -1000,6 +1084,7 @@ impl Reader<'_> {
             polls: Vec::new(),
             erasure_key: None,
             max_concurrent: None,
+            outbound: Vec::new(),
             reach: reach.clone(),
         };
         let mut given: BTreeSet<String> = BTreeSet::new();
@@ -1101,6 +1186,24 @@ impl Reader<'_> {
                         read.host = self.host(member, out);
                     }
                 }
+                "outbound" => {
+                    if reach.runs_written {
+                        read.outbound = self.outbound(member, &package, reach, out);
+                    } else {
+                        out.push(
+                            self.not_taken(key_span, "outbound", &package)
+                                .reason(format!(
+                                    "`outbound:` grants a service Jadpo runs the hosts its package asks for, and `{package}` runs no service: {}",
+                                    if reach.hosts {
+                                        "its `hosts:` say where its API is."
+                                    } else {
+                                        "the connection's `host:` says where it is."
+                                    }
+                                ))
+                                .next("Remove `outbound:`"),
+                        );
+                    }
+                }
                 other if KEYS.contains(&other) => {}
                 other => {
                     if let Some((_, prim)) =
@@ -1181,6 +1284,82 @@ impl Reader<'_> {
             }
         }
         (out.len() == before).then_some(read)
+    }
+
+    /// `outbound: ["fonts.googleapis.com"]` (chunk K11): the hosts the
+    /// package's service asks for that the connection grants, each once.
+    fn outbound(
+        &self,
+        member: &ast::Member,
+        package: &str,
+        reach: &Reach,
+        out: &mut Vec<Diagnostic>,
+    ) -> Vec<String> {
+        let span = member.value().map_or_else(
+            || node_span(self.path, member.syntax()),
+            |value| node_span(self.path, value.syntax()),
+        );
+        let hosts = match member.value().as_ref().map(Const::from_expr) {
+            Some(Const::List(items)) => items
+                .into_iter()
+                .map(|item| match item {
+                    Const::Str(text) => Some(text),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>(),
+            _ => None,
+        };
+        let asked = || {
+            if reach.asks.is_empty() {
+                "none".to_string()
+            } else {
+                crate::and_list(
+                    &reach
+                        .asks
+                        .iter()
+                        .map(|host| format!("`{host}`"))
+                        .collect::<Vec<_>>(),
+                )
+            }
+        };
+        let Some(hosts) = hosts else {
+            out.push(
+                Diagnostic::new(
+                    &rule::CONNECTION_VALUE_INVALID,
+                    format!("`{}`'s `outbound:` isn't a list of hosts", self.connection),
+                )
+                .at(span, "not a list of hosts")
+                .reason(format!(
+                    "`outbound:` grants the service the hosts its package asks for, each a host's name as text; `{package}` asks for {}.",
+                    asked()
+                ))
+                .next("Write `outbound: [\"<host>\"]`"),
+            );
+            return Vec::new();
+        };
+        let mut granted: Vec<String> = Vec::new();
+        for host in hosts {
+            if !reach.asks.contains(&host) {
+                out.push(
+                    Diagnostic::new(
+                        &rule::CONNECTION_VALUE_INVALID,
+                        format!(
+                            "`{}` grants `{host}`, which `{package}`'s service doesn't ask for",
+                            self.connection
+                        ),
+                    )
+                    .at(span.clone(), "not asked for")
+                    .reason(format!(
+                        "A connection grants only hosts its package's service asks for in `runs: {{ asks: }}`, so the package says why each is needed; `{package}` asks for {}.",
+                        asked()
+                    ))
+                    .next(format!("Remove `{host}` from `outbound:`")),
+                );
+            } else if !granted.contains(&host) {
+                granted.push(host);
+            }
+        }
+        granted
     }
 
     /// Where a package without `hosts:` is, for a reason.
@@ -2259,8 +2438,17 @@ pub fn hosts(db: &dyn Db, project: Project, domains: bool) -> Vec<Row> {
         } else if reach.runs_written {
             let image = reach.runs.clone().unwrap_or_default();
             let mut row = base(format!("the service Jadpo runs from `{image}`"));
-            row.image = Some(image);
+            row.image = Some(image.clone());
             rows.push(row);
+            // Each host the connection grants its service (chunk K11): an
+            // address and the image it is granted to.
+            for host in &connection.outbound {
+                let mut row = base(format!("`{host}`"));
+                row.address = Some(host.clone());
+                row.image = Some(image.clone());
+                row.reached_for = format!("{package}'s service");
+                rows.push(row);
+            }
         }
     }
     // The driver connections whose address a setting gives; a database
@@ -2607,8 +2795,11 @@ fn report_of(
         if let Some(setting) = &row.setting {
             entry.set("setting", setting.as_str());
         }
-        if let Some(image) = &row.image {
-            entry.set("service", image.as_str());
+        match (&row.address, &row.image) {
+            // A host granted to a service (chunk K11).
+            (Some(_), Some(image)) => entry.set("granted_to", image.as_str()),
+            (None, Some(image)) => entry.set("service", image.as_str()),
+            _ => {}
         }
         if let Some(entity) = &row.registered {
             entry.set("registered_by", entity.as_str());

@@ -243,7 +243,9 @@ pub fn outside_nodes(db: &dyn Db, project: Project) -> Part {
         node.detail = Detail::Host {
             address: row.address.clone(),
             setting: row.setting.clone(),
-            service: row.image.clone(),
+            // A host granted to a service is an address, not the service
+            // (chunk K11).
+            service: row.image.clone().filter(|_| row.address.is_none()),
             environment: row
                 .when
                 .as_ref()

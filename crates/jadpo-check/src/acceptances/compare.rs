@@ -1344,6 +1344,51 @@ pub fn network(path: &str, before: &str, after: &str, out: &mut Vec<Need>) {
             })
             .collect()
     };
+    // Each connection's service images (chunk K11): one new, or another
+    // than the before side's, waits for a person before it runs.
+    let images = |text: &str| -> BTreeMap<String, BTreeSet<String>> {
+        entries(text, &format::NETWORK)
+            .into_iter()
+            .filter_map(|entry| {
+                let connection = entry.heading.strip_prefix("connection ")?.to_string();
+                let images = entry
+                    .members
+                    .iter()
+                    .filter_map(|m| m.line.strip_prefix("service ").map(str::to_string))
+                    .collect();
+                Some((connection, images))
+            })
+            .collect()
+    };
+    let ran = images(before);
+    let reaching = hosts(after);
+    for (connection, now) in images(after) {
+        let new: Vec<&String> = now
+            .iter()
+            .filter(|image| ran.get(&connection).is_none_or(|was| !was.contains(*image)))
+            .collect();
+        let Some(image) = new.first() else {
+            continue;
+        };
+        let granted: Vec<String> = reaching
+            .get(&connection)
+            .map(|hosts| hosts.iter().map(|host| format!("`{host}`")).collect())
+            .unwrap_or_default();
+        let reach = match granted.as_slice() {
+            [] => "which reaches no outside host".to_string(),
+            [one] => format!("which may reach {one}"),
+            [rest @ .., last] => format!("which may reach {} and {last}", rest.join(", ")),
+        };
+        out.push(Need {
+            said: format!("`{connection}` runs a new image, `{image}`, {reach}"),
+            subject: connection.clone(),
+            change: "PackageChange.service_image".to_string(),
+            family: Family::Network,
+            path: path.to_string(),
+            heading: Some(format!("connection {connection}")),
+            who: Vec::new(),
+        });
+    }
     let was = hosts(before);
     for (connection, now) in hosts(after) {
         if added(was.get(&connection), &now) {

@@ -392,7 +392,7 @@ async fn embedded(
         // the built-in driver's form; a fake answers in that form already.
         let answer = match (answer, &package) {
             (Answer::Wire(text), Some((embed, providers)))
-                if matches!(source, Source::Live | Source::Sandbox) =>
+                if matches!(source, Source::Live | Source::Sandbox | Source::Service) =>
             {
                 match package_vectors(ctx, providers, &ai.plan.connection, embed, &text) {
                     Ok(vectors) => Answer::Wire(vectors),

@@ -104,6 +104,7 @@ mod rules;
 mod runtime_plan;
 pub mod schedule;
 pub mod search;
+pub mod services;
 pub mod sphere;
 pub mod standard;
 pub mod steps;

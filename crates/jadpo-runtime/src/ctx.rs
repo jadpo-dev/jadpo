@@ -1401,6 +1401,12 @@ impl<'p> Ctx<'p> {
         self.capabilities.host()
     }
 
+    /// The address of the service Jadpo runs for `connection`, as the host
+    /// that started it hands it over (chunk K11).
+    pub fn service_address(&self, connection: &str) -> Option<String> {
+        self.host().service_address(connection)
+    }
+
     pub fn env(&self) -> &Env {
         &self.env
     }

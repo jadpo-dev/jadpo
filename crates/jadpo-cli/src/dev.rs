@@ -1026,6 +1026,7 @@ pub fn serve_unwatched_to(
             &first,
             Databases::Disposable,
             None,
+            &[],
             None,
             None,
         );
@@ -1120,6 +1121,12 @@ pub fn serve_unwatched_to(
     let port = listener
         .local_addr()
         .map_or(args.port, |address| address.port());
+    // The services the app's connections run beside it (area 11,
+    // "Services"; chunk K11), started before anything is served and
+    // removed when the session ends.
+    let mut services = crate::dev_services::DevServices::new(&root, env);
+    services.sync(&first.prepared, &args.fake);
+    let make_addresses = services.addresses();
     let (sender, receiver): (Sender<Event>, Receiver<Event>) = channel();
     let shared = Arc::new(Shared {
         current: Mutex::new((Arc::clone(&first.prepared), Arc::clone(&first.config))),
@@ -1218,6 +1225,7 @@ pub fn serve_unwatched_to(
             .keeping_timelines(Rc::new(move |id: &str, timeline| {
                 handed.borrow_mut().insert(id.to_string(), timeline);
             }))
+            .with_services(make_addresses.clone())
             .with_call_log(Rc::new(DevCalls {
                 log: crate::dev_calls::DevLog(Arc::clone(&make_log)),
                 shared: Arc::clone(&make_shared),
@@ -1370,6 +1378,7 @@ pub fn serve_unwatched_to(
         &first,
         databases,
         Some(&lock(&setup)),
+        services.shown(),
         inbox_url.as_deref(),
         sign_in.as_ref().and(page_url.as_deref()),
     );
@@ -1399,6 +1408,7 @@ pub fn serve_unwatched_to(
             if let Some(sign_in) = sign_in {
                 sign_in.stop();
             }
+            services.stop_all();
             forget_stores(&root);
             crate::dev_token::forget(&root);
             return 0;
@@ -1467,10 +1477,15 @@ pub fn serve_unwatched_to(
                 }
                 let changed = *lock(&setup) != reset;
                 *lock(&setup) = reset;
+                // The services kept in step with the program (chunk K11).
+                let services_changed = services.sync(&ready.prepared, &args.fake);
                 shared.generation.fetch_add(1, Ordering::SeqCst);
                 rule_line(&mut out, &time, &saved, "reloaded");
                 if changed {
                     report_providers(&mut out, &lock(&setup));
+                }
+                if services_changed {
+                    report_services(&mut out, services.shown());
                 }
                 if out.json {
                     let data = Json::object([
@@ -2291,12 +2306,14 @@ impl Databases {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report_ready(
     out: &mut Out<'_>,
     url: Option<&str>,
     ready: &Ready,
     databases: Databases,
     providers: Option<&crate::dev_calls::Setup>,
+    services: &[crate::dev_services::Shown],
     inbox: Option<&str>,
     sign_in: Option<&str>,
 ) {
@@ -2317,6 +2334,14 @@ fn report_ready(
             ),
             ("settings", Json::from(ready.config.len())),
             ("providers", providers.map_or(Json::Null, providers_json)),
+            (
+                "services",
+                if services.is_empty() {
+                    Json::Null
+                } else {
+                    services_json(services)
+                },
+            ),
             ("inbox", inbox.map_or(Json::Null, Json::from)),
             ("signIn", sign_in.map_or(Json::Null, Json::from)),
             (
@@ -2350,6 +2375,9 @@ fn report_ready(
     if let Some(setup) = providers {
         rows.push(("providers".to_string(), providers_row(setup)));
     }
+    if !services.is_empty() {
+        rows.push(("services".to_string(), services_row(services)));
+    }
     // The inbox, once the app sends mail.
     if let Some(inbox) = inbox
         && ready.prepared.plan().events().emails.connection.is_some()
@@ -2382,10 +2410,9 @@ fn report_ready(
         text,
         rows,
     });
-    if let Some(alerts) = providers
-        .map(providers_alerts)
-        .filter(|alerts| !alerts.is_empty())
-    {
+    let mut alerts = providers.map(providers_alerts).unwrap_or_default();
+    alerts.extend(services.iter().filter_map(|service| service.alert.clone()));
+    if !alerts.is_empty() {
         screen.push(Block::Alerts(alerts));
     }
     out.screen(screen);
@@ -2544,6 +2571,75 @@ fn report_providers(out: &mut Out<'_>, setup: &crate::dev_calls::Setup) {
     out.screen(screen);
 }
 
+/// How the services stand changed on a reload (chunk K11): the
+/// `services` row and what needs doing.
+fn report_services(out: &mut Out<'_>, services: &[crate::dev_services::Shown]) {
+    if out.json {
+        let data = Json::object([
+            ("event", "services".into()),
+            ("services", services_json(services)),
+        ]);
+        out.json(data, &[], &BTreeMap::new());
+        return;
+    }
+    let mut screen = Screen::new().with(Block::Status {
+        outcome: Outcome::Success,
+        text: "Services changed".to_string(),
+        rows: vec![("services".to_string(), services_row(services))],
+    });
+    let alerts: Vec<String> = services
+        .iter()
+        .filter_map(|service| service.alert.clone())
+        .collect();
+    if !alerts.is_empty() {
+        screen.push(Block::Alerts(alerts));
+    }
+    out.screen(screen);
+}
+
+/// Each service: its connection, image, state, address and what needs
+/// doing.
+fn services_json(services: &[crate::dev_services::Shown]) -> Json {
+    Json::array(services.iter().map(|service| {
+        Json::object([
+            ("connection", Json::from(service.connection.as_str())),
+            ("image", Json::from(service.image.as_str())),
+            ("state", Json::from(service.state.word())),
+            (
+                "address",
+                service.address.as_deref().map_or(Json::Null, Json::from),
+            ),
+            (
+                "alert",
+                service.alert.as_deref().map_or(Json::Null, Json::from),
+            ),
+        ])
+    }))
+}
+
+/// Each service as one row says it: `pdfs on 127.0.0.1:55012 · scans
+/// waits for acceptance`.
+fn services_row(services: &[crate::dev_services::Shown]) -> String {
+    use crate::dev_services::State;
+    services
+        .iter()
+        .map(|service| {
+            let name = &service.connection;
+            match (service.state, &service.address) {
+                (State::Running, Some(address)) => {
+                    format!("{name} on {}", address.trim_start_matches("http://"))
+                }
+                (State::Running, None) => format!("{name} running"),
+                (State::Waiting, _) => format!("{name} waits for acceptance"),
+                (State::NoEngine, _) => format!("{name} not running"),
+                (State::Faked, _) => format!("{name} faked"),
+                (State::Failed, _) => format!("{name} didn't start"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 /// Each provider connection, the operations let through to its sandbox
 /// and the variables that keep it faked.
 fn providers_json(setup: &crate::dev_calls::Setup) -> Json {
@@ -2569,7 +2665,9 @@ fn providers_row(setup: &crate::dev_calls::Setup) -> String {
         .connections
         .iter()
         .map(|connection| {
-            if connection.sandbox.is_empty() {
+            if setup.services.contains(&connection.name) {
+                format!("{} to its service", connection.name)
+            } else if connection.sandbox.is_empty() {
                 format!("{} faked", connection.name)
             } else {
                 format!(
