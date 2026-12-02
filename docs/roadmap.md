@@ -374,18 +374,7 @@ work below (Richard, 2026-11-08).
      step boundary, keeping its trace in `build/test/traces/` as an
      interpreted run does. Done when `jadpo trace` opens each kind.
      Rows: area 13, "The trace `--keep-failed` keeps".
-   - [ ] **E6 `jadpo watch`** `opus · high`: area 17, "Watching code run:
-     `jadpo watch`"; area 12, "Several changing calls in one action"; area
-     14, "Commands for debugging, editors and help". Watching a route,
-     action, query, subscriber, schedule, provider operation, domain or
-     file, with `--failed`, `--faulted`, `--once`, `--count`, `--timeout`
-     and `--json`, each match with its inputs, output, queries, writes,
-     events, calls, timings, request id and each step's state, in
-     development only; and `jadpo watch call`. Its screens are designed with
-     the design skills first. Done when an agent's `--once --json` run
-     returns the first match of a flow it triggers.
-     Rows: area 17, "`jadpo watch`"; area 12, "Each step's state"; area 14,
-     "Commands".
+   - [x] **E6 `jadpo watch`**: area 17, "Watching code run: `jadpo watch`"; its notes, "`jadpo watch`"; area 14, "Commands for debugging, editors and help".
 4. Tooling completeness (area 14): interactive tests, full completion.
    - [x] **T5 Generated CI**: area 14, "Generated CI" and "Building, running and CI"; its notes, "What generates a project's CI" to "Where `jadpo ci` is written".
    - [ ] **T6 Ledger lines checked against the base** `opus · high`: area

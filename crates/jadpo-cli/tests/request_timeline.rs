@@ -276,7 +276,7 @@ test "a new todo starts done" {
 ];
 
 /// The project, migrated and recorded.
-fn project() -> (tempdir::Dir, PathBuf) {
+pub(super) fn project() -> (tempdir::Dir, PathBuf) {
     let dir = tempdir::Dir::new("request-timeline");
     let root = dir.path().to_path_buf();
     for (path, text) in FILES {

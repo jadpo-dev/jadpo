@@ -501,6 +501,7 @@ pub(crate) async fn attempt_delivery(
             delivery.trace.map(|trace| trace.trace_id),
             ctx.spans().len(),
             delivery.outbox,
+            ctx.timeline_seen(),
         ))
     });
     // Each attempt counts its keyed calls from none under its own key,
@@ -520,7 +521,7 @@ pub(crate) async fn attempt_delivery(
         && let Some(log) = ctx.host().call_log()
         && let Some(logged) = logged
     {
-        let (event, trace, spans_from, outbox) = *logged;
+        let (event, trace, spans_from, outbox, seen_from) = *logged;
         let code = match outcome {
             Outcome::Failed(failure) => Some(failure.code.as_str()),
             Outcome::Fault(fault) => Some(fault.kind.classification()),
@@ -554,6 +555,28 @@ pub(crate) async fn attempt_delivery(
             outbox,
             code,
         });
+        // The attempt whole, with its values, for `jadpo watch` (chunk E6).
+        if ctx.watching() {
+            let fields = serde_json::json!({
+                "kind": "delivery",
+                "subscriber": name,
+                "event": event,
+                "delivery": crate::uuid_text(&id),
+                "outbox": crate::uuid_text(&outbox),
+                "state": state,
+                "code": code,
+                "traceId": trace.map(|trace| crate::telemetry::otlp::hex(&trace)),
+                "ms": ms,
+            });
+            if let serde_json::Value::Object(fields) = fields
+                && let Some(document) = ctx.watched_part(spans_from, seen_from, fields)
+            {
+                log.watched(&crate::call_log::Watched {
+                    document,
+                    steps: &steps,
+                });
+            }
+        }
     }
     attempted
 }

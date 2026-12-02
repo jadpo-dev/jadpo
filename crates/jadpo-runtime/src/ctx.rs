@@ -867,6 +867,75 @@ impl<'p> Ctx<'p> {
         }
     }
 
+    /// How many things this invocation's timeline has kept in order so
+    /// far, or 0 when it keeps none: where a part of it starting now
+    /// begins (chunk E6).
+    pub(crate) fn timeline_seen(&self) -> usize {
+        self.capabilities
+            .timeline()
+            .map_or(0, crate::timeline::Watch::seen_len)
+    }
+
+    /// The part of this invocation from span `from` and timeline entry
+    /// `seen_from` as `jadpo watch` reads it, with `fields` added (chunk
+    /// E6); `None` unless its host keeps timelines.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn watched_part(
+        &self,
+        from: usize,
+        seen_from: usize,
+        fields: serde_json::Map<String, serde_json::Value>,
+    ) -> Option<serde_json::Value> {
+        if !self.host().keeps_timelines() {
+            return None;
+        }
+        let timeline = self.timeline()?;
+        let mut document = crate::timeline::document_of(
+            self.spans.as_slice(),
+            from,
+            self.spans.dropped(),
+            &timeline,
+            seen_from,
+            self.places,
+        );
+        crate::timeline::with_values(&mut document, &timeline, from);
+        if let Some(object) = document.as_object_mut() {
+            object.extend(fields);
+        }
+        Some(document)
+    }
+
+    /// Keeps the input of the span `begun` started, for `jadpo watch`
+    /// (chunk E6), when its host keeps timelines.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_input(&self, begun: crate::spans::Begun, args: &[Value]) {
+        if let (Some(watch), Some(at)) = (self.capabilities.timeline(), begun.index()) {
+            watch.input(at, args);
+        }
+    }
+
+    /// Keeps what the span `begun` started gave, for `jadpo watch` (chunk
+    /// E6), when its host keeps timelines.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_output(&self, begun: crate::spans::Begun, value: &Value) {
+        if let (Some(watch), Some(at)) = (self.capabilities.timeline(), begun.index()) {
+            watch.output(at, value);
+        }
+    }
+
+    /// Keeps what the call span `begun` started was answered with, as its
+    /// provider sent it, for `jadpo watch` (chunk E6).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_output_text(&self, begun: crate::spans::Begun, text: &str) {
+        if let (Some(watch), Some(at)) = (self.capabilities.timeline(), begun.index()) {
+            watch.output_text(at, text);
+        }
+    }
+
     /// Keeps a provider's request ID on the call span `begun` started
     /// (chunk O2).
     pub(crate) fn span_request_id(&mut self, begun: crate::spans::Begun, id: String) {

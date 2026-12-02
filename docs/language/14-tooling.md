@@ -2451,6 +2451,7 @@ Not built yet:
 | Command | Does |
 |---|---|
 | `jadpo why <id>` | Says why the language decided something for a request, an event, a delivery or a record, or why a schedule didn't run |
+| `jadpo watch <kind> <name>` | Waits for a route, action, query, subscriber, schedule, provider operation, domain or file to run in `jadpo dev`, and shows each run with its values |
 | `jadpo lsp` | Runs the language server for editors |
 | `jadpo help [command]` | Help for one command; `--help` works everywhere |
 | `jadpo help <rule>` | A rule's page, offline, by the id on an error's `rule:` line |
@@ -2517,9 +2518,22 @@ and names each one's line in the build that ran and where that code is
 now ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)).
 `--full` lists every place and request.
 
+`jadpo watch <kind> <name>` waits for one part of the code to run in
+`jadpo dev` and shows each run: its inputs, its output or failure, what
+ran inside it, each step's state, the events it emitted and its request
+id, with values in full
+([Watching code run](17-debugging-and-review.md#watching-code-run-jadpo-watch)).
+`--failed` and `--faulted` keep the runs that failed or faulted;
+`--once`, `--count <n>` and `--timeout <duration>` end it; `--full`
+shows each value whole and what ran inside with its values and SQL; and
+`--json` writes each match as one document on a line. A kind or a name
+the project doesn't have is
+[`cli.watch_arguments`](../errors/cli.watch_arguments.md), naming the
+nearest, and a timeout before enough runs is
+[`cli.watch_timed_out`](../errors/cli.watch_timed_out.md).
+
 Not built yet: the debugging commands of [Debugging and
 review](17-debugging-and-review.md), which are proposed there:
-`jadpo watch`,
 `jadpo console` and `jadpo mcp`.
 
 ## Formatting
@@ -4780,7 +4794,8 @@ delivery descriptor, which the language doesn't have.
 These are the errors about the command line itself: a command, an action
 or a flag Jadpo doesn't have, or an argument or a value a command can't
 use. Each names what the command takes, and its page shows a run. The
-rows for `schema` and `watch` belong to commands not built yet, or that
+rows for `schema`, and the `watch` rows other than `cli.watch_arguments`
+and `cli.watch_timed_out`, belong to commands not built yet, or that
 other commands replace.
 
 | Rule | Raised by | What it means |
@@ -4855,9 +4870,10 @@ other commands replace.
 | `cli.unknown_flag` | any command | A `jadpo` command line has a flag the command doesn't take |
 | `cli.unknown_schema_command` | `schema` | Unknown schema subcommand |
 | `cli.version_arguments` | `version` | A `jadpo version` command is given an argument, which it doesn't take |
-| `cli.watch_arguments` | `watch` | Watch command has invalid arguments |
+| `cli.watch_arguments` | `watch` | A `jadpo watch` command names a kind of code it can't watch, or a route, action, query, subscriber, schedule, provider operation, domain or file the project doesn't have |
 | `cli.watch_input_read_failed` | `watch` | Watched project inputs could not be read |
 | `cli.watch_output_failed` | `watch` | Watch lifecycle event could not be written |
+| `cli.watch_timed_out` | `watch` | A `jadpo watch` command's `--timeout` passed before `jadpo dev` ran what it watches as often as it waited for |
 | `cli.verifier_start_failed` | `package verify` | The verifier won't start, for want of its credential or a sandbox to run packages in, or because it can't listen |
 | `cli.why_arguments` | `why` | A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, or more than one thing |
 
@@ -4909,7 +4925,7 @@ Each row says what is built and what is specified but not built yet.
 | Error messages | Built: one error per mistake, in the field order [Error messages](#error-messages) gives, `impact` only when it says something, edits on the next step where one exists, and help links to each error's page on the site. |
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
-| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `services`, `dev grants`, `search reindex`, `watch`, `console` and `mcp`. |
+| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `services`, `dev grants`, `search reindex`, `console` and `mcp`. |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init` ([Generated CI](#generated-ci)). |

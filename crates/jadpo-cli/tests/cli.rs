@@ -79,6 +79,7 @@ Look things up
   ai            Show prompts, record, usage   show, record, usage
   calls         Show provider calls in dev    list, show, script
   trace         Show what one request did
+  watch         Wait for code to run and show it
   incident      Explain a production event
   path          Draw the way a request went
   replay        Replay a request a deployment recorded
@@ -179,6 +180,7 @@ Look things up
   ai            Show prompts, record, usage   show · record · usage
   calls         Show provider calls in dev    list · show · script
   trace         Show what one request did
+  watch         Wait for code to run and show it
   incident      Explain a production event
   path          Draw the way a request went
   replay        Replay a request a deployment recorded
