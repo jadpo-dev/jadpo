@@ -170,7 +170,7 @@ pub fn watch(call: &Call) -> Reply {
                 "It waits for one part of the code to run in `jadpo dev`: {}, named as the compiler knows it.",
                 crate::run::either(&crate::run::quoted(words.iter()))
             ),
-            "Run `jadpo watch <kind> <name>`, as `jadpo watch action shipping.book_collection`"
+            "Run `jadpo watch <kind> <name>`, as `jadpo watch action widgets.make_widget`"
                 .to_string(),
         ));
     };
@@ -419,7 +419,7 @@ fn resolve(
             };
             let named = match kind {
                 Kind::Call => "`<connection>.<resource>.<operation>`, as the code calls it",
-                Kind::Route => "its method and path as declared, `POST /todos/{id}`",
+                Kind::Route => "its method and path as declared, `POST /widgets/{id}`",
                 Kind::File => "its path in the project",
                 Kind::Domain => "its folder's name under `domains/`",
                 _ => "`<domain>.<name>`",

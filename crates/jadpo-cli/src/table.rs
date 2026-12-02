@@ -254,21 +254,19 @@ pub const API_ACTIONS: &[Value] = &[Value {
     description: "Rewrite each API's record from the routes",
 }];
 
-/// The kinds of test (area 13, "Kinds of test"); route and schedule tests
-/// come with their areas.
 /// What `jadpo watch` watches (area 17).
 pub const WATCH_KINDS: &[Value] = &[
     Value {
         name: "route",
-        description: "A route, by its method and path: `POST /todos`",
+        description: "A route, by its method and path: `POST /widgets`",
     },
     Value {
         name: "action",
-        description: "An action: `shipping.book_collection`",
+        description: "An action: `widgets.make_widget`",
     },
     Value {
         name: "query",
-        description: "A query: `planning.find_todo`",
+        description: "A query: `widgets.find_widget`",
     },
     Value {
         name: "subscriber",
@@ -280,7 +278,7 @@ pub const WATCH_KINDS: &[Value] = &[
     },
     Value {
         name: "call",
-        description: "A provider operation: `couriers.bookings.create`",
+        description: "A provider operation: `stripe.payment_intents.create`",
     },
     Value {
         name: "domain",
@@ -292,6 +290,8 @@ pub const WATCH_KINDS: &[Value] = &[
     },
 ];
 
+/// The kinds of test (area 13, "Kinds of test"); route and schedule tests
+/// come with their areas.
 pub const KINDS: &[Value] = &[
     Value {
         name: "pure",
@@ -2509,14 +2509,14 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--full",
                 value: None,
-                description: "Show each value whole, and the values and SQL inside",
+                description: "Show values whole, and what ran inside",
                 values: &[],
             },
         ],
         examples: &[
             Example {
                 description: "Wait for an action's next run, as data, then stop",
-                command: "jadpo watch action shipping.book_collection --once --json",
+                command: "jadpo watch action widgets.make_widget --once --json",
             },
             Example {
                 description: "Show everything a domain runs",
@@ -2524,11 +2524,11 @@ pub static COMMANDS: &[Command] = &[
             },
             Example {
                 description: "Show each failed call to a provider operation",
-                command: "jadpo watch call couriers.bookings.create --failed",
+                command: "jadpo watch call stripe.payment_intents.create --failed",
             },
             Example {
                 description: "Show what a file's code does when it runs",
-                command: "jadpo watch file domains/shipping/actions/book_collection.jadpo",
+                command: "jadpo watch file domains/widgets/actions/make_widget.jadpo",
             },
         ],
         arguments_rule: &rule::CLI_WATCH_ARGUMENTS,

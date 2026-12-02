@@ -12,29 +12,22 @@ that code, so it doesn't read an empty result as success.
 
 ## What it looks like
 
-Nothing is running the app, so nothing in the `planning` domain runs
-within the timeout:
+Nothing is running the app, so nothing in `app.jadpo` runs within the
+timeout:
 
 ```jadpo check project=e-watch-timed-out file=app.jadpo hidden
 application {}
 ```
 
-```jadpo check project=e-watch-timed-out file=domains/planning/types/todo_title.jadpo hidden
-/// What a todo says.
-type TodoTitle = Text {
-    max_length: 200
-}
-```
-
 ```sh run project=e-watch-timed-out expect=cli.watch_timed_out
-jadpo watch domain planning --timeout 1ms
+jadpo watch file app.jadpo --timeout 1ms
 ```
 
 ```text output
-jadpo watch, domain planning, until stopped, for 1ms
+jadpo watch, file app.jadpo, until stopped, for 1ms
 Waiting for `jadpo dev` to run it; values are shown in full, on this machine
 only.
-error: No run of domain `planning` in 1ms
+error: No run of file `app.jadpo` in 1ms
   reason: `jadpo watch` sees what `jadpo dev` runs on this machine, and it ran nothing that matched before the timeout.
   next: Check `jadpo dev` is running, trigger the flow after starting the watch, or give a longer `--timeout` (agent)
   rule: cli.watch_timed_out
@@ -53,12 +46,18 @@ triggering the flow:
 jadpo dev
 ```
 
+With `jadpo dev` serving the app, a watch started before the flow sees
+each run of the code it names.
+
 **If the flow doesn't reach the code**, watch the route it starts at, or
 the domain, to see where it goes instead:
 
 ```sh
 jadpo watch domain planning --once --timeout 30s
 ```
+
+It now shows the first run of any of the domain's code, so you can see
+which step the flow reached.
 
 ## Related
 
