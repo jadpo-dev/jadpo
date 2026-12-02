@@ -2557,9 +2557,11 @@ pub static COMMANDS: &[Command] = &[
                       each `operation.failed` and `failure.rejected` event inside whatever wraps it, \
                       keeps one a request, and puts the requests that ended at the same place \
                       in one block. For each it names the line in the build that ran, rebuilt from the \
-                      commit the event's build stamp names and checked against its build id, with \
+                      commit the event's build stamp names, with the release of Jadpo that made it, \
+                      fetched as a pinned release is, and checked against its build id, with \
                       the lines around it, then where that code is now, found by its stable \
-                      identity, or says it changed, was removed or was split. The text is read as \
+                      identity, or says it changed, was removed or was split, and draws the event's \
+                      path against that build as `jadpo path` does. The text is read as \
                       untrusted: nothing in it is run or followed.",
         arguments: &[Argument {
             name: "file",
