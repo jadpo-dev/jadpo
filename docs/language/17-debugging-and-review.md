@@ -199,13 +199,22 @@ frames, and `jadpo incident` takes that event and tells you two things:
    ([Production builds](18-records-and-manifest.md#production-builds)).
    The runtime logs the stamp with every event, so the command can read
    the old source from git, build it again, and check that it builds to
-   the same build id.
+   the same build id. A build another release of Jadpo made is built
+   again with that release, which the command fetches and checks as the
+   launcher fetches a pinned one
+   ([Fetching a release](14-tooling.md#fetching-a-release)).
 2. **Where that code is now**: the same declaration on your current
    branch. Jadpo finds it by its stable identity, an ID that follows a
    declaration through renames and moves
    ([Stable identity](18-records-and-manifest.md#stable-identity)). If the
    declaration has changed, been removed or been split, the command says
    so rather than guessing.
+
+It also draws the way the request went, from the `path` number the event
+carries ([Path IDs](16-built-in-services.md#path-ids)), against the build
+that ran, as `jadpo path` draws it: the route, each action and function
+entered, and the branches taken on the way, which a stack no longer
+holds, each with its line as that build had it.
 
 Give it the log text the event is in: a file, `-` for standard input
 (`pbpaste | jadpo incident -`), or nothing, in a terminal, to paste it at
@@ -227,7 +236,12 @@ $ jadpo incident event.json
   now       domains/ordering/actions/line_price.jadpo:9
             changed in 2 commits since 8d113e6
             renamed from `price_line`
-  path      POST /orders → place_order → price_line
+  path      POST /orders  path 682 · pk_cd259c91f08f6bb1
+    route     domains/ordering/routes/orders.jadpo:8
+    action    place_order             domains/ordering/actions/place_order.jadpo:10
+      action    price_line              domains/ordering/actions/price_line.jadpo:4
+        stopped   :6  arithmetic
+      stopped   :11  action price_line
   request   req_0b1e5c
 
 → jadpo test new --from-event event.json  captures it as a test
@@ -241,7 +255,11 @@ has the declaration's identity. A build that can't be rebuilt says why,
 and its frames are still named, since the event carries them: one made
 from a tree with uncommitted changes, which only that tree explains; one
 whose commit the repository doesn't hold, with `git fetch` to run; or one
-made by another version of Jadpo, whose build id can't be checked.
+made by a release of Jadpo that can't be fetched, which says why, whose
+build id can't be checked. A path is drawn only against a build that
+matches; otherwise `path` names the callables the event's frames name,
+and says why the number isn't drawn. A build another release made and
+matched says so: `rebuilt with jadpo 0.5.2 and it matches`.
 
 The log text comes from production, so `jadpo incident` reads it as
 untrusted: nothing in it is run or followed, and only values of the form
@@ -1335,7 +1353,7 @@ personal value in a report follows the rules for
 | The request timeline and `jadpo trace` | Built: `jadpo dev` keeps each request's timeline, the last 500 in `build/dev/timelines.jsonl`, and each attempt at a delivery it set off in `build/dev/deliveries.jsonl`; a request that ran more than one query, or a query no index serves, is flagged on its line (`▲ 2 queries · no index`); `jadpo trace <id>` shows the route, the caller, each action, query and write with its time, rows, SQL and parameters, each provider call with what was sent and answered and where the answer came from, each step's state, the failure and where it was raised, the outcome and the events emitted, and each subscriber run with its state, from any start of a request's or trace's id; `--full` and `--json`; `jadpo test --keep-failed` keeps a failed test's trace in `build/test/traces/`, named in its report; a caught mail names the `jadpo trace` command for the request that sent it; an enum's variant among a statement's parameters is shown as its variant; each step shows the states its record kept while it was under way, `recorded` and `sent`, then its last; a write refused for a changed version shows the version it expected and the one found; and each subscriber run lists its own action, queries and writes under its `then` line. |
 | The other forms of `jadpo why` | Built: `jadpo why <request id>` (policy concealing or refusing a record, a line under root `policy { actions: }` deciding an action's writes or refusing it as it starts, a role checked against how its holder signed in, a lifecycle hiding a record, a route that needs signing in, a failure the app's own code raised, the reads a cache served and the events emitted), `--query`, `<event id>`, `<delivery id>` and `<Entity> <id> --as <user>`, read from what `jadpo dev` keeps and the local database; and `--log`, a request read from a production log as `jadpo incident` reads one. |
 | `jadpo call` | Built: one query or action against the database on this machine, `--input` read as a request's body, `--as <user id>` through the principal a route builds or no caller, policy always applied, a failure answered as a route's envelope, `--rollback` rolling back at the commit, a database elsewhere or with migrations pending refused, and each call kept in the timeline for `jadpo trace` and `jadpo why`, with the subscribers a committed call's events ran listed under it. |
-| Mapped `.jadpo` stacks and `jadpo incident` | Partly built: every fault a request logs names its `.jadpo` frames and its route's, on native and WebAssembly, the runtime's own as `runtime: <component>`, and a panic is `runtime.panicked`, never its message; `jadpo incident`, given a file, `-` or pasted text, finds the events in log text, rebuilds each commit once into `build/incident/<commit>.json`, checks the build id, shows the line and the lines around it, and follows the declaration by its stable identity, or says it changed, was removed or was split. Not built yet: fetching the version of Jadpo a build names when it isn't this one, and decoding the event's path number on the screen, which `jadpo path` draws for a build this checkout makes. |
+| Mapped `.jadpo` stacks and `jadpo incident` | Built: every fault a request logs names its `.jadpo` frames and its route's, on native and WebAssembly, the runtime's own as `runtime: <component>`, and a panic is `runtime.panicked`, never its message; `jadpo incident`, given a file, `-` or pasted text, finds the events in log text, rebuilds each commit once into `build/incident/<commit>.json`, with the release of Jadpo that made the build, fetched and checked as the launcher fetches a pinned release, checks the build id, shows the line and the lines around it, follows the declaration by its stable identity, or says it changed, was removed or was split, and draws the event's path against the build as `jadpo path` draws it. |
 | `jadpo test new --from` and `--from-event` | Built: `jadpo dev` keeps each request a route ran whole in `build/dev/requests.jsonl`, the last 500, readable by its owner alone; `jadpo test new --from <request id>` writes a route test beside the route with its clock, the caller and the records its reads gave as fixtures made through their builders, the fields a read left out filled from the local database, personal fields given generated values, its provider calls' answers as `fakes:`, and its observed status and code asserted; `--from-event <file>` writes the same from a `failure.rejected` or `operation.failed` event, without fixtures. |
 | `jadpo dev grants add` | Not built yet. |
 | The developer console, MCP (`jadpo mcp`) and the review web view | Not built yet. |
