@@ -32,6 +32,13 @@
 //! and handle where the mapping says; an empty batch read as no messages;
 //! a message acknowledged by its handle. `receiving` has no live run: it
 //! would take the app's own messages off its queue.
+//!
+//! `search`'s four (chunk C4): a record kept, its id and its document's
+//! texts sent; a search, what was typed and its filter sent and two ids
+//! read where `hits:` and `id:` say, best first; a search that finds
+//! nothing; and a record taken out by its id. `search` has no live run: it
+//! would write into the app's own index, where its users' searches would
+//! find it.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -850,6 +857,375 @@ impl Queued<'_> {
     }
 }
 
+// --- search ------------------------------------------------------------------
+
+/// The ids of the records the search cases keep, find and take out.
+const SEARCH_IDS: [&str; 2] = [
+    "6f1c2a1e-3b0d-4c55-9a8e-0b7f5d2c4a10",
+    "6f1c2a1e-3b0d-4c55-9a8e-0b7f5d2c4a11",
+];
+/// What the search cases keep and look for.
+const SEARCH_TITLE: &str = "Jadpo conformance check";
+const SEARCH_TOPIC: &str = "conformance-topic";
+const SEARCH_PHRASE: &str = "conformance check";
+
+pub(crate) fn search(found: &Found<'_>) -> Reply {
+    const CAPABILITY: &str = jadpo_std::search::CAPABILITY;
+    if !jadpo_check::search_mapping::mappings(found.db, found.project)
+        .of
+        .contains_key(&found.home.folder)
+    {
+        return unread(found.package, CAPABILITY);
+    }
+    if found.call.flag("--live") {
+        return Reply::failed(*refused(
+            "`search` has no live run".to_string(),
+            "A live run through the app's own connection would keep its records in the app's own index, where the app's searches would find them. The suite runs against the package's recordings and a local fake, where nothing leaves this machine.".to_string(),
+            format!(
+                "Run `jadpo package conform {} search` without `--live` (agent)",
+                found.home.name
+            ),
+        ));
+    }
+    let fake = match LocalFake::start() {
+        Ok(fake) => fake,
+        Err(error) => return fake_failed(&error),
+    };
+    let scratch = match scratch_app(found, CAPABILITY) {
+        Ok(scratch) => scratch,
+        Err(reply) => return *reply,
+    };
+    let _ = crate::run::run(
+        &[
+            "migrate".to_string(),
+            "new".to_string(),
+            "initial".to_string(),
+        ],
+        &Environment::empty().with_cwd(&scratch.0),
+    );
+    let env = scratch_env(found, &fake).with_var(
+        "DATABASE_URL",
+        "postgres://conformance@127.0.0.1:9/conformance",
+    );
+    let ready = match crate::dev::prepare(&scratch.0, &env, true) {
+        Ok(ready) => ready,
+        Err((diagnostics, sources)) => return not_run(diagnostics, sources),
+    };
+    let against = Against::Fake(fake);
+    let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
+    let recordings = scratch
+        .0
+        .join(mount(found.home))
+        .join(jadpo_runtime::recorded::FOLDER);
+    let log = Rc::new(crate::package_conform::Log::default());
+    let host = jadpo_host_native::NativeHost::new()
+        .with_drivers(
+            jadpo_host_native::Drivers::build(
+                program.runtime_plan().connections,
+                program.started(),
+                &supplies(&against),
+            )
+            .keeping(|asked| asked == CONNECTION),
+        )
+        .with_call_log(Rc::clone(&log) as Rc<dyn jadpo_runtime::call_log::CallLog>);
+    let runtime = match jadpo_host_native::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return runtime_failed(&error.to_string()),
+    };
+    let run = Run {
+        program: &program,
+        host: &host,
+        runtime: &runtime,
+        log: &log,
+        package: found.package,
+        capability: CAPABILITY,
+        recordings: Some(&recordings),
+        against: &against,
+    };
+    let Some(engine) = program.plan().events().search.engines.first().cloned() else {
+        return defect("The suite's app searches in no engine");
+    };
+    let searched = Searched {
+        run: &run,
+        engine: &engine,
+    };
+    let cases = vec![
+        searched.upsert(),
+        searched.query(),
+        searched.nothing(),
+        searched.remove(),
+    ];
+    report(
+        &Ran {
+            capability: CAPABILITY,
+            package: found.package,
+            name: found.wanted,
+            against: &against,
+            live_words: None,
+        },
+        cases,
+    )
+}
+
+/// The search cases.
+struct Searched<'r> {
+    run: &'r Run<'r>,
+    engine: &'r jadpo_std::search::EnginePlan,
+}
+
+impl Searched<'_> {
+    /// Whether the last request sent carried `text`, in its address or its
+    /// body.
+    fn sent(&self, text: &str) -> bool {
+        let log = self.run.log.0.borrow();
+        let Some(exchange) = log.last() else {
+            return false;
+        };
+        let encoded = jadpo_value::encoding::to_url_component(text);
+        let in_body = exchange
+            .body
+            .as_deref()
+            .and_then(|body| serde_json::from_str::<J>(body).ok())
+            .is_some_and(|body| strings(&body).iter().any(|found| found.contains(text)));
+        in_body || exchange.url.contains(text) || exchange.url.contains(&encoded)
+    }
+
+    /// Answers the next call of `operation` from its recording.
+    fn recorded(&self, operation: &str) -> Result<(), String> {
+        let (answer, _, _) = self.run.recording(operation)?;
+        self.run.answer(Answer::json(answer.to_string()));
+        Ok(())
+    }
+
+    /// The query's recording with a hit for each of `ids` where `hits:`
+    /// and `id:` read them, each made from the recording's first.
+    fn hits_answer(&self, ids: &[&str]) -> Result<Answer, String> {
+        let operation = &self.engine.query.operation;
+        let (mut answer, at, codec) = self.run.recording(operation)?;
+        let Some(list) = self.run.wire(codec, at.as_deref(), &self.engine.hits) else {
+            return Err(format!(
+                "the recording of `{operation}` has no `{}`, where `hits:` reads them",
+                self.engine.hits.join(".")
+            ));
+        };
+        let mut full = self.engine.hits.clone();
+        full.push("0".to_string());
+        full.extend(self.engine.hit_id.iter().cloned());
+        let id_steps = self
+            .run
+            .wire(codec, at.as_deref(), &full)
+            .and_then(|steps| steps.get(list.len() + 1..).map(<[Step]>::to_vec));
+        let first = match conform_fake::get(&answer, &list) {
+            Some(J::Array(items)) => items.first().cloned(),
+            _ => None,
+        };
+        let (Some(first), Some(id_steps)) = (first, id_steps) else {
+            return Err(format!(
+                "the recording of `{operation}` has no hit at `{}` with `{}`",
+                self.engine.hits.join("."),
+                self.engine.hit_id.join(".")
+            ));
+        };
+        let mut items = Vec::new();
+        for id in ids {
+            let mut item = first.clone();
+            if !conform_fake::put(&mut item, &id_steps, &J::from(*id)) {
+                return Err(format!(
+                    "the recording of `{operation}`'s hit has no `{}`",
+                    self.engine.hit_id.join(".")
+                ));
+            }
+            items.push(item);
+        }
+        conform_fake::put(&mut answer, &list, &J::Array(items));
+        Ok(Answer::json(answer.to_string()))
+    }
+
+    fn upsert(&self) -> Case {
+        const NAME: &str = "keep";
+        if let Err(why) = self.recorded(&self.engine.upsert.operation) {
+            return self.run.unrecorded(NAME, why);
+        }
+        let document: std::collections::BTreeMap<String, Option<String>> = self
+            .engine
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(at, (name, _))| {
+                let text = if at == 0 { SEARCH_TITLE } else { SEARCH_TOPIC };
+                (name.clone(), Some(text.to_string()))
+            })
+            .collect();
+        let mut ctx = self.run.ctx();
+        let done = self.run.runtime.block_on(jadpo_runtime::search::upsert(
+            self.run.program,
+            &mut ctx,
+            self.engine,
+            SEARCH_IDS[0],
+            &document,
+        ));
+        if let Some(why) = undone(&done) {
+            return self.run.misread(
+                NAME,
+                "not kept".into(),
+                format!("Keeping a record ended in {why}."),
+                "search",
+            );
+        }
+        if !self.sent(SEARCH_IDS[0]) || !self.sent(SEARCH_TITLE) || !self.sent(SEARCH_TOPIC) {
+            return self.run.misread(
+                NAME,
+                "not all sent".into(),
+                "The request didn't carry the record's id and its document's texts, which `upsert:` maps as `record.id` and `record.document`.".into(),
+                "search",
+            );
+        }
+        Case::passed(NAME, "its id and document sent")
+    }
+
+    fn query(&self) -> Case {
+        const NAME: &str = "search";
+        match self.hits_answer(&SEARCH_IDS) {
+            Ok(answer) => self.run.answer(answer),
+            Err(why) => return self.run.unrecorded(NAME, why),
+        }
+        let mut ctx = self.run.ctx();
+        let filters = vec![(self.filter_field(), SEARCH_TOPIC.to_string())];
+        let found = self.run.runtime.block_on(jadpo_runtime::search::query(
+            self.run.program,
+            &mut ctx,
+            self.engine,
+            SEARCH_PHRASE,
+            &filters,
+            (10, 0),
+        ));
+        let read = match found {
+            Ok(read) => read,
+            Err(done) => {
+                return self.run.misread(
+                    NAME,
+                    "not read".into(),
+                    format!(
+                        "A search ended in {}.",
+                        undone(&done).unwrap_or_else(|| "nothing".to_string())
+                    ),
+                    "search",
+                );
+            }
+        };
+        if !self.sent(SEARCH_PHRASE) || !self.sent(SEARCH_TOPIC) {
+            return self.run.misread(
+                NAME,
+                "not all sent".into(),
+                "The request didn't carry what was typed and the filter's text, which `find:` maps as `search.phrase` and `search.filters`.".into(),
+                "search",
+            );
+        }
+        if read != SEARCH_IDS {
+            return self.run.misread(
+                NAME,
+                format!("{} of 2 read", read.len()),
+                format!(
+                    "The local fake answered two hits, best first, each its id at `{}` in `{}`, and {} came back in that order.",
+                    self.engine.hit_id.join("."),
+                    self.engine.hits.join("."),
+                    read.iter().zip(SEARCH_IDS).filter(|(a, b)| a.as_str() == *b).count()
+                ),
+                "search",
+            );
+        }
+        Case::passed(NAME, "2 ids read, best first")
+    }
+
+    fn nothing(&self) -> Case {
+        const NAME: &str = "no hits";
+        match self.hits_answer(&[]) {
+            Ok(answer) => self.run.answer(answer),
+            Err(why) => return self.run.unrecorded(NAME, why),
+        }
+        let mut ctx = self.run.ctx();
+        let found = self.run.runtime.block_on(jadpo_runtime::search::query(
+            self.run.program,
+            &mut ctx,
+            self.engine,
+            SEARCH_PHRASE,
+            &[],
+            (10, 0),
+        ));
+        match found {
+            Ok(read) if read.is_empty() => Case::passed(NAME, "read as none"),
+            Ok(read) => self.run.misread(
+                NAME,
+                format!("{} read", read.len()),
+                "An answer with no hits was read as having some.".into(),
+                "search",
+            ),
+            Err(done) => self.run.misread(
+                NAME,
+                "not read".into(),
+                format!(
+                    "An answer with no hits ended in {}.",
+                    undone(&done).unwrap_or_else(|| "nothing".to_string())
+                ),
+                "search",
+            ),
+        }
+    }
+
+    fn remove(&self) -> Case {
+        const NAME: &str = "remove";
+        if let Err(why) = self.recorded(&self.engine.remove.operation) {
+            return self.run.unrecorded(NAME, why);
+        }
+        let mut ctx = self.run.ctx();
+        let done = self.run.runtime.block_on(jadpo_runtime::search::remove(
+            self.run.program,
+            &mut ctx,
+            self.engine,
+            SEARCH_IDS[0],
+        ));
+        if let Some(why) = undone(&done) {
+            return self.run.misread(
+                NAME,
+                "not removed".into(),
+                format!("Taking a record out ended in {why}."),
+                "search",
+            );
+        }
+        if !self.sent(SEARCH_IDS[0]) {
+            return self.run.misread(
+                NAME,
+                "no id sent".into(),
+                "The request didn't carry the record's id, which `remove:` maps as `record.id`."
+                    .into(),
+                "search",
+            );
+        }
+        Case::passed(NAME, "by its id")
+    }
+
+    /// The field the search case filters by: the document's last.
+    fn filter_field(&self) -> String {
+        self.engine
+            .fields
+            .last()
+            .map(|(name, _)| name.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// How a call that gave no value ended, as a case says it; `None` for one
+/// that gave a value.
+fn undone(done: &jadpo_runtime::provider::Done) -> Option<String> {
+    match done {
+        jadpo_runtime::provider::Done::Value(_) => None,
+        jadpo_runtime::provider::Done::Failed(failure) => Some(format!("`{}`", failure.code)),
+        jadpo_runtime::provider::Done::Fault(kind) => {
+            Some(format!("a fault, {}", kind.classification()))
+        }
+    }
+}
+
 // --- shared ------------------------------------------------------------------
 
 /// What a suite runs with.
@@ -1015,6 +1391,26 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
             format!(
                 "config {{\n    conformance_sender: Email {{\n        default: \"{SENDER}\"\n    }}\n{}{credential_settings}}}\n",
                 reach_setting(found.fixed)
+            ),
+        ));
+    } else if capability == jadpo_std::search::CAPABILITY {
+        files.push((
+            "app.jadpo".to_string(),
+            format!(
+                "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n            url: config.database_url\n        }}\n{connection}    }}\n}}\n"
+            ),
+        ));
+        files.push((
+            "config.jadpo".to_string(),
+            format!(
+                "config {{\n    database_url: PostgresUrl\n{}{credential_settings}}}\n",
+                reach_setting(found.fixed)
+            ),
+        ));
+        files.push((
+            "domains/conformance/entities/conformance_note.jadpo".to_string(),
+            format!(
+                "/// What the suite's app keeps its words in the engine.\nentity ConformanceNote {{\n    id: Uuid\n    title: Text {{\n        max_length: 200\n    }}\n    topic: Text {{\n        max_length: 200\n    }}\n\n    policy: {{\n        read: [Access.public]\n    }}\n\n    search: {{\n        fields: [title, topic]\n        language: SearchLanguage.english\n        store: {CONNECTION}\n    }}\n}}\n"
             ),
         ));
     } else {

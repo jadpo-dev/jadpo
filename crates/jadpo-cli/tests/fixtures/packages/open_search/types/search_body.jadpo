@@ -1,0 +1,6 @@
+/// A search as OpenSearch's query language writes it.
+public type SearchBody = Object {
+    bool_query: BoolQuery {
+        wire_name: "bool"
+    }
+}

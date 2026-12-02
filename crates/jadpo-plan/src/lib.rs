@@ -48,6 +48,7 @@ mod purge;
 mod queries;
 mod redis;
 mod routes;
+mod search;
 mod sites;
 mod types;
 mod writes;
@@ -489,8 +490,13 @@ fn events_plan(
             subscriber.elsewhere()
         });
     }
+    // Each entity whose words an engine keeps, with the subscriber that
+    // keeps its records there after each commit (area 16; chunk C4).
+    let search = search::engines(db, project, numbering, setting);
+    subscribers.extend(search::subscribers(&search, running));
     subscribers.sort_by(|a, b| a.key.cmp(&b.key));
     jadpo_std::subscriber::EventsPlan {
+        search,
         subscribers,
         store: jadpo_check::events::events_settings(db, project)
             .store

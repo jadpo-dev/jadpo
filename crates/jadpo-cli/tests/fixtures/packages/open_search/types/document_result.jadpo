@@ -1,0 +1,5 @@
+/// What OpenSearch did with a document: `created`, `updated`, `noop` or
+/// `deleted`.
+public type DocumentResult = Object {
+    result: Text
+}

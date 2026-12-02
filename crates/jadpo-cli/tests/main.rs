@@ -193,6 +193,7 @@ mod s3_files;
 mod schedules;
 mod scopes;
 mod search;
+mod search_engines;
 mod secret_boundaries;
 mod seeds;
 mod sends;
