@@ -1954,7 +1954,10 @@ file into the shared one of the same locale, its lines of
 `sources.jadpo_record` into the shared record, so each translation keeps
 what it was made from, and every call, in code, tests and email templates,
 to `translations.shared.<message>`. A message whose fields name one
-domain's type moves once that type has.
+domain's type moves once that type has. A
+[`jadpo domain split`](14-tooling.md#jadpo-domain) takes the wording of
+each message, email, enum and failure it moves the same way, into the new
+domain's language files, with its record lines and its calls.
 
 The root `translations/` folder holds only your app's wording for text it
 didn't write: Jadpo's own ([Jadpo's and packages' text](#jadpos-and-packages-text))
