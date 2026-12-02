@@ -8,6 +8,12 @@
 //! what it was made from and who accepted it; and every call of it, in
 //! code, tests and email templates, names `shared` where it named the
 //! domain.
+//!
+//! [`split`] does the same for `jadpo domain split` (area 14, "`jadpo
+//! domain`"): the wording of what moves goes to the new domain's language
+//! files, a file whose every member moves going whole.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_db::{Db, Project};
 use jadpo_diag::Span;
@@ -27,7 +33,7 @@ pub(crate) fn wording_and_calls(
 ) -> Vec<(Span, String)> {
     let mut edits = wording(db, project, domain, key);
     edits.extend(record(db, project, domain, key));
-    edits.extend(calls(db, project, domain, key));
+    edits.extend(calls(db, project, domain, SHARED, key));
     edits
 }
 
@@ -126,8 +132,8 @@ fn record(db: &dyn Db, project: Project, domain: &str, key: &str) -> Vec<(Span, 
 }
 
 /// Each `translations.<domain>.<key>` the project writes, in its code and
-/// tests and in its email templates, naming `shared` instead.
-fn calls(db: &dyn Db, project: Project, domain: &str, key: &str) -> Vec<(Span, String)> {
+/// tests and in its email templates, naming scope `to` instead.
+fn calls(db: &dyn Db, project: Project, domain: &str, to: &str, key: &str) -> Vec<(Span, String)> {
     let mut edits = Vec::new();
     for &file in project.files(db) {
         let Some(source) = crate::tree::source(db, file) else {
@@ -149,7 +155,7 @@ fn calls(db: &dyn Db, project: Project, domain: &str, key: &str) -> Vec<(Span, S
                         u32::from(range.start()),
                         u32::from(range.end()),
                     ),
-                    SHARED.to_string(),
+                    to.to_string(),
                 ));
             }
         }
@@ -175,13 +181,164 @@ fn calls(db: &dyn Db, project: Project, domain: &str, key: &str) -> Vec<(Span, S
                         start as u32,
                         (start + domain.len()) as u32,
                     ),
-                    SHARED.to_string(),
+                    to.to_string(),
                 ));
             }
             from = at + written.len();
         }
     }
     edits
+}
+
+/// What a split takes of a domain's wording.
+#[derive(Debug, Default)]
+pub(crate) struct Split {
+    /// Each language file every member of which moves: it moves whole.
+    pub whole: Vec<String>,
+    /// Each member out of a language file that stays, the new domain's
+    /// language files made with them, and each call of what moves naming
+    /// the new domain.
+    pub edits: Vec<(Span, String)>,
+    /// Records written again, by path: the two `sources.jadpo_record`s and
+    /// each email template that calls what moves.
+    pub records: BTreeMap<String, Option<String>>,
+    /// Each member that leaves a file that stays: its path and the member.
+    pub parts: Vec<(String, String)>,
+    /// Every member whose wording moves.
+    pub keys: BTreeSet<String>,
+}
+
+/// The wording of each message, email, enum and failure of `domain`
+/// declared in one of the files `chosen`, taken to domain `to`, which has
+/// none yet: what [`Split`] says.
+pub(crate) fn split(
+    db: &dyn Db,
+    project: Project,
+    domain: &str,
+    to: &str,
+    chosen: &BTreeSet<String>,
+) -> Split {
+    let scope = crate::lookups::Name::new(db, domain.to_string());
+    let keys: BTreeSet<String> = super::declared::subjects(db, project, scope)
+        .list
+        .iter()
+        .filter(|subject| subject.builtin.is_none() && chosen.contains(&subject.symbol.path))
+        .map(|subject| subject.key.clone())
+        .collect();
+    let mut out = Split {
+        keys,
+        ..Split::default()
+    };
+    if out.keys.is_empty() {
+        return out;
+    }
+    let keys = &out.keys.clone();
+    let mut made: BTreeMap<String, String> = BTreeMap::new();
+    for file in language_files(db, project, domain) {
+        let Some(language) = language_file(db, project, file) else {
+            continue;
+        };
+        let moving: Vec<_> = language
+            .members
+            .iter()
+            .filter(|member| keys.contains(&member.name))
+            .collect();
+        if moving.is_empty() {
+            continue;
+        }
+        let path = file.path(db).clone();
+        if moving.len() == language.members.len() && language.groups.is_empty() {
+            out.whole.push(path);
+            continue;
+        }
+        let text = file.text(db);
+        let name = path.rsplit('/').next().unwrap_or(&path);
+        let into = made
+            .entry(format!("domains/{to}/translations/{name}"))
+            .or_default();
+        for member in moving {
+            let (start, end) = cut(text, member.span.start, member.span.end);
+            into.push_str(text[start as usize..end as usize].trim_matches('\n'));
+            into.push('\n');
+            out.edits
+                .push((Span::new(path.clone(), start, end), String::new()));
+            out.parts.push((path.clone(), member.name.clone()));
+        }
+    }
+    for (path, members) in made {
+        out.edits.push((
+            Span::new(path, 0, 0),
+            format!("translations {{\n{members}}}\n"),
+        ));
+    }
+
+    // The record's lines go with them.
+    let text_of = |path: &str| {
+        project
+            .records(db)
+            .iter()
+            .find(|record| record.path == path)
+            .and_then(|record| record.text.as_ref().ok())
+    };
+    let from = record_path(domain);
+    if let Some(entries) = text_of(&from).and_then(|text| sources::parse(text).ok()) {
+        let (moved, kept): (Vec<_>, Vec<_>) = entries
+            .into_iter()
+            .partition(|entry| keys.contains(&entry.member));
+        if !moved.is_empty() {
+            out.records.insert(from, Some(sources::render(&kept)));
+            out.records
+                .insert(record_path(to), Some(sources::render(&moved)));
+        }
+    }
+
+    // Every call of what moves names the new domain.
+    let mut templates: BTreeMap<String, Vec<(u32, u32, String)>> = BTreeMap::new();
+    for key in keys {
+        for (span, text) in calls(db, project, domain, to, key) {
+            if project
+                .records(db)
+                .iter()
+                .any(|record| record.path == span.path)
+            {
+                templates
+                    .entry(span.path.clone())
+                    .or_default()
+                    .push((span.start, span.end, text));
+            } else {
+                out.edits.push((span, text));
+            }
+        }
+    }
+    for (path, edits) in templates {
+        let Some(text) = text_of(&path) else { continue };
+        out.records
+            .insert(path, Some(crate::apply_edits(text, edits)));
+    }
+    out
+}
+
+/// What taking `start..end` out of `text` removes: its whole lines, with
+/// the comments right above, and a blank line beside it, so the lines
+/// left read as if it had never been there.
+pub(crate) fn cut(text: &str, start: u32, end: u32) -> (u32, u32) {
+    let (start, end) = whole_lines(text, start, end);
+    let blank = |line: &str| line.trim().is_empty();
+    let next_end = text[end as usize..]
+        .find('\n')
+        .map(|i| end as usize + i + 1);
+    if let Some(next) = next_end
+        && blank(&text[end as usize..next])
+    {
+        return (start, next as u32);
+    }
+    if start > 0 {
+        let above = line_start(text, start - 1);
+        if blank(&text[above as usize..start as usize]) {
+            return (above, end);
+        }
+    }
+    (start, end)
 }
 
 /// The start of the line holding `at`.

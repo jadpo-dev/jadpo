@@ -1103,8 +1103,12 @@ are (`kept`).
   something behind. The screen gives the seam it cut along: `moved 4
   declarations`, `stayed 5, with no reference across`. Calls into what
   moved name the new domain, and a setting that lists the domain lists the
-  new one beside it. A domain's own files that aren't one declaration's,
-  its `monitoring.jadpo` and its language files, stay where they are.
+  new one beside it. Each threshold in the domain's `monitoring.jadpo`
+  watching what moves, and the wording of each message, email, enum and
+  failure that moves, with its `sources.jadpo_record` lines, go to the new
+  domain's files of the same name, keeping their keys; a file whose every
+  part moves goes whole, and each part leaving a file is its own row,
+  `- keeping_notes  threshold, moved to notes`.
 
 The records the move changes are written again. A renamed domain needs a
 person's [acceptance](18-records-and-manifest.md#acceptances),
@@ -1119,10 +1123,6 @@ that is a domain already, isn't one for a domain, or is generic, reserved
 or declared; and the merges and splits above. A move whose result would
 have an error the project didn't have changes nothing and shows the
 error. It takes `--json`.
-
-Not built yet: splitting a domain's `monitoring.jadpo` and language files
-along with what they name, so a split whose thresholds watch, or whose
-wordings word, what moves stops with the error it would leave.
 
 ### `jadpo routes`
 
