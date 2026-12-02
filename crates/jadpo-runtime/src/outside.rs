@@ -320,7 +320,22 @@ pub(crate) async fn send(
     };
     let frame = ctx.span_frame_here();
     let begun = ctx.span_begin(kind, frame);
+    if ctx.watching() {
+        ctx.timeline_input(begun, std::slice::from_ref(&call.input));
+    }
     let sent = sent(ctx, call, sending).await;
+    if ctx.watching()
+        && let Ok(Sent {
+            answer: Streamed::Whole(answer),
+            ..
+        }) = &sent
+    {
+        match answer {
+            Answer::Value(value) => ctx.timeline_output(begun, value),
+            Answer::Wire(text) => ctx.timeline_output_text(begun, text),
+            _ => {}
+        }
+    }
     let ended = match &sent {
         Ok(Sent {
             answer: Streamed::Whole(answer),

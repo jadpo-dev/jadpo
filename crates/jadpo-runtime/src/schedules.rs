@@ -1000,6 +1000,8 @@ pub(crate) async fn run_claimed(
         )
         .await;
     ctx.set_trace(Some(trace));
+    let seen_from = ctx.timeline_seen();
+    let spans_from = ctx.spans().len();
     let (ran, purged) = match &schedule.run {
         ScheduleRun::Action(callable) => (
             run_action(executor, budget, &mut ctx, *callable).await,
@@ -1056,6 +1058,20 @@ pub(crate) async fn run_claimed(
             ],
         )
         .await;
+    // The run whole, with its values, for `jadpo watch` (chunk E6).
+    if ctx.watching()
+        && let Some(log) = host.call_log()
+    {
+        watched_run(
+            &ctx,
+            log,
+            schedule,
+            &ran,
+            &trace,
+            ended_at - now,
+            (spans_from, seen_from),
+        );
+    }
     lease.succeeded = match &ran {
         Ran::Succeeded { .. } => Some(now),
         _ => None,
@@ -1075,6 +1091,42 @@ pub(crate) async fn run_claimed(
         },
         ctx.take_deferred(),
     )
+}
+
+/// Hands `log` the run of `schedule` in `ctx` from span and timeline entry
+/// `from`, which went as `ran` in `ms`, for `jadpo watch` (chunk E6).
+#[cold]
+#[inline(never)]
+fn watched_run(
+    ctx: &Ctx<'_>,
+    log: &dyn crate::call_log::CallLog,
+    schedule: &SchedulePlan,
+    ran: &Ran,
+    trace: &crate::outbox::Trace,
+    ms: i64,
+    (spans_from, seen_from): (usize, usize),
+) {
+    let (state, code) = match ran {
+        Ran::Succeeded { .. } => ("succeeded", None),
+        Ran::Failed { code, .. } => ("failed", Some(code.as_str())),
+        Ran::Skipped(_) => ("skipped", None),
+    };
+    let fields = serde_json::json!({
+        "kind": "schedule",
+        "schedule": schedule.name,
+        "state": state,
+        "code": code,
+        "traceId": crate::telemetry::otlp::hex(&trace.trace_id),
+        "ms": ms.max(0),
+    });
+    if let serde_json::Value::Object(fields) = fields
+        && let Some(document) = ctx.watched_part(spans_from, seen_from, fields)
+    {
+        log.watched(&crate::call_log::Watched {
+            document,
+            steps: &[],
+        });
+    }
 }
 
 /// A schedule's action, called with nothing as the system with no tenant
