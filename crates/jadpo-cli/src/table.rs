@@ -1288,7 +1288,10 @@ pub static COMMANDS: &[Command] = &[
                       types and keeps it in the package's recordings/ with its values as placeholders; \
                       `jadpo test` and `check` then decode it with every decoder. `add` installs a package from \
                       its folder or from a git repository at a release tag (`<repository>@v<version>`) \
-                      into packages/ and jadpo.lock, once its surface matches its code; `update` moves \
+                      into packages/ and jadpo.lock, once its surface matches its code, and makes \
+                      another Jadpo app's package from its folder or its API's address, exactly from \
+                      its OpenAPI document, with the events it publishes (`--api` picks one of a \
+                      folder's APIs, `--as` names it, JADPO_PACKAGE_KEY reads a served document); `update` moves \
                       one to its newest release, listing what changed; `remove` takes out one the app no \
                       longer uses; `link` compiles the app against a package's live checkout, which CI \
                       refuses, and `unlink` goes back to the installed version. `recipe <package> \
@@ -1313,7 +1316,7 @@ pub static COMMANDS: &[Command] = &[
             },
             Argument {
                 name: "name",
-                description: "The package, such as holidays; for check, verify, link and preview, its folder; for add, @<publisher>/<name>, its folder or <repository>@v<version>; for search, the words; for import, openapi; for record, the connection; for conform and recipe, the package; for protocol, the registry's OpenAPI document, a file or an address",
+                description: "The package, such as holidays; for check, verify, link and preview, its folder; for add, @<publisher>/<name>, its folder, <repository>@v<version>, or another app's folder or API address; for search, the words; for import, openapi; for record, the connection; for conform and recipe, the package; for protocol, the registry's OpenAPI document, a file or an address",
                 required: false,
                 values: Values::Path,
             },
@@ -1334,7 +1337,13 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--as",
                 value: Some("name"),
-                description: "For import: its name, such as Tidepool.v1",
+                description: "For import and add: its name, Tidepool.v1",
+                values: &[],
+            },
+            Flag {
+                name: "--api",
+                value: Some("name"),
+                description: "For add from an app's folder: which API",
                 values: &[],
             },
             Flag {

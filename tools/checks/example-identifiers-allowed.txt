@@ -699,3 +699,6 @@ pause
 say
 verb
 verbs
+# The field that holds a published event's payload, as a Jadpo app posts it
+# (`{"id", "type", "data"}`; area 11, "Receiving its events").
+data

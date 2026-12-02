@@ -733,8 +733,9 @@ nothing is published and no one is named. The publishing bar asks for it
 
 The licence is one of `Licence.mit`, `.apache_2_0`, `.bsd_2_clause`,
 `.bsd_3_clause`, `.isc`, `.mpl_2_0`, `.unlicense` and `.proprietary`.
-Only a package installed from git may be `.proprietary`; the public
-registry refuses it
+Only a package installed from git, or made from another Jadpo app's API
+([Packages from other Jadpo apps](#packages-from-other-jadpo-apps)), may
+be `.proprietary`; the public registry refuses it
 ([`publish.licence_proprietary`](../errors/publish.licence_proprietary.md)). There is no `requires:`, because packages have no
 dependencies, and no list of files.
 
@@ -1457,7 +1458,9 @@ the sandbox for each one (see "Tests and fakes").
   `surface.jadpo_record`.
 - **The lock** records each package's version, digest and source:
   `registry`, `git` (the repository, the tag and the tag's commit), `path`
-  (a folder, relative to your project) or `link`
+  (a folder, relative to your project), `app` (another Jadpo app's
+  folder or address, [Packages from other Jadpo apps](#packages-from-other-jadpo-apps))
+  or `link`
   (a live checkout during development, below). A public package can never
   stand in for a git one. `jadpo check` and `jadpo build` read the lock and
   the committed folders only.
@@ -1548,9 +1551,8 @@ the sandbox for each one (see "Tests and fakes").
 > → jadpo check  checks the app against 2.1.0
 > ```
 
-Not built yet: importers other than `openapi`;
-adding another Jadpo app's OpenAPI document with `jadpo package add`;
-and a HAR capture's operations.
+Not built yet: importers other than `openapi`, and a HAR capture's
+operations.
 
 `jadpo package add <name>` is designed to look in a fixed order and record which
 step it used, so an agent never improvises where to look: the registry, the
@@ -6127,17 +6129,19 @@ GitHub App installation tokens (a credential scheme in the runtime).
 ## Packages from other Jadpo apps
 <!-- topic: packages-from-other-jadpo-apps -->
 
-Your app can call another Jadpo app's API through a package made from
-that app's OpenAPI document, exactly, with nothing to correct by hand.
+Your app can call another Jadpo app's API, and hear the events it
+publishes, through a package made from that app's OpenAPI document,
+exactly, with nothing to correct by hand.
 
 ### What the document carries
 
 Jadpo's OpenAPI documents carry `x-jadpo` fields that say what plain
 OpenAPI can't: `x-jadpo-changes` (the operation changes something),
 `x-jadpo-idempotency`, `x-jadpo-failure` (each failure's `code` and
-`kind`), `x-jadpo-constraints` and `x-jadpo-events`
-([OpenAPI](07-http.md#openapi)). Other tools ignore them. Every API serves
-its document at `<prefix>/openapi.json` by default.
+`kind`), `x-jadpo-constraints` and `x-jadpo-events`, the events the app
+publishes and how it signs them ([OpenAPI](07-http.md#openapi)). Other
+tools ignore them. Every API serves its document at
+`<prefix>/openapi.json` by default.
 
 The OpenAPI importer uses these fields whenever it finds them, so
 importing a Jadpo app's document gives an exact package that needs no
@@ -6146,17 +6150,287 @@ from its plain OpenAPI. There is one importer and one package format.
 
 ### Getting the package
 
-- **In one repository**, `jadpo package import openapi
-  ../orders/build/openapi/main.json --as Orders.v1` reads the other app's
-  generated OpenAPI.
-- **Across repositories**, the other app's package comes from git, like
-  any private package.
-- **For another company's public API**, download the document it serves and
-  import that the same way.
+`jadpo package add` makes it in one step, from the app's folder or from
+the address its API is called at:
 
-`jadpo package add ../orders` and `jadpo package add
-https://api.orders.example/v1`, which would do these in one step, aren't built
-yet.
+```text
+$ jadpo package add ../depot
+✓ Added Depot.v1 1.0.0
+    folder  packages/depot/v1
+    source  app ../depot
+    read    exactly, from its x-jadpo fields
+    events  1, signed as Standard Webhooks
+
+✓ package added  Depot.v1 1.0.0 · 1 operation · 2 types · 1 event
+
+→ jadpo package show depot  shows what it offers
+```
+
+- **In one repository**, `jadpo package add ../depot` reads the API
+  of the app in that folder as its code stands, the document its `jadpo
+  check` would write to `build/openapi/`, and writes nothing there. The
+  app has to check cleanly. An app with several APIs is given `--api
+  <name>`.
+- **From its address**, `jadpo package add https://api.depot.example`
+  reads `<address>/openapi.json`, where every API serves its document,
+  or the address itself when it ends in `.json`. It is fetched once, over
+  HTTPS, or HTTP only to this machine, never following a redirect, and at
+  most 8 MB. A document needs its API's sign-in, so a service key the
+  other app issued ([Service credentials](08-identity.md#service-credentials))
+  is given in `JADPO_PACKAGE_KEY`, and sent as `Authorization: Bearer`.
+  What comes back is read only as JSON, and only as a Jadpo
+  application's document.
+- **Across repositories**, the other app's package can also come from
+  git, like any private package.
+- **For another company's API**, download the document it serves and
+  import it with `jadpo package import openapi`, as the app's own
+  integration, where what plain OpenAPI leaves out can be corrected. `jadpo
+  package add` refuses a document without `x-jadpo` fields
+  (`cli.package_arguments`), since an installed package can't be
+  corrected.
+
+The package is named after the document's title, the app's name, and
+`v1`: `Depot.v1`, or what `--as Parcels.v1` gives. It is version 1.0.0,
+and it is verified, installed in `packages/<name>/<version>/` and locked
+as any package is ([Installing safely](#installing-safely)), its lock
+line's source `app` and the folder or address as given:
+`package Depot.v1 version 1.0.0 app ../depot digest sha256:…`.
+It is `Licence.proprietary`, which a package made from another app may
+be, as one from git may. Its fields carry no personal-data labels, which
+only the other app could give, so they count as ones that may hold
+personal data, as any installed package's unlabelled fields do
+([What a package sends](15-personal-data.md#what-a-package-sends)). A
+folder or address that can't be read, an app that doesn't check and an
+app with no routes are `install.fetch_failed`.
+
+### Receiving its events
+
+The package carries the events the other app publishes, and how it signs
+them, so your app hears them as it hears any provider's webhooks
+([Webhooks as events](#webhooks-as-events)). Here a shop hears each
+parcel the depot of [Publishing events outward](12-jobs-and-events.md#publishing-events-outward)
+ships. The shop gives the connection a webhook secret, which the depot's
+`publishing:` connection holds too, and the depot posts to the shop's
+`POST /webhooks/depot`.
+
+`app.jadpo`:
+
+```jadpo check project=app-events file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.database_url
+        }
+        depot: {
+            package: Depot.v1
+            domains: [orders]
+            host: config.depot_url
+            webhooks: {
+                secret: config.depot_webhook_secret
+            }
+        }
+    }
+}
+```
+
+```jadpo check project=app-events file=config.jadpo hidden
+config {
+    database_url: PostgresUrl
+    /// Where the depot's API is.
+    depot_url: Url
+    /// What the depot signs each announcement with.
+    depot_webhook_secret: Text {
+        secret: true
+    }
+}
+```
+
+`jadpo package add` wrote the provider's `webhooks:` from the document's
+`x-jadpo-events`: the depot signs as Standard Webhooks do, and each body
+it posts, `{"id": …, "type": "parcel.shipped", "data": {…}}`, gives the
+event's id and type.
+
+`packages/depot/v1/provider.jadpo`:
+
+```jadpo check project=app-events file=packages/depot/v1/provider.jadpo
+/// How depot is reached and called.
+provider {
+    protocol: Protocol.json_http
+    idempotency: {
+        header: "Idempotency-Key"
+        window: 1d
+        max_length: 255
+        in_use: "conflict"
+        reused: "idempotency_key_reused"
+    }
+    error_code: "error.code"
+    webhooks: {
+        check: SignatureScheme.standard_webhooks
+        event_id: "id"
+        event_type: "type"
+    }
+    imported: {
+        file: "../depot"
+        digest: "sha256:c1b6fc42035dfc8d448850cf5ce69f8dfd6b14fdeb21d9d61a9cdfacad55f193"
+    }
+}
+```
+
+Each event is a `public` type in the package's `events/` folder, named
+after its payload's schema, with the type the depot names it by outside
+as its `wire_name:`. A package's event is read from the body's root, so
+the payload is its `data` field, a type of its own, `<Event>Data`.
+Its `occurred_at` is the time the depot signed it, since the body gives
+none.
+
+`packages/depot/v1/events/parcel_shipped.jadpo`:
+
+```jadpo check project=app-events file=packages/depot/v1/events/parcel_shipped.jadpo
+/// A parcel left the depot.
+public type ParcelShipped = Event {
+    wire_name: "parcel.shipped"
+    occurred_at: Instant
+    data: ParcelShippedData
+}
+```
+
+```jadpo check project=app-events file=packages/depot/v1/types/parcel_shipped_data.jadpo hidden
+/// What a `ParcelShipped` event carries.
+public type ParcelShippedData = Object {
+    shipped_at: Instant
+    tracking_code: Text {
+        min_length: 1
+        max_length: 20
+    }
+}
+```
+
+```jadpo check project=app-events file=packages/depot/v1/package.jadpo hidden
+/// depot, imported from its OpenAPI document.
+package Depot.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=app-events file=packages/depot/v1/resources/parcels.jadpo hidden
+/// The depot's parcels.
+public resource parcels {
+    /// Ships a parcel, and announces it.
+    create: {
+        method: HttpMethod.post
+        path: "/parcels"
+        input: ShipRequest
+        changes: true
+        idempotent: true
+        source: PackageSource.imported
+    }
+}
+```
+
+```jadpo check project=app-events file=packages/depot/v1/types/ship_request.jadpo hidden
+/// A parcel to ship.
+public type ShipRequest = Object {
+    tracking_code: Text {
+        min_length: 1
+        max_length: 20
+    }
+}
+```
+
+```jadpo check project=app-events file=packages/depot/v1/surface.jadpo_record hidden
+// Generated by Jadpo from this package's code; update it with `jadpo package check`, never by hand.
+record surface 1
+
+package Depot.v1
+    /// depot, imported from its OpenAPI document.
+    file package.jadpo
+    kind provider
+    version 1.0.0
+    licence proprietary
+    jadpo 1.0
+
+provider
+    /// How depot is reached and called.
+    file provider.jadpo
+    protocol json_http
+    idempotency header Idempotency-Key
+    idempotency window 1d
+
+operation parcels.create
+    /// Ships a parcel, and announces it.
+    file resources/parcels.jadpo
+    request POST /parcels
+    input ShipRequest
+    changes
+    idempotent
+    source imported
+
+type ParcelShippedData = Object
+    /// What a `ParcelShipped` event carries.
+    file types/parcel_shipped_data.jadpo
+    shipped_at: Instant
+    tracking_code: Text { min_length: 1, max_length: 20 }
+
+type ShipRequest = Object
+    /// A parcel to ship.
+    file types/ship_request.jadpo
+    tracking_code: Text { min_length: 1, max_length: 20 }
+```
+
+```jadpo check project=app-events file=jadpo.lock hidden
+// Generated by Jadpo from the installed packages; update it with `jadpo package add`, `update` or `remove`, never by hand.
+record lock 1
+
+package Depot.v1 version 1.0.0 app ../depot digest sha256:7c021052f534214fe2ce34e9d5939504790a820732216a2ad0aeb0fb585fce7a
+```
+
+The shop's subscriber hears it like any of its own events:
+
+`domains/orders/subscribers/parcel_shipped.jadpo`:
+
+```jadpo check project=app-events file=domains/orders/subscribers/parcel_shipped.jadpo
+use orders/actions { keep_shipped_parcel }
+use packages/depot
+
+/// Keeps each parcel the depot ships.
+subscriber parcel_shipped {
+    on: Depot.ParcelShipped
+    run: keep_shipped_parcel(event)
+}
+```
+
+```jadpo check project=app-events file=domains/orders/entities/shipped_parcel.jadpo hidden
+/// A parcel the depot says it shipped.
+entity ShippedParcel {
+    id: Uuid
+    tracking_code: Text {
+        max_length: 20
+    }
+    shipped_at: Instant
+
+    policy: {
+        create: [Access.system]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=app-events file=domains/orders/actions/keep_shipped_parcel.jadpo hidden migrate=initial
+use orders/entities { ShippedParcel }
+use packages/depot
+
+/// Keeps a parcel the depot says it shipped.
+action keep_shipped_parcel(event: Depot.ParcelShipped) -> ShippedParcel {
+    return ShippedParcel.create {
+        set: {
+            tracking_code: event.data.tracking_code
+            shipped_at: event.data.shipped_at
+        }
+    }
+}
+```
 
 ### Connecting to it
 
@@ -6189,7 +6463,9 @@ becomes a new major version, installed side by side while callers move.
 In one repository, `jadpo check` in the called app reads the other apps'
 locks and reports which of their calls a change breaks, before it merges.
 
-> Reporting breaks across apps isn't built yet.
+> Making a package from another app again, through `jadpo package
+> update`, and reporting breaks across apps aren't built yet: `update`
+> of a package whose source is `app` is `toolchain.not_built_yet`.
 
 
 ## Capabilities
@@ -7961,8 +8237,18 @@ check.
   `<Name>Type`, and listed. `oneOf` and `anyOf` of several shapes, and an
   object of any fields, are left out and listed. Shape and name
   detection is under "Shape and name detection".
+- **The events it publishes.** A Jadpo application's `x-jadpo-events`
+  gives the provider `webhooks: { check: SignatureScheme.standard_webhooks
+  event_id: "id" event_type: "type" }` and a `public` event in `events/`
+  for each event whose payload is a component schema, named after the
+  schema, its `wire_name:` the type it is named by outside, with
+  `occurred_at: Instant` and `data:`, the payload as a type of its own,
+  `<Event>Data`, since the body is `{"id", "type", "data"}`. An event with
+  no schema of its own, the runtime's audit entry, is left out and listed,
+  and so are all of them when the scheme is one the importer doesn't
+  know ([Receiving its events](#receiving-its-events)).
 - **A Jadpo application's document** (one whose operations carry
-  `x-jadpo-changes`) is read exactly: each field's type from
+  `x-jadpo-changes`) is read exactly, named `v1` whatever its version: each field's type from
   `x-jadpo-constraints`, `changes:` from `x-jadpo-changes`, `idempotent:
   true` where a key keeps the response, the provider's `idempotency:` from
   `x-jadpo-idempotency`, `error_code: "error.code"`, its failures from

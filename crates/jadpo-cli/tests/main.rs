@@ -23,6 +23,7 @@ mod ai_record;
 mod ai_steps;
 mod ai_stream;
 mod any_object;
+mod app_packages;
 mod approval;
 mod audit;
 mod audit_kept;

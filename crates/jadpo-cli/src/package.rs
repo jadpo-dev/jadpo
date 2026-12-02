@@ -426,6 +426,9 @@ fn source_words(surface: &Surface, locked: Option<&Locked>) -> (Option<String>, 
         Some(Source::Registry { version, name, .. }) => {
             (Some(version.clone()), format!("registry {name}"))
         }
+        Some(source @ Source::App { version, .. }) => {
+            (Some(version.clone()), crate::install::source_words(source))
+        }
         Some(Source::Link { path }) => (None, format!("a link to {path}")),
         None => (None, "not in jadpo.lock".to_string()),
     }

@@ -43,8 +43,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value;
 
 use super::model::{
-    FailureDecl, Field, Finding, Idempotency, Mapped, Operation, Package, Provider, Resource, Ty,
-    TypeDecl, Variant, camel, snake,
+    EventDecl, FailureDecl, Field, Finding, Idempotency, Mapped, Operation, Package, Provider,
+    Resource, Ty, TypeDecl, Variant, camel, snake,
 };
 use super::notation::{self, Written};
 
@@ -145,7 +145,14 @@ pub fn read(
             .operations
             .insert(name, operation);
     }
+    // The events it publishes, which a package receives as webhooks.
+    let (events, webhooks) = reader.events(document.get("x-jadpo-events"));
     reader.drain();
+    for (name, event) in &events {
+        if let Some(TypeDecl::Object { doc, .. }) = reader.types.get_mut(&event.data) {
+            *doc = Some(format!("What a `{name}` event carries."));
+        }
+    }
     // Each resource's description is its tag's.
     if let Some(tags) = document.get("tags").and_then(Value::as_array) {
         for tag in tags {
@@ -160,7 +167,8 @@ pub fn read(
             }
         }
     }
-    let provider = reader.provider(&title, file, digest);
+    let mut provider = reader.provider(&title, file, digest);
+    provider.webhooks = webhooks;
     // Shapes among an object's members (area 11's second layer; chunk
     // 7.2e), once every type is read.
     reader.siblings();
@@ -181,6 +189,7 @@ pub fn read(
         resources,
         types: reader.types,
         failures: reader.failures,
+        events,
         findings: reader.findings,
         exact,
         mapped: reader.mapped,
@@ -1561,6 +1570,87 @@ impl Reader<'_> {
             );
         }
         Some(name)
+    }
+
+    /// The events `x-jadpo-events` lists (area 7, "The `x-jadpo` fields";
+    /// chunk K9), each by the name of its payload's schema, and the
+    /// signature scheme they are sent with. A Jadpo application posts each
+    /// as `{"id", "type", "data"}` and a package's event is read from the
+    /// body's root, so each event holds its payload as `data`, a type of
+    /// its own, `<Event>Data`. One with no schema of its own, the
+    /// runtime's audit entry, is left out and listed.
+    fn events(
+        &mut self,
+        published: Option<&Value>,
+    ) -> (BTreeMap<String, EventDecl>, Option<&'static str>) {
+        let mut out = BTreeMap::new();
+        let Some(published) = published.and_then(Value::as_object) else {
+            return (out, None);
+        };
+        let listed = published
+            .get("events")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if listed.is_empty() {
+            return (out, None);
+        }
+        let check = match published.get("signature").and_then(Value::as_str) {
+            Some("standard_webhooks") => "standard_webhooks",
+            other => {
+                self.find(
+                    "provider",
+                    format!(
+                        "Its events are signed {}, which the importer doesn't read, so they were left out: declare `webhooks:` and its events from the application's documentation",
+                        other.map_or_else(|| "with no scheme named".to_string(), |other| format!("with `{other}`"))
+                    ),
+                );
+                return (out, None);
+            }
+        };
+        for (wire, schema) in &listed {
+            let component = schema
+                .get("$ref")
+                .and_then(Value::as_str)
+                .and_then(|reference| reference.strip_prefix("#/components/schemas/"))
+                .filter(|component| self.schema(component).is_some());
+            let Some(component) = component else {
+                self.find(
+                    wire.clone(),
+                    "Left out: the event has no schema of its own, as the runtime's audit entry has none; declare it from the application's documentation if the app subscribes to it",
+                );
+                continue;
+            };
+            let mut name = camel(component);
+            if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+                name = format!("Event{name}");
+            }
+            let name = self.unique(name);
+            let data = match self.names.get(component) {
+                Some(data) => data.clone(),
+                None => {
+                    let data = self.unique(format!("{name}Data"));
+                    self.names.insert(component.to_string(), data.clone());
+                    self.queue.push(component.to_string());
+                    data
+                }
+            };
+            let doc = self
+                .schema(component)
+                .and_then(|schema| schema.get("description"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            out.insert(
+                name,
+                EventDecl {
+                    doc,
+                    wire: wire.clone(),
+                    data,
+                },
+            );
+        }
+        let check = (!out.is_empty()).then_some(check);
+        (out, check)
     }
 
     /// How the API is reached and called.

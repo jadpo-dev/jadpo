@@ -60,6 +60,7 @@ pub mod manifest_protocol;
 pub mod migrate;
 mod new;
 mod package;
+mod package_app;
 mod package_audit;
 mod package_cache;
 mod package_conform;

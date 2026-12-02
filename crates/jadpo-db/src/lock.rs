@@ -7,12 +7,15 @@
 //! package AcmeCouriers.v1 version 1.4.0 git github.com/acme/acme-couriers tag v1.4.0 commit 9c2f…a1 digest sha256:5be1…c0
 //! package Postcodes.v2 version 2.1.0 registry @acme/postcodes digest sha256:e3b0…55
 //! package Tables.v1 version 1.0.0 path ../tables digest sha256:0c1d…9e
+//! package Depot.v1 version 1.0.0 app ../depot digest sha256:7a41…02
 //! package AcmePricing.v2 link ../acme-pricing
 //! ```
 //!
 //! A source is `registry`, `git` (the repository, the tag and the tag's
-//! commit), `path` or `link`; a link is a live folder, so it has no
-//! version or digest of its own, and production builds and CI refuse it.
+//! commit), `path`, `app` (another Jadpo app's API, from its folder or the
+//! address it serves at, and the API's name when the folder has several;
+//! chunk K9) or `link`; a link is a live folder, so it has no version or
+//! digest of its own, and production builds and CI refuse it.
 //! Packages come in chunk 7.1; this is the format they are locked in.
 //!
 //! The lock may also pin the exact Jadpo release the project runs with,
@@ -56,6 +59,15 @@ pub enum Source {
         path: String,
         digest: String,
     },
+    /// Another Jadpo app's API (area 11, "Packages from other Jadpo apps";
+    /// chunk K9): the app's folder, relative to the project, or the address
+    /// its API is served at, and the API's name when it was given.
+    App {
+        version: String,
+        from: String,
+        api: Option<String>,
+        digest: String,
+    },
     Link {
         path: String,
     },
@@ -85,6 +97,17 @@ impl Locked {
                 path,
                 digest,
             } => format!("package {package} version {version} path {path} digest {digest}"),
+            Source::App {
+                version,
+                from,
+                api,
+                digest,
+            } => match api {
+                Some(api) => format!(
+                    "package {package} version {version} app {from} api {api} digest {digest}"
+                ),
+                None => format!("package {package} version {version} app {from} digest {digest}"),
+            },
             Source::Link { path } => format!("package {package} link {path}"),
         }
     }
@@ -313,6 +336,20 @@ fn parse_line(line: &str) -> Result<Locked, String> {
                     path: path.to_string(),
                     digest: digest(d)?,
                 },
+                ["app", from, "digest", d] if !from.is_empty() => Source::App {
+                    version,
+                    from: from.to_string(),
+                    api: None,
+                    digest: digest(d)?,
+                },
+                ["app", from, "api", api, "digest", d] if !from.is_empty() && !api.is_empty() => {
+                    Source::App {
+                        version,
+                        from: from.to_string(),
+                        api: Some(api.to_string()),
+                        digest: digest(d)?,
+                    }
+                }
                 _ => return Err(shape.into()),
             }
         }
@@ -451,6 +488,24 @@ mod tests {
                     digest: digest('0'),
                 },
             },
+            Locked {
+                package: "Depot.v1".into(),
+                source: Source::App {
+                    version: "1.0.0".into(),
+                    from: "../depot".into(),
+                    api: None,
+                    digest: digest('7'),
+                },
+            },
+            Locked {
+                package: "Orders.v1".into(),
+                source: Source::App {
+                    version: "1.0.0".into(),
+                    from: "https://api.orders.example/v1".into(),
+                    api: Some("partners".into()),
+                    digest: digest('8'),
+                },
+            },
         ]
     }
 
@@ -478,7 +533,21 @@ mod tests {
                 .starts_with("package AcmePricing.v2 version 2.0.0-beta.1 path ../pricing digest")
         );
         assert_eq!(lines[5], "package AcmePricing.v10 link ../acme-pricing");
-        assert!(lines[6].starts_with(
+        assert_eq!(
+            lines[6],
+            format!(
+                "package Depot.v1 version 1.0.0 app ../depot digest {}",
+                digest('7')
+            )
+        );
+        assert_eq!(
+            lines[7],
+            format!(
+                "package Orders.v1 version 1.0.0 app https://api.orders.example/v1 api partners digest {}",
+                digest('8')
+            )
+        );
+        assert!(lines[8].starts_with(
             "package Postcodes.v2 version 2.1.0 registry @acme/postcodes digest sha256:"
         ));
         let mut sorted = packages();
@@ -490,9 +559,10 @@ mod tests {
     fn a_lock_line_jadpo_wouldnt_write_is_refused() {
         let text = write_lock(&packages());
         let twice = format!("{text}package Postcodes.v2 link ../postcodes\n");
-        assert_eq!(parse_lock(&twice).map_err(|(at, _)| at), Err(7));
+        assert_eq!(parse_lock(&twice).map_err(|(at, _)| at), Err(9));
         let short = text.replace(&digest('e'), "sha256:e3b0");
-        assert_eq!(parse_lock(&short).map_err(|(at, _)| at), Err(6));
+        assert_eq!(parse_lock(&short).map_err(|(at, _)| at), Err(8));
+        assert!(parse_lock(&text.replace(" api partners", " api")).is_err());
         assert!(parse_lock(&text.replace("version 1.4.0", "version 1.4")).is_err());
         assert!(parse_lock(&text.replace("AcmeCouriers.v1", "acme_couriers")).is_err());
         assert!(parse_lock(&text.replace(" tag v1.4.0", "")).is_err());

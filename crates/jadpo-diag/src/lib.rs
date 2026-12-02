@@ -709,7 +709,7 @@ rules! {
     IMPORT_UNUSED: "import.unused", area 1, Error, Agent,
         "A `use` line brings in something the file doesn't use";
     INSTALL_FETCH_FAILED: "install.fetch_failed", area 14, Error, Human,
-        "Installing a package couldn't read its git repository, or found no release there at the tag you gave";
+        "Installing a package couldn't read its git repository, or found no release there at the tag you gave, or couldn't read another Jadpo app's API";
     INSTALL_IN_USE: "install.in_use", area 14, Error, Agent,
         "A package `jadpo package remove` was asked to remove is still brought in by the app's code";
     INSTALL_LINK_REFUSED: "install.link_refused", area 14, Error, Agent,
@@ -791,7 +791,7 @@ rules! {
     PACKAGE_INDEX_INVALID: "package.index_invalid", area 11, Error, Agent,
         "A package's index is missing, or holds something an index can't";
     PACKAGE_LICENCE_NOT_ALLOWED: "package.licence_not_allowed", area 11, Error, Human,
-        "An installed package says its licence is proprietary, but it wasn't installed from a git repository";
+        "An installed package says its licence is proprietary, but it wasn't installed from a git repository or made from another Jadpo app's API";
     PACKAGE_NAME_MISMATCH: "package.name_mismatch", area 11, Error, Agent,
         "A package's index gives a different name from its folder";
     PACKAGE_NAME_TAKEN: "package.name_taken", area 11, Error, Human,
