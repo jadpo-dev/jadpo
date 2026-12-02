@@ -6472,8 +6472,7 @@ provide email {
   capability whose mapping isn't read yet (`files`, `publishing`,
   `search`, `documents`, `scanning`) is
   `toolchain.not_built_yet`; `email`'s, `receiving`'s, `ai`'s and
-  `bot_check`'s are read
-  ([How a package checks a token](16-built-in-services.md#how-a-package-checks-a-token)).
+  `bot_check`'s are read.
 - **Email attachments are part of the capability.** A `File` field on an
   `EmailMessage` is an attachment. It is read from its store when the
   message is sent, and checked against the mapping's
@@ -6599,10 +6598,8 @@ be published, and the registry leaves it out of that capability's listing.
 > pinned to its digest; the registry's listing reads it from the
 > verifier's answer. So is the app's own integrations' run of the suite
 > against the provider, which the contract run takes through `--live`
-> ([Tests and fakes](#tests-and-fakes)). `bot_check`'s mapping is read and
-> its suite isn't built yet, so `jadpo package conform <package> bot_check`
-> is `toolchain.not_built_yet` and a release's facts don't name it.
-> Another capability's suite comes with its mapping.
+> ([Tests and fakes](#tests-and-fakes)). `bot_check`'s suite isn't built
+> yet. Another capability's suite comes with its mapping.
 
 ### In development
 

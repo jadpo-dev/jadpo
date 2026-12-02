@@ -5934,30 +5934,195 @@ or a demo request. The browser shows a challenge widget, and your app
 checks the token it gives. `bot_check` is a capability with one
 operation, checking a token: pass or fail. A package fills it, such as
 Cloudflare Turnstile, hCaptcha or reCAPTCHA, and you name its connection
-in `application { }`. A route asks for the check with `bot_check: true`:
+in `application { }`. A route asks for the check with `bot_check: true`.
 
-```jadpo fragment
-// app.jadpo
+Here a sales desk checks its demo requests through Acme Shield, a provider
+the app describes in its own integration; an installed package is
+connected the same way. `app.jadpo` names the connection:
+
+```jadpo check project=bot-protection file=app.jadpo
 application {
     connections: {
-        turnstile: {
-            package: Turnstile.v0
-            credential: config.turnstile_secret
+        shield: {
+            package: AcmeShield.v1
+            credential: config.shield_key
+            host: config.shield_host
+            site_key: config.shield_site
         }
     }
     bot_check: {
-        connection: turnstile
+        connection: shield
     }
 }
+```
 
-// domains/sales/routes/demo_requests.jadpo
-POST / {
-    authentication: RouteAuthentication.none
-    input: DemoForm
-    output: DemoReceived
-    status: SuccessStatus.created
-    run: request_demo(input)
-    bot_check: true
+`config.jadpo`:
+
+```jadpo check project=bot-protection file=config.jadpo
+config {
+    shield_host: Url {
+        default: "https://shield.example"
+    }
+    shield_key: Text {
+        secret: true
+    }
+    shield_site: Text
+}
+```
+
+`policy.jadpo` lets anyone ask for a demo:
+
+```jadpo check project=bot-protection file=policy.jadpo
+use sales
+
+policy {
+    actions: {
+        sales.request_demo: [Access.public]
+    }
+}
+```
+
+`domains/sales/types/demo_form.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/types/demo_form.jadpo
+/// A demo request.
+type DemoForm = Input {
+    company: Text {
+        max_length: 80
+    }
+}
+```
+
+`domains/sales/types/demo_received.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/types/demo_received.jadpo
+/// A demo request taken.
+type DemoReceived = Output {
+    company: Text {
+        max_length: 80
+    }
+}
+```
+
+`domains/sales/actions/request_demo.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/actions/request_demo.jadpo
+use sales/types { DemoForm, DemoReceived }
+
+/// Takes a demo request.
+action request_demo(form: DemoForm) -> DemoReceived {
+    return DemoReceived {
+        company: form.company
+    }
+}
+```
+
+The route asks for the check, in `domains/sales/routes/demo_requests.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/routes/demo_requests.jadpo
+use sales/types { DemoForm, DemoReceived }
+use sales/actions { request_demo }
+
+/// Demo requests, which scripts can't send.
+routes DemoRequests {
+    prefix: /demo-requests
+
+    POST / {
+        authentication: RouteAuthentication.none
+        input: DemoForm
+        output: DemoReceived
+        status: SuccessStatus.created
+        run: request_demo(input)
+        bot_check: true
+    }
+}
+```
+
+The integration, in `shared/providers/acme_shield/v1/`, describes the provider's one operation and
+maps the check onto it ([How a package checks a token](#how-a-package-checks-a-token)).
+`package.jadpo` and `provider.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/package.jadpo
+/// Acme Shield.
+package AcmeShield.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/provider.jadpo
+/// Acme Shield's token check, each request carrying the account's key as
+/// a bearer credential.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.bearer
+    error_code: "code"
+    settings: {
+        site_key: Text
+        score_threshold: Decimal {
+            default: 0.5
+        }
+    }
+}
+```
+
+`resources/siteverify.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/resources/siteverify.jadpo
+public resource siteverify {
+    verify: {
+        method: HttpMethod.post
+        path: "/siteverify"
+        input: VerifyRequest
+        output: Verified
+        changes: false
+        source: PackageSource.written
+    }
+}
+```
+
+`types/verify_request.jadpo` and `types/verified.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/types/verify_request.jadpo
+/// A token to check.
+public type VerifyRequest = Object {
+    response: Text {
+        personal: none
+    }
+    remoteip: Text? {
+        personal: PersonalData.online
+    }
+    sitekey: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/types/verified.jadpo
+/// Whether the token passed, and how likely its sender is a person.
+public type Verified = Object {
+    success: Bool
+    score: Decimal?
+}
+```
+
+`provides/bot_check.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/provides/bot_check.jadpo
+/// Checks each token with the address it came from; a request scoring
+/// under the connection's threshold fails.
+provide bot_check {
+    check: {
+        call: siteverify.verify
+        input: {
+            response: check.token
+            remoteip: check.client_address
+            sitekey: settings.site_key
+        }
+        passed: response.success
+        score: response.score
+        threshold: settings.score_threshold
+    }
 }
 ```
 
@@ -5997,24 +6162,8 @@ POST / {
 
 The package maps the check onto one of its operations in
 `provides/bot_check.jadpo`, as data, the way
-[a package provides any capability](11-integrations.md#how-a-package-provides-a-capability):
-
-```jadpo fragment
-// packages/acme_shield/v1/provides/bot_check.jadpo
-provide bot_check {
-    check: {
-        call: siteverify.verify
-        input: {
-            response: check.token
-            remoteip: check.client_address
-            sitekey: settings.site_key
-        }
-        passed: response.success
-        score: response.score
-        threshold: settings.score_threshold
-    }
-}
-```
+[a package provides any capability](11-integrations.md#how-a-package-provides-a-capability),
+as Acme Shield's does above:
 
 - **`input:`** gives the operation's fields: `check.token`, the
   widget's token; `check.client_address`, the address the request

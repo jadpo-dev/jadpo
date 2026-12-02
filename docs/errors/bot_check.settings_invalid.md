@@ -61,8 +61,8 @@ action request_demo(form: DemoForm) -> DemoReceived {
 `domains/sales/routes/demo_requests.jadpo`:
 
 ```jadpo check project=e-bot-check-settings-invalid file=domains/sales/routes/demo_requests.jadpo expect=bot_check.settings_invalid
-use sales/actions { request_demo }
 use sales/types { DemoForm, DemoReceived }
+use sales/actions { request_demo }
 
 /// Demo requests, which scripts can't send.
 routes DemoRequests {
@@ -98,31 +98,195 @@ the fix itself.
 
 ## How to fix it
 
-**Name the connection the check goes through.** Connect the package
-that checks a token, and name it in `bot_check:`. In `app.jadpo`:
+**If the route should be checked**, connect the package that checks a
+token and name it in `bot_check:`. In `app.jadpo`:
 
 ```jadpo fragment
 application {
     connections: {
-        turnstile: {
-            package: Turnstile.v0
-            credential: config.turnstile_secret
+        shield: {
+            package: AcmeShield.v1
+            credential: config.shield_key
+            host: config.shield_host
+            site_key: config.shield_site
         }
     }
     bot_check: {
-        connection: turnstile
+        connection: shield
     }
 }
 ```
 
-The browser shows the provider's widget and sends its token in the
-`X-Bot-Check` header. A request without one, or with one the provider
-doesn't pass, is refused with `bot_check_failed` before the action
-runs.
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=app.jadpo hidden
+application {
+    connections: {
+        shield: {
+            package: AcmeShield.v1
+            credential: config.shield_key
+            host: config.shield_host
+            site_key: config.shield_site
+        }
+    }
+    bot_check: {
+        connection: shield
+    }
+}
+```
 
-**If the route needs no check**, remove `bot_check: true`. Every public
-route already has a rate limit, which slows a script but doesn't stop
-one.
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=config.jadpo hidden
+config {
+    shield_host: Url {
+        default: "https://shield.example"
+    }
+    shield_key: Text {
+        secret: true
+    }
+    shield_site: Text
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=policy.jadpo hidden
+use sales
+
+policy {
+    actions: {
+        sales.request_demo: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=domains/sales/types/demo_form.jadpo hidden
+/// A demo request.
+type DemoForm = Input {
+    company: Text {
+        max_length: 80
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=domains/sales/types/demo_received.jadpo hidden
+/// A demo request taken.
+type DemoReceived = Output {
+    company: Text {
+        max_length: 80
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=domains/sales/actions/request_demo.jadpo hidden
+use sales/types { DemoForm, DemoReceived }
+
+/// Takes a demo request.
+action request_demo(form: DemoForm) -> DemoReceived {
+    return DemoReceived {
+        company: form.company
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=domains/sales/routes/demo_requests.jadpo hidden
+use sales/types { DemoForm, DemoReceived }
+use sales/actions { request_demo }
+
+/// Demo requests, which scripts can't send.
+routes DemoRequests {
+    prefix: /demo-requests
+
+    POST / {
+        authentication: RouteAuthentication.none
+        input: DemoForm
+        output: DemoReceived
+        status: SuccessStatus.created
+        run: request_demo(input)
+        bot_check: true
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=shared/providers/acme_shield/v1/package.jadpo hidden
+/// Acme Shield.
+package AcmeShield.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=shared/providers/acme_shield/v1/provider.jadpo hidden
+/// Acme Shield's token check, each request carrying the account's key as
+/// a bearer credential.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.bearer
+    error_code: "code"
+    settings: {
+        site_key: Text
+        score_threshold: Decimal {
+            default: 0.5
+        }
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=shared/providers/acme_shield/v1/resources/siteverify.jadpo hidden
+public resource siteverify {
+    verify: {
+        method: HttpMethod.post
+        path: "/siteverify"
+        input: VerifyRequest
+        output: Verified
+        changes: false
+        source: PackageSource.written
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=shared/providers/acme_shield/v1/types/verify_request.jadpo hidden
+/// A token to check.
+public type VerifyRequest = Object {
+    response: Text {
+        personal: none
+    }
+    remoteip: Text? {
+        personal: PersonalData.online
+    }
+    sitekey: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=shared/providers/acme_shield/v1/types/verified.jadpo hidden
+/// Whether the token passed, and how likely its sender is a person.
+public type Verified = Object {
+    success: Bool
+    score: Decimal?
+}
+```
+
+```jadpo check project=e-bot-check-settings-invalid-fix-1 file=shared/providers/acme_shield/v1/provides/bot_check.jadpo hidden
+/// Checks each token with the address it came from; a request scoring
+/// under the connection's threshold fails.
+provide bot_check {
+    check: {
+        call: siteverify.verify
+        input: {
+            response: check.token
+            remoteip: check.client_address
+            sitekey: settings.site_key
+        }
+        passed: response.success
+        score: response.score
+        threshold: settings.score_threshold
+    }
+}
+```
+
+The browser now shows the provider's widget and sends its token in the
+`X-Bot-Check` header, and a request without one, or with one the
+provider doesn't pass, is refused with `bot_check_failed` before the
+action runs. A route that needs no check leaves `bot_check:` out: every
+public route already has a rate limit, which slows a script but doesn't
+stop one.
 
 ## Related
 
