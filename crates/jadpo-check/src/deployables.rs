@@ -1217,6 +1217,25 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                         ),
                     })
                 }
+                (DeployTarget::Native, Some(ConnectionKind::CloudflareQueue))
+                    if matches!(via, Via::Publishing) =>
+                {
+                    Some(Refusal {
+                        message: format!(
+                            "`{}` can't publish to `{name}` natively: a queue's producer binding is only a Worker's",
+                            deployable.name
+                        ),
+                        label: "`Driver.cloudflare_queues`",
+                        reason: format!(
+                            "Cloudflare gives a Worker a binding that sends to a queue, and a native server has none; a deployable that runs `Trigger.subscribers` delivers the app's published events, and `{}` reaches `{name}` {}.",
+                            deployable.name,
+                            via.words()
+                        ),
+                        next: format!(
+                            "Publish to `{name}` from a `Target.wasm` deployable that runs `Trigger.subscribers`, or through a package over Cloudflare's HTTP API"
+                        ),
+                    })
+                }
                 (DeployTarget::Native, Some(ConnectionKind::CloudflareQueue)) => Some(Refusal {
                     message: format!(
                         "`{}` can't receive `{name}` natively: Cloudflare pushes it only to a Worker",

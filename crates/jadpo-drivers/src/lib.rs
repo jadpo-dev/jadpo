@@ -46,6 +46,8 @@
     )
 )]
 
+#[cfg(feature = "package")]
+pub mod cloudflare_queues;
 pub mod factory;
 #[cfg(feature = "package")]
 pub mod package;

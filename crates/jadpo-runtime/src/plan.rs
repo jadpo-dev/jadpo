@@ -495,10 +495,11 @@ impl<'a> Plan<'a> {
     }
 
     /// The program's connections that publish events outward (area 12,
-    /// "Where events travel"): every `Driver.webhook` connection, by name,
+    /// "Where events travel"): every `Driver.webhook` connection and every
+    /// queue on Cloudflare Queues the app publishes to (chunk J5), by name,
     /// which a test's host and `jadpo dev` catch in place of sending.
     pub fn publishing_connections(self) -> Vec<&'a str> {
-        let mut out: Vec<&'a str> = jadpo_std::connections::webhooks(self.connections).collect();
+        let mut out: Vec<&'a str> = jadpo_std::connections::publishers(self.connections).collect();
         // And the runtime-owned exception the addresses customers register
         // are reached through (area 16; chunk C1b).
         if self.events.is_some_and(|events| events.webhooks.is_some()) {

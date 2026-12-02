@@ -117,6 +117,10 @@ pub enum ConnectionDriver {
     /// `Driver.cloudflare_queues`, a queue whose batches Cloudflare pushes
     /// to the app's consumer on Workers (area 11, "Queues"; chunk 7.7c2).
     CloudflareQueues(CloudflareQueue),
+    /// `Driver.cloudflare_queues` naming a queue the app publishes to
+    /// (area 12, "Publishing events outward"; chunk J5): the Worker's
+    /// producer binding that sends to it.
+    CloudflareQueueProducer(crate::publishing::QueueProducer),
     /// `Driver.cloudflare_rate_limits`, Cloudflare's rate-limiting binding,
     /// a store `rate_limits:` counts route rate limits in on Workers (area
     /// 16, "Rate limits"; chunk 8.2m2): the first of the namespaces its
@@ -140,6 +144,7 @@ impl ConnectionDriver {
         match self {
             ConnectionDriver::Disk { .. } | ConnectionDriver::Memory => vec![Target::Native],
             ConnectionDriver::CloudflareQueues(_)
+            | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => vec![Target::Workers],
             ConnectionDriver::Package(plan) if plan.address == Address::Unknown => {
                 vec![Target::Native]
@@ -165,7 +170,8 @@ impl ConnectionDriver {
             ConnectionDriver::S3(_) => "Driver.s3",
             ConnectionDriver::Smtp(_) => "Driver.smtp",
             ConnectionDriver::OpenAiCompatible { .. } => "Driver.openai_compatible",
-            ConnectionDriver::CloudflareQueues(_) => "Driver.cloudflare_queues",
+            ConnectionDriver::CloudflareQueues(_)
+            | ConnectionDriver::CloudflareQueueProducer(_) => "Driver.cloudflare_queues",
             ConnectionDriver::CloudflareRateLimits { .. } => "Driver.cloudflare_rate_limits",
             ConnectionDriver::Webhook(_) => "Driver.webhook",
             ConnectionDriver::Package(_) => "package",
@@ -217,6 +223,7 @@ impl ConnectionDriver {
             ConnectionDriver::Disk { .. }
             | ConnectionDriver::Memory
             | ConnectionDriver::CloudflareQueues(_)
+            | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => Vec::new(),
             ConnectionDriver::Package(plan) => {
                 let credential = plan
@@ -327,12 +334,31 @@ pub fn packages(table: &[Connection]) -> impl Iterator<Item = (u32, &str, &Conne
 }
 
 /// The connections in `table` that publish events outward (area 12,
-/// "Where events travel"): every `Driver.webhook` connection, by name.
-pub fn webhooks(table: &[Connection]) -> impl Iterator<Item = &str> {
+/// "Where events travel"): every `Driver.webhook` connection, and every
+/// queue on Cloudflare Queues the app publishes to (chunk J5), by name.
+pub fn publishers(table: &[Connection]) -> impl Iterator<Item = &str> {
     table
         .iter()
-        .filter(|connection| matches!(connection.driver, ConnectionDriver::Webhook(_)))
+        .filter(|connection| {
+            matches!(
+                connection.driver,
+                ConnectionDriver::Webhook(_) | ConnectionDriver::CloudflareQueueProducer(_)
+            )
+        })
         .map(|connection| connection.name.as_str())
+}
+
+/// The queues on Cloudflare Queues the app publishes to (chunk J5): each
+/// a producer in a Worker's Wrangler file.
+pub fn queue_producers(
+    table: &[Connection],
+) -> impl Iterator<Item = &crate::publishing::QueueProducer> {
+    table
+        .iter()
+        .filter_map(|connection| match &connection.driver {
+            ConnectionDriver::CloudflareQueueProducer(producer) => Some(producer),
+            _ => None,
+        })
 }
 
 /// The Redis connections in `table`, by name: what a test's host and
@@ -421,6 +447,15 @@ mod tests {
             }),
         );
         assert!(queue.runs_on(Target::Workers) && !queue.runs_on(Target::Native));
+        let producer = Connection::new(
+            "partner_queue",
+            ConnectionDriver::CloudflareQueueProducer(crate::publishing::QueueProducer {
+                queue: "parcel-events".into(),
+                binding: crate::publishing::producer_binding("partner_queue"),
+            }),
+        );
+        assert!(producer.runs_on(Target::Workers) && !producer.runs_on(Target::Native));
+        assert_eq!(producer.driver.name(), "Driver.cloudflare_queues");
         let limits = Connection::new(
             "limits",
             ConnectionDriver::CloudflareRateLimits { namespace: 1001 },

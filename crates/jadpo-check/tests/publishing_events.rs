@@ -396,3 +396,99 @@ fn personal_data_in_a_published_event_is_reported_where_it_leaves() {
         .collect();
     assert_eq!(unerased, ["partner_hooks"]);
 }
+
+/// A connection with `driver: Driver.cloudflare_queues` the app publishes
+/// to (area 11, "The Cloudflare Queues driver"; chunk J5): its queue alone,
+/// since whatever consumes the queue owns its dead-letter queue.
+const QUEUE: &str = "        partner_queue: {\n            driver: Driver.cloudflare_queues\n            queue: \"parcel-events\"\n        }\n";
+
+const QUEUE_PUBLISHING: &str = "    publishing: {\n        partner_queue: {\n            events: [ParcelPacked]\n        }\n    }\n";
+
+#[test]
+fn a_public_event_published_to_a_cloudflare_queue_checks() {
+    assert_eq!(
+        problems(&Project {
+            connection: QUEUE,
+            publishing: QUEUE_PUBLISHING,
+            ..PROJECT
+        }),
+        Vec::<String>::new()
+    );
+    // Beside a webhook, each publishing its own.
+    let both = format!("{CONNECTION}{QUEUE}");
+    let publishing = "    publishing: {\n        partner_hooks: {\n            events: [ParcelPacked]\n        }\n        partner_queue: {\n            events: [ParcelPacked]\n        }\n    }\n";
+    assert_eq!(
+        problems(&Project {
+            connection: &both,
+            publishing,
+            ..PROJECT
+        }),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_queue_the_app_publishes_to_names_no_dead_letter_queue() {
+    let dead = QUEUE.replace(
+        "            queue: \"parcel-events\"\n",
+        "            queue: \"parcel-events\"\n            dead_letter_queue: \"parcel-events-dead\"\n",
+    );
+    assert_eq!(
+        problems(&Project {
+            connection: &dead,
+            publishing: QUEUE_PUBLISHING,
+            ..PROJECT
+        }),
+        [
+            "app.jadpo connection.key_invalid: `partner_queue` publishes to its queue, so it takes no `dead_letter_queue:`"
+        ]
+    );
+    // A queue it neither publishes to nor receives still names one.
+    assert_eq!(
+        problems(&Project {
+            connection: QUEUE,
+            publishing: "",
+            ..PROJECT
+        }),
+        ["app.jadpo connection.key_missing: `partner_queue` doesn't give `dead_letter_queue:`"]
+    );
+}
+
+#[test]
+fn a_queue_the_app_receives_isnt_published_to() {
+    let dead = QUEUE.replace(
+        "            queue: \"parcel-events\"\n",
+        "            queue: \"parcel-events\"\n            dead_letter_queue: \"parcel-events-dead\"\n",
+    );
+    let publishing = format!(
+        "{QUEUE_PUBLISHING}    receiving: {{\n        partner_queue: {{\n            events: [ParcelPacked]\n        }}\n    }}\n"
+    );
+    let found = problems(&Project {
+        connection: &dead,
+        publishing: &publishing,
+        ..PROJECT
+    });
+    assert!(
+        found.contains(
+            &"app.jadpo publishing.invalid: `partner_queue` is a queue the app receives, so it can't publish to it"
+                .to_string()
+        ),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn two_connections_publish_to_one_queue_only_once() {
+    let twice = format!("{QUEUE}{}", QUEUE.replace("partner_queue:", "other_queue:"));
+    let publishing = "    publishing: {\n        partner_queue: {\n            events: [ParcelPacked]\n        }\n        other_queue: {\n            events: [ParcelPacked]\n        }\n    }\n";
+    assert_eq!(
+        problems(&Project {
+            connection: &twice,
+            publishing,
+            ..PROJECT
+        }),
+        [
+            "app.jadpo connection.value_invalid: `other_queue` and `partner_queue` both name the queue `parcel-events`"
+        ]
+    );
+}
