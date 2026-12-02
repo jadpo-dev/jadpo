@@ -3539,8 +3539,9 @@ action ship_parcel(tracking_code: TrackingCode) -> Unit {
   events the app publishes in `x-jadpo-events`
   ([The `x-jadpo` fields](07-http.md#the-x-jadpo-fields)).
 
-Addresses your customers register are posted to the same way, each
-signed with its own secret, through the runtime's one network exception
+Addresses your customers register, on the records of each entity whose
+`webhooks:` lists events, are posted to the same way, each signed with
+its own secret, through the runtime's one network exception
 ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)).
 Publishing to Cloudflare Queues, SQS or Pub/Sub isn't built yet.
 

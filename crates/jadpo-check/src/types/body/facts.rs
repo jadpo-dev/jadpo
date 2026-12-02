@@ -58,6 +58,13 @@ pub(crate) enum Reach {
     Caller(jadpo_std::http::PrincipalKind),
     /// `sessions.start(user_id)` or `sessions.end()` (area 8).
     Session(jadpo_std::http::SessionOp),
+    /// `Entity.register_webhook(id, url)`, `Entity.webhooks(id)` or
+    /// `Entity.remove_webhook(webhook_id)` on an entity whose `webhooks:`
+    /// lists events (area 16; chunks C1b and C1c).
+    Webhooks {
+        entity: String,
+        op: jadpo_std::http::SessionOp,
+    },
     /// `batches.each(...)`, `batches.status(run)` or `batches.cancel(run)`
     /// (area 12).
     Batch(jadpo_std::batch::BatchOp),

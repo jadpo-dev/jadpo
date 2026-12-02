@@ -1118,6 +1118,7 @@ impl Decoder<'_> {
                 | Callee::Variant(_)
                 | Callee::Caller(_)
                 | Callee::Session(_)
+                | Callee::Webhooks { .. }
                 | Callee::Batch(_)
                 | Callee::Files { .. }
                 | Callee::Fake { .. }

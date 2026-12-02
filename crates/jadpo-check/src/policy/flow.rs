@@ -3064,9 +3064,11 @@ impl Walk<'_> {
                 out
             }
             Callee::Batch(BatchOp::Status) => self.status(flow),
-            Callee::Session(_) | Callee::Batch(_) | Callee::AdvanceClock | Callee::Unknown => {
-                Prov::default()
-            }
+            Callee::Session(_)
+            | Callee::Webhooks { .. }
+            | Callee::Batch(_)
+            | Callee::AdvanceClock
+            | Callee::Unknown => Prov::default(),
             // A provider's answer may hold anything it was sent, anywhere
             // in it.
             Callee::Provider { .. } | Callee::PackageAction { .. } if self.personal => {

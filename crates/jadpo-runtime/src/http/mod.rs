@@ -2731,21 +2731,53 @@ pub async fn session(
         (SessionOp::RevokeToken | SessionOp::RevokeBrowserSession | SessionOp::RevokeKey, [id]) => {
             identity::revoke(ctx, plan, identity::Held::of(op), id, at).await
         }
-        // The webhooks entity's addresses (area 16, "Outgoing webhooks";
-        // chunk C1b), boxed so this frame stays small.
-        (SessionOp::RegisterWebhook, _) => {
-            Box::pin(crate::outgoing::register(executor, ctx, args, at)).await
-        }
-        (SessionOp::Webhooks, [holder]) => {
-            Box::pin(crate::outgoing::listed(executor, ctx, holder, at)).await
-        }
-        (SessionOp::RemoveWebhook, [id]) => {
-            Box::pin(crate::outgoing::remove(executor, ctx, id, at)).await
-        }
+        // A webhooks entity's addresses are reached through [`webhooks`],
+        // which names the entity.
         _ => {
             return Stored::Fault(ctx.fault(
                 crate::FaultKind::Defect(format!(
                     "`{}` called with the wrong arguments",
+                    op.name()
+                )),
+                at,
+            ));
+        }
+    };
+    match stored {
+        Stored::Conflict { cause, .. } => Stored::Failed(cause),
+        stored => stored,
+    }
+}
+
+/// `<Entity>.register_webhook(id, url)`, `<Entity>.webhooks(id)` or
+/// `<Entity>.remove_webhook(webhook_id)` on `entity`, called with `args` at
+/// site `at` (area 16, "Outgoing webhooks"; chunks C1b and C1c): the one
+/// entry point both executors call, which keeps, lists or deletes the
+/// addresses of `entity`'s records alone, in the running action's
+/// transaction. Boxed so a caller's frame stays small.
+pub async fn webhooks(
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    entity: &str,
+    op: jadpo_std::http::SessionOp,
+    args: &[Value],
+    at: u32,
+) -> Stored {
+    use jadpo_std::http::SessionOp;
+    let stored = match (op, args) {
+        (SessionOp::RegisterWebhook, _) => {
+            Box::pin(crate::outgoing::register(executor, ctx, entity, args, at)).await
+        }
+        (SessionOp::Webhooks, [holder]) => {
+            Box::pin(crate::outgoing::listed(executor, ctx, entity, holder, at)).await
+        }
+        (SessionOp::RemoveWebhook, [id]) => {
+            Box::pin(crate::outgoing::remove(executor, ctx, entity, id, at)).await
+        }
+        _ => {
+            return Stored::Fault(ctx.fault(
+                crate::FaultKind::Defect(format!(
+                    "`{entity}.{}` called with the wrong arguments",
                     op.name()
                 )),
                 at,

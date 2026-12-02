@@ -2441,8 +2441,9 @@ pub fn hosts(db: &dyn Db, project: Project, domains: bool) -> Vec<Row> {
     }
     // The runtime-owned exception the addresses customers register are
     // reached through (area 16, "Outgoing webhooks"; chunk C1b), listed
-    // once, by the domains whose events it delivers.
-    if let Some(entity) = &crate::outgoing::webhooks(db, project).entity {
+    // once for each entity whose records register them (chunk C1c), by
+    // the domains whose events it delivers there.
+    for entity in &crate::outgoing::webhooks(db, project).entities {
         let mut delivering: Vec<String> = if domains {
             entity
                 .events
@@ -2558,10 +2559,15 @@ fn report_of(
          Every host the app can reach, and the connection that reaches it. Jadpo code reaches \
          the network only through connections in `app.jadpo`. Written by `jadpo check`.\n\n",
     );
-    if let Some(row) = rows.iter().find(|row| row.registered.is_some()) {
+    let registering: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row.registered.as_deref())
+        .map(|entity| format!("a `{entity}`"))
+        .collect();
+    if !registering.is_empty() {
         markdown.push_str(&format!(
-            "Outgoing webhooks are runtime-owned egress: each address a `{}` registers is reached over HTTPS only, at a public address checked as each attempt is made, with no redirect followed. Nothing else in the app reaches an address that isn't a connection's.\n\n",
-            row.registered.as_deref().unwrap_or_default()
+            "Outgoing webhooks are runtime-owned egress: each address {} registers is reached over HTTPS only, at a public address checked as each attempt is made, with no redirect followed. Nothing else in the app reaches an address that isn't a connection's.\n\n",
+            crate::or_list(&registering)
         ));
     }
     if identity.external_token.is_some() {

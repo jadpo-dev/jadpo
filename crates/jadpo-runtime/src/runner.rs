@@ -804,7 +804,11 @@ async fn attempt(
         // A chosen event posted to each address the record it names has
         // registered (area 16, "Outgoing webhooks"; chunk C1b), each signed
         // with its own secret, under the event's id.
-        Target::Webhooks { type_name, holder } => {
+        Target::Webhooks {
+            entity,
+            type_name,
+            holder,
+        } => {
             let traceparent = delivery
                 .trace
                 .map(|parent| ctx.new_span(parent))
@@ -814,6 +818,7 @@ async fn attempt(
                 ctx,
                 &events,
                 &delivery,
+                entity,
                 type_name,
                 holder,
                 traceparent,
@@ -1298,6 +1303,7 @@ async fn to_addresses(
     ctx: &mut Ctx<'_>,
     events: &crate::outbox::Events<'_>,
     delivery: &crate::outbox::Delivery,
+    entity: &str,
     type_name: &str,
     holder: &str,
     traceparent: Option<String>,
@@ -1309,8 +1315,11 @@ async fn to_addresses(
             ctx.fault(FaultKind::Defect(what), Frame::ENTRY),
         ))
     };
-    let Some(plan) = events.plan.webhooks.as_ref() else {
-        return defect(ctx, "an event for addresses with no `webhooks:`".into());
+    let Some(plan) = crate::outgoing::plan(&events.plan.webhooks, entity) else {
+        return defect(
+            ctx,
+            format!("an event for the addresses `{entity}` registers, which has no `webhooks:`"),
+        );
     };
     let Value::Record(record) = &delivery.value else {
         return defect(ctx, "an event that isn't a record".into());

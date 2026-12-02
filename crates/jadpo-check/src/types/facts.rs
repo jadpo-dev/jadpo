@@ -41,6 +41,10 @@ pub enum Fact {
     Writes(Write),
     /// A session or key operation (area 8).
     Session(SessionOp),
+    /// An operation on the addresses an entity's records register for
+    /// outgoing webhooks (area 16; chunks C1b and C1c): the entity's name
+    /// and the operation.
+    Webhooks(String, SessionOp),
     /// `emit`: the event type's key (area 12).
     Emits(Key),
     /// `batches.each` (area 12): a run, started once the action commits,
@@ -157,6 +161,7 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
             Callee::Fixture(key) => Fact::Fixture(key.clone()),
             Callee::Function(key) | Callee::LibraryFunction(key) => Fact::Function(key.clone()),
             Callee::Session(op) => Fact::Session(*op),
+            Callee::Webhooks { entity, op } => Fact::Webhooks(entity.name().to_string(), *op),
             Callee::Batch(op @ (BatchOp::Status | BatchOp::Cancel)) => Fact::Runs(*op),
             _ => return None,
         },
