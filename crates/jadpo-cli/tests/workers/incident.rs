@@ -54,5 +54,6 @@ fn a_workers_fault_is_explained_after_the_code_has_changed() {
     assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
     let build = fault["build"].as_str().expect("its build");
     let request = fault["request_id"].as_str().expect("its request");
-    assert_eq!(output.stdout, expected(build, &commit, request));
+    let path = fault["path"].as_str().expect("its path");
+    assert_eq!(output.stdout, expected(build, &commit, request, path));
 }

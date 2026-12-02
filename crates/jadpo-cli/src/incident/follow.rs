@@ -15,6 +15,7 @@
 //! the line now sits in a declaration that is new, the answer says so
 //! rather than guessing.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -23,8 +24,10 @@ use serde_json::{Value, json};
 use super::events::{Event, Place};
 use crate::help::VERSION;
 
-/// The version of what `build/incident/<commit>.json` keeps.
-const KEPT_FORMAT: u64 = 1;
+/// The version of what `build/incident/<commit>.json` keeps: 2 since it
+/// keeps the version of Jadpo that rebuilt it and the paths decoded
+/// against its builds (chunk E4).
+const KEPT_FORMAT: u64 = 2;
 
 /// The longest declaration whose lines are compared line by line.
 const MOST_COMPARED: usize = 4_000;
@@ -50,6 +53,62 @@ pub struct Built {
     pub nodes: Vec<Node>,
     /// Each deployable's name and build id.
     pub builds: Vec<(String, String)>,
+    /// The version of Jadpo it was rebuilt with: this one's, or the
+    /// release the event's build names.
+    pub compiler: String,
+    /// The paths decoded against its builds, by [`path_of`]: `jadpo path
+    /// --json`'s data, or `{"unread": <why>}` for a number that isn't a
+    /// path of the build.
+    pub paths: BTreeMap<String, Value>,
+}
+
+/// How [`Built::paths`] names path `number` of `build`.
+pub fn path_of(build: &str, number: &str) -> String {
+    format!("{build} {number}")
+}
+
+impl Built {
+    /// Whether it holds every path of `wanted` its builds can decode.
+    fn covers(&self, wanted: &[(String, String)]) -> bool {
+        wanted
+            .iter()
+            .filter(|(build, _)| self.builds.iter().any(|(_, id)| id == build))
+            .all(|(build, number)| self.paths.contains_key(&path_of(build, number)))
+    }
+}
+
+/// The commit's build as `build/incident/<commit>.json` keeps it, when it
+/// was rebuilt with `compiler` and holds the paths `wanted`.
+pub fn kept(
+    root: &Path,
+    commit: &str,
+    compiler: &str,
+    wanted: &[(String, String)],
+) -> Option<Built> {
+    std::fs::read_to_string(root.join(kept_path(commit)))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .filter(|kept| kept["compiler"] == compiler && kept["format"] == KEPT_FORMAT)
+        .and_then(|kept| read_kept(&kept, commit))
+        .filter(|built| built.covers(wanted))
+}
+
+fn kept_path(commit: &str) -> String {
+    format!("build/incident/{commit}.json")
+}
+
+/// Keeps `built` in `build/incident/<commit>.json`.
+pub fn keep(root: &Path, built: &Built) {
+    let kept = json!({
+        "format": KEPT_FORMAT,
+        "compiler": built.compiler,
+        "commit": built.commit,
+        "builds": built.builds.iter().map(|(name, id)| json!([name, id])).collect::<Vec<_>>(),
+        "nodes": built.nodes.iter().map(|node| json!([node.id, node.kind, node.name, node.file, node.lines.0, node.lines.1])).collect::<Vec<_>>(),
+        "paths": built.paths,
+    });
+    // What can't be kept is made again next time.
+    let _ = crate::derived::put(root, &kept_path(&built.commit), &format!("{kept}\n"));
 }
 
 /// The declarations `graph` places.
@@ -88,24 +147,24 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// The day the commit was made, which its build judged date rules on.
-fn commit_day(root: &Path, commit: &str) -> i32 {
-    let seconds: i64 = git(root, &["show", "-s", "--format=%ct", commit])
+/// When the commit was made, in seconds since 1970, which its build
+/// judged date rules on.
+pub fn commit_seconds(root: &Path, commit: &str) -> i64 {
+    git(root, &["show", "-s", "--format=%ct", commit])
         .and_then(|out| out.trim().parse().ok())
-        .unwrap_or(0);
-    i32::try_from(seconds.div_euclid(86_400)).unwrap_or(0)
+        .unwrap_or(0)
 }
 
-/// The build of `commit`, a whole commit's name: kept from an earlier run
+/// The day the commit was made.
+fn commit_day(root: &Path, commit: &str) -> i32 {
+    i32::try_from(commit_seconds(root, commit).div_euclid(86_400)).unwrap_or(0)
+}
+
+/// The build of `commit`, a whole commit's name, with this compiler,
+/// holding the paths `wanted` its builds decode: kept from an earlier run
 /// of this compiler, or made now and kept.
-pub fn built(root: &Path, commit: &str) -> Built {
-    let kept_path = format!("build/incident/{commit}.json");
-    if let Some(kept) = std::fs::read_to_string(root.join(&kept_path))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(|kept| kept["compiler"] == VERSION && kept["format"] == KEPT_FORMAT)
-        .and_then(|kept| read_kept(&kept, commit))
-    {
+pub fn built(root: &Path, commit: &str, wanted: &[(String, String)]) -> Built {
+    if let Some(kept) = kept(root, commit, VERSION, wanted) {
         return kept;
     }
     let files = crate::before::tree(root, commit);
@@ -119,24 +178,39 @@ pub fn built(root: &Path, commit: &str) -> Built {
     loaded.set_judged_on(Some(commit_day(root, commit)));
     let errors = jadpo_check::check(&loaded.db, loaded.project).len();
     let graph = jadpo_check::graph::graph(&loaded.db, loaded.project);
-    let builds = crate::stamp::deployables(&loaded.db, loaded.project, errors, VERSION, &lock)
-        .into_iter()
-        .filter_map(|deployable| Some((deployable.name, deployable.build?)))
-        .collect();
+    let builds: Vec<(String, String)> =
+        crate::stamp::deployables(&loaded.db, loaded.project, errors, VERSION, &lock)
+            .into_iter()
+            .filter_map(|deployable| Some((deployable.name, deployable.build?)))
+            .collect();
+    let mut paths = BTreeMap::new();
+    for (build, number) in wanted {
+        if !builds.iter().any(|(_, id)| id == build) {
+            continue;
+        }
+        let decoded = crate::path::decode(
+            &loaded.db,
+            loaded.project,
+            graph.as_ref(),
+            &lock,
+            build,
+            number,
+        );
+        let kept = match decoded {
+            Ok(data) => data,
+            Err(crate::path::Undecoded::Unread(why)) => json!({ "unread": why }),
+            Err(_) => continue,
+        };
+        paths.insert(path_of(build, number), kept);
+    }
     let made = Built {
         commit: commit.to_string(),
         nodes: nodes(graph.as_ref()),
         builds,
+        compiler: VERSION.to_string(),
+        paths,
     };
-    let kept = json!({
-        "format": KEPT_FORMAT,
-        "compiler": VERSION,
-        "commit": commit,
-        "builds": made.builds.iter().map(|(name, id)| json!([name, id])).collect::<Vec<_>>(),
-        "nodes": made.nodes.iter().map(|node| json!([node.id, node.kind, node.name, node.file, node.lines.0, node.lines.1])).collect::<Vec<_>>(),
-    });
-    // What can't be kept is made again next time.
-    let _ = crate::derived::put(root, &kept_path, &format!("{kept}\n"));
+    keep(root, &made);
     made
 }
 
@@ -166,10 +240,17 @@ fn read_kept(kept: &Value, commit: &str) -> Option<Built> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    let paths = kept["paths"]
+        .as_object()?
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
     Some(Built {
         commit: commit.to_string(),
         nodes,
         builds,
+        compiler: kept["compiler"].as_str()?.to_string(),
+        paths,
     })
 }
 
@@ -181,9 +262,10 @@ pub enum Rebuilt {
     /// Rebuilt to other build ids, so what ran wasn't this commit's source
     /// as it is here (a lock or package that differed).
     Differs,
-    /// Built by another version of Jadpo, so its id can't be checked; the
-    /// frames and names in the event are still exact.
-    OtherCompiler(String),
+    /// Built by another version of Jadpo, which couldn't be fetched or
+    /// run, and why, so its id can't be checked; the frames and names in
+    /// the event are still exact.
+    OtherCompiler(String, String),
     /// Built from a tree with changes its commit doesn't hold.
     ModifiedTree,
     /// Built where git didn't track the project.
@@ -199,7 +281,7 @@ impl Rebuilt {
         match self {
             Rebuilt::Matches => "matches",
             Rebuilt::Differs => "differs",
-            Rebuilt::OtherCompiler(_) => "other_compiler",
+            Rebuilt::OtherCompiler(..) => "other_compiler",
             Rebuilt::ModifiedTree => "modified_tree",
             Rebuilt::NoCommit => "no_commit",
             Rebuilt::CommitMissing => "commit_missing",
@@ -426,8 +508,18 @@ pub fn short(commit: &str) -> &str {
 }
 
 /// What the event's build is to this checkout, and that build when it
-/// could be made.
-pub fn rebuild(root: &Path, event: &Event) -> (Rebuilt, Option<Built>) {
+/// could be made, holding the paths `wanted` its builds decode. A build
+/// made by another release of Jadpo is rebuilt with that release, which
+/// `release` gives (fetched and checked, as the launcher fetches a pinned
+/// release) and [`super::release::built_by`] runs; when it can't be had,
+/// it is rebuilt with this one so its line can still be followed.
+pub fn rebuild(
+    root: &Path,
+    event: &Event,
+    wanted: &[(String, String)],
+    release: &mut dyn FnMut(&str) -> Result<std::path::PathBuf, String>,
+    env: &jadpo_term::Environment,
+) -> (Rebuilt, Option<Built>) {
     let Some(build) = &event.build else {
         return (Rebuilt::NoBuild, None);
     };
@@ -440,11 +532,27 @@ pub fn rebuild(root: &Path, event: &Event) -> (Rebuilt, Option<Built>) {
     let Some(full) = crate::before::full_commit(root, commit) else {
         return (Rebuilt::CommitMissing, None);
     };
-    let built = self::built(root, &full);
-    let rebuilt = match &event.compiler {
-        Some(compiler) if compiler != VERSION => Rebuilt::OtherCompiler(compiler.clone()),
-        _ if built.builds.iter().any(|(_, id)| id == build) => Rebuilt::Matches,
-        _ => Rebuilt::Differs,
+    let built = match &event.compiler {
+        Some(compiler) if compiler != VERSION => {
+            let by_release = release(compiler).and_then(|binary| {
+                super::release::built_by(root, &full, compiler, &binary, wanted, env)
+            });
+            match by_release {
+                Ok(built) => built,
+                Err(why) => {
+                    return (
+                        Rebuilt::OtherCompiler(compiler.clone(), why),
+                        Some(self::built(root, &full, &[])),
+                    );
+                }
+            }
+        }
+        _ => self::built(root, &full, wanted),
+    };
+    let rebuilt = if built.builds.iter().any(|(_, id)| id == build) {
+        Rebuilt::Matches
+    } else {
+        Rebuilt::Differs
     };
     (rebuilt, Some(built))
 }

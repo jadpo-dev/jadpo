@@ -37,10 +37,15 @@ use crate::run::{Call, Reply};
 pub(crate) const REQUESTS: &str = "build/dev/timelines.jsonl";
 /// Where it keeps the attempts at the deliveries they set off.
 pub(crate) const DELIVERIES: &str = "build/dev/deliveries.jsonl";
+/// Where it keeps each run whole, with its values, for `jadpo watch`
+/// (chunk E6): readable by its owner alone.
+pub(crate) const WATCHED: &str = "build/dev/watched.jsonl";
 /// Where `jadpo test --keep-failed` keeps failed tests' timelines.
 pub(crate) const TESTS: &str = jadpo_test::kept_trace::FOLDER;
 /// How many it keeps of each.
 pub(crate) const KEPT: usize = 500;
+/// The version of a run's document in [`WATCHED`].
+pub(crate) const WATCHED_VERSION: u32 = 1;
 
 // --- keeping ------------------------------------------------------------------
 
@@ -49,6 +54,8 @@ pub(crate) const KEPT: usize = 500;
 pub(crate) struct DevTimelines {
     root: PathBuf,
     lock: Arc<Mutex<()>>,
+    /// The number the last run kept for `jadpo watch` was given.
+    watched: Arc<Mutex<u64>>,
 }
 
 impl DevTimelines {
@@ -56,6 +63,59 @@ impl DevTimelines {
         DevTimelines {
             root: root.to_path_buf(),
             lock: Arc::new(Mutex::new(())),
+            watched: Arc::default(),
+        }
+    }
+
+    /// Keeps a run whole for `jadpo watch` (chunk E6), numbered after the
+    /// last and stamped with when it was kept, in a file only its owner
+    /// can read, since it holds values in full.
+    pub(crate) fn watched(&self, mut document: Value) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| {
+                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+            });
+        let Ok(_held) = self.lock.lock() else {
+            return;
+        };
+        // Numbered by the time it was kept, and always after the last, so
+        // a watch tells a new run from one it has seen whatever the file's
+        // trimming does; numbered and written under one lock, so in order.
+        let number = {
+            let mut last = match self.watched.lock() {
+                Ok(last) => last,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            *last = (*last + 1).max(now.saturating_mul(1000));
+            *last
+        };
+        if let Some(object) = document.as_object_mut() {
+            object.insert("schemaVersion".to_string(), json!(WATCHED_VERSION));
+            object.insert("run".to_string(), json!(number));
+            object.insert("keptAtMs".to_string(), json!(now));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let path = self.root.join(WATCHED);
+            if let Some(folder) = path.parent() {
+                let _ = std::fs::create_dir_all(folder);
+            }
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .open(&path);
+        }
+        self.append(WATCHED, &document);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(
+                self.root.join(WATCHED),
+                std::fs::Permissions::from_mode(0o600),
+            );
         }
     }
 
@@ -100,6 +160,11 @@ impl DevTimelines {
         let Ok(_held) = self.lock.lock() else {
             return;
         };
+        self.append(file, document);
+    }
+
+    /// [`DevTimelines::keep`], its lock held by the caller.
+    fn append(&self, file: &str, document: &Value) {
         let path = self.root.join(file);
         if let Some(folder) = path.parent() {
             let _ = std::fs::create_dir_all(folder);
@@ -266,6 +331,11 @@ pub(crate) fn delivery_document(attempt: &jadpo_runtime::call_log::DeliveryAttem
         "spans": attempt.spans.cloned().unwrap_or_else(|| json!([])),
         "steps": from_term(&crate::dev::steps_json(attempt.steps)),
     })
+}
+
+/// `json` as a `serde_json` value.
+pub(crate) fn json_of(json: &Json) -> Value {
+    from_term(json)
 }
 
 fn from_term(json: &Json) -> Value {

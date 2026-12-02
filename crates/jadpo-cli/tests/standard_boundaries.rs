@@ -641,6 +641,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "writes when a request was answered into its timeline, a report read by people and never read back as data (chunk E0)",
     ),
     (
+        "crates/jadpo-cli/src/watching.rs",
+        "reads `--timeout` as a duration in milliseconds, by the contract's own reader, and writes when a run was kept into a match, a report read by people and never read back as data (chunk E6)",
+    ),
+    (
         "crates/jadpo-runtime/src/logging.rs",
         "writes a log event: an access record's time through the contract's `text.from`, and a value by the rule a log follows",
     ),

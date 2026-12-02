@@ -194,6 +194,10 @@ fn build_id(root: &Path) -> String {
         .to_string()
 }
 
+/// The way the overflowing order goes through the shop's build: into
+/// `place_order`, into `price_line`, and stopped at its sixth line.
+pub(crate) const PATH: &str = "682";
+
 /// The event a deployable built at `commit` as `build` logs for the
 /// overflowing order, as one line of JSON.
 fn event(build: &str, commit: &str, target: &str) -> String {
@@ -203,8 +207,8 @@ fn event(build: &str, commit: &str, target: &str) -> String {
         "cause": null,
         "route": "POST /orders",
         "request_id": "req_0b1e5c",
-        "path": "1",
-        "path_key": "pk_6a0e1c2b9d3f4a51",
+        "path": PATH,
+        "path_key": "pk_cd259c91f08f6bb1",
         "bug_in_jadpo": false,
         "report": null,
         "build": build,
@@ -226,12 +230,19 @@ pub(crate) fn explained(root: &Path, text: &str) -> jadpo_cli::Output {
 }
 
 /// What the command says of the overflow once the code has changed and
-/// been renamed: area 17's incident screen.
-pub(crate) fn expected(build: &str, commit: &str, request: &str) -> String {
+/// been renamed: area 17's incident screen, its path `path` drawn against
+/// the build as `jadpo path` draws it.
+pub(crate) fn expected(build: &str, commit: &str, request: &str, path: &str) -> String {
+    expected_with(build, commit, request, path, "")
+}
+
+/// [`expected`], the build rebuilt `with` another release
+/// (` with jadpo 0.5.0`).
+fn expected_with(build: &str, commit: &str, request: &str, path: &str, with: &str) -> String {
     let short = &commit[..7];
     format!(
         "fault  int_overflow in action price_line
-  build     {build} from {short}, rebuilt and it matches
+  build     {build} from {short}, rebuilt{with} and it matches
   then      domains/ordering/actions/price_line.jadpo:6
          5 |     var each: Points = Points(order.quantity * order.points_each)
          6 |     return Points(each * 100)
@@ -240,7 +251,12 @@ pub(crate) fn expected(build: &str, commit: &str, request: &str) -> String {
   now       domains/ordering/actions/line_price.jadpo:9
             changed in 2 commits since {short}
             renamed from `price_line`
-  path      POST /orders → place_order → price_line
+  path      POST /orders  path {path} · pk_cd259c91f08f6bb1
+    route     domains/ordering/routes/orders.jadpo:8
+    action    place_order             domains/ordering/actions/place_order.jadpo:10
+      action    price_line              domains/ordering/actions/price_line.jadpo:4
+        stopped   :6  arithmetic
+      stopped   :11  action price_line
   request   {request}
 
 next: jadpo test new --from-event event.json  captures it as a test
@@ -270,7 +286,7 @@ fn a_fault_names_its_line_then_and_now_after_a_change_and_a_rename() {
     );
     let output = explained(root, &text);
     assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
-    assert_eq!(output.stdout, expected(&build, &commit, "req_0b1e5c"));
+    assert_eq!(output.stdout, expected(&build, &commit, "req_0b1e5c", PATH));
     // Each commit is built once, and kept.
     assert!(root.join(format!("build/incident/{commit}.json")).exists());
     let again = explained(root, &text);
@@ -294,6 +310,16 @@ fn a_fault_names_its_line_then_and_now_after_a_change_and_a_rename() {
     assert_eq!(
         incident["path"],
         serde_json::json!(["POST /orders", "place_order", "price_line"])
+    );
+    // The path as `jadpo path --json` gives it, against the build.
+    assert_eq!(incident["pathNumber"], PATH);
+    assert_eq!(incident["pathKey"], "pk_cd259c91f08f6bb1");
+    assert_eq!(incident["drawn"]["key"], "pk_cd259c91f08f6bb1");
+    assert_eq!(incident["drawn"]["build"], build.as_str());
+    assert_eq!(incident["drawn"]["frame"]["name"], "place_order");
+    assert_eq!(
+        incident["drawn"]["frame"]["steps"][0]["frame"]["name"],
+        "price_line"
     );
 }
 
@@ -403,7 +429,7 @@ fn a_build_that_cant_be_rebuilt_says_why() {
                 "\"compiler\":\"0.0.1\"",
             ),
             format!(
-                "  build     {build} from {short}\n            built by jadpo 0.0.1, not this {}, so its id can't be checked\n",
+                "  build     {build} from {short}\n            built by jadpo 0.0.1, not this {}, so its id can't be checked\n            jadpo 0.0.1 couldn't be fetched: there is no cache folder to keep",
                 VERSION
             ),
         ),
@@ -417,13 +443,123 @@ fn a_build_that_cant_be_rebuilt_says_why() {
             output.stdout
         );
         assert!(
-            output
-                .stdout
-                .contains("  path      POST /orders → place_order → price_line\n"),
+            output.stdout.contains(&format!(
+                "  path      POST /orders → place_order → price_line\n            path {PATH} isn't drawn: its build couldn't be rebuilt\n"
+            )),
             "{}",
             output.stdout
         );
     }
+}
+
+/// A build made by another release of Jadpo is rebuilt with that release,
+/// fetched as the launcher fetches a pinned one (here, kept already: a
+/// stand-in that is this `jadpo`), so its id is checked and its path
+/// drawn as that release draws it; the rebuild is kept like any other.
+#[cfg(unix)]
+#[test]
+fn a_build_another_release_made_is_rebuilt_with_it_and_its_path_drawn() {
+    let (dir, commit, build) = shop();
+    let root = dir.path();
+    changed_since(root);
+    let older = older_release();
+    let cache = tempdir::Dir::new("incident-releases");
+    keep_release(cache.path(), &older);
+    let text = event(&build, &commit, "native").replace(
+        &format!("\"compiler\":\"{VERSION}\""),
+        &format!("\"compiler\":\"{older}\""),
+    );
+    std::fs::write(root.join("event.json"), &text).expect("written");
+    let env = Environment::empty()
+        .with_cwd(root)
+        .with_var("XDG_CACHE_HOME", &cache.path().display().to_string());
+    let args: Vec<String> = ["incident", "event.json"]
+        .iter()
+        .map(|arg| arg.to_string())
+        .collect();
+    let output = run(&args, &env);
+    assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+    assert_eq!(
+        output.stdout,
+        expected_with(
+            &build,
+            &commit,
+            "req_0b1e5c",
+            PATH,
+            &format!(" with jadpo {older}")
+        )
+    );
+    let kept: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join(format!("build/incident/{commit}.json"))).expect("kept"),
+    )
+    .expect("JSON");
+    assert_eq!(kept["compiler"], older.as_str());
+    // The commit's files were written apart to be rebuilt, and are gone.
+    assert!(
+        !std::env::temp_dir()
+            .join(format!(
+                "jadpo-incident-{}-{}",
+                std::process::id(),
+                &commit[..7]
+            ))
+            .exists()
+    );
+    let json = run(&[args.clone(), vec!["--json".to_string()]].concat(), &env);
+    let document: Value = serde_json::from_str(&json.stdout).expect("JSON");
+    let incident = &document["data"]["incidents"][0];
+    assert_eq!(incident["build"]["rebuilt"], "matches");
+    assert_eq!(incident["build"]["rebuiltWith"], older.as_str());
+    assert_eq!(incident["drawn"]["key"], "pk_cd259c91f08f6bb1");
+}
+
+/// A number that isn't a path of the build is said not to be drawn, and
+/// why, and the callables the event names are still its path.
+#[test]
+fn a_path_the_build_doesnt_have_is_said_not_to_be_drawn() {
+    let (dir, commit, build) = shop();
+    let root = dir.path();
+    let text =
+        event(&build, &commit, "native").replace(&format!("\"path\":\"{PATH}\""), "\"path\":\"4\"");
+    let output = explained(root, &text);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    assert!(
+        output.stdout.contains(&format!(
+            "  path      POST /orders → place_order → price_line\n            path 4 isn't drawn: it is past every path through `{build}"
+        )),
+        "{}",
+        output.stdout
+    );
+}
+
+/// A release before this one: the line before's first, or this line's
+/// patch before.
+#[cfg(unix)]
+fn older_release() -> String {
+    let parts: Vec<u64> = VERSION
+        .split('.')
+        .map(|part| part.parse().expect("a number"))
+        .collect();
+    match parts.as_slice() {
+        [major, minor, patch] if *patch > 0 => format!("{major}.{minor}.{}", patch - 1),
+        [major, minor, _] if *minor > 0 => format!("{major}.{}.0", minor - 1),
+        [major, _, _] => format!("{}.0.0", major.saturating_sub(1)),
+        _ => panic!("{VERSION}"),
+    }
+}
+
+/// Keeps release `version` in the cache folder `cache` as the launcher
+/// keeps one it fetched: a stand-in that runs this `jadpo`.
+#[cfg(unix)]
+fn keep_release(cache: &Path, version: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let binary = cache.join(format!("jadpo/releases/{version}/jadpo"));
+    std::fs::create_dir_all(binary.parent().expect("a folder")).expect("kept");
+    std::fs::write(
+        &binary,
+        format!("#!/bin/sh\nexec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_jadpo")),
+    )
+    .expect("kept");
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("runs");
 }
 
 /// Events inside other log text are found and grouped by request: the
@@ -620,5 +756,6 @@ fn a_native_deployables_fault_is_explained_after_the_code_has_changed() {
     assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
     let build = fault["build"].as_str().expect("its build");
     let request = fault["request_id"].as_str().expect("its request");
-    assert_eq!(output.stdout, expected(build, &commit, request));
+    let path = fault["path"].as_str().expect("its path");
+    assert_eq!(output.stdout, expected(build, &commit, request, path));
 }
