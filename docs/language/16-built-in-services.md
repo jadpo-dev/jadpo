@@ -2844,8 +2844,14 @@ naming the variable to set.
   ran. A request's trace is its own, and continues a caller's
   `traceparent` only for a trusted caller
   ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)).
-  A delivery carries the trace of the action that emitted its event, but
-  schedule runs and deliveries don't send spans of their own yet.
+  A schedule's run is a trace of its own, its root span named after the
+  schedule (`schedule census`); a delivery is a span of the trace of
+  the action that emitted its event, under that action's span, named
+  after its subscriber (`subscriber remind`) and carrying the
+  event's type, the delivery's id and the state its record was left in.
+  Under each are the spans of the work it did, as under a request. Their
+  whole traces are sent as a request's are, by `detail:`, a schedule or a
+  subscriber counting as a path.
 - **Metrics.** Each request's duration by route, status, failure and
   path (`http.server.request.duration`), each action's
   (`jadpo.run.duration`), each query's, read's and write's
@@ -2855,8 +2861,23 @@ naming the variable to set.
   histogram with a bucket at every threshold's duration, and the
   payloads dropped while the collector couldn't be reached
   (`jadpo.telemetry.dropped`, [below](#when-the-collector-cant-be-reached)).
-  They are sent with delta temporality, one request's worth at a time,
-  which a collector adds up.
+  Each schedule run's and delivery's duration is `jadpo.run.duration`
+  with `jadpo.kind` `schedule` or `subscriber`, and its failure
+  `jadpo.failures`, by `jadpo.name` as a threshold names it
+  (`home.census`); a due run's
+  lateness, its start less its due time, is `jadpo.schedule.delay`.
+  Each tick adds its own: each schedule's skipped ticks
+  (`jadpo.schedule.skipped`, by `jadpo.reason`), the deliveries waiting
+  for each subscriber and how long the oldest has waited since its event
+  (`jadpo.delivery.waiting` and `jadpo.delivery.oldest_waiting`, which a
+  threshold's `oldest_waiting:` reads), and the unfinished records of
+  actions with several changing calls (`jadpo.steps.unfinished` and
+  `jadpo.steps.oldest_unfinished`, by `jadpo.store`).
+  They are sent with delta temporality, one request's, run's or tick's
+  worth at a time, which a collector adds up.
+- **Logs.** The runtime's own events at the levels `send:` gives, an
+  alert a tick raises among them
+  ([Watching schedules](12-jobs-and-events.md#watching-schedules)).
 - **No values from your app's data,** unless you add them deliberately.
   Spans carry names, identifiers and failure codes, never field values,
   and a log event's fields follow the log's rules
@@ -2871,7 +2892,10 @@ naming the variable to set.
   manifest protocol](#the-manifest-protocol).
 
 Health checks send nothing. A payload the collector refuses is counted
-in the host's log as `telemetry.send_failed` and never sent again.
+in the host's log as `telemetry.send_failed` and never sent again. What
+a tick did goes once it has ended, and the tick waits for it, so a tick
+run as a command of its own sends before it ends; what a delivery after
+a response did goes once its invocation's work has ended.
 
 ### When the collector can't be reached
 
@@ -8194,7 +8218,7 @@ The errors this page describes are built with the feature they belong to.
 | Documents | Partly built: `type X = Document` in a domain's `documents/` with its `.html` template under the email template rules, the layout in `shared/documents/layout.html` or the one `documents: { layout: }` names, and `documents.html(document, locale:)`, rendering the same HTML interpreted and compiled ([Documents](#documents)). Not built yet: `documents.pdf` and `documents: { connection: }`, each `toolchain.not_built_yet` where it is written. |
 | Bot protection | Not built yet: the application's `bot_check:` and a route's are `toolchain.not_built_yet` where they are written. |
 | Outgoing webhooks | Built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on each entity whose `webhooks:` lists them, the records of any number of entities each receiving only their own events, each address with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). |
-| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, which no test has yet run under workerd; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: spans of schedule runs and deliveries of their own, the queue's size and its oldest delivery's age, which come with a tick's metrics, a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
+| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, and from a Worker's cron, which tests run under workerd; schedule runs and deliveries as spans of their own, with their durations, failures and lateness, the tick's metrics of skipped ticks, the queue of deliveries waiting and unfinished records, and the alerts' log events, natively and from a Worker; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
 | Path IDs | Built: each request a route or a webhook answers carries its `path` and `path_key`, on its root span, its duration's metric, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)); path coverage and production path counts in `jadpo test`, and production counts and query cost in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |
 | Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through MCP. |
 

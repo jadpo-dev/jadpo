@@ -7,10 +7,12 @@ A connection in `publishing:` isn't one events are published through, an entity'
 `publishing:` sends chosen events to other systems once the action that
 emits them commits. Each entry is named after a connection with
 `driver: Driver.webhook`, the one address its events are posted to,
-signed, or, from a Worker, `driver: Driver.cloudflare_queues`, a queue
-its events are sent to. A database's connection posts nothing, and a
-queue the app receives is never published to, since its messages would
-come back as the app's own events. The entry lists, in
+signed, from a Worker `driver: Driver.cloudflare_queues`, a queue its
+events are sent to, or a connection to a package whose
+`provides/publishing.jadpo` says how it sends each event. A database's
+connection posts nothing, a package that doesn't provide `publishing`
+can't publish, and a queue the app receives is never published to, since
+its messages would come back as the app's own events. The entry lists, in
 `events:`, the events it publishes, and each becomes another system's
 contract: a receiver writes code against its fields. So only an event a
 domain offers as `public` leaves, or the built-in `AuditEntryRecorded`
@@ -69,9 +71,9 @@ error: `main` isn't a connection events are published through
  --> app.jadpo:14:9
    |
 14 |         main: {
-   |         ^^^^ not a webhook's or a queue's connection
-  reason: `publishing:` names each connection events leave the app through, one with `driver: Driver.webhook` or, on Workers, `driver: Driver.cloudflare_queues`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
-  next: Name a connection with `driver: Driver.webhook` or `driver: Driver.cloudflare_queues` (agent)
+   |         ^^^^ not a webhook's, a queue's or a package's connection
+  reason: `publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
+  next: Name a connection with `driver: Driver.webhook`, `driver: Driver.cloudflare_queues` or a `package:` that provides `publishing` (agent)
   rule: publishing.invalid
   help: https://jadpo.dev/docs/errors/publishing.invalid
 
@@ -134,7 +136,7 @@ error: `ParcelShipped` isn't public
    |
 20 |             events: [ParcelShipped]
    |                      ^^^^^^^^^^^^^ not public
-  reason: `publishing:` names each connection events leave the app through, one with `driver: Driver.webhook` or, on Workers, `driver: Driver.cloudflare_queues`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
+  reason: `publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.
   next: Declare it `public type ParcelShipped = Event { ... }`, offering it to whatever receives it (agent)
   rule: publishing.invalid
   help: https://jadpo.dev/docs/errors/publishing.invalid

@@ -1,7 +1,7 @@
-//! A local Amazon SQS for the `receiving` tests (chunk 7.7c): a localhost
-//! HTTP server on its own thread that speaks SQS's JSON protocol for the
-//! two operations the SQS package maps, `ReceiveMessage` and
-//! `DeleteMessage`, and refuses any request whose Signature Version 4
+//! A local Amazon SQS for the `receiving` and `publishing` tests (chunks
+//! 7.7c and J5b): a localhost HTTP server on its own thread that speaks
+//! SQS's JSON protocol for the three operations the SQS package maps,
+//! `ReceiveMessage`, `DeleteMessage` and `SendMessage`, and refuses any request whose Signature Version 4
 //! doesn't verify against its one credential, as SQS does. It never reaches
 //! a network.
 //!
@@ -44,6 +44,9 @@ struct State {
     seen: Vec<Seen>,
     handles: u64,
     ids: u64,
+    /// The statuses the next sends are answered with, before any is
+    /// taken.
+    failing: VecDeque<u16>,
 }
 
 pub struct FakeSqs {
@@ -120,6 +123,15 @@ impl FakeSqs {
             .iter()
             .map(|message| message.body.clone())
             .collect()
+    }
+
+    /// Answers the next sends with `statuses`, one each, taking none.
+    pub fn fail_sends(&self, statuses: &[u16]) {
+        self.state
+            .lock()
+            .expect("state")
+            .failing
+            .extend(statuses.iter().copied());
     }
 
     /// Every request so far.
@@ -243,6 +255,37 @@ fn answer(state: &mut State, target: &str, json: &serde_json::Value) -> (u16, St
             } else {
                 (200, serde_json::json!({ "Messages": messages }).to_string())
             }
+        }
+        "AmazonSQS.SendMessage" => {
+            if let Some(status) = state.failing.pop_front() {
+                return (
+                    status,
+                    r#"{"__type":"com.amazonaws.sqs#ServiceUnavailable","message":"Try again."}"#
+                        .to_string(),
+                );
+            }
+            let Some(body) = json["MessageBody"].as_str().map(str::to_string) else {
+                return (
+                    400,
+                    r#"{"__type":"com.amazonaws.sqs#MissingParameter","message":"MessageBody is required."}"#
+                        .to_string(),
+                );
+            };
+            state.ids += 1;
+            let id = format!("sqs-{}", state.ids);
+            let Some(queue) = state.queues.get_mut(&queue_url) else {
+                return missing;
+            };
+            queue.push_back(Message {
+                id: id.clone(),
+                body,
+                handle: None,
+            });
+            (
+                200,
+                serde_json::json!({ "MessageId": id, "MD5OfMessageBody": "not checked" })
+                    .to_string(),
+            )
         }
         "AmazonSQS.DeleteMessage" => {
             let handle = json["ReceiptHandle"].as_str().unwrap_or_default();
