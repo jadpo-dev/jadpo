@@ -443,24 +443,11 @@ work below (Richard, 2026-11-08).
      when a service granted one host reaches it and no other, in `jadpo
      dev` and a native deployable.
      Rows: area 11, "Services (`runs:`)".
-   - [ ] **K12 OAuth grants: the credential and connecting** `opus · xhigh`:
-     area 11, "OAuth grants" to "Disconnecting"; area 15, "The personal-data
-     report"; area 17, "Reviewing a change". The `OAuthGrant` credential
-     owned by a record, a package's `oauth:` facts and each operation's
-     `scope:`, `application { grants: { encryption_key: } }` and
-     `jadpo_grants`, the generated `start`, `callback` and `disconnect`
-     routes with the `state` kept on the server and PKCE, the `update` grant
-     on the owner, erasure deleting and revoking grants, the two mistakes
-     area 11 lists as not reported yet, and grants in the personal-data
-     report and its difference in review. Done when a test connects, lists
-     and disconnects a grant through a package's fake on both executors.
-     Rows: area 8, "OAuth grants"; area 11, "OAuth grants"; area 2,
-     "`OAuthGrant` and the `Document` base"; area 1, "`application { }`'s
-     sections"; area 15, "The personal-data report"; area 17, "`jadpo
-     approval`".
+   - [x] **K12 OAuth grants: the credential and connecting**: [OAuth grants](language/11-integrations.md#oauth-grants), its decisions in [the notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "OAuth grants".
    - [ ] **K12b Calling with a grant** `opus · high` after K12: area 11,
-     "Calling with a grant" and "In development and tests"; area 17, "Fake
-     OAuth grants"; area 13, "Fakes for integrations". `on_behalf_of:`,
+     "Calling with a grant", "Disconnecting" and "In development and tests";
+     area 17, "Fake OAuth grants"; area 13, "Fakes for integrations".
+     `on_behalf_of:`, the disconnection's operation,
      tokens refreshed once when calls race and a rotated refresh token kept,
      `grant_missing`, `grant_revoked` and `GrantRevoked`, `jadpo dev grants
      add <connection> --owner <id>`, and grants as test fixtures. Done when

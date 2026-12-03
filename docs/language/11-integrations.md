@@ -59,7 +59,7 @@ it in `app.jadpo`.
 | Package code | No state; package actions call only their own API; events only about the outside world; polls |
 | Several calls in order | Each step recorded before it is sent, replayed on a rerun, stopped as `diverged` on any difference |
 | Receiving | Webhooks, replies, handshakes and queues, each arriving as an event |
-| [Acting for each user](#oauth-grants) ○ not built | OAuth grants owned by one of the app's records; `on_behalf_of:` on every call |
+| [Acting for each user](#oauth-grants) ▲ partly | OAuth grants owned by one of the app's records; `on_behalf_of:` on every call |
 | Capabilities | Only jobs Jadpo itself does, each whole (email, files, search and the rest); the provider chosen in `app.jadpo` |
 | Development | Provider calls faked by default, let through to the sandbox by name, every call logged |
 | Tests | A generated fake per package; scheduled contract runs against the sandbox |
@@ -365,7 +365,7 @@ deployable is a Worker. Neither is an image.
 
 Of what this page describes, these aren't built yet: running a service in a
 container anywhere but `jadpo dev`, and a service reaching the hosts its
-connection grants; OAuth grants; the `cache`, `documents`,
+connection grants; calling with an OAuth grant; the `cache`, `documents`,
 `bot_check` and `scanning` capabilities; an outside engine for `search`; importers other than
 `openapi`; and choosing a provider when deploying.
 
@@ -864,7 +864,7 @@ packages.
 | `credential:` | The scheme (`CredentialScheme.bearer`, a named header, basic, AWS signing), which decides the shape of credential the app gives |
 | `credential_header:` | For `CredentialScheme.header`, the named header the credential goes in alone (`"x-api-key"`); required for it and only for it |
 | `headers:` | The fixed headers every request carries, each `"Name: value"` (`["anthropic-version: 2023-06-01"]`), never one the driver writes itself |
-| `oauth:` | The provider's authorize, token and revoke addresses, for a connection whose credential is an `OAuthGrant` (see "Acting for each user") |
+| `oauth:` | The provider's `authorize:`, `token:` and `revoke:` addresses, the first two required, for a connection whose credential is an `OAuthGrant`, beside `credential: CredentialScheme.bearer` ([OAuth grants](#oauth-grants)) |
 | `idempotency:` | `header:` (where the key goes), `window:` (how long the provider keeps a key; required), `max_length:`, the provider's error codes `in_use:` (the key's first request is still running), `reused:` (the key came with a different request) and `new_key_on:` (the first attempt failed and the key cannot be used again), and `replays_failures: true` (default false) for a provider that replays a failed answer under the same key. Left out when the API takes no key |
 | `error_code:` | Where the provider's error code is in a failed response |
 | `request_id_header:` | The header the provider's answers carry its own request ID in (Stripe's `"Request-Id"`), kept on each call's span as `jadpo.provider.request_id` ([Trace context and request IDs from outside](16-built-in-services.md#trace-context-and-request-ids-from-outside)) |
@@ -6141,6 +6141,263 @@ operation declares the scope it needs (`scope: "calendar.events"`).
 Nothing is specific to one provider, and the connection's name is the
 app's.
 
+`credential: OAuthGrant { }` gives five keys, each once:
+
+- `owner:`, the entity whose records connect, kept in a database;
+- `client_id:`, the `Text` setting holding the id the provider registered
+  the app as, and `client_secret:`, the secret setting holding its secret;
+- `scopes:`, the scopes the consent page asks the owner for, at least one,
+  each written as the provider spells it (a scope-token: printable
+  characters other than a space, `"` and `\`);
+- `return_to:`, the path on the app's own site the person comes back to.
+
+The package's `oauth:` gives `authorize:`, where the browser asks the
+owner's consent, `token:`, where a code is exchanged for tokens, and,
+where the provider takes one, `revoke:`, each an HTTPS address. An
+`authorize:` address may ask something of the provider in its own query,
+such as Google's `access_type=offline` for a refresh token, and keeps it.
+The provider sends each call's access token as a bearer token (RFC 6750),
+so the package names `credential: CredentialScheme.bearer`, and every
+operation it has names its `scope:`.
+
+A user's calendar, connected to the app's own integration. `User`'s
+`update: [id]` lets each user connect and disconnect only their own:
+
+```jadpo check project=oauth-calendar file=app.jadpo
+use accounts/entities { User }
+
+application {
+    connections: {
+        calendar: {
+            package: GoogleCalendar.v3
+            domains: [accounts]
+            environment: config.calendar_environment
+            credential: OAuthGrant {
+                owner: User
+                client_id: config.google_client_id
+                client_secret: config.google_client_secret
+                scopes: ["https://www.googleapis.com/auth/calendar.events"]
+                return_to: "/settings/integrations"
+            }
+        }
+    }
+    grants: {
+        encryption_key: config.grant_encryption_key
+    }
+}
+
+principal {
+    user: {
+        subject: User.email
+    }
+}
+```
+
+```jadpo check project=oauth-calendar file=shared/providers/google_calendar/v3/provider.jadpo
+/// Google Calendar's API, which each user connects their own calendar to.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://www.googleapis.com"
+        sandbox: "https://www.googleapis.com"
+    }
+    credential: CredentialScheme.bearer
+    oauth: {
+        authorize: "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline"
+        token: "https://oauth2.googleapis.com/token"
+        revoke: "https://oauth2.googleapis.com/revoke"
+    }
+}
+```
+
+```jadpo check project=oauth-calendar file=shared/providers/google_calendar/v3/resources/events.jadpo
+public resource events {
+    insert: {
+        method: HttpMethod.post
+        path: "/calendar/v3/calendars/primary/events"
+        input: NewEvent
+        output: AddedEvent
+        changes: true
+        scope: "https://www.googleapis.com/auth/calendar.events"
+        source: PackageSource.written
+    }
+}
+```
+
+```jadpo check project=oauth-calendar file=config.jadpo hidden
+config {
+    calendar_environment: ProviderEnvironment {
+        default: ProviderEnvironment.sandbox
+    }
+    google_client_id: Text {
+        test: "1077-bookings.apps.googleusercontent.com"
+    }
+    google_client_secret: Text {
+        secret: true
+    }
+    grant_encryption_key: SigningKey
+    site: Url {
+        test: "https://bookings.example"
+    }
+}
+```
+
+```jadpo check project=oauth-calendar file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "bookings_session"
+        origin: config.site
+    }
+}
+```
+
+```jadpo check project=oauth-calendar file=domains/accounts/entities/user.jadpo hidden
+entity User {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+        update: [id]
+    }
+}
+```
+
+```jadpo check project=oauth-calendar file=domains/accounts/failures/not_signed_up.jadpo hidden
+/// The caller has no account.
+type NotSignedUp = Failure {
+    kind: FailureKind.not_found
+}
+```
+
+```jadpo check project=oauth-calendar file=domains/accounts/types/account_view.jadpo hidden
+use accounts/entities { User }
+
+type AccountView = Output {
+    pick: [User.id, User.email]
+}
+```
+
+```jadpo check project=oauth-calendar file=domains/accounts/queries/me.jadpo hidden
+use accounts/entities { User }
+use accounts/types { AccountView }
+use accounts/failures { NotSignedUp }
+
+/// The signed-in user's account.
+query me(user: Principal.user) fails NotSignedUp -> AccountView {
+    from: User
+    where: User.id == user.id
+    missing: NotSignedUp
+}
+```
+
+```jadpo check project=oauth-calendar file=domains/accounts/routes/account.jadpo hidden
+use accounts/types { AccountView }
+use accounts/queries { me }
+
+/// The signed-in user's own account.
+routes Account {
+    prefix: /account
+    GET / {
+        output: AccountView
+        run: me(current_principal.user)
+    }
+}
+```
+
+```jadpo check project=oauth-calendar file=shared/providers/google_calendar/v3/package.jadpo hidden
+/// Google Calendar's API, written from its documentation.
+package GoogleCalendar.v3 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=oauth-calendar file=shared/providers/google_calendar/v3/types/new_event.jadpo hidden
+/// An event to add to the user's calendar.
+public type NewEvent = Object {
+    summary: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=oauth-calendar file=shared/providers/google_calendar/v3/types/added_event.jadpo hidden migrate=initial
+/// The event the calendar added.
+public type AddedEvent = Object {
+    id: Text
+}
+```
+
+```jadpo check project=oauth-calendar file=network.jadpo_record hidden
+// Generated by Jadpo from the hosts the app can reach; update it with `jadpo records update`, never by hand.
+record network 1
+
+connection calendar
+    for GoogleCalendar.v3
+    host https://oauth2.googleapis.com
+    host https://www.googleapis.com
+```
+
+The app's API record lists the three routes the connection generates:
+
+```jadpo check project=oauth-calendar file=api/main.jadpo_record
+// Generated by Jadpo from the routes of API main; update it with `jadpo api update`, never by hand.
+record api 1
+
+api main
+    authentication browser_session
+
+GET /account
+    caller user
+    output AccountView
+    status 200
+    fails not_signed_up
+
+GET /connections/calendar/callback
+    generated grant callback
+    authentication none
+    redirect return_to
+    status 303
+
+POST /connections/calendar/disconnect
+    generated grant disconnect
+    caller user
+    input GrantOwner (body)
+    status 204
+
+POST /connections/calendar/start
+    generated grant start
+    caller user
+    input GrantOwner (body)
+    output GrantAddress
+    status 200
+
+GET /openapi.json
+    generated openapi
+    status 200
+
+output AccountView
+    email: Email
+    id: Uuid
+
+output GrantAddress
+    address: Url
+
+input GrantOwner
+    owner: Uuid
+
+failure not_signed_up
+    status 404
+```
+
+The network record lists the provider's token address beside its API, since
+the app exchanges and revokes tokens there; the browser, not the app, goes
+to its consent address.
+
 ### Connecting
 
 Connecting is two generated endpoints, not pages:
@@ -6159,7 +6416,36 @@ Connecting is two generated endpoints, not pages:
 The callback needs no cookie, so the app's own API-token clients connect
 the same way as browsers. Both routes appear in `jadpo routes`, OpenAPI and
 the API record, marked generated
-([Generated routes](07-http.md#generated-routes)).
+([Generated routes](07-http.md#generated-routes)), in the first API that
+takes browser sessions, whose `origin:` the provider sends the person back
+to.
+
+In detail, following RFC 6749 and RFC 7636:
+
+- **The start** takes `{ "owner": "<id>" }`, the record whose grant it is,
+  and answers `{ "address": "<consent address>" }`. The address asks for
+  `response_type=code`, the client's id, the callback as its
+  `redirect_uri` (`<origin>/connections/<name>/callback`), the
+  connection's scopes, a `state` of 32 random bytes and a PKCE challenge,
+  `S256` of a verifier of 32 random bytes. The server keeps the start for
+  ten minutes in `jadpo_grant_starts`: the `state` only as its digest, the
+  owner, the browser session or API token the caller came with, and the
+  verifier sealed as a grant's tokens are. The client's secret is never in
+  the address.
+- **The callback** takes the start by its `state`'s digest and its
+  connection, once, whatever comes of it. It refuses a start that has
+  expired, or whose browser session or API token has since ended. It
+  exchanges the code at `token:`, once, with the verifier, the client
+  authenticating with HTTP Basic (RFC 6749 §2.3.1), and keeps the bearer
+  token it answers with, its refresh token, when its access token expires
+  and the scopes it granted. Connecting again replaces the owner's grant,
+  keeping its refresh token when the provider gives no new one.
+- **It redirects** to `return_to` once the grant is kept, or to
+  `return_to?error=grant_declined` when the owner said no at the provider,
+  and `?error=grant_failed` for anything else: an unknown, used or
+  expired consent, a refused code or a provider that couldn't be reached.
+  The redirect sends no `Referer` on, since the callback's address holds
+  the code.
 
 ### Where grants are kept
 
@@ -6172,7 +6458,10 @@ is: the current value encrypts, and its `_PREVIOUS` value is still read
 ([Signing keys](10-configuration-and-time.md#signing-keys)).
 `encryption_key:` is one of the places in `application { }` a secret may be
 read ([Secrets](10-configuration-and-time.md#secrets)). No code can read a
-grant.
+grant. Each token is bound to its connection, its owner and its column, so
+one copied to another row opens for no one. A connection whose credential
+is a grant needs the key, `connection.key_missing` without it, and the
+browser session's `origin:`.
 
 ### Calling with a grant
 
@@ -6188,7 +6477,10 @@ gives `grant_revoked` and a `GrantRevoked` event, so the app can ask the
 owner to connect again.
 
 Scopes are checked when you compile: calling an operation whose scope the
-connection doesn't request is an error.
+connection doesn't request is an error
+([`connection.scope_not_requested`](../errors/connection.scope_not_requested.md)),
+and so is a call through the connection that doesn't name its owner
+([`connection.on_behalf_of_missing`](../errors/connection.on_behalf_of_missing.md)).
 
 ### Who may connect
 
@@ -6196,7 +6488,8 @@ connection doesn't request is an error.
 and disconnecting need the `update` grant on the owner's record. So a user
 connects their own account, and an organisation's grant needs whatever lets
 the caller update the organisation. Grants bring in no new kind of
-permission, and the start route checks this before it answers.
+permission, and the start route checks this before it answers: `403
+not_permitted` when the caller may not update the record, or there is none.
 
 ### Disconnecting
 
@@ -6204,6 +6497,17 @@ The generated `POST /connections/<name>/disconnect`, and its operation,
 disconnect a grant, revoking it at the provider when the package declares
 how. Erasing a person or a record ([Erasure](15-personal-data.md#erasure))
 deletes and revokes its grants.
+
+The route takes `{ "owner": "<id>" }`, as the start does, and answers
+`204` whether there was a grant or not. The grant is deleted, and where the
+package gives `revoke:` it moves in the same transaction to
+`jadpo_grant_revocations`, still sealed, and is revoked at once (RFC 7009):
+its refresh token where it has one, which revokes its access tokens too,
+else its access token. A revocation the provider doesn't take is sent again
+by the tick, waiting longer each time, up to six hours, and given up after
+twenty tries, its tokens deleted with it. An erasure deletes the grants of
+every record it deletes in its own statement and moves them to the same
+table, so they are revoked once it commits.
 
 ### In development and tests
 
@@ -6216,8 +6520,9 @@ Each of these comes when an app needs it: several accounts per owner,
 scopes added after connecting, provider notifications per grant, and
 GitHub App installation tokens (a credential scheme in the runtime).
 
-> OAuth grants, their routes, `on_behalf_of:` and `jadpo dev grants add` aren't
-> built yet, and nor is acting as an OAuth provider
+> Calling with a grant (`on_behalf_of:`, `grant_missing`, `grant_revoked`
+> and refreshing), the disconnection's operation and `jadpo dev grants
+> add` aren't built yet, and nor is acting as an OAuth provider
 > ([What is built](#what-is-built)).
 
 ## Packages from other Jadpo apps
@@ -9795,7 +10100,7 @@ package's name, as its types are.
 | Package actions, subscribers, recipes and polls | Built. |
 | Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
 | Services (`runs:`) | Partly built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)). Not built yet: `jadpo services`, a deployable running its services, a Workers connection's `host:` for one, and a service reaching the hosts `outbound:` grants. |
-| OAuth grants | Not built yet: the application's `grants:` is `toolchain.not_built_yet` where it is written, and `jadpo dev grants add` isn't a command yet. |
+| OAuth grants | Partly built: `credential: OAuthGrant { }` on a connection, a package's `oauth:` and each operation's `scope:`, `application { grants: { encryption_key: } }`, `jadpo_grants`, and the generated `start`, `callback` and `disconnect` routes, the `state` kept on the server and PKCE, the `update` grant on the owner, revocation at the provider retried by the tick, and erasure deleting and revoking an owner's grants, interpreted and compiled; a call whose scope the connection doesn't ask for and one that names no owner are errors. Not built yet: calling with a grant (`on_behalf_of:`, refreshing, `grant_missing`, `grant_revoked` and `GrantRevoked`), the disconnection's operation, and `jadpo dev grants add`, which isn't a command yet. |
 | A release's facts and change record in `jadpo package check` and `show`, the previous release's examples and tests run against the new code, and `jadpo package verify` with the fingerprints ([How they are worked out](#how-a-releases-facts-change-record-and-fingerprints-are-worked-out)) | Built. |
 | [The verifier](#the-verifier): `jadpo package verify --serve`, its sandbox, the check of a commit's files and size, and its container image | Built, and running for the registry on Cloudflare Containers. |
 | Publisher trust for third-party git packages | Built: a package from a git repository under none of `packages:`'s `own_sources:` needs an [acceptance](18-records-and-manifest.md#acceptances), as does adding or widening an entry; an entry is `package.own_source_invalid` unless it is a host and a path ending in `/`. |
@@ -9810,13 +10115,7 @@ package's name, as its types are.
 
 ### Mistakes not reported yet
 
-These mistakes are specified but not reported yet:
-
-| Mistake | Reported by |
-|---|---|
-| An operation whose scope the grant does not request; a call to a grant connection without `on_behalf_of:` | `jadpo check` |
-
-The rest of the page's mistakes have examples under
+Every mistake this page specifies is reported. They have examples under
 [Errors](#errors): the digest and the lock, an `emails/` folder, the
 index's keys, `provider.jadpo`'s keys, `hosts:` with `runs:`, reserved
 and taken names, a `provide` mapping that computes a value or names no
@@ -9828,8 +10127,9 @@ an action of one name and a public action that emits
 surface that differs at install and a link in CI under "Installing
 errors"; a decoder that fails on a recording and a field's `decode:` and
 `encode:` that don't round-trip under "Recording errors"; a connection's
-keys, and a host a service asks for that its connection doesn't grant,
-under "Connection errors". A service image not yet accepted is
+keys, a host a service asks for that its connection doesn't grant, and a
+call through an OAuth grant outside its connection's scopes or naming no
+owner, under "Connection errors". A service image not yet accepted is
 `acceptance.missing` for `PackageChange.service_image`
 ([Acceptances](18-records-and-manifest.md#acceptances)). The rule that nothing public reaches
 something private is `visibility.public_reaches_private`
@@ -10097,6 +10397,8 @@ public type SlotTaken = Failure {
 - [`connection.value_invalid`](../errors/connection.value_invalid.md)
 - [`connection.domain_not_listed`](../errors/connection.domain_not_listed.md)
 - [`connection.asks_not_granted`](../errors/connection.asks_not_granted.md)
+- [`connection.scope_not_requested`](../errors/connection.scope_not_requested.md)
+- [`connection.on_behalf_of_missing`](../errors/connection.on_behalf_of_missing.md)
 
 
 ### Time limit errors

@@ -44,6 +44,7 @@ pub mod fixes;
 pub mod flag_remove;
 pub mod flags;
 pub mod formatting;
+pub mod grants;
 pub mod graph;
 pub mod identity;
 pub mod imports;
@@ -507,6 +508,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .iter()
                 .cloned(),
         );
+        out.extend(grants::grants(db, project).problems.iter().cloned());
         out.extend(webhooks::webhooks(db, project).problems.iter().cloned());
         out.extend(events::system_run_problems(db, project).iter().cloned());
         out.extend(receiving::mappings(db, project).problems.iter().cloned());

@@ -194,6 +194,10 @@ pub(crate) struct Planner<'a> {
     /// The stores holding the feature flags' two tables, by the latest
     /// migration, which a person's erasure takes them out of.
     pub flag_stores: Vec<String>,
+    /// The entities owning OAuth grants and the stores they are kept in,
+    /// which a person's erasure deletes and revokes with their records
+    /// (chunk K12).
+    pub granting_entities: Vec<crate::writes::GrantOwner>,
     /// Each entity's fields a cache keeps its entries apart by, by the
     /// names their columns were born with, in name order: what each write
     /// of the entity gives back the values of, before it and after (area
@@ -2008,6 +2012,7 @@ pub(crate) fn plans(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        granting_entities: Default::default(),
         apart: Default::default(),
     };
     let mut query_plans: Vec<QueryPlan> = queries
@@ -2071,6 +2076,7 @@ pub(crate) fn lookup_plans(
         provider_keys: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        granting_entities: Default::default(),
         apart: Default::default(),
     };
     wanted
