@@ -82,6 +82,14 @@ fn main() -> ExitCode {
             &args,
             &Environment::from_process(),
         )),
+        Some(Session::ServiceLogs(args)) => ExitCode::from(jadpo_cli::services::follow(
+            &args,
+            &Environment::from_process(),
+        )),
+        Some(Session::ServiceShell(args)) => ExitCode::from(jadpo_cli::services::open_shell(
+            &args,
+            &Environment::from_process(),
+        )),
         None => ExitCode::from(output.code),
     }
 }

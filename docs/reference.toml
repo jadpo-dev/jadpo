@@ -873,7 +873,7 @@ details = [
 [[group.page]]
 title = "Running a service in a container"
 status = ["11-integrations: Services"]
-missing = "`jadpo services`, services in a deployable, and granted hosts reached"
+missing = "Granted hosts reached"
 topics = [
   "running-a-service-in-a-container",
 ]
@@ -954,7 +954,7 @@ id = "commands"
 title = "Commands"
 summary = "Every jadpo command, what it does and how to run it."
 status = ["14-tooling: Commands"]
-missing = "`services`, `dev grants` and the debugging commands"
+missing = "`dev grants` and the debugging commands"
 
 [[group.page.section]]
 id = "the-jadpo-command"
@@ -1004,6 +1004,11 @@ commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "
 id = "commands-for-batches-deploys-and-search-indexes"
 title = "Commands for batches, deploys and search indexes"
 commands = ["batches", "runs", "search"]
+
+[[group.page.section]]
+id = "commands-for-services-run-beside-the-app"
+title = "Commands for services run beside the app"
+commands = ["services"]
 
 [[group.page.section]]
 id = "commands-for-debugging-editors-and-help"

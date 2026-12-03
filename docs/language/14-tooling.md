@@ -2393,13 +2393,6 @@ reached, read or written, or whose settings have no value here, is
 
 Not built yet:
 
-- `jadpo services`, with `start`, `stop`, `restart <name>`,
-  `logs <name>` (`--follow`, `--since`) and `shell <name>`. It shows each
-  container a package runs: its package, image, state, health, CPU and
-  memory, restarts and uptime, and manages one. `shell`, a shell inside
-  one, is for development only. In production they talk to the running
-  app, never to the container engine ([External
-  services](11-integrations.md)).
 - `jadpo dev grants add <connection> --owner <id>`, which makes a fake
   OAuth grant for local development ([OAuth grants](11-integrations.md#oauth-grants)).
 
@@ -2511,6 +2504,67 @@ it can't reach or read, and an engine that refuses or can't be reached
 are `search.reindex_failed`: it stops at the first refusal, saying how
 many records were sent, and since sending a record again changes nothing,
 it can be run again from the start.
+
+## Commands for services run beside the app
+<!-- topic: commands-for-services-run-beside-the-app -->
+
+These commands show and manage the containers the app's packages run
+beside it, in `jadpo dev` and in a native deployable.
+
+| Command | Does |
+|---|---|
+| `jadpo services` | The services the app runs; `start`, `stop`, `restart`, `logs`, `shell` |
+
+### `jadpo services`
+
+Shows and manages the containers the app's packages run beside it
+([Running a service in a
+container](11-integrations.md#running-a-service-in-a-container)). It asks
+the running app, never the container engine: the project's running `jadpo
+dev`, or with `--deployable <name>` that native deployable running on this
+machine, which supervises its services itself. `service` is a synonym, and
+each action takes `--json`.
+
+- `jadpo services`, or `list`, is a table of each service: its connection,
+  package, image, state (`● running`, `‖ stopped`, `○ starting` or
+  `restarting`, `✗ failed`, and in `jadpo dev` `◆ waiting` for a person to
+  accept its image, `▲ no engine` or `– faked`), health, CPU as a share of
+  one core, memory, restarts and uptime, then each alert, a footer and one
+  hint. An app whose packages run nothing says `No services`.
+- `start <service>` starts one that is stopped, `stop <service>` stops one
+  until it is started, its calls answering meanwhile as a provider that is
+  down, and `restart <service>` starts one afresh, counting a restart.
+- `logs <service>` prints what it wrote, a line each, `--since` a while
+  ago (`30s`, `10m`, `2h`, `1d`) or a time in UTC
+  (`2026-12-03T09:30:00Z`), and with `--follow` each line as it is written,
+  until the service stops or ctrl-c; under `--json`, each line's `stream`,
+  `at` and `line`, one envelope a line when following.
+- `shell <service>` opens a shell inside one, in development only, through
+  the engine's own command line, `docker exec -it` or `podman exec -it`,
+  found on `PATH`. It takes no `--deployable` and no `--json`.
+
+```text
+$ jadpo services
+  service  package     image                  state      health  cpu   memory  restarts   up
+  pdfs     AcmePdf.v1  acme/pdf:1@sha256:4a…  ● running  –       0.4%  48.0 MB        0  2 h
+
+✓ 1 service  1 running
+→ jadpo services logs pdfs  shows what it wrote
+```
+
+With `--json`, `services` lists each one's `service`, `package`, `image`,
+`state`, `health`, `cpu_percent`, `memory_bytes`, `restarts`, `uptime_s`,
+`address` and `alert`; `start`, `stop` and `restart` give the one
+`service`.
+
+A deployable is asked through the Unix socket it listens on while it runs
+services, in the folder `JADPO_SERVICES_SOCKETS` names, else
+`jadpo-services` in the system's temporary folder, so run it on the
+deployable's machine with the same variable. `jadpo dev`'s socket is in
+the same folder. An action, service or option it doesn't take is
+`cli.services_arguments`, naming the services there are; a running app
+that can't be reached, or can't do what was asked, is
+`services.unavailable`.
 
 ## Commands for debugging, editors and help
 <!-- topic: commands-for-debugging-editors-and-help -->
@@ -4001,6 +4055,14 @@ The binary is `build/target/app/app`, and each API's OpenAPI document and
 `<api>.failures.<locale>.json` are copied into `build/target/app/openapi/`.
 It is built without the runtime's `testing` feature.
 
+A deployable whose connections run services gets `compose.yaml` beside
+its binary too: each service as the deployable starts it, for an operator
+who runs containers with Compose ([How a native deployable runs its
+services](11-integrations.md#how-a-native-deployable-runs-its-services)).
+The screen's `services` line names them and `compose` gives the file;
+`--json` gives each deployable's `compose`, the file or null, and
+`services`, each one's `service` and `image`.
+
 cargo failing to compile it is `toolchain.build_failed`, since the Rust
 Jadpo writes always compiles; crates it can't fetch first are
 `toolchain.fetch_failed`. A file it can't write is `toolchain.artifact_write_failed`.
@@ -4091,16 +4153,23 @@ So does a sealed field holding a value sealed with a key it wasn't given,
 the problem `field_key_missing` naming the field
 ([What a restore needs](15-personal-data.md#what-a-restore-needs)).
 
-Then it listens on `PORT` (8080 when unset) on `HOST` (every IPv4
-interface when unset), with a worker per core.
+Then it starts the services its connections run, through the machine's
+container engine, using one already running its image under its name, and
+listens for `jadpo services` on its control socket ([How a native
+deployable runs its
+services](11-integrations.md#how-a-native-deployable-runs-its-services)). A
+service that can't start yet doesn't stop the start. Then it listens on
+`PORT` (8080 when unset) on `HOST` (every IPv4 interface when unset), with
+a worker per core.
 
 ### Running and stopping
 
 Each worker serves requests and runs the tick, the runtime's regular
 pass over background work. The first SIGTERM or ctrl-c stops it: it
 accepts nothing more, answers the requests it is reading, lets its
-background work give back what it holds, and ends with code 0. A second
-ends it at once. A start that fails ends with code 1.
+background work give back what it holds, removes the services it started,
+and ends with code 0. A second ends it at once. A start that fails ends
+with code 1.
 
 ### Running one tick
 
@@ -4141,9 +4210,15 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
   `JADPO_RECORD_FAILING_REQUESTS=true` asks for them
   ([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request));
 - `runtime.started`, with the address, workers, `trigger` (`native` or
-  `external`), each connection whose driver wasn't built (`unbuilt`) and where
+  `external`), each connection whose driver wasn't built (`unbuilt`), where
   the log's hashes get their key (`log_hash_key`, `variable` or
-  `per_process`);
+  `per_process`) and each service it started (`services`: its `service`,
+  `image`, `state` and `address`);
+- `service.started`, `service.restarted`, `service.failed`,
+  `service.stopped` and `service.output`, what it does with its services
+  and each line one writes, and `services.control_failed` when `jadpo
+  services` can't reach it ([How a native deployable runs its
+  services](11-integrations.md#how-a-native-deployable-runs-its-services));
 - `runtime.ticked`, after each tick, the server's own timer's as well as a
   `tick` command's: `ran`, each schedule it ran or skipped by name with
   its outcome, `deliveries`, `received`, `polled`, `deleted`, `alerts`,
@@ -4415,6 +4490,11 @@ It links the package driver, which every Worker has; PostgreSQL's when the
 project keeps a database, since every deployable's tick reaches each
 store; SMTP's when the deployable reaches an SMTP connection; and no
 other.
+
+It runs no services and writes no `compose.yaml`: a connection to a
+package with `runs:` that it calls gives `host:`, where the service is
+hosted, and the Worker calls it there as any API ([Services on
+Workers](11-integrations.md#services-on-workers)).
 
 It is built for `wasm32-unknown-unknown` in release, offline and
 `--locked`, without the runtime's `testing` feature, into the cargo target
@@ -4834,6 +4914,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `publish.stale_files` | `package verify` | A commit's `surface.jadpo_record` or changelog list isn't what the package's code gives ([Publishing errors](11-integrations.md#publishing-errors)) |
 | `publish.too_large` | `package verify` | A commit's release is past the size limit ([Publishing errors](11-integrations.md#publishing-errors)) |
 | `publish.type_unreviewed` | `package check`, `package verify` | A provider package's public type isn't in its `reviewed:` list ([Publishing errors](11-integrations.md#publishing-errors)) |
+| `services.unavailable` | `services` | The running app couldn't be asked about its services, because it isn't running on this machine, or couldn't do what was asked of one |
 | `suggest.record_invalid` | `suggest` | A suggestions record `jadpo suggest` reads, `ignored_suggestions.jadpo_record` or `taught_suggestions.jadpo_record`, isn't as Jadpo writes it |
 | `suggest.share_failed` | `suggest share` | Jadpo HQ couldn't be reached, or refused what `jadpo suggest share` sent, so the entries wait to be shared again |
 | `test.contract_refused` | `test` | A contract run sent nothing to the provider's sandbox, because a connection it goes through has nothing set, or nothing valid, for its credential or address, or its environment chooses `live` |
@@ -4936,6 +5017,7 @@ other commands replace.
 | `cli.schema_sql_arguments` | `schema` | Schema SQL command has invalid arguments |
 | `cli.search_arguments` | `search` | A `jadpo search` command names no action or one it doesn't have, or an entity the project doesn't declare or doesn't search in an engine |
 | `cli.seed_arguments` | `seed` | A `jadpo seed` command names no seed, one the project doesn't have, or more than one |
+| `cli.services_arguments` | `services` | A `jadpo services` command names an action it doesn't have, a service the app doesn't run, or an option its action doesn't take |
 | `cli.signal_handler_failed` | `dev` | SIGTERM and ctrl-c couldn't be watched, so `jadpo dev` runs without them, and a signal ends it at once |
 | `cli.sql_arguments` | `sql` | A `jadpo sql` command names no query or action, one the project doesn't declare, or an action that writes nothing |
 | `cli.sql_explain_unavailable` | `sql --explain` | A `jadpo sql --explain` command can't make the disposable database it plans a query's statements on |
@@ -5004,7 +5086,7 @@ Each row says what is built and what is specified but not built yet.
 | Error messages | Built: one error per mistake, in the field order [Error messages](#error-messages) gives, `impact` only when it says something, edits on the next step where one exists, and help links to each error's page on the site. |
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
-| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `services`, `dev grants`, `console` and `mcp`. |
+| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `dev grants`, `console` and `mcp`. |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init` ([Generated CI](#generated-ci)). |

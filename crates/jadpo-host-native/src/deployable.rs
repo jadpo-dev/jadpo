@@ -189,6 +189,10 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
         log.event("runtime.stopped", []);
         return Ok(());
     }
+    let values = Arc::new(values);
+    // Its services, started before it listens so its first calls find
+    // them (area 11, "Services"; chunk K11b).
+    let services = crate::deployable_services::start(deployable, &program, &values, *log);
     let listener = TcpListener::bind(address).map_err(|error| {
         vec![problem(
             "listen_failed",
@@ -202,10 +206,11 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
         workers,
         handlers(
             deployable.program,
-            Arc::new(values),
+            Arc::clone(&values),
             *log,
             trigger == ScheduleTrigger::Native,
             unsent,
+            services.addresses(),
         ),
     )
     .map_err(|error| {
@@ -225,12 +230,15 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
                 "log_hash_key",
                 Value::from(jadpo_runtime::logging::key_source(&NativeHost::new())),
             ),
+            ("services", services.started()),
         ],
     );
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(50));
     }
     server.stop();
+    // Once nothing more calls them, the services it started are removed.
+    drop(services);
     log.event("runtime.stopped", []);
     Ok(())
 }
@@ -372,7 +380,7 @@ fn tick_code(ticked: Option<&Ticked>) -> u8 {
 /// O6): its folder on disk, or memory when the folder can't be used,
 /// which is logged as `telemetry.unsent_in_memory`. `None` when it sends
 /// no telemetry.
-fn telemetry_unsent(
+pub(crate) fn telemetry_unsent(
     deployable: &Deployable,
     program: &Program,
     values: &ConfigValues,
@@ -410,6 +418,7 @@ fn handlers(
     log: Log,
     timed: bool,
     unsent: Option<Arc<dyn Unsent + Send + Sync>>,
+    services: crate::services::Addresses,
 ) -> MakeHandler {
     Arc::new(move |worker: &WorkerThread| -> Box<dyn Handler> {
         // The plan decoded once for the process, which `start` has
@@ -451,6 +460,7 @@ fn handlers(
             .host()
             .with_drivers(drivers)
             .with_log(log)
+            .with_services(services.clone())
             .counting_in(store.as_deref());
         if let Some(telemetry) = telemetry {
             host = host.with_telemetry(Rc::new(telemetry));
