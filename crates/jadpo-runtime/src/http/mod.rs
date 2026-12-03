@@ -53,6 +53,7 @@ pub(crate) mod confirmation;
 pub mod downloads;
 mod erasure_log;
 pub mod external_token;
+pub mod grants;
 #[cfg(test)]
 mod guarantees;
 mod health;
@@ -1404,6 +1405,17 @@ async fn run_route(
                 First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
             }
         }
+        // The runtime answers each grant connection's routes itself (area
+        // 11, "Connecting"; chunk K12), with no idempotency key: a consent
+        // is used once, and disconnecting twice leaves none.
+        (None, Run::Grant(at, step)) => {
+            let answered =
+                grants::answer(app, ctx, request, request_id, (*at, *step), caller.as_ref());
+            match race(Box::pin(answered), &mut deadline).await {
+                First::Left(response) => response,
+                First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
+            }
+        }
         // The runtime answers the magic-link routes itself (area 8, "Magic
         // links"), with no idempotency key: a link or a code is used once.
         (None, Run::MagicLink(step)) => {
@@ -1920,6 +1932,7 @@ async fn run_with_caller(
                 | Run::Privacy(_)
                 | Run::Unsubscribe { .. }
                 | Run::Provider(..)
+                | Run::Grant(..)
                 | Run::OpenApi(_)
                 | Run::Confirmation(_)
                 | Run::Flags { .. } => Outcome::Fault(ctx.fault(

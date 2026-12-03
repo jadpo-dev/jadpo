@@ -1884,6 +1884,26 @@ impl Plan {
                     number: u32::try_from(number).unwrap_or(u32::MAX),
                 });
             }
+            // A swapped type inside a value kept as JSON is written, once
+            // converted, by the standard type's own codec (chunk Q19).
+            for backfill in backfills.iter_mut() {
+                if let Some(jadpo_std::migration::Swap {
+                    standard,
+                    held: jadpo_std::migration::Held::Inside { number, .. },
+                    ..
+                }) = &mut backfill.swap
+                {
+                    let ty = TypeRef::Std(standard.clone(), Vec::new());
+                    let at = match json_types.iter().position(|known| *known == ty) {
+                        Some(at) => at,
+                        None => {
+                            json_types.push(ty);
+                            json_types.len() - 1
+                        }
+                    };
+                    *number = u32::try_from(at).unwrap_or(u32::MAX);
+                }
+            }
             // A field kept as JSON that a backfill in Jadpo reads, by its
             // field's type, as a query reads it (chunk Q3b).
             let model = jadpo_check::data::data_model(db, project);
@@ -2004,6 +2024,18 @@ impl Plan {
             purge.clears = caching.of_purge(purge);
         }
         routes.identity = identity;
+        // A grant's tokens are sealed with the key `grants: {
+        // encryption_key: }` reads (chunk K12).
+        if let Some(grants) = routes
+            .identity
+            .as_mut()
+            .and_then(|identity| identity.grants.as_mut())
+        {
+            grants.encryption_key = jadpo_check::grants::grants(db, project)
+                .key
+                .as_deref()
+                .and_then(setting_number);
+        }
         // A deployable keeps a method's signing key only where an API it
         // serves takes that method, and the browser session's origin only
         // where one takes browser sessions, whose cookie writes it checks

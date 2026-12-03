@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_db::{Db, Project};
 use jadpo_std::AuthenticationMethod;
-use jadpo_std::http::{MagicLinkStep, PasskeyStep, PrivacyStep, ProviderStep};
+use jadpo_std::http::{GrantStep, MagicLinkStep, PasskeyStep, PrivacyStep, ProviderStep};
 
 use super::served::Served;
 use super::{RouteModel, Segment};
@@ -40,6 +40,9 @@ pub enum Generating {
     /// A sign-in provider's two routes under `/auth/<name>` (area 8,
     /// "Providers"; chunk A7b), by its connection's name.
     Provider(String),
+    /// A connection's three grant routes under `/connections/<name>`
+    /// (area 11, "Connecting"; chunk K12), by the connection's name.
+    Grant(String),
     /// `GET <prefix>/openapi.json` (area 7, "OpenAPI").
     OpenApi(Served),
     /// `GET <prefix>/flags` (area 16, "Flags in browsers and apps"; chunk
@@ -61,7 +64,8 @@ pub struct GeneratedRoute {
     /// Its path, a placeholder in braces: `/auth/passkey/{passkey_id}`.
     pub path: String,
     /// What generates it: `exchange`, `passkey`, `magic_link`,
-    /// `provider`, `openapi`, `flags`, `webhook` or `confirmation`.
+    /// `provider`, `grant`, `openapi`, `flags`, `webhook` or
+    /// `confirmation`.
     pub generated: &'static str,
     /// Who may call it: `none`, `caller`, `service`, `user` or `signature`.
     pub authentication: &'static str,
@@ -144,6 +148,19 @@ impl Generating {
                     authentication: "none",
                 })
                 .collect(),
+            Generating::Grant(name) => GrantStep::ALL
+                .into_iter()
+                .map(|step| GeneratedRoute {
+                    method: step.method(),
+                    path: joined(&step.segments(name)),
+                    generated: "grant",
+                    authentication: if step.authentication().needs_caller() {
+                        "user"
+                    } else {
+                        "none"
+                    },
+                })
+                .collect(),
             Generating::OpenApi(served) => vec![GeneratedRoute {
                 method: HttpMethod::Get,
                 path: served.path(),
@@ -214,6 +231,10 @@ pub fn generating(db: &dyn Db, project: Project) -> BTreeMap<String, Vec<Generat
     // sessions, whose origin its links name (chunk L2e).
     let unsubscribe = super::served::unsubscribe_api(db, project);
     apis.extend(unsubscribe.iter().cloned());
+    // Each OAuth grant's routes, in the first API that accepts browser
+    // sessions (chunk K12).
+    let grants = super::served::grants_api(db, project);
+    apis.extend(grants.iter().cloned());
     // Each connection's webhook, in the `webhooks` API the app declares
     // (chunk 7.7).
     if !crate::webhooks::declared_in(db, project, crate::webhooks::DEFAULT_PREFIX).is_empty() {
@@ -254,6 +275,13 @@ pub fn generating(db: &dyn Db, project: Project) -> BTreeMap<String, Vec<Generat
             if signs_in_here {
                 for provider in &identity.providers {
                     out.push(Generating::Provider(provider.name.clone()));
+                }
+            }
+            // Each grant's routes, at the origin the provider sends the
+            // person back to (area 11, "Connecting"; chunk K12).
+            if grants.as_deref() == Some(api.as_str()) {
+                for connection in &crate::grants::grants(db, project).connections {
+                    out.push(Generating::Grant(connection.name.clone()));
                 }
             }
             if let Some(served) = super::served::served_by(db, project, &api) {

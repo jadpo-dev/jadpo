@@ -399,15 +399,36 @@ impl jadpo_runtime::Outbound for Outward {
         limit: usize,
         timeout_ms: u64,
     ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
+        self.post_form_with(url, form, &[], limit, timeout_ms)
+    }
+
+    /// An OAuth grant's token and revocation endpoints (area 11,
+    /// "Connecting"; chunk K12): a sign-in's `POST` with the runtime's own
+    /// headers, the client's HTTP Basic among them. A header that can't be
+    /// sent refuses the request, naming neither it nor its value.
+    fn post_form_with<'a>(
+        &'a self,
+        url: &'a str,
+        form: &'a str,
+        headers: &'a [(&'a str, String)],
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
         Box::pin(async move {
             let deadline = Instant::now() + wait(timeout_ms);
             let target = target(url)
                 .filter(|target| target.secure)
                 .ok_or("not HTTPS")?;
-            let request = hyper::Request::post(target.path.as_str())
+            let mut request = hyper::Request::post(target.path.as_str())
                 .header(header::HOST, target.authority())
                 .header(header::ACCEPT, "application/json")
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+            for (name, value) in headers {
+                let value = header::HeaderValue::from_str(value)
+                    .map_err(|_| "a header it can't send".to_string())?;
+                request = request.header(*name, value);
+            }
+            let request = request
                 .body(Full::new(hyper::body::Bytes::from(
                     form.as_bytes().to_vec(),
                 )))

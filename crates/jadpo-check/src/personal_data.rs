@@ -334,7 +334,8 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
     if let Some((section, _)) = &kept {
         markdown.push_str(section);
     }
-    markdown.push_str(crate::personal_held::OAUTH);
+    let (grants, grants_json) = crate::personal_held::oauth_grants(db, project);
+    markdown.push_str(&grants);
     let (coverage, coverage_json) = crate::personal_held::coverage();
     markdown.push_str(&coverage);
     let mut json = Value::object();
@@ -379,7 +380,7 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
     if let Some((_, kept_json)) = kept {
         json.set("kept_prompts", kept_json);
     }
-    json.set("oauth_grants", Vec::<Value>::new());
+    json.set("oauth_grants", grants_json);
     json.set("coverage", coverage_json);
     Report { markdown, json }
 }
@@ -550,6 +551,14 @@ pub fn entries(json: &Value) -> BTreeMap<String, Vec<String>> {
         out.insert(
             format!("person {}", text(person, "entity")),
             crate::personal_held::person_lines(person),
+        );
+    }
+    // Each connection holding OAuth grants, whose grants they are (chunk
+    // K12).
+    for grant in list("oauth_grants") {
+        out.insert(
+            format!("grants {}", text(grant, "connection")),
+            crate::personal_held::grant_lines(grant),
         );
     }
     for store in list("stores") {

@@ -233,6 +233,11 @@ pub enum Run {
     /// "Providers"; chunk A7b): the provider by its place in
     /// [`ProvidersPlan::providers`], which the runtime answers itself.
     Provider(u32, ProviderStep),
+    /// One of the three routes each connection whose credential is an
+    /// OAuth grant generates (area 11, "Connecting"; chunk K12): the
+    /// connection by its place in [`GrantsPlan::connections`], which the
+    /// runtime answers itself.
+    Grant(u32, GrantStep),
     /// One of the routes `privacy:` generates (area 15, "Data requests"),
     /// which the runtime answers itself.
     Privacy(PrivacyStep),
@@ -1674,6 +1679,184 @@ pub struct IdentityPlan {
     /// declared.
     #[serde(default)]
     pub providers: Option<ProvidersPlan>,
+    /// The connections whose credential is an OAuth grant (area 11, "OAuth
+    /// grants"; chunk K12), when any is.
+    #[serde(default)]
+    pub grants: Option<GrantsPlan>,
+}
+
+/// The routes each connection whose credential is an OAuth grant
+/// generates (area 11, "Connecting"; chunk K12), under
+/// `/connections/<name>`, which the runtime answers itself.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum GrantStep {
+    /// `POST /connections/<name>/start`: the provider's consent address
+    /// for an owner the signed-in caller may update, its `state` kept on
+    /// the server.
+    Start,
+    /// `GET /connections/<name>/callback`: where the provider sends the
+    /// person back, which keeps the grant and redirects to `return_to`.
+    Callback,
+    /// `POST /connections/<name>/disconnect`: the owner's grant deleted,
+    /// and revoked at the provider where its package says how.
+    Disconnect,
+}
+
+impl GrantStep {
+    pub const ALL: [GrantStep; 3] = [GrantStep::Start, GrantStep::Callback, GrantStep::Disconnect];
+
+    pub fn method(self) -> crate::HttpMethod {
+        match self {
+            GrantStep::Callback => crate::HttpMethod::Get,
+            GrantStep::Start | GrantStep::Disconnect => crate::HttpMethod::Post,
+        }
+    }
+
+    /// Its full path's segments for the connection `name`.
+    pub fn segments(self, name: &str) -> Vec<String> {
+        let tail = match self {
+            GrantStep::Start => "start",
+            GrantStep::Callback => "callback",
+            GrantStep::Disconnect => "disconnect",
+        };
+        vec![GRANTS_PATH.to_string(), name.to_string(), tail.to_string()]
+    }
+
+    /// The start and the disconnection need a signed-in caller; the
+    /// callback needs none, since the `state` the start kept is what ties
+    /// it to that caller.
+    pub fn authentication(self) -> Authentication {
+        match self {
+            GrantStep::Callback => Authentication::Public,
+            GrantStep::Start | GrantStep::Disconnect => Authentication::Required,
+        }
+    }
+
+    /// The status a route plan records; the callback answers `303`
+    /// ([`GrantStep::code`]), which no route of the app's can.
+    pub fn status(self) -> crate::SuccessStatus {
+        match self {
+            GrantStep::Disconnect => crate::SuccessStatus::NoContent,
+            GrantStep::Start | GrantStep::Callback => crate::SuccessStatus::Ok,
+        }
+    }
+
+    /// The status it answers with when it succeeds.
+    pub fn code(self) -> u16 {
+        match self {
+            GrantStep::Start => 200,
+            GrantStep::Callback => 303,
+            GrantStep::Disconnect => 204,
+        }
+    }
+
+    /// What `jadpo routes` and the API record say it runs: `grant start`.
+    pub fn label(self) -> &'static str {
+        match self {
+            GrantStep::Start => "grant start",
+            GrantStep::Callback => "grant callback",
+            GrantStep::Disconnect => "grant disconnect",
+        }
+    }
+}
+
+/// The first segment of every grant route: `/connections/<name>/...`.
+pub const GRANTS_PATH: &str = "connections";
+
+/// Whether `path` is a path on the application's own site, which a
+/// browser can't read as another host: one `/`, then printable ASCII with
+/// no `\`, at most [`RETURN_TO_MAX`] bytes.
+pub fn site_path(path: &str) -> bool {
+    path.len() <= RETURN_TO_MAX
+        && path.starts_with('/')
+        && !path.starts_with("//")
+        && path.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+}
+
+/// Whether `text` is one scope-token as RFC 6749 §3.3 writes it: one or
+/// more of `%x21 / %x23-5B / %x5D-7E`, printable ASCII but for a space,
+/// `"` and `\`.
+pub fn scope_token(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b == 0x21 || (0x23..=0x5B).contains(&b) || (0x5D..=0x7E).contains(&b))
+}
+
+/// What `POST /connections/<name>/start` and `/disconnect` take, and what
+/// the start answers with, by the names the API record and OpenAPI give
+/// them (chunk K12).
+pub const GRANT_OWNER: &str = "GrantOwner";
+pub const GRANT_ADDRESS: &str = "GrantAddress";
+
+/// The codes the callback's redirect names after `?error=` (chunk K12):
+/// the owner said no at the provider; or the consent expired, was used,
+/// was started from a session that has since ended, or the provider
+/// refused the code, answered with no usable token or couldn't be reached.
+pub const GRANT_DECLINED: &str = "grant_declined";
+pub const GRANT_FAILED: &str = "grant_failed";
+
+/// The connections whose credential is an OAuth grant (area 11, "OAuth
+/// grants"; chunk K12).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GrantsPlan {
+    /// The `SigningKey` setting `application { grants: { encryption_key:
+    /// } }` reads, by its number in the plan's settings once they are
+    /// numbered: what every token is sealed with.
+    pub encryption_key: Option<u32>,
+    pub connections: Vec<GrantPlan>,
+}
+
+/// One connection whose credential is an OAuth grant.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GrantPlan {
+    /// The connection's name: its routes' segment.
+    pub name: String,
+    /// Its package's name and version, `GoogleCalendar.v3`.
+    pub package: String,
+    /// The entity owning its grants, and the store `jadpo_grants` is in
+    /// beside it.
+    pub owner: String,
+    pub store: String,
+    /// The settings its client's id and secret are read from, by name.
+    pub client_id: String,
+    pub client_secret: String,
+    /// The scopes it asks for, in the order written.
+    pub scopes: Vec<String>,
+    /// The path on the app's own site the callback redirects to.
+    pub return_to: String,
+    /// The provider's addresses, from its package's `oauth:`.
+    pub authorize: String,
+    pub token: String,
+    pub revoke: Option<String>,
+    /// Whether the caller may `update` the owner's record, `$1` its `id`:
+    /// a row when it may, none when it may not or there is no such record
+    /// (area 11, "Who may connect"). `None` when the owner's entity can't
+    /// be read for a caller, so no caller may.
+    pub may_update: Option<crate::policy::Gated>,
+}
+
+impl GrantsPlan {
+    /// The stores grants are kept in, each once.
+    pub fn stores(&self) -> Vec<&str> {
+        let mut stores: Vec<&str> = self
+            .connections
+            .iter()
+            .map(|connection| connection.store.as_str())
+            .collect();
+        stores.sort_unstable();
+        stores.dedup();
+        stores
+    }
+
+    /// The connection called `name`.
+    pub fn connection(&self, name: &str) -> Option<&GrantPlan> {
+        self.connections
+            .iter()
+            .find(|connection| connection.name == name)
+    }
 }
 
 /// External JWT authentication (area 8): configuration names and one

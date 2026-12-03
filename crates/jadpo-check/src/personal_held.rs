@@ -499,9 +499,115 @@ pub fn kept_prompts(db: &dyn Db, project: Project) -> Option<(String, Vec<Value>
     Some((markdown, json))
 }
 
-/// What a report always says about grants, which aren't built yet.
-pub const OAUTH: &str =
-    "## OAuth grants\n\nNo connection holds an OAuth grant: grants aren't built yet.\n\n";
+/// The connections holding OAuth grants, and whose grants they are (area
+/// 15, "The personal-data report"; chunk K12): each grant acts for one
+/// record of its owner entity at the provider, with what that record's
+/// owner consented to, so it is theirs. As the report's section and its
+/// JSON twin's `oauth_grants`.
+pub fn oauth_grants(db: &dyn Db, project: Project) -> (String, Vec<Value>) {
+    let grants = crate::grants::grants(db, project);
+    let mut markdown = String::from("## OAuth grants\n\n");
+    if grants.connections.is_empty() {
+        markdown.push_str("No connection holds an OAuth grant.\n\n");
+        return (markdown, Vec::new());
+    }
+    markdown.push_str(
+        "Each connection whose credential is an OAuth grant keeps, for each record of its owner that connects, tokens that act for that record at the provider with the scopes its owner consented to. They are kept encrypted in `jadpo_grants` in the owner's store, never read by code, and erasing the owner deletes them, revoking them at the provider where its package says how.\n\n",
+    );
+    markdown.push_str(&table(
+        &[
+            "Connection",
+            "Package",
+            "Whose",
+            "Store",
+            "Scopes",
+            "When the owner is erased",
+        ],
+        grants.connections.iter().map(|connection| {
+            vec![
+                format!("`{}`", connection.name),
+                format!("`{}`", connection.package),
+                format!("`{}`", connection.owner),
+                format!("`{}`", connection.store),
+                connection
+                    .scopes
+                    .iter()
+                    .map(|scope| format!("`{scope}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                grant_erasure(connection).to_string(),
+            ]
+        }),
+    ));
+    markdown.push('\n');
+    let json = grants
+        .connections
+        .iter()
+        .map(|connection| {
+            let mut entry = Value::object();
+            entry.set("connection", connection.name.as_str());
+            entry.set("package", connection.package.as_str());
+            entry.set("owner", connection.owner.as_str());
+            entry.set("store", connection.store.as_str());
+            entry.set(
+                "scopes",
+                connection
+                    .scopes
+                    .iter()
+                    .map(|scope| Value::from(scope.as_str()))
+                    .collect::<Vec<_>>(),
+            );
+            entry.set(
+                "erasure",
+                if connection.revoke.is_some() {
+                    "deleted_and_revoked"
+                } else {
+                    "deleted"
+                },
+            );
+            entry
+        })
+        .collect();
+    (markdown, json)
+}
+
+/// What erasing its owner does to a connection's grants.
+fn grant_erasure(connection: &crate::grants::GrantConnection) -> &'static str {
+    if connection.revoke.is_some() {
+        "deleted, and revoked at the provider"
+    } else {
+        "deleted; the provider takes no revocation"
+    }
+}
+
+/// The report's difference lines for one OAuth grant connection, from its
+/// JSON twin's entry, as the approval review compares them.
+pub fn grant_lines(grant: &Value) -> Vec<String> {
+    let text = |key: &str| grant.get(key).and_then(Value::as_str).unwrap_or_default();
+    let scopes: Vec<String> = grant
+        .get("scopes")
+        .and_then(Value::as_array)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|scope| format!("`{scope}`"))
+        .collect();
+    let erasure = if text("erasure") == "deleted_and_revoked" {
+        "deleted and revoked at the provider when the owner is erased"
+    } else {
+        "deleted when the owner is erased; the provider takes no revocation"
+    };
+    vec![
+        format!(
+            "grants owned by `{}`, kept in `{}`, for `{}`",
+            text("owner"),
+            text("store"),
+            text("package")
+        ),
+        format!("scopes {}", scopes.join(", ")),
+        erasure.to_string(),
+    ]
+}
 
 /// What the language covers, what is the app's choice and what isn't code
 /// (area 15, "What this does not cover").

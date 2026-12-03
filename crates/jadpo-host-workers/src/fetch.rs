@@ -450,6 +450,20 @@ impl Outbound for WorkersOutbound {
     ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
         self.exchange(url, Some(form), &[], limit, timeout_ms)
     }
+
+    /// An OAuth grant's token and revocation endpoints (area 11,
+    /// "Connecting"; chunk K12): the same guards, sent once, with the
+    /// runtime's own headers, the client's HTTP Basic among them.
+    fn post_form_with<'a>(
+        &'a self,
+        url: &'a str,
+        form: &'a str,
+        headers: &'a [(&'a str, String)],
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>> {
+        self.exchange(url, Some(form), headers, limit, timeout_ms)
+    }
 }
 
 /// The addresses customers register for outgoing webhooks (area 16,
