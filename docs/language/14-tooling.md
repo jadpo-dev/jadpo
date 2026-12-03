@@ -1730,13 +1730,21 @@ in `shared/providers/<name>/<version>/`, merging your corrections.
 to its newest release of the same major version, and a package from the
 registry to its newest release of that major version at least three days old,
 or one marked urgent, naming the newer ones it skipped; `--to <version>` takes
-that release at once. An installed
+that release at once. A package made from another Jadpo app's API is made
+again from the folder or address its lock line names: an additive change
+is its next minor version, and a breaking one a new major version
+installed beside it, listing each of the app's calls it breaks ([When the
+other app changes](11-integrations.md#when-the-other-app-changes));
+`--api <name>` picks the API of a folder whose app has several. An installed
 folder changed by hand (`package.digest_mismatch`) is installed again
 from its source, even when its release is the newest. It lists each
 surface entry added, changed or removed, marked `used by the app`, then
 under `Needs a person` each change of what the app uses that an acceptance
 must list: the review [Records and
-manifest](18-records-and-manifest.md#package-upgrades) describes. `remove` is refused while
+manifest](18-records-and-manifest.md#package-upgrades) describes. A package
+from git needs a person's acceptance once installed
+(`PackageChange.git_source`), unless its repository is under one of
+`packages:`'s `own_sources:`. `remove` is refused while
 the app's code has `use packages/<name>` (`install.in_use`).
 
 `update <name> --plan` takes the same release and changes nothing. It
@@ -1820,12 +1828,6 @@ is listed, and the command passes. It is the one check that goes online
 
 Not built yet:
 
-- `jadpo package update` of a package made from another Jadpo app, which
-  is `toolchain.not_built_yet` ([When the other app
-  changes](11-integrations.md#when-the-other-app-changes)). A package from
-  git needs a person's acceptance once installed
-  (`PackageChange.git_source`), unless its repository is under one of
-  `packages:`'s `own_sources:`.
 - `jadpo package import` for `smithy`, `postman`, `har` and `dts`. They
   are `toolchain.not_built_yet` until first needed.
 
@@ -4707,6 +4709,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `index.accept_source_write_failed` | `schema index-accept` | Recommended index could not be written to source |
 | `index.recommendation_field_missing` | `schema index-accept` | Recommended field no longer exists |
 | `index.recommendation_unknown` | `schema index-accept` | Index recommendation is not current |
+| `install.call_broken` | `check` | A change to the app's API breaks a call another app in the same repository makes through the package it made from that API ([Installing errors](11-integrations.md#installing-errors)) |
 | `install.fetch_failed` | `package add`, `update` | Installing a package couldn't read its git repository, or found no release there at the tag you gave, or couldn't read another Jadpo app's API ([Installing errors](11-integrations.md#installing-errors)) |
 | `install.in_use` | `package remove` | A package `jadpo package remove` was asked to remove is still brought in by the app's code ([Installing errors](11-integrations.md#installing-errors)) |
 | `install.link_refused` | `check`, `test` in CI | A package is linked to a checkout in a CI run or a production build ([Installing errors](11-integrations.md#installing-errors)) |

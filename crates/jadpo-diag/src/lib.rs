@@ -720,6 +720,8 @@ rules! {
         "A file imports a name it already sees without a `use` line, such as a built-in or something its test subject declares";
     IMPORT_UNUSED: "import.unused", area 1, Error, Agent,
         "A `use` line brings in something the file doesn't use";
+    INSTALL_CALL_BROKEN: "install.call_broken", area 14, Error, Agent,
+        "A change to the app's API breaks a call another app in the same repository makes through the package it made from that API";
     INSTALL_FETCH_FAILED: "install.fetch_failed", area 14, Error, Human,
         "Installing a package couldn't read its git repository, or found no release there at the tag you gave, or couldn't read another Jadpo app's API";
     INSTALL_IN_USE: "install.in_use", area 14, Error, Agent,

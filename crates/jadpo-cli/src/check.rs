@@ -81,6 +81,7 @@ pub fn check(call: &Call) -> Reply {
         checked.updated = updated;
         migration_waits(&mut checked);
     }
+    across_apps(&mut checked);
     reported(
         &cwd,
         checked,
@@ -88,6 +89,31 @@ pub fn check(call: &Call) -> Reply {
         "check failed",
         call.flag("--full"),
     )
+}
+
+/// What `jadpo check` says of the other Jadpo apps beside a project (area
+/// 11, "When the other app changes"; chunk K10): each package it made from
+/// another app's folder that is out of date, as an alert, and each call
+/// another app in its repository makes that a change to its API breaks,
+/// once nothing but an acceptance stands in the project's own way, since
+/// its API is read from code that checks.
+fn across_apps(checked: &mut Checked) {
+    let loaded = &checked.loaded;
+    if loaded.project.layout(&loaded.db) != Layout::Project || !loaded.unreadable.is_empty() {
+        return;
+    }
+    checked.out_of_date = crate::app_changes::out_of_date(&loaded.root);
+    let clean = checked
+        .diagnostics
+        .iter()
+        .all(|d| d.rule.id.starts_with("acceptance."));
+    if !clean {
+        return;
+    }
+    for broken in crate::app_changes::broken_elsewhere(loaded) {
+        checked.elsewhere.push(broken.source);
+        checked.diagnostics.push(broken.diagnostic);
+    }
 }
 
 /// What `jadpo check` writes itself of `checked`'s project, each path
@@ -276,11 +302,14 @@ pub(crate) fn reported(
         written,
         publishers,
         updated,
+        out_of_date,
+        elsewhere,
     } = checked;
     let db = &loaded.db;
     let layout = loaded.project.layout(db);
     let files = loaded.project.files(db);
     let mut sources: BTreeMap<String, String> = jadpo_db::source_texts(db, loaded.project);
+    sources.extend(elsewhere);
     // A linked package's problems are shown in its checkout, where they
     // are fixed.
     if !loaded.links.is_empty() {
@@ -353,6 +382,7 @@ pub(crate) fn reported(
             notice_list,
             &publishers,
             &updated,
+            &out_of_date,
         ),
         (elapsed, failed, before, not_judged, full),
     )
@@ -532,6 +562,12 @@ pub(crate) struct Checked {
     /// The records and migration `jadpo check` wrote itself, each with
     /// what was done to it.
     pub updated: Vec<(String, &'static str)>,
+    /// Each package made from another app's folder that is out of date
+    /// (chunk K10).
+    pub out_of_date: Vec<crate::app_changes::OutOfDate>,
+    /// The other apps' files a diagnostic points into, by the path it
+    /// names, for their code frames.
+    pub elsewhere: Vec<(String, String)>,
 }
 
 /// Checks `target` as `jadpo check` does, once `prepare` has set what it
@@ -639,6 +675,8 @@ fn checked_with(
         written,
         publishers,
         updated: Vec::new(),
+        out_of_date: Vec::new(),
+        elsewhere: Vec::new(),
     })
 }
 
@@ -653,6 +691,7 @@ type Shown<'a> = (
     &'a [Notice],
     &'a [Publishers],
     &'a [(String, &'static str)],
+    &'a [crate::app_changes::OutOfDate],
 );
 
 fn count(n: usize, one: &str, many: &str) -> String {
@@ -732,7 +771,9 @@ fn report(
     root: Option<String>,
     paths: &[&String],
     unreadable: usize,
-    (layout, written, reviews, per_instance, notice_list, publishers, updated): Shown<'_>,
+    (layout, written, reviews, per_instance, notice_list, publishers, updated, out_of_date): Shown<
+        '_,
+    >,
     (elapsed, failed, before, not_judged, full): (
         Duration,
         &str,
@@ -831,6 +872,11 @@ fn report(
     if let Some(alerts) = publisher_alerts(publishers) {
         screen.push(alerts);
     }
+    if !out_of_date.is_empty() {
+        screen.push(Block::Alerts(
+            out_of_date.iter().map(|stale| stale.alert()).collect(),
+        ));
+    }
     if let Some(block) = sign_off_block(&diagnostics) {
         screen.push(block);
     }
@@ -883,6 +929,10 @@ fn report(
             ),
             ("notice_list", notice_list_json(notice_list)),
             ("package_alerts", publishers_json(publishers)),
+            (
+                "out_of_date",
+                Json::array(out_of_date.iter().map(|stale| stale.json())),
+            ),
             (
                 "automatic_fixes",
                 if automatic > 0 {

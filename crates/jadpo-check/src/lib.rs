@@ -16,6 +16,7 @@ pub mod ai_keep;
 pub mod ai_limits;
 pub mod ai_mapping;
 pub mod ai_personal;
+pub mod app_breaks;
 pub mod application;
 pub mod approval;
 pub mod assets;

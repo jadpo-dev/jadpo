@@ -7,6 +7,7 @@ mod ai;
 mod ai_record;
 mod ai_usage;
 mod api;
+mod app_changes;
 mod approval;
 mod attestation;
 mod batches;

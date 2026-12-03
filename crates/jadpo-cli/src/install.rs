@@ -84,7 +84,7 @@ pub(crate) fn read_lock(root: &Path) -> Result<Vec<Locked>, Reply> {
 }
 
 /// Writes the lock's `lines`, keeping the Jadpo release it pins.
-fn write_lock(root: &Path, lines: &[Locked], command: &str) -> Result<(), Reply> {
+pub(crate) fn write_lock(root: &Path, lines: &[Locked], command: &str) -> Result<(), Reply> {
     let path = root.join(jadpo_db::LOCK);
     let pinned = std::fs::read_to_string(&path)
         .ok()
@@ -441,12 +441,12 @@ fn verify_with(
 /// the scratch app doesn't refuse it: installed, its fields count as ones
 /// that may hold personal data, as any installed package's unlabelled
 /// fields do (area 15, "What a package sends").
-fn verify_made(folder: &Path, shown: &str) -> Result<Verified, Reply> {
+pub(crate) fn verify_made(folder: &Path, shown: &str, command: &str) -> Result<Verified, Reply> {
     verify_with(
         folder,
         None,
         shown,
-        "package add",
+        command,
         &[rule::PACKAGE_PERSONAL_UNLABELLED.id],
     )
 }
@@ -501,7 +501,7 @@ fn does_not_compile(
 /// Writes the verified package into `packages/<name>/<version>/`,
 /// replacing what is there, through a hidden folder beside it so a failed
 /// write leaves the old one.
-fn install(root: &Path, verified: &Verified, command: &str) -> Result<(), Reply> {
+pub(crate) fn install(root: &Path, verified: &Verified, command: &str) -> Result<(), Reply> {
     let folder = root.join(jadpo_db::package_folder(&verified.package));
     let parent = folder.parent().unwrap_or(root).to_path_buf();
     let label = folder
@@ -962,7 +962,7 @@ pub fn add(call: &Call) -> Reply {
                     "Give the API's address without spaces".to_string(),
                 ));
             }
-            let verified = match verify_made(&made.folder, written) {
+            let verified = match verify_made(&made.folder, written, "package add") {
                 Ok(verified) => verified,
                 Err(reply) => return reply,
             };
@@ -1183,6 +1183,9 @@ pub fn update(call: &Call) -> Reply {
     let intact = digest_of_source(&line.source)
         .is_none_or(|digest| folder_digest(&root.join(&folder)).as_deref() == Some(digest));
     let mut registry_notes: Option<registry::Notes> = None;
+    // A package made again from another app's API, in its scratch folder
+    // until it is installed.
+    let mut remade: Option<Box<crate::package_app::Made>> = None;
     let (verified, source, _clone) = match &line.source {
         Source::Link { path } => {
             return Reply::failed(arguments(
@@ -1192,24 +1195,33 @@ pub fn update(call: &Call) -> Reply {
                 format!("Run `jadpo package unlink {name}` first"),
             ));
         }
-        // Area 11, "When the other app changes": an additive change made a
-        // minor version, a breaking one a new major beside it.
+        // Area 11, "When the other app changes": made again from the same
+        // API, an additive change as the next minor version and a breaking
+        // one as a new major beside it.
         Source::App { from, .. } => {
-            return Reply::failed(
-                Diagnostic::new(
-                    &rule::TOOLCHAIN_NOT_BUILT_YET,
-                    format!(
-                        "Moving `{}` to what `{from}` serves now isn't built yet",
-                        line.package
-                    ),
-                )
-                .reason("A package made from another Jadpo app's API is made again when that API changes, as a minor version for an additive change and a new major beside it for a breaking one; this compiler doesn't make it again yet.")
-                .next(format!(
-                    "Keep `{}` at {} meanwhile",
-                    line.package,
-                    version_of(&line.source).unwrap_or("its version")
-                )),
-            );
+            match crate::app_changes::again(call, &root, &lines, &line, intact) {
+                Err(reply) => return reply,
+                Ok(crate::app_changes::Again::UpToDate) => return up_to_date(&line),
+                Ok(crate::app_changes::Again::Beside { made, breaks }) => {
+                    return crate::app_changes::added_beside(
+                        call, &root, &lines, &line, &made, &breaks,
+                    );
+                }
+                Ok(crate::app_changes::Again::Install(made)) => {
+                    let verified = match verify_made(&made.folder, from, "package update") {
+                        Ok(verified) => verified,
+                        Err(reply) => return reply,
+                    };
+                    let source = Source::App {
+                        version: verified.version.clone(),
+                        from: from.clone(),
+                        api: made.api.clone(),
+                        digest: verified.digest.clone(),
+                    };
+                    remade = Some(made);
+                    (verified, source, None)
+                }
+            }
         }
         Source::Registry { name, version, .. } => {
             let update = match registry::for_update(call, &root, name, version, !intact) {
@@ -1437,7 +1449,14 @@ pub fn update(call: &Call) -> Reply {
                     status.push(("urgent".to_string(), urgent.clone()));
                 }
             }
-            status.push(("surface".to_string(), "matches its code".to_string()));
+            status.push(if remade.is_some() {
+                (
+                    "read".to_string(),
+                    "exactly, from its x-jadpo fields".to_string(),
+                )
+            } else {
+                ("surface".to_string(), "matches its code".to_string())
+            });
             status
         },
     });
