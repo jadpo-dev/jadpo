@@ -1395,6 +1395,19 @@ async fn run_route(
             None => caller.key.clone(),
         },
     );
+    // The challenge widget's token, checked before anything runs and
+    // within the deadline (area 16, "Bot protection"; chunk C5); taken as
+    // given for a generated test's request answered with what it forces.
+    // Made and boxed in a frame of its own, so neither the check nor its
+    // provider call is held in, or built on, this deep frame.
+    if route.bot_check
+        && exchanged.is_none()
+        && !ctx.forcing()
+        && let Some(refused) =
+            bot_checked(app, executor, ctx, request, request_id, &mut deadline).await
+    {
+        return refused;
+    }
     let mut response = match (exchanged, &route.run) {
         // The exchange runs nothing: the key's read signed its token.
         (Some(exchanged), _) => exchange(request, request_id, exchanged),
@@ -1734,6 +1747,58 @@ fn openapi(request: &Request, request_id: &str, document: &str) -> Response {
         headers: vec![("content-type".to_string(), "application/json".to_string())],
         body: document.as_bytes().to_vec(),
         ..Response::default()
+    }
+}
+
+/// A request whose challenge token didn't pass (area 16, "Bot
+/// protection").
+const BOT_CHECK_FAILED: (u16, &str, &str) = (
+    403,
+    jadpo_std::bot_check::FAILED,
+    "The request's bot check didn't pass.",
+);
+
+/// The answer to a request whose bot check doesn't let it run: 403
+/// `bot_check_failed` for a token that didn't pass, 503 `unavailable` for
+/// a provider that can't be reached or answered unreadably, 504 once the
+/// deadline passes; `None` when it passed.
+fn bot_checked<'f>(
+    app: &'f App<'_>,
+    executor: &'f dyn Executor,
+    ctx: &'f mut Ctx<'_>,
+    request: &'f Request,
+    request_id: &'f str,
+    deadline: &'f mut crate::LocalFuture<'_, ()>,
+) -> crate::LocalFuture<'f, Option<Response>> {
+    Box::pin(bot_check_run(
+        app, executor, ctx, request, request_id, deadline,
+    ))
+}
+
+async fn bot_check_run(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    request_id: &str,
+    deadline: &mut crate::LocalFuture<'_, ()>,
+) -> Option<Response> {
+    use crate::bot_check::Verdict;
+    // A table with no plan for a checked route can't check it: refused.
+    let Some(plan) = app.table.bot_check.as_ref() else {
+        return Some(runtime_failure(UNAVAILABLE, request_id, None));
+    };
+    let token = request
+        .header(jadpo_std::bot_check::HEADER)
+        .map(|token| token.trim().to_string());
+    let checked = crate::bot_check::check(executor, ctx, plan, token.as_deref());
+    match race(checked, deadline).await {
+        First::Left(Verdict::Passed) => None,
+        First::Left(Verdict::Failed) => Some(runtime_failure(BOT_CHECK_FAILED, request_id, None)),
+        First::Left(Verdict::Unreachable | Verdict::Refused) => {
+            Some(runtime_failure(UNAVAILABLE, request_id, None))
+        }
+        First::Right(()) => Some(runtime_failure(DEADLINE_EXCEEDED, request_id, None)),
     }
 }
 

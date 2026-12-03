@@ -98,6 +98,11 @@ pub(crate) fn table(
     };
     let groups = routes::groups(db, project);
     let apis = routes::api_table(db, project);
+    // Jadpo's own magic-link and data requests are checked for bots once
+    // `bot_check:` names a connection (area 16, "Bot protection"; chunk C5).
+    let checking = jadpo_check::bot_check::settings(db, project)
+        .connection
+        .is_some();
     let identity = jadpo_check::identity::identity(db, project);
     let lookup = jadpo_check::lookups::Lookup::new(db, project);
     let mut codecs = Codecs::new(types)
@@ -361,6 +366,7 @@ pub(crate) fn table(
             authentication: route.authentication,
             caller: route.caller,
             confirm: route.confirm,
+            bot_check: route.bot_check,
             rate_limit: routes::limit_of(apis, group, route),
             file: group.path.clone(),
             line,
@@ -408,6 +414,7 @@ pub(crate) fn table(
             authentication: route.authentication,
             caller: Some(jadpo_std::http::PrincipalKind::User),
             confirm: false,
+            bot_check: false,
             rate_limit: None,
             file: "generated".to_string(),
             line: 0,
@@ -448,6 +455,7 @@ pub(crate) fn table(
             authentication: jadpo_std::http::Authentication::Required,
             caller: Some(jadpo_std::http::PrincipalKind::Service),
             confirm: false,
+            bot_check: false,
             rate_limit: None,
             file: "generated".to_string(),
             line: 0,
@@ -501,6 +509,7 @@ pub(crate) fn table(
                 caller: (step.authentication().needs_caller())
                     .then_some(jadpo_std::http::PrincipalKind::User),
                 confirm: false,
+                bot_check: false,
                 rate_limit: None,
                 file: "generated".to_string(),
                 line: 0,
@@ -536,6 +545,7 @@ pub(crate) fn table(
                     authentication: step.authentication(),
                     caller: None,
                     confirm: false,
+                    bot_check: false,
                     rate_limit: None,
                     file: "generated".to_string(),
                     line: 0,
@@ -575,6 +585,7 @@ pub(crate) fn table(
                     caller: (step.authentication().needs_caller())
                         .then_some(jadpo_std::http::PrincipalKind::User),
                     confirm: false,
+                    bot_check: false,
                     rate_limit: None,
                     file: "generated".to_string(),
                     line: 0,
@@ -615,6 +626,7 @@ pub(crate) fn table(
                 authentication: step.authentication(),
                 caller: None,
                 confirm: false,
+                bot_check: checking && step == jadpo_std::http::MagicLinkStep::Request,
                 rate_limit: None,
                 file: "generated".to_string(),
                 line: 0,
@@ -655,6 +667,7 @@ pub(crate) fn table(
                 caller: (step.authentication().needs_caller())
                     .then_some(jadpo_std::http::PrincipalKind::User),
                 confirm: false,
+                bot_check: checking && step == jadpo_std::http::PrivacyStep::Request,
                 rate_limit: None,
                 file: "generated".to_string(),
                 line: 0,
@@ -697,6 +710,7 @@ pub(crate) fn table(
             authentication: jadpo_std::http::Authentication::Public,
             caller: None,
             confirm: false,
+            bot_check: false,
             rate_limit: None,
             file: "generated".to_string(),
             line: 0,
@@ -744,6 +758,7 @@ pub(crate) fn table(
                 authentication: served.authentication,
                 caller: None,
                 confirm: false,
+                bot_check: false,
                 rate_limit: None,
                 file: "generated".to_string(),
                 line: 0,
@@ -798,6 +813,7 @@ pub(crate) fn table(
             authentication: served.authentication,
             caller: None,
             confirm: false,
+            bot_check: false,
             rate_limit: None,
             file: "generated".to_string(),
             line: 0,
