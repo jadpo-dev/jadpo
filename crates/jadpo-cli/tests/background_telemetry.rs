@@ -38,17 +38,13 @@ pub(crate) fn project_at(root: &Path, application: &str) {
     let _ = std::fs::remove_dir_all(root.join("database"));
     let _ = std::fs::remove_dir_all(root.join("domains"));
     let round = format!(
-        "use home/entities {{ Visit }}\nuse home/events {{ ChoreDue }}\n\n/// Calls round the chores that are due.\naction call_round() -> Visit {{\n    emit ChoreDue {{\n        who: \"{WHO}\"\n    }}\n    return Visit.create {{\n        set: {{\n            chores: 1\n        }}\n    }}\n}}\n"
+        "use home/events {{ ChoreDue }}\n\n/// Calls round the chores that are due.\naction call_round() -> Unit {{\n    emit ChoreDue {{\n        who: \"{WHO}\"\n    }}\n}}\n"
     );
     let files = [
         ("app.jadpo", application),
         (
             "config.jadpo",
             "config {\n    database_url: PostgresUrl\n    collector: Url\n}\n",
-        ),
-        (
-            "domains/home/entities/visit.jadpo",
-            "/// A round of the house.\nentity Visit {\n    id: Uuid\n    chores: Int\n\n    policy: {\n        create: [Access.system]\n        read: [Access.system]\n    }\n}\n",
         ),
         (
             "domains/home/events/chore_due.jadpo",
