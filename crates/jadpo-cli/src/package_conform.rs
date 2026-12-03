@@ -267,6 +267,7 @@ fn conformed(call: &Call) -> Reply {
         jadpo_std::email::NAMESPACE => return crate::conform_suites::email(&found),
         "receiving" => return crate::conform_suites::receiving(&found),
         jadpo_std::search::CAPABILITY => return crate::conform_suites::search(&found),
+        "publishing" => return crate::conform_suites::publishing(&found),
         _ => {
             return Reply::failed(
                 Diagnostic::new(
@@ -274,7 +275,7 @@ fn conformed(call: &Call) -> Reply {
                     format!("`jadpo package conform` has no suite for `{capability}` yet"),
                 )
                 .reason(format!(
-                    "A package fills `{capability}` once its mapping is read, and its suite comes with it; the suites built are `ai`'s, `email`'s, `receiving`'s and `search`'s."
+                    "A package fills `{capability}` once its mapping is read, and its suite comes with it; the suites built are `ai`'s, `email`'s, `receiving`'s, `search`'s and `publishing`'s."
                 ))
                 .next(format!(
                     "Run `jadpo package conform {} <capability>` for a capability whose suite is built",
@@ -571,11 +572,12 @@ pub(crate) fn supplies(against: &Against) -> jadpo_drivers::factory::Supplies {
 }
 
 /// The capabilities whose suites are built.
-pub(crate) const SUITES: [&str; 4] = [
+pub(crate) const SUITES: [&str; 5] = [
     AI,
     jadpo_std::email::NAMESPACE,
     "receiving",
     jadpo_std::search::CAPABILITY,
+    "publishing",
 ];
 
 /// One suite's run against a package as a release holds it (chunk K4b):

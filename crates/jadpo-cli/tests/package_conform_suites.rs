@@ -295,6 +295,41 @@ fn receiving_has_no_live_run() {
     );
 }
 
+/// The SQS package fills `publishing` too (chunk J5b): an event's message
+/// sent where `input:` maps it, a `503` read as unavailable, and its one
+/// declared failure read as itself.
+#[test]
+fn amazon_sqs_conforms_to_publishing_against_its_recordings_and_a_local_fake() {
+    let root = queue_app("sqs-publishing");
+    let out = jadpo(&root, &["package", "conform", "amazon_sqs", "publishing"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "Conformance suite\n  \
+         message       passed                        sent, its message in the request\n  \
+         unavailable   passed                        a 503 tried again\n  \
+         refusal       passed                        1 failure, each read as declared\n\
+         \n\
+         publishing conforms: AmazonSqs.v2012_11_05, 3 passed, its recordings and a local fake\n",
+    );
+}
+
+#[test]
+fn publishing_has_no_live_run() {
+    let root = queue_app("sqs-publishing-live");
+    let out = jadpo(
+        &root,
+        &["package", "conform", "amazon_sqs", "publishing", "--live"],
+    );
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(said(&out).contains("conform.refused"), "{}", said(&out));
+    assert!(
+        said(&out).contains("`publishing` has no live run"),
+        "{}",
+        said(&out)
+    );
+}
+
 /// The app's own mail package, with fixed `hosts:`, written by hand.
 fn own_mail_app(test: &str, recorded: bool) -> PathBuf {
     let root = folder(test);

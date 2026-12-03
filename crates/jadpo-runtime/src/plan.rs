@@ -495,11 +495,15 @@ impl<'a> Plan<'a> {
     }
 
     /// The program's connections that publish events outward (area 12,
-    /// "Where events travel"): every `Driver.webhook` connection and every
-    /// queue on Cloudflare Queues the app publishes to (chunk J5), by name,
+    /// "Where events travel"): every `Driver.webhook` connection, every
+    /// queue on Cloudflare Queues the app publishes to (chunk J5) and every
+    /// package connection that publishes (chunk J5b), by name,
     /// which a test's host and `jadpo dev` catch in place of sending.
     pub fn publishing_connections(self) -> Vec<&'a str> {
         let mut out: Vec<&'a str> = jadpo_std::connections::publishers(self.connections).collect();
+        // And each connection to a package that provides `publishing`
+        // (chunk J5b).
+        out.extend(self.package_publishers());
         // And the runtime-owned exception the addresses customers register
         // are reached through (area 16; chunk C1b).
         if self
@@ -509,6 +513,14 @@ impl<'a> Plan<'a> {
             out.push(jadpo_std::outgoing::CONNECTION);
         }
         out
+    }
+
+    /// The program's connections to packages events are published
+    /// through (chunk J5b).
+    pub fn package_publishers(self) -> Vec<&'a str> {
+        self.events
+            .map(jadpo_std::subscriber::EventsPlan::package_publishers)
+            .unwrap_or_default()
     }
 
     /// The program's stores of files (area 16): every `Driver.disk`

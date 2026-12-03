@@ -815,6 +815,7 @@ async fn attempt(
         Target::Publish {
             connection,
             type_name,
+            package,
         } => {
             // The work posting it is a span of the event's trace.
             let traceparent = delivery
@@ -822,8 +823,32 @@ async fn attempt(
                 .map(|parent| ctx.new_span(parent))
                 .or_else(|| ctx.trace())
                 .map(|trace| trace.header());
+            // A package's mapped operation (chunk J5b), unless the host
+            // catches the event in its place, as a test's and `jadpo dev`
+            // do.
+            let caught = ctx
+                .host()
+                .capability(connection)
+                .is_some_and(|driver| driver.catches_published());
             match crate::publishing::published(&events, &delivery, type_name, traceparent) {
-                Ok(published) => send(ctx, published.call(connection), budget, within).await,
+                Ok(published) => match package.as_ref().filter(|_| !caught) {
+                    Some(package) => {
+                        let sending = crate::publishing::send_package(
+                            executor, ctx, connection, package, &published,
+                        );
+                        match within {
+                            Some(stop) => match race(sending, stop).await {
+                                First::Left(outcome) => Ok(outcome),
+                                First::Right(()) => Err(Cut::ShuttingDown),
+                            },
+                            None => match race(sending, budget.cut()).await {
+                                First::Left(outcome) => Ok(outcome),
+                                First::Right(cut) => Err(cut),
+                            },
+                        }
+                    }
+                    None => send(ctx, published.call(connection), budget, within).await,
+                },
                 Err(what) => Ok(Outcome::Fault(
                     ctx.fault(FaultKind::Defect(what), Frame::ENTRY),
                 )),

@@ -295,6 +295,15 @@ pub trait Capability {
         false
     }
 
+    /// Whether it catches each event published through its connection in
+    /// place of sending it, as a test's host and `jadpo dev` do: then an
+    /// event a package would publish is handed to it whole, as a webhook's
+    /// is, rather than sent through the package's mapped operation (area
+    /// 12, "In development and tests nothing leaves"; chunk J5b).
+    fn catches_published(&self) -> bool {
+        false
+    }
+
     /// Whether it stands for a search engine whose place PostgreSQL's own
     /// search takes, as in `jadpo dev` and tests (area 16, "An engine
     /// instead of PostgreSQL"; chunk C4): the engine is asked nothing and
