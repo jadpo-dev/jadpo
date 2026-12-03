@@ -246,6 +246,7 @@ fn fields_base(base: FieldsBase, used: JsonUse) -> &'static str {
         FieldsBase::Prompt => {
             "a prompt, which is rendered for a model with `prompts.render`, not written"
         }
+        FieldsBase::Document => "a document, which is rendered with `documents.html`, not written",
         FieldsBase::Entity => {
             "an entity, whose records reach a client only through an `Output` that picks what it sends"
         }

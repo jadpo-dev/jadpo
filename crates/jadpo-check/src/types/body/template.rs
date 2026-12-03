@@ -54,6 +54,10 @@ pub(crate) struct IncludeFact {
     pub(crate) args: Vec<Option<usize>>,
 }
 
+/// The name of the document a document's template's callable is given,
+/// which no template can write.
+pub(crate) const DOCUMENT_PARAM: &str = "<document>";
+
 /// The translation key of Jadpo's wording of `TextDirection`.
 pub(crate) const DIRECTION_WORDING: &str = "jadpo.text_direction";
 
@@ -94,12 +98,12 @@ pub fn template_body<'db>(db: &'db dyn Db, project: Project, path: Name<'db>) ->
     checker.word = "template";
     checker.flow.name = host.label.clone();
     checker.template(&host, &template);
-    let body = super::lower::lower_template(&checker, &lookup, text, &template, host.html);
+    let body = super::lower::lower_template(&checker, &lookup, text, &template, &host);
     let mut problems = std::mem::take(&mut checker.out);
     // What the template does besides reading, translating and formatting
     // is the one mistake in it.
     if problems.is_empty() {
-        problems = checker.template_outside(&body);
+        problems = checker.template_outside(&body, &host);
     }
     problems.append(&mut checker.resolved);
     Checked {
@@ -177,6 +181,17 @@ impl Body<'_> {
     /// Checks a template against what it is written for.
     pub(super) fn template(&mut self, host: &TemplateHost, template: &ast::Template) {
         self.scopes.push(Vec::new());
+        // A document's template's callable is given the document, whose
+        // fields it unpacks into the names its template reads; the
+        // template never names it (area 16, "Documents").
+        if let Some(document) = &host.document {
+            self.facts.locals.push(LocalFact {
+                name: DOCUMENT_PARAM.to_string(),
+                ty: Ty::Named(document.canonical.clone()),
+                kind: LocalKind::Param,
+                span: Span::new(self.path, 0, 0),
+            });
+        }
         for (name, ty, span) in &host.names {
             let id = self.facts.locals.len();
             self.facts.locals.push(LocalFact {
@@ -487,7 +502,7 @@ impl Body<'_> {
         if self.out.len() > before || ty.has_error() {
             return;
         }
-        match self.writable(&ty, host.html) {
+        match self.writable(&ty, host) {
             Ok(write) => {
                 self.facts
                     .template_writes
@@ -556,11 +571,15 @@ impl Body<'_> {
 
     /// How a value of type `ty` is written out, or the label and next step
     /// saying why it can't be.
-    fn writable(&self, ty: &Ty, html: bool) -> Result<TemplateWrite, (String, String)> {
+    fn writable(&self, ty: &Ty, host: &TemplateHost) -> Result<TemplateWrite, (String, String)> {
+        let html = host.html;
+        let noun = host.noun();
         if self.table.is_nullable(ty) {
             return Err((
                 "may be `none`".to_string(),
-                "Give the email a field that is never `none`, or write the value inside `{{ if (...) }}` on a field saying it is there".to_string(),
+                format!(
+                    "Give the {noun} a field that is never `none`, or write the value inside `{{{{ if (...) }}}}` on a field saying it is there"
+                ),
             ));
         }
         let is_html = match ty {
@@ -610,7 +629,7 @@ impl Body<'_> {
         {
             format!("Write `{name}`'s fields one by one, `{{{{ value.field }}}}`")
         } else {
-            "Format it with `text.format(...)`, which writes it in the email's locale".to_string()
+            format!("Format it with `text.format(...)`, which writes it in the {noun}'s locale")
         };
         Err((format!("this is `{shown}`"), next))
     }
@@ -640,7 +659,29 @@ impl Body<'_> {
 
     /// What a template's typed body does besides reading its names,
     /// translating and formatting: `email.template_not_allowed` at each.
-    pub(super) fn template_outside(&self, body: &typed::Body) -> Vec<Diagnostic> {
+    pub(super) fn template_outside(
+        &self,
+        body: &typed::Body,
+        host: &TemplateHost,
+    ) -> Vec<Diagnostic> {
+        let (noun, made) = (host.noun(), host.made());
+        let arithmetic = format!(
+            "Work the value out where the {noun} is {made}, and give it to the {noun} as a field"
+        );
+        let call = format!(
+            "Call only `translations.<domain>.<message>(...)` and `text.format(...)`; work anything else out where the {noun} is {made}, and give it to the {noun} as a field"
+        );
+        let read = format!(
+            "Read the {noun}'s fields, translate and format; work anything else out where the {noun} is {made}, and give it to the {noun} as a field"
+        );
+        let reason = format!(
+            "Templates are strict: they read their {noun}'s fields, call translations and `text.format`, compare values in `{{{{ if }}}}` and walk lists with `{{{{ for }}}}`, so what {} says is decided where it is {made}, and a reviewer reads its words in one place.",
+            if noun == "email" {
+                "an email"
+            } else {
+                "a document"
+            }
+        );
         let mut out = Vec::new();
         let mut seen: Vec<(u32, u32)> = Vec::new();
         for site in &body.sites {
@@ -662,10 +703,7 @@ impl Body<'_> {
                     | BinaryOp::GreaterEqual => None,
                     // The template's own text joined: what lowering writes.
                     BinaryOp::Add if writes_out(body, *lhs) => None,
-                    _ => Some((
-                        "arithmetic",
-                        "Work the value out where the email is emitted, and give it to the email as a field",
-                    )),
+                    _ => Some(("arithmetic", arithmetic.as_str())),
                 },
                 TypedExpr::Call { callee, .. } => match callee {
                     Callee::Translation(_) | Callee::Escape => None,
@@ -675,17 +713,14 @@ impl Body<'_> {
                     {
                         None
                     }
+                    // A document's HTML handed to the document layout
+                    // (chunk C6), which lowering writes.
+                    Callee::Function(key) if *key == crate::documents::layout_key() => None,
                     Callee::Std(jadpo_std::Op::TextFormat | jadpo_std::Op::LocaleDirection) => None,
                     Callee::Variant(_) => None,
-                    _ => Some((
-                        "a call",
-                        "Call only `translations.<domain>.<message>(...)` and `text.format(...)`; work anything else out where the email is emitted, and give it to the email as a field",
-                    )),
+                    _ => Some(("a call", call.as_str())),
                 },
-                _ => Some((
-                    "not a read",
-                    "Read the email's fields, translate and format; work anything else out where the email is emitted, and give it to the email as a field",
-                )),
+                _ => Some(("not a read", read.as_str())),
             };
             let Some((label, next)) = what else { continue };
             // The innermost site is reported once, not each around it.
@@ -702,7 +737,7 @@ impl Body<'_> {
                     "A template only reads its fields, translates and formats",
                 )
                 .at(Span::new(self.path, site.start, site.end), label)
-                .reason("Templates are strict: they read their email's fields, call translations and `text.format`, compare values in `{{ if }}` and walk lists with `{{ for }}`, so what an email says is decided where it is emitted, and a reviewer reads its words in one place.")
+                .reason(reason.clone())
                 .next(next),
             );
         }

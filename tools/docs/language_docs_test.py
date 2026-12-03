@@ -140,7 +140,7 @@ class Pages(unittest.TestCase):
         self.assertEqual(bundle.landing_problems(built), [])
         self.assertEqual(bundle.status_line_problems(built), [])
         text = {page_id: text for _, page_id, _, _, _, text, _ in built}
-        self.assertTrue(text['documents'].startswith('# Documents\n\n**Not built.** '))
+        self.assertTrue(text['documents'].startswith('# Documents\n\n**Partly built.** Missing: PDFs.'))
         kinds = {page_id: kind for kind, page_id, *_ in built}
         for group in ('language', 'storing-data', 'apis', 'commands', 'dates-and-times', 'background-events'):
             self.assertEqual(kinds[group], 'landing', group)

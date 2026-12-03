@@ -789,11 +789,15 @@ pub fn reached(db: &dyn Db, project: Project, deployable: &Deployable) -> Reache
     reach(db, project, deployable, &reachable_bodies(db, project))
 }
 
-/// Every callable's typed body, and each email template's, which a
-/// delivery renders (area 16), by key.
+/// Every callable's typed body, each email template's, which a delivery
+/// renders, and each document template's, which `documents.html` calls
+/// (area 16), by key.
 fn reachable_bodies(db: &dyn Db, project: Project) -> BTreeMap<Key, Arc<Body>> {
     let mut out = bodies(db, project);
-    for path in crate::emails::template_paths(db, project) {
+    for path in crate::emails::template_paths(db, project)
+        .into_iter()
+        .chain(crate::documents::template_paths(db, project))
+    {
         let checked =
             crate::types::template_body(db, project, crate::lookups::Name::new(db, path.clone()));
         if let Some(key) = &checked.key {

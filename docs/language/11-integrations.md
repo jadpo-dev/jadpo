@@ -366,8 +366,7 @@ deployable is a Worker. Neither is an image.
 Of what this page describes, these aren't built yet: running a service in a
 container anywhere but `jadpo dev`, and a service reaching the hosts its
 connection grants; OAuth grants; the `cache`, `documents`,
-`bot_check` and `scanning` capabilities; `publishing` through anything but
-`Driver.webhook`; an outside engine for `search`; importers other than
+`bot_check` and `scanning` capabilities; an outside engine for `search`; importers other than
 `openapi`; and choosing a provider when deploying.
 
 Of the built-in services, flags, rate limits, files, audit and search are
@@ -6693,7 +6692,7 @@ support can't arise.
 | `cache` | `caches:` ([Caches](05-data.md#caches)) | Redis (Upstash, Valkey and ElastiCache through it, on Workers too); in memory, a warning in production and an error on Workers | No |
 | `files` | `File` fields, `store.read` and `store.put` ([Files](16-built-in-services.md#files)) | Disk, native only, one server; S3 (R2, B2, MinIO and the rest through its settings) | Only one that does the whole job |
 | `email` | `type X = EmailMessage`, emitted, and Jadpo's own emails ([Email](16-built-in-services.md#email)) | SMTP; the local inbox | Yes |
-| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Cloudflare Queues on Workers; the local log in development and tests | Yes, later |
+| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Cloudflare Queues on Workers; the local log in development and tests | Yes (SQS, Pub/Sub, Cloudflare Queues' HTTP API) |
 | `receiving` | Queue messages arriving as events | Cloudflare Queues on Workers; Kafka later | Yes (SQS, Pub/Sub pull) |
 | `schedules` | `schedule` ([Schedules](12-jobs-and-events.md#schedules)) | Timer; Cloudflare cron; external tick | No |
 | `search` | `search:` on an entity ([Search](16-built-in-services.md#search)) | PostgreSQL full-text search, the default | Yes (hosted engines) |
@@ -6704,8 +6703,8 @@ support can't arise.
 
 This table is the whole design. Built so far: `database` on PostgreSQL, `cache`
 on Redis and in memory, `email`, `receiving`, `schedules`, `ai`, `files` on the
-disk and S3, `search` and `publishing` through `Driver.webhook`
-and Cloudflare Queues.
+disk and S3, `search` and `publishing` through `Driver.webhook`,
+Cloudflare Queues and a package.
 The others aren't built yet ([What is built](#what-is-built)).
 
 Some things are not capabilities:
@@ -6840,9 +6839,8 @@ provide email {
   in the table above that a package may fill. One that isn't a
   capability, or `database`, `cache` or `schedules`, which only Jadpo's
   own drivers fill, is `package.provider_invalid`. A mapping for a
-  capability whose mapping isn't read yet (`files`, `publishing`,
-  `bot_check`, `documents`, `scanning`) is
-  `toolchain.not_built_yet`.
+  capability whose mapping isn't read yet (`files`, `bot_check`,
+  `documents`, `scanning`) is `toolchain.not_built_yet`.
 - **Email attachments are part of the capability.** A `File` field on an
   `EmailMessage` is an attachment. It is read from its store when the
   message is sent, and checked against the mapping's
@@ -6887,6 +6885,10 @@ Resend package (Resend's `POST /emails`) is the second email connection
 beside SMTP: moving between them changes `app.jadpo` and its settings
 only.
 
+For `publishing`, `provides/publishing.jadpo` maps `publish:` onto one
+of the package's operations, giving its fields parts of the event
+([How queues are received](#how-queues-are-received)).
+
 ### Erasing a person at a provider
 
 When a person is erased, a provider that holds their data has to erase
@@ -6914,65 +6916,6 @@ is listed in the personal-data report. The app may add its own
 `PersonErased` subscribers.
 
 > Both declarations, the acceptance and the calls are built.
-
-### Proving a package works
-
-Each capability has a conformance suite, a set of checks any package
-filling it must pass. `jadpo package conform <package> <capability>` runs
-it against the provider's sandbox or an emulator. The registry lists a
-package for a capability only with a passing run pinned to the package's
-digest, and the app's own integrations run the suite in scheduled CI.
-Tests use one fake per capability, whatever the provider: `email.sent`
-for email, `published` for publishing.
-
-`jadpo package conform <package> <capability>` runs the suite in an app,
-in a scratch app of its own holding the package as the app installed it,
-so each case goes through the package's mapping, its request, the package
-driver's HTTP and its own types, as the app's sending or receiving does.
-By default it runs against the package's recordings and a local fake on
-this machine's loopback address, and nothing leaves the machine: every
-request goes to the fake, so a package with fixed `hosts:` runs the same
-as one whose connection gives `host:`. With `--live` it runs against the
-provider's API through the app's own connection, and it is refused
-(`conform.refused`) when there is no connection or its credential or
-address isn't set. A case that fails is `conform.failed`.
-
-- **`ai`** has six cases ([The conformance suite](21-ai.md#the-conformance-suite)).
-- **`email`** has four. A *message*, its parts sent where `input:` maps
-  them and the provider's id read where `receipt:` says; *text only*, a
-  message with no HTML sent with the part left out; an *attachment*, one
-  file's name and bytes sent; and a *rejection*, each failure `failures:`
-  maps answered as the provider refuses it and read as its
-  `EmailFailure`. The live run sends through the connection the app's
-  `email:` names, to the app's own sender address, so no one else gets
-  mail; it is refused when `email:` names another connection. A provider
-  can't be made to reject on request, so the live run skips the
-  rejection.
-- **`receiving`** has three. A batch of two *messages*, each body and
-  handle read where the mapping says; an *empty queue*, an answer with no
-  messages read as none; and *acknowledge*, a message acknowledged with
-  its handle sent. `receiving` has no live run: it would take the app's
-  own messages off its queue (`conform.refused`).
-- **`search`** has four: *keep*, *search* (two ids read, best first),
-  *no hits* and *remove*. It has no live run, which would fill the app's
-  own index.
-
-**The run a release shows.** `jadpo package check` and the
-[verifier](#the-verifier) run the suite of each capability a package fills,
-as `jadpo package conform` runs it against its recordings and a local fake,
-in the pass that runs the package's code. The release's facts say how each
-ran, `conformance  email: conforms, 4 passed`, and the verifier's answer
-holds each run with the release's digest, so a run speaks only for the
-files it ran against. A suite that fails refuses nothing: the release can
-be published, and the registry leaves it out of that capability's listing.
-
-> The suites of `ai`, `email`, `receiving` and `search` are built, the
-> capabilities whose mappings are read, and so is the run a release shows,
-> pinned to its digest; the registry's listing reads it from the
-> verifier's answer. So is the app's own integrations' run of the suite
-> against the provider, which the contract run takes through `--live`
-> ([Tests and fakes](#tests-and-fakes)). Another capability's suite comes
-> with its mapping.
 
 ### In development
 
@@ -7047,6 +6990,70 @@ and only when an app asks for them.
 > Choosing a provider when deploying isn't built yet. It is built when
 > the first app that other people run needs it.
 
+
+## Proving a package works
+<!-- topic: proving-a-package-works -->
+
+Each capability has a conformance suite, a set of checks any package
+filling it must pass. `jadpo package conform <package> <capability>` runs
+it against the provider's sandbox or an emulator. The registry lists a
+package for a capability only with a passing run pinned to the package's
+digest, and the app's own integrations run the suite in scheduled CI.
+Tests use one fake per capability, whatever the provider: `email.sent`
+for email, `published` for publishing.
+
+`jadpo package conform <package> <capability>` runs the suite in an app,
+in a scratch app of its own holding the package as the app installed it,
+so each case goes through the package's mapping, its request, the package
+driver's HTTP and its own types, as the app's sending or receiving does.
+By default it runs against the package's recordings and a local fake on
+this machine's loopback address, and nothing leaves the machine: every
+request goes to the fake, so a package with fixed `hosts:` runs the same
+as one whose connection gives `host:`. With `--live` it runs against the
+provider's API through the app's own connection, and it is refused
+(`conform.refused`) when there is no connection or its credential or
+address isn't set. A case that fails is `conform.failed`.
+
+- **`ai`** has six cases ([The conformance suite](21-ai.md#the-conformance-suite)).
+- **`email`** has four. A *message*, its parts sent where `input:` maps
+  them and the provider's id read where `receipt:` says; *text only*, a
+  message with no HTML sent with the part left out; an *attachment*, one
+  file's name and bytes sent; and a *rejection*, each failure `failures:`
+  maps answered as the provider refuses it and read as its
+  `EmailFailure`. The live run sends through the connection the app's
+  `email:` names, to the app's own sender address, so no one else gets
+  mail; it is refused when `email:` names another connection. A provider
+  can't be made to reject on request, so the live run skips the
+  rejection.
+- **`receiving`** has three. A batch of two *messages*, each body and
+  handle read where the mapping says; an *empty queue*, an answer with no
+  messages read as none; and *acknowledge*, a message acknowledged with
+  its handle sent. `receiving` has no live run: it would take the app's
+  own messages off its queue (`conform.refused`).
+- **`publishing`** has three: *message*, its message sent where `input:`
+  maps it; *unavailable*, a `503` tried again; and *refusal*, each
+  declared failure read as itself. It has no live run, which would put a
+  message on the app's own queue.
+- **`search`** has four: *keep*, *search* (two ids read, best first),
+  *no hits* and *remove*. It has no live run, which would fill the app's
+  own index.
+
+**The run a release shows.** `jadpo package check` and the
+[verifier](#the-verifier) run the suite of each capability a package fills,
+as `jadpo package conform` runs it against its recordings and a local fake,
+in the pass that runs the package's code. The release's facts say how each
+ran, `conformance  email: conforms, 4 passed`, and the verifier's answer
+holds each run with the release's digest, so a run speaks only for the
+files it ran against. A suite that fails refuses nothing: the release can
+be published, and the registry leaves it out of that capability's listing.
+
+> The suites of `ai`, `email`, `receiving`, `search` and `publishing` are
+> built, the capabilities whose mappings are read, and so is the run a release shows,
+> pinned to its digest; the registry's listing reads it from the
+> verifier's answer. So is the app's own integrations' run of the suite
+> against the provider, which the contract run takes through `--live`
+> ([Tests and fakes](#tests-and-fakes)). Another capability's suite comes
+> with its mapping.
 
 ## Provider calls in development
 <!-- topic: provider-calls-in-development -->
@@ -9242,7 +9249,7 @@ connections: {
 
 This is the detail behind [Queues](#queues): when a message is
 acknowledged, what is parked, how messages are read and fetched, and how
-a package provides `receiving`. The Cloudflare Queues driver is under
+a package provides `receiving`, and `publishing`, the outward twin. The Cloudflare Queues driver is under
 [The Cloudflare Queues driver](#the-cloudflare-queues-driver).
 
 - **When a message is acknowledged.** Once the transaction keeping its
@@ -9325,14 +9332,46 @@ a package provides `receiving`. The Cloudflare Queues driver is under
   type may hold `none` in reads as `none` when the provider leaves its
   member out, as SQS leaves `Messages` out of an empty receive; the app's
   own contract still needs the member.
+- **How a package provides `publishing`.** `provides/publishing.jadpo`
+  maps the one operation, `publish:`, onto one of the package's, its
+  `input:` keyed by the
+  operation's input field names. A field is given a part of the event:
+  `event.message`, the JSON a queue is sent
+  ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)),
+  to a text field as text or to a `Bytes` field as its bytes; `event.id`
+  or `event.type` to a text field. Or it is given `settings.<name>`, a
+  value written there, or a nested block: an object's fields, or the
+  fields of the one item of a list of objects, since each delivery
+  publishes one event. `event.message` is sent somewhere, and every
+  required field is mapped (`package.provider_invalid` otherwise). SQS's
+  maps `SendMessage`:
+
+  ```jadpo fragment
+  // packages/amazon_sqs/v2012_11_05/provides/publishing.jadpo
+  provide publishing {
+      publish: {
+          call: messages.send_message
+          input: {
+              queue_url: settings.queue_url
+              message_body: event.message
+          }
+      }
+  }
+  ```
+
+  Pub/Sub's `publish` takes a list of messages, each one's `data` in
+  Base64, so its mapping gives `messages: { data: event.message }`, and
+  Cloudflare Queues' HTTP API takes `body: event.message` with
+  `content_type: "text"`, a consumer reading the text as JSON.
 - **The SQS package**, `AmazonSqs.v2012_11_05`, is installed with
   `jadpo package add`. It maps `ReceiveMessage` and `DeleteMessage`, and
   marks `ReceiveMessage` safe to send again, since repeating it only hides
-  other messages for a while. Its tests run against a local fake of SQS's
-  JSON API that checks each signature.
+  other messages for a while; and for `publishing`, `SendMessage`, each
+  event's message its `MessageBody`. Its tests run against a local fake
+  of SQS's JSON API that checks each signature.
 
-> Capability mappings other than `receiving`'s, `email`'s, `search`'s and
-> `ai`'s aren't built yet: one is `toolchain.not_built_yet`.
+> Capability mappings other than `receiving`'s, `email`'s, `search`'s,
+> `publishing`'s and `ai`'s aren't built yet: one is `toolchain.not_built_yet`.
 
 ## Webhook replies, handshakes and further signature schemes
 <!-- topic: webhook-replies-handshakes-and-further-signature-schemes -->
@@ -9752,6 +9791,7 @@ package's name, as its types are.
 | Fakes, recordings and provider calls faked in development | Built. |
 | The contract run, `jadpo test --kind contract` ([Tests and fakes](#tests-and-fakes)) | Built: the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox with the settings `jadpo dev` reads, a live or unset connection refused; an unconfirmed written operation no case sends failing the run; each of the app's own integrations' suites taken through `--live`; and, with `report_decode_failures: true`, each answer a package from the registry can't decode sent to `POST decode-failures` by its shape. |
 | The `email` capability with SMTP and Resend | Built. |
+| The `publishing` capability through a package: `provides/publishing.jadpo`, its suite, and SQS's `SendMessage` ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built. |
 | Package actions, subscribers, recipes and polls | Built. |
 | Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
 | Services (`runs:`) | Partly built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)). Not built yet: `jadpo services`, a deployable running its services, a Workers connection's `host:` for one, and a service reaching the hosts `outbound:` grants. |

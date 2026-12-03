@@ -34,6 +34,7 @@ pub mod databases;
 pub mod declines;
 pub mod deployables;
 pub mod disk;
+pub mod documents;
 pub mod domain_move;
 pub mod emails;
 pub mod erasure;
@@ -72,6 +73,7 @@ pub mod prompts;
 pub mod provider_erasure;
 pub mod providers;
 pub mod provides;
+pub mod publish_mapping;
 pub mod published;
 pub mod publishing;
 pub mod rate_limits;
@@ -463,6 +465,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
         out.extend(prompts::prompt_problems(db, project).iter().cloned());
         out.extend(emails::email_problems(db, project).iter().cloned());
+        out.extend(documents::problems(db, project).iter().cloned());
         out.extend(assets::asset_problems(db, project).iter().cloned());
         out.extend(personal_reads::unread_problems(db, project).iter().cloned());
         out.extend(disk::disk_problems(db, project).iter().cloned());
@@ -508,6 +511,12 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(events::system_run_problems(db, project).iter().cloned());
         out.extend(receiving::mappings(db, project).problems.iter().cloned());
         out.extend(mail::mappings(db, project).problems.iter().cloned());
+        out.extend(
+            publish_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
         out.extend(

@@ -304,6 +304,9 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
     let domains: Vec<String> = table.domains.iter().cloned().collect();
     let emailed = crate::emails::written_connection(db, project);
     let bulk = crate::emails::written_bulk_connection(db, project);
+    // A connection `publishing:` names needs no `domains:` either, since
+    // only the runtime's deliveries call it (chunk J5b).
+    let publishing = crate::published::named_in(db, project, "publishing");
     for found in singletons(db, project, "application") {
         for (key, member) in tree::members(found.list.clone()) {
             if name_text(&key).as_deref() != Some("connections") {
@@ -328,7 +331,8 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
                     name_span: node_span(&found.path, name.syntax()),
                     domains: &domains,
                     emailed: emailed.as_deref() == Some(connection.as_str())
-                        || bulk.as_deref() == Some(connection.as_str()),
+                        || bulk.as_deref() == Some(connection.as_str())
+                        || publishing.contains(&connection),
                 };
                 let Some(home) = reader.package(package, &homes, &mut out.problems) else {
                     continue;
@@ -967,8 +971,9 @@ struct Reader<'a> {
     connection: &'a str,
     name_span: Span,
     domains: &'a [String],
-    /// Whether `email:` names this connection, which then needs no
-    /// `domains:` (area 16, "The connection"; chunk 7.8d).
+    /// Whether `email:` or `publishing:` names this connection, which then
+    /// needs no `domains:` (area 16, "The connection"; chunk 7.8d; chunk
+    /// J5b).
     emailed: bool,
 }
 

@@ -63,7 +63,7 @@ type Person = Input {
     name: Name
 }
 
-type Document = Text {}
+type PersonJson = Text {}
 
 type Malformed = Failure {
     kind: FailureKind.invalid_value
@@ -76,7 +76,7 @@ type Unreadable = Failure {
     }
 }
 
-action read_person(body: Document, earlier: DecodeProblem) fails Malformed, Unreadable -> Person {
+action read_person(body: PersonJson, earlier: DecodeProblem) fails Malformed, Unreadable -> Person {
     return attempt json.read(body, as: Person) {
         malformed: Malformed
         mismatch: Unreadable {
@@ -146,7 +146,7 @@ type Person = Input {
     name: Name
 }
 
-type Document = Text {}
+type PersonJson = Text {}
 
 type Malformed = Failure {
     kind: FailureKind.invalid_value
@@ -159,7 +159,7 @@ type Unreadable = Failure {
     }
 }
 
-action read_person(body: Document) fails Malformed, Unreadable -> Person {
+action read_person(body: PersonJson) fails Malformed, Unreadable -> Person {
     return attempt json.read(body, as: Person) {
         malformed: Malformed
         mismatch: Unreadable

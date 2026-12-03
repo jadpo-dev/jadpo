@@ -525,6 +525,7 @@ impl Body<'_> {
                 FieldsBase::EmailPartial => "email partial",
                 FieldsBase::Message => "message",
                 FieldsBase::Prompt => "prompt",
+                FieldsBase::Document => "document",
                 FieldsBase::Failure => "failure",
                 FieldsBase::Object | FieldsBase::Entity => "object",
             },

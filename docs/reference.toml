@@ -733,6 +733,7 @@ topics = [
 [[group.page]]
 title = "Documents"
 status = ["16-built-in-services: Documents"]
+missing = "PDFs"
 topics = [
   "documents",
 ]
@@ -810,6 +811,9 @@ title = "Email, files and other jobs a provider does for Jadpo"
 topics = [
   "capabilities",
   "built-in-service-capabilities",
+]
+details = [
+  "proving-a-package-works",
 ]
 
 [[group.page]]

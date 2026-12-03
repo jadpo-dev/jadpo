@@ -61,6 +61,25 @@ impl EventsPlan {
             .filter(move |subscriber| subscriber.hears(connection))
     }
 
+    /// The connections to packages events are published through (chunk
+    /// J5b), each once: a test's host and `jadpo dev` catch each event in
+    /// their place, as for every other publishing connection.
+    pub fn package_publishers(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for subscriber in &self.subscribers {
+            if let Target::Publish {
+                connection,
+                package: Some(_),
+                ..
+            } = &subscriber.target
+                && !out.contains(&connection.as_str())
+            {
+                out.push(connection);
+            }
+        }
+        out
+    }
+
     /// The subscriber whose identity key is `key`.
     pub fn subscriber(&self, key: &str) -> Option<&SubscriberPlan> {
         self.subscribers
@@ -192,14 +211,20 @@ pub enum Target {
     /// plan is [`crate::email::EmailsPlan::email`] of the subscriber's
     /// event. Sent with no key, as SMTP and the mail APIs take none.
     Email { connection: String },
-    /// An event published outward through `connection`, a
-    /// `Driver.webhook` connection `application { publishing: }` chooses
-    /// it for (area 12, "Where events travel"): its delivery posts the
-    /// event to the connection's address under its `type_name`, signed,
-    /// with its id, which every attempt sends again.
+    /// An event published outward through `connection`, which
+    /// `application { publishing: }` chooses it for (area 12, "Publishing
+    /// events outward"): its delivery hands the event to the connection
+    /// under its `type_name`, with its id, which every attempt sends
+    /// again: posted, signed, to a `Driver.webhook` connection's address,
+    /// sent to a queue on Cloudflare Queues, or through a package's
+    /// mapped operation (chunk J5b).
     Publish {
         connection: String,
         type_name: String,
+        /// How its package publishes it, when `connection` is a
+        /// package's that provides `publishing` (chunk J5b).
+        #[serde(default)]
+        package: Option<crate::publishing::PackagePublish>,
     },
     /// An event posted to every address the record it names registered
     /// (area 16, "Outgoing webhooks"; chunk C1b): the record's `id` is the

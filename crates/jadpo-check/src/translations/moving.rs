@@ -162,7 +162,7 @@ fn calls(db: &dyn Db, project: Project, domain: &str, to: &str, key: &str) -> Ve
     }
     let written = format!("{}.{domain}.{key}", super::TRANSLATIONS);
     for record in project.records(db) {
-        if !jadpo_db::is_email_template(&record.path) {
+        if !jadpo_db::is_template(&record.path) {
             continue;
         }
         let Ok(text) = &record.text else {

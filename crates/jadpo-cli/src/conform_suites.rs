@@ -39,6 +39,14 @@
 //! nothing; and a record taken out by its id. `search` has no live run: it
 //! would write into the app's own index, where its users' searches would
 //! find it.
+//!
+//! `publishing`'s three cases (chunk J5b): an event published, its message
+//! found in the request where `input:` maps it; an answer of `503` read as
+//! unavailable, so the delivery is tried again; and each failure the
+//! operation declares, answered as the provider refuses it, read as that
+//! failure. `publishing` has no live run either: it would put a message on
+//! the queue or topic the app's connection names, which whatever consumes
+//! it would act on.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -1226,6 +1234,319 @@ fn undone(done: &jadpo_runtime::provider::Done) -> Option<String> {
     }
 }
 
+// --- publishing --------------------------------------------------------------
+
+/// The event the publishing cases publish.
+const EVENT_ID: &str = "6f1c2b9e-4d3a-4c8b-9a7e-2f5d1b0c3e4a";
+const EVENT_TYPE: &str = "conformance.ConformanceChecked";
+const EVENT_DATA: &str = "{\"note\":\"Jadpo conformance check\"}";
+const EVENT_TRACE: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+pub(crate) fn publishing(found: &Found<'_>) -> Reply {
+    const CAPABILITY: &str = "publishing";
+    if !jadpo_check::publish_mapping::mappings(found.db, found.project)
+        .of
+        .contains_key(&found.home.folder)
+    {
+        return unread(found.package, CAPABILITY);
+    }
+    if found.call.flag("--live") {
+        return Reply::failed(*refused(
+            "`publishing` has no live run".to_string(),
+            "Publishing puts a message on the queue or topic the app's connection names, and whatever consumes it would act on a conformance check as on one of the app's events. The suite runs against the package's recordings and a local fake, where nothing leaves this machine.".to_string(),
+            format!(
+                "Run `jadpo package conform {} publishing` without `--live` (agent)",
+                found.home.name
+            ),
+        ));
+    }
+    let fake = match LocalFake::start() {
+        Ok(fake) => fake,
+        Err(error) => return fake_failed(&error),
+    };
+    let scratch = match scratch_app(found, CAPABILITY) {
+        Ok(scratch) => scratch,
+        Err(reply) => return *reply,
+    };
+    // Its events' store needs a first migration, as an app's does.
+    let _ = crate::run::run(
+        &[
+            "migrate".to_string(),
+            "new".to_string(),
+            "initial".to_string(),
+        ],
+        &Environment::empty().with_cwd(&scratch.0),
+    );
+    let env = scratch_env(found, &fake).with_var(
+        "DATABASE_URL",
+        "postgres://conformance@127.0.0.1:9/conformance",
+    );
+    let ready = match crate::dev::prepare(&scratch.0, &env, true) {
+        Ok(ready) => ready,
+        Err((diagnostics, sources)) => return not_run(diagnostics, sources),
+    };
+    let against = Against::Fake(fake);
+    let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
+    let recordings = scratch
+        .0
+        .join(mount(found.home))
+        .join(jadpo_runtime::recorded::FOLDER);
+    let log = Rc::new(crate::package_conform::Log::default());
+    let host = jadpo_host_native::NativeHost::new()
+        .with_drivers(
+            jadpo_host_native::Drivers::build(
+                program.runtime_plan().connections,
+                program.started(),
+                &supplies(&against),
+            )
+            .keeping(|asked| asked == CONNECTION),
+        )
+        .with_call_log(Rc::clone(&log) as Rc<dyn jadpo_runtime::call_log::CallLog>);
+    let runtime = match jadpo_host_native::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return runtime_failed(&error.to_string()),
+    };
+    let run = Run {
+        program: &program,
+        host: &host,
+        runtime: &runtime,
+        log: &log,
+        package: found.package,
+        capability: CAPABILITY,
+        recordings: Some(&recordings),
+        against: &against,
+    };
+    let package = program.runtime_plan().events.and_then(|events| {
+        events
+            .subscribers
+            .iter()
+            .find_map(|subscriber| match &subscriber.target {
+                jadpo_std::subscriber::Target::Publish {
+                    connection,
+                    package: Some(package),
+                    ..
+                } if connection == CONNECTION => Some(package.clone()),
+                _ => None,
+            })
+    });
+    let Some(package) = package else {
+        return defect("The suite's app publishes nothing through the package");
+    };
+    let published = Publishes {
+        run: &run,
+        plan: &package,
+    };
+    let cases = vec![
+        published.message(),
+        published.unavailable(),
+        published.refusal(),
+    ];
+    report(
+        &Ran {
+            capability: CAPABILITY,
+            package: found.package,
+            name: found.wanted,
+            against: &against,
+            live_words: None,
+        },
+        cases,
+    )
+}
+
+/// The publishing cases.
+struct Publishes<'r> {
+    run: &'r Run<'r>,
+    plan: &'r jadpo_std::publishing::PackagePublish,
+}
+
+impl Publishes<'_> {
+    fn event() -> jadpo_runtime::publishing::Published {
+        jadpo_runtime::publishing::Published {
+            id: EVENT_ID.to_string(),
+            type_name: EVENT_TYPE.to_string(),
+            body: jadpo_std::publishing::body(EVENT_ID, EVENT_TYPE, EVENT_DATA),
+            traceparent: Some(EVENT_TRACE.to_string()),
+        }
+    }
+
+    /// Publishes the suite's event, the fake answering `answer`: what the
+    /// send ended in, and the request's body as sent.
+    fn send(&self, answer: Option<Answer>) -> (Sent, Option<J>) {
+        if let Some(answer) = answer {
+            self.run.answer(answer);
+        }
+        self.run.log.0.borrow_mut().clear();
+        let mut ctx = self.run.ctx();
+        let outcome = self
+            .run
+            .runtime
+            .block_on(jadpo_runtime::publishing::send_package(
+                self.run.program,
+                &mut ctx,
+                CONNECTION,
+                self.plan,
+                &Publishes::event(),
+            ));
+        let body = self
+            .run
+            .log
+            .0
+            .borrow()
+            .last()
+            .and_then(|exchange| exchange.body.clone())
+            .and_then(|body| serde_json::from_str::<J>(&body).ok());
+        (outcome, body)
+    }
+
+    /// The operation's recording, or an empty answer for one with no
+    /// output.
+    fn sent_answer(&self) -> Result<Answer, String> {
+        let operation = &self.plan.operation;
+        let plan = self.run.program.plan();
+        let output = plan
+            .providers()
+            .operation(plan.connections(), CONNECTION, operation)
+            .and_then(|(_, op)| op.output);
+        if output.is_none() {
+            return Ok(Answer::json(String::new()));
+        }
+        let (answer, _, _) = self.run.recording(operation)?;
+        Ok(Answer::json(answer.to_string()))
+    }
+
+    fn message(&self) -> Case {
+        const NAME: &str = "message";
+        let answer = match self.sent_answer() {
+            Ok(answer) => answer,
+            Err(why) => return self.run.unrecorded(NAME, why),
+        };
+        let (outcome, body) = self.send(Some(answer));
+        if !matches!(outcome, Sent::Value(_)) {
+            return self.run.misread(
+                NAME,
+                "not sent".into(),
+                format!("Publishing an event ended in {}.", ended(&outcome)),
+                "publishing",
+            );
+        }
+        let message = jadpo_std::publishing::queue_message(
+            &jadpo_std::publishing::body(EVENT_ID, EVENT_TYPE, EVENT_DATA),
+            Some(EVENT_TRACE),
+        );
+        let encoded = jadpo_value::encoding::to_base64(message.as_bytes());
+        let texts = body.as_ref().map(strings).unwrap_or_default();
+        if !texts
+            .iter()
+            .any(|text| *text == message || *text == encoded)
+        {
+            return self.run.misread(
+                NAME,
+                "no message sent".into(),
+                "The request didn't carry the event's message, its id, type, payload and trace as JSON, which `input:` maps as `event.message`.".into(),
+                "publishing",
+            );
+        }
+        Case::passed(NAME, "sent, its message in the request")
+    }
+
+    fn unavailable(&self) -> Case {
+        const NAME: &str = "unavailable";
+        let (outcome, _) = self.send(Some(Answer {
+            status: 503,
+            content_type: "application/json",
+            body: "{}".to_string(),
+        }));
+        match jadpo_runtime::outbox::after(&outcome) {
+            jadpo_runtime::outbox::After::Retry { .. } => Case::passed(NAME, "a 503 tried again"),
+            _ => self.run.misread(
+                NAME,
+                "not tried again".into(),
+                format!(
+                    "The provider answered 503, and publishing ended in {}, which a delivery doesn't try again.",
+                    ended(&outcome)
+                ),
+                "publishing",
+            ),
+        }
+    }
+
+    fn refusal(&self) -> Case {
+        const NAME: &str = "refusal";
+        let Some(fake) = self.run.fake() else {
+            return Case::skipped(NAME, "a provider can't be made to refuse on request");
+        };
+        let plan = self.run.program.plan();
+        let Some((connection, op)) =
+            plan.providers()
+                .operation(plan.connections(), CONNECTION, &self.plan.operation)
+        else {
+            return defect_case(NAME);
+        };
+        let failures: Vec<&jadpo_std::types::FailurePlan> = op
+            .failures
+            .iter()
+            .filter_map(|key| {
+                self.run
+                    .program
+                    .runtime_plan()
+                    .failures
+                    .iter()
+                    .find(|failure| failure.key == *key)
+            })
+            .collect();
+        if failures.is_empty() {
+            return Case::skipped(
+                NAME,
+                format!("`{}` declares no failures", self.plan.operation),
+            );
+        }
+        let aws = connection.protocol == jadpo_std::provider::Protocol::AwsJson;
+        for failure in &failures {
+            let code = &failure.code;
+            let status = failure.wire_status.unwrap_or(422);
+            let text = failure.wire_name.clone().unwrap_or_else(|| {
+                if aws {
+                    format!("com.amazonaws.conformance#{}", pascal(code))
+                } else {
+                    code.clone()
+                }
+            });
+            let mut body = J::Object(serde_json::Map::new());
+            if let Some(at) = &connection.error_code {
+                conform_fake::put_new(&mut body, &conform_fake::dotted(at), &J::from(text));
+            }
+            fake.answer(Answer {
+                status,
+                content_type: "application/json",
+                body: body.to_string(),
+            });
+            let (outcome, _) = self.send(None);
+            let read = match &outcome {
+                Sent::Failed(failure) => Some(failure.code.clone()),
+                _ => None,
+            };
+            if read.as_deref() != Some(code.as_str()) {
+                return self.run.misread(
+                    NAME,
+                    format!("{code} not read"),
+                    format!(
+                        "The provider's `{code}` was answered, and publishing ended in {}, not that failure.",
+                        ended(&outcome)
+                    ),
+                    "publishing",
+                );
+            }
+        }
+        Case::passed(
+            NAME,
+            format!(
+                "{}, each read as declared",
+                crate::package::plural(failures.len(), "failure", "failures")
+            ),
+        )
+    }
+}
+
 // --- shared ------------------------------------------------------------------
 
 /// What a suite runs with.
@@ -1371,7 +1692,7 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
     let connection = format!(
         "        {CONNECTION}: {{\n            package: {}\n{}{credential}            {}\n{settings}        }}\n",
         found.package,
-        if capability == jadpo_std::email::NAMESPACE {
+        if capability == jadpo_std::email::NAMESPACE || capability == "publishing" {
             ""
         } else {
             "            domains: [conformance]\n"
@@ -1379,7 +1700,29 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
         reach_line(found.fixed),
     );
     let mut files = Vec::new();
-    if capability == jadpo_std::email::NAMESPACE {
+    if capability == "publishing" {
+        files.push((
+            "app.jadpo".to_string(),
+            format!(
+                "use conformance/events {{ ConformanceChecked }}\n\napplication {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n            url: config.database_url\n        }}\n{connection}    }}\n    events: {{\n        store: main\n    }}\n    publishing: {{\n        {CONNECTION}: {{\n            events: [ConformanceChecked]\n        }}\n    }}\n}}\n"
+            ),
+        ));
+        files.push((
+            "config.jadpo".to_string(),
+            format!(
+                "config {{\n    database_url: PostgresUrl\n{}{credential_settings}}}\n",
+                reach_setting(found.fixed)
+            ),
+        ));
+        files.push((
+            "domains/conformance/events/conformance_checked.jadpo".to_string(),
+            "/// An event the suite publishes.\npublic type ConformanceChecked = Event {\n    note: Text {\n        max_length: 200\n    }\n}\n".to_string(),
+        ));
+        files.push((
+            "domains/conformance/entities/conformance_note.jadpo".to_string(),
+            "/// What the suite's app keeps, so its events have a store.\nentity ConformanceNote {\n    id: Uuid\n    note: Text {\n        max_length: 200\n    }\n}\n".to_string(),
+        ));
+    } else if capability == jadpo_std::email::NAMESPACE {
         files.push((
             "app.jadpo".to_string(),
             format!(
