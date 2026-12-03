@@ -1,6 +1,6 @@
 # Jadpo roadmap
 
-**Updated:** 2026-12-02. This page is the only list of outstanding work: the
+**Updated:** 2026-12-03. This page is the only list of outstanding work: the
 delivery plan for building Jadpo from the decided language, one chunk per
 session. Record language decisions on the [area pages](language/README.md)
 and process rules in [AGENTS.md](../AGENTS.md), not here. A finished chunk
@@ -399,11 +399,7 @@ work below (Richard, 2026-11-08).
    - [x] **C6 Documents rendered to HTML**: area 16, "Documents", and its notes, "Documents rendered to HTML, as built"; area 1, "Domains"; area 2, "Other built-in types"; compiler-runtime, "Documents rendered to HTML".
    - [x] **C6b Documents as PDFs**: area 16, "PDFs", and its notes, "Documents as PDFs, as built"; area 11, "How a package provides a capability" and "Proving a package works"; area 13, "Documents"; compiler-runtime, "Documents as PDFs".
    - [x] **K9 Another Jadpo app's package in one step**: area 11, "Packages from other Jadpo apps" and "How the OpenAPI importer reads a document", and its notes' decisions of 2026-12-02; area 7, "The `x-jadpo` fields"; area 14, "`jadpo package add`"; area 18, "Checking a record".
-   - [ ] **K10 Breaks across apps** `opus · high` after K9: area 11, "When
-     the other app changes". In one repository, `jadpo check` in the called
-     app reads the other apps' locks and reports which of their calls a
-     change breaks, before it merges. Done when a breaking change to one
-     app's API names the other app's call.
+   - [x] **K10 Breaks across apps**: [When the other app changes](language/11-integrations.md#when-the-other-app-changes), `jadpo package update` made again from another app's API, an out-of-date alert and [`install.call_broken`](errors/install.call_broken.md), with the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [x] **K11 Services run by Jadpo**: [Running a service in a container](language/11-integrations.md#running-a-service-in-a-container) and [how `jadpo dev` runs one](language/11-integrations.md#how-jadpo-dev-runs-a-service), [Acceptances](language/18-records-and-manifest.md#acceptances), [`connection.asks_not_granted`](errors/connection.asks_not_granted.md), and the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [ ] **K11b `jadpo services` and services in production** `opus · high`
      after K11: area 11, "Services"; area 14, "Commands for services, calls,

@@ -1379,7 +1379,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--api",
                 value: Some("name"),
-                description: "For add from an app's folder: which API",
+                description: "For add and update: which of an app's APIs",
                 values: &[],
             },
             Flag {
