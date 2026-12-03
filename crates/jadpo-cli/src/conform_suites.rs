@@ -48,6 +48,14 @@
 //! no one anything, and skips the second, since a provider can't be made
 //! to fail on request.
 //!
+//! `bot_check`'s four (chunk C5b): a token that passes, sent where
+//! `input:` maps it and the verdict read where `passed:` says; one that
+//! fails; one that passes with a score under the threshold, read as a
+//! fail, skipped for a package that reads no score; and an answer of `503`
+//! read as a provider that can't be reached, which refuses the request.
+//! `bot_check` has no live run: a token comes only from the provider's
+//! widget in a person's browser.
+//!
 //! `publishing`'s three cases (chunk J5b): an event published, its message
 //! found in the request where `input:` maps it; an answer of `503` read as
 //! unavailable, so the delivery is tried again; and each failure the
@@ -1539,6 +1547,254 @@ fn rendered_words(rendered: &jadpo_runtime::documents::Rendered) -> String {
     }
 }
 
+// --- bot_check ---------------------------------------------------------------
+
+/// The token the bot check cases check: characters no form or JSON writer
+/// escapes, so it is found in the request whichever the package sends.
+const BOT_TOKEN: &str = "jadpo-conformance-token";
+
+pub(crate) fn bot_check(found: &Found<'_>) -> Reply {
+    const CAPABILITY: &str = jadpo_std::bot_check::CAPABILITY;
+    if !jadpo_check::bot_check::mappings(found.db, found.project)
+        .of
+        .contains_key(&found.home.folder)
+    {
+        return unread(found.package, CAPABILITY);
+    }
+    if found.call.flag("--live") {
+        return Reply::failed(*refused(
+            "`bot_check` has no live run".to_string(),
+            "A token comes only from the provider's widget, solved in a person's browser, so no run can make one for the provider to check. The suite runs against the package's recordings and a local fake, where nothing leaves this machine.".to_string(),
+            format!(
+                "Run `jadpo package conform {} bot_check` without `--live` (agent)",
+                found.home.name
+            ),
+        ));
+    }
+    let fake = match LocalFake::start() {
+        Ok(fake) => fake,
+        Err(error) => return fake_failed(&error),
+    };
+    let scratch = match scratch_app(found, CAPABILITY) {
+        Ok(scratch) => scratch,
+        Err(reply) => return *reply,
+    };
+    let env = scratch_env(found, &fake);
+    let ready = match crate::dev::prepare(&scratch.0, &env, true) {
+        Ok(ready) => ready,
+        Err((diagnostics, sources)) => return not_run(diagnostics, sources),
+    };
+    let against = Against::Fake(fake);
+    let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
+    let recordings = scratch
+        .0
+        .join(mount(found.home))
+        .join(jadpo_runtime::recorded::FOLDER);
+    let Some(plan) = program
+        .runtime_plan()
+        .routes
+        .and_then(|table| table.bot_check.clone())
+    else {
+        return defect("The suite's app checks no token through the package");
+    };
+    let log = Rc::new(crate::package_conform::Log::default());
+    let host = jadpo_host_native::NativeHost::new()
+        .with_drivers(
+            jadpo_host_native::Drivers::build(
+                program.runtime_plan().connections,
+                program.started(),
+                &supplies(&against),
+            )
+            .keeping(|asked| asked == CONNECTION),
+        )
+        .with_call_log(Rc::clone(&log) as Rc<dyn jadpo_runtime::call_log::CallLog>);
+    let runtime = match jadpo_host_native::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return runtime_failed(&error.to_string()),
+    };
+    let run = Run {
+        program: &program,
+        host: &host,
+        runtime: &runtime,
+        log: &log,
+        package: found.package,
+        capability: CAPABILITY,
+        recordings: Some(&recordings),
+        against: &against,
+    };
+    let checks = Checks {
+        run: &run,
+        plan: &plan,
+    };
+    let cases = vec![
+        checks.pass(),
+        checks.fail(),
+        checks.low_score(),
+        checks.unavailable(),
+    ];
+    report(
+        &Ran {
+            capability: CAPABILITY,
+            package: found.package,
+            name: found.wanted,
+            against: &against,
+            live_words: None,
+        },
+        cases,
+    )
+}
+
+/// The bot check cases.
+struct Checks<'r> {
+    run: &'r Run<'r>,
+    plan: &'r jadpo_std::bot_check::BotCheckPlan,
+}
+
+impl Checks<'_> {
+    /// Checks the suite's token: what the check came to.
+    fn send(&self) -> jadpo_runtime::bot_check::Verdict {
+        self.run.log.0.borrow_mut().clear();
+        let mut ctx = self.run.ctx();
+        self.run.runtime.block_on(jadpo_runtime::bot_check::check(
+            self.run.program,
+            &mut ctx,
+            self.plan,
+            Some(BOT_TOKEN),
+        ))
+    }
+
+    /// The operation's recording with `passed` at the verdict's place
+    /// and, for a package that reads a score, `score` at its place.
+    fn answer(&self, passed: bool, score: Option<f64>) -> Result<Answer, String> {
+        let operation = &self.plan.operation;
+        let (mut answer, at, codec) = self.run.recording(operation)?;
+        let unplaced = |what: &str, path: &[String]| {
+            format!(
+                "the recording of `{operation}` has no `{}`, where `{what}:` reads it",
+                path.join(".")
+            )
+        };
+        let Some(steps) = self.run.wire(codec, at.as_deref(), &self.plan.passed) else {
+            return Err(unplaced("passed", &self.plan.passed));
+        };
+        if !conform_fake::put(&mut answer, &steps, &J::Bool(passed)) {
+            return Err(unplaced("passed", &self.plan.passed));
+        }
+        if let (Some(score), Some(plan)) = (score, &self.plan.score) {
+            let Some(steps) = self.run.wire(codec, at.as_deref(), &plan.at) else {
+                return Err(unplaced("score", &plan.at));
+            };
+            // As the package's type writes it: text where the recording
+            // holds text, a number otherwise.
+            let written = match conform_fake::get(&answer, &steps) {
+                Some(J::String(_)) => J::from(format!("{score:.1}")),
+                _ => serde_json::Number::from_f64(score).map_or(J::Null, J::Number),
+            };
+            if !conform_fake::put_new(&mut answer, &steps, &written) {
+                return Err(unplaced("score", &plan.at));
+            }
+        }
+        Ok(Answer::json(answer.to_string()))
+    }
+
+    /// The case `name`: the provider answering `answer`, the check
+    /// expected to come to `expected`; the failed case when it didn't.
+    fn checked(
+        &self,
+        name: &'static str,
+        answer: Result<Answer, String>,
+        expected: jadpo_runtime::bot_check::Verdict,
+    ) -> Option<Case> {
+        match answer {
+            Ok(answer) => self.run.answer(answer),
+            Err(why) => return Some(self.run.unrecorded(name, why)),
+        }
+        let verdict = self.send();
+        if verdict == expected {
+            return None;
+        }
+        Some(self.run.misread(
+            name,
+            format!("{} instead", verdict_words(verdict)),
+            format!(
+                "The provider answered as one that {}, and the check came to {}.",
+                verdict_words(expected),
+                verdict_words(verdict)
+            ),
+            "bot_check",
+        ))
+    }
+
+    fn pass(&self) -> Case {
+        const NAME: &str = "pass";
+        let answer = self.answer(true, Some(1.0));
+        if let Some(case) = self.checked(NAME, answer, jadpo_runtime::bot_check::Verdict::Passed) {
+            return case;
+        }
+        let sent = self
+            .run
+            .log
+            .0
+            .borrow()
+            .last()
+            .and_then(|exchange| exchange.body.clone())
+            .unwrap_or_default();
+        if !sent.contains(BOT_TOKEN) {
+            return self.run.misread(
+                NAME,
+                "no token sent".into(),
+                "The request didn't carry the widget's token, which `input:` maps as `check.token`.".into(),
+                "bot_check",
+            );
+        }
+        Case::passed(NAME, "its token sent, read as a pass")
+    }
+
+    fn fail(&self) -> Case {
+        const NAME: &str = "fail";
+        let answer = self.answer(false, Some(1.0));
+        match self.checked(NAME, answer, jadpo_runtime::bot_check::Verdict::Failed) {
+            None => Case::passed(NAME, "the verdict read as a fail"),
+            Some(case) => case,
+        }
+    }
+
+    fn low_score(&self) -> Case {
+        const NAME: &str = "low score";
+        if self.plan.score.is_none() {
+            return Case::skipped(NAME, "the package reads no score");
+        }
+        let answer = self.answer(true, Some(0.0));
+        match self.checked(NAME, answer, jadpo_runtime::bot_check::Verdict::Failed) {
+            None => Case::passed(NAME, "under the threshold, a fail"),
+            Some(case) => case,
+        }
+    }
+
+    fn unavailable(&self) -> Case {
+        const NAME: &str = "unavailable";
+        let answer = Ok(Answer {
+            status: 503,
+            content_type: "application/json",
+            body: "{}".to_string(),
+        });
+        match self.checked(NAME, answer, jadpo_runtime::bot_check::Verdict::Unreachable) {
+            None => Case::passed(NAME, "a 503 refuses the request"),
+            Some(case) => case,
+        }
+    }
+}
+
+/// What a check came to, in a few words.
+fn verdict_words(verdict: jadpo_runtime::bot_check::Verdict) -> &'static str {
+    match verdict {
+        jadpo_runtime::bot_check::Verdict::Passed => "passes",
+        jadpo_runtime::bot_check::Verdict::Failed => "fails",
+        jadpo_runtime::bot_check::Verdict::Unreachable => "can't be reached",
+        jadpo_runtime::bot_check::Verdict::Refused => "answers unreadably",
+    }
+}
+
 // --- publishing --------------------------------------------------------------
 
 /// The event the publishing cases publish.
@@ -2000,6 +2256,7 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
         if capability == jadpo_std::email::NAMESPACE
             || capability == "publishing"
             || capability == jadpo_std::documents::CAPABILITY
+            || capability == jadpo_std::bot_check::CAPABILITY
         {
             ""
         } else {
@@ -2057,6 +2314,97 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
                 "config {{\n{}{credential_settings}}}\n",
                 reach_setting(found.fixed)
             ),
+        ));
+    } else if capability == jadpo_std::bot_check::CAPABILITY {
+        files.push((
+            "app.jadpo".to_string(),
+            format!(
+                "application {{
+    connections: {{
+{connection}    }}
+    bot_check: {{
+        connection: {CONNECTION}
+    }}
+}}
+"
+            ),
+        ));
+        files.push((
+            "config.jadpo".to_string(),
+            format!(
+                "config {{
+{}{credential_settings}}}
+",
+                reach_setting(found.fixed)
+            ),
+        ));
+        files.push((
+            "policy.jadpo".to_string(),
+            "use conformance
+
+policy {
+    actions: {
+        conformance.take_note: [Access.public]
+    }
+}
+"
+            .to_string(),
+        ));
+        files.push((
+            "domains/conformance/types/conformance_note.jadpo".to_string(),
+            "/// A note a checked request sends.
+type ConformanceNote = Input {
+    note: Text {
+        max_length: 200
+    }
+}
+"
+            .to_string(),
+        ));
+        files.push((
+            "domains/conformance/types/conformance_taken.jadpo".to_string(),
+            "/// A note taken.
+type ConformanceTaken = Output {
+    note: Text {
+        max_length: 200
+    }
+}
+"
+            .to_string(),
+        ));
+        files.push((
+            "domains/conformance/actions/take_note.jadpo".to_string(),
+            "use conformance/types { ConformanceNote, ConformanceTaken }
+
+/// Takes a note.
+action take_note(given: ConformanceNote) -> ConformanceTaken {
+    return ConformanceTaken {
+        note: given.note
+    }
+}
+"
+            .to_string(),
+        ));
+        files.push((
+            "domains/conformance/routes/notes.jadpo".to_string(),
+            "use conformance/actions { take_note }
+use conformance/types { ConformanceNote, ConformanceTaken }
+
+/// Notes, each request's token checked.
+routes Notes {
+    prefix: /notes
+
+    POST / {
+        authentication: RouteAuthentication.none
+        input: ConformanceNote
+        output: ConformanceTaken
+        status: SuccessStatus.created
+        run: take_note(input)
+        bot_check: true
+    }
+}
+"
+            .to_string(),
         ));
     } else if capability == jadpo_std::search::CAPABILITY {
         files.push((

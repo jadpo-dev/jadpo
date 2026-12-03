@@ -211,8 +211,12 @@ pub fn operations(db: &dyn Db, project: Project) -> Operations {
         let path = file.path(db).clone();
         let canonical = |written: &str| contested.canonical(written, Some(&home.code));
         let lookup = Lookup::within(db, project, &location.ownership);
-        let oauth =
-            crate::connections::reach(db, project, home).is_some_and(|reach| reach.oauth.is_some());
+        let reach = crate::connections::reach(db, project, home);
+        let oauth = reach.as_ref().is_some_and(|reach| reach.oauth.is_some());
+        let credential_field = reach
+            .as_ref()
+            .filter(|reach| reach.credential.as_deref() == Some("form_field"))
+            .and_then(|reach| reach.credential_field.clone());
         for decl in source.decls() {
             let Decl::ResourceDecl(resource) = decl else {
                 continue;
@@ -232,6 +236,7 @@ pub fn operations(db: &dyn Db, project: Project) -> Operations {
                     package: &home.code,
                     operation: format!("{resource_name}.{operation}"),
                     oauth,
+                    credential_field: credential_field.clone(),
                 };
                 if let Some(read) = reader.read(&member, &mut out.problems) {
                     out.list.push(Operation {
@@ -498,6 +503,10 @@ struct Reader<'a> {
     /// Whether its package gives `oauth:`, so every operation names the
     /// scope it needs (chunk K12).
     oauth: bool,
+    /// The form field its package's `CredentialScheme.form_field` sends
+    /// the credential in, so every operation sends a body without a field
+    /// of its own of that spelling (chunk C5b).
+    credential_field: Option<String>,
 }
 
 impl Reader<'_> {
@@ -722,6 +731,45 @@ impl Reader<'_> {
                 .reason("Its package connects through `oauth:`, acting with each owner's consent, so each operation names the scope it needs and `jadpo check` holds every call to the scopes its connection asks for.")
                 .next("Add `scope: \"<scope>\"`, the scope the provider's documentation says the operation needs"),
             );
+        }
+        // A credential sent as a field of the body (chunk C5b): every
+        // operation sends a body, and none of its own fields is spelled as
+        // that field, which would send two values under one name.
+        if let Some(field) = &self.credential_field {
+            if method.reads_query() {
+                out.push(
+                    self.problem(
+                        format!(
+                            "`{operation}` is a `{}`, which sends no body for the credential",
+                            method.word()
+                        ),
+                        name_span.clone(),
+                        "no body",
+                    )
+                    .reason(format!(
+                        "Its package sends the connection's credential as the body's field `{field}` (`CredentialScheme.form_field`), and a `{}` sends its input in the address, where the credential would be logged.",
+                        method.word()
+                    ))
+                    .next("Write `method: HttpMethod.post`, as the provider's documentation says the operation is sent"),
+                );
+            }
+            if fields
+                .iter()
+                .any(|known| known.wire_name.as_deref().unwrap_or(&known.name) == field.as_str())
+            {
+                let written = input.as_ref().map_or("", |(_, written)| written.as_str());
+                out.push(
+                    self.problem(
+                        format!("`{operation}`'s input has a field sent as `{field}`, where the credential goes"),
+                        name_span.clone(),
+                        "the credential's field",
+                    )
+                    .reason(format!(
+                        "Its package sends the connection's credential as the body's field `{field}` (`CredentialScheme.form_field`), so the input, `{written}`, can't send a field of that spelling too."
+                    ))
+                    .next(format!("Remove the field sent as `{field}` from `{written}`; the connection's credential fills it")),
+                );
+            }
         }
         let output = output.map(|(ty, _)| ty);
         self.whole_answer(output.as_ref(), &looking_in, &name_span, out);

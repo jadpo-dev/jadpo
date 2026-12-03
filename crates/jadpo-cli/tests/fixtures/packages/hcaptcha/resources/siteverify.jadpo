@@ -1,0 +1,11 @@
+public resource siteverify {
+    verify: {
+        method: HttpMethod.post
+        path: "/siteverify"
+        input: VerifyRequest
+        output: TokenVerdict
+        changes: false
+        source: PackageSource.written
+        docs: "https://docs.hcaptcha.com/#verify-the-user-response-server-side"
+    }
+}

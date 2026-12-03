@@ -925,8 +925,9 @@ packages.
 | `protocol:` | How bodies are sent: `Protocol.json_http`, `.form_http`, `.multipart_http`, `.aws_json`. Required |
 | `hosts:` | `live:` and `sandbox:`; the same host twice when the sandbox is a test credential; a host may hold one placeholder filled from a setting (`"https://{project_ref}.supabase.co"`) |
 | `runs:` | A container Jadpo runs instead of a fixed host: `image:` pinned by digest, `port:` it listens on inside the container, `asks:` the outbound hosts it needs ([Services](#services)). It isn't the `runs:` on a deployable |
-| `credential:` | The scheme (`CredentialScheme.bearer`, a named header, basic, AWS signing), which decides the shape of credential the app gives |
+| `credential:` | The scheme (`CredentialScheme.bearer`, a named header, basic, AWS signing, a form field), which decides the shape of credential the app gives |
 | `credential_header:` | For `CredentialScheme.header`, the named header the credential goes in alone (`"x-api-key"`); required for it and only for it |
+| `credential_field:` | For `CredentialScheme.form_field`, the field of each request's form-encoded body the credential goes in (`"secret"`); required for it and only for it ([A credential in the body](#a-credential-in-the-body)) |
 | `headers:` | The fixed headers every request carries, each `"Name: value"` (`["anthropic-version: 2023-06-01"]`), never one the driver writes itself |
 | `oauth:` | The provider's `authorize:`, `token:` and `revoke:` addresses, the first two required, for a connection whose credential is an `OAuthGrant`, beside `credential: CredentialScheme.bearer` ([OAuth grants](#oauth-grants)) |
 | `idempotency:` | `header:` (where the key goes), `window:` (how long the provider keeps a key; required), `max_length:`, the provider's error codes `in_use:` (the key's first request is still running), `reused:` (the key came with a different request) and `new_key_on:` (the first attempt failed and the key cannot be used again), and `replays_failures: true` (default false) for a provider that replays a failed answer under the same key. Left out when the API takes no key |
@@ -1006,6 +1007,40 @@ public type SlotTaken = Failure {
     message: "The collection slot is no longer available."
 }
 ```
+
+### A credential in the body
+
+A few providers take their secret as a field of the request's body rather
+than in a header: Cloudflare Turnstile, hCaptcha and Google reCAPTCHA each
+read it from the form field `secret`. `CredentialScheme.form_field` sends
+it there, the field `credential_field:` names:
+
+```jadpo fragment
+// packages/turnstile/v0/provider.jadpo
+/// Cloudflare Turnstile's server-side validation, each request carrying
+/// the widget's secret key as the form field `secret`.
+provider {
+    protocol: Protocol.form_http
+    credential: CredentialScheme.form_field
+    credential_field: "secret"
+}
+```
+
+- **The body is form-encoded**, so the scheme needs `protocol:
+  Protocol.form_http`, and every operation sends a body: a `GET` or a
+  `DELETE` would put the secret in the address, which is logged, so it is
+  [`package.operation_invalid`](../errors/package.operation_invalid.md).
+- **The field is the connection's**: an operation's input with a field
+  of that spelling is `package.operation_invalid`, since the request
+  would carry two values under one name. The secret goes last, after the
+  input's fields.
+- **It shows nowhere but the request.** The call log, a recording, a
+  trace and a step's fingerprint show the body without the field, as no
+  header's credential shows.
+- `credential_field:` is 1 to 64 letters, digits, `_`, `-` and `.`;
+  anything else, the field missing with the scheme, or given with
+  another, is
+  [`package.provider_invalid`](../errors/package.provider_invalid.md).
 
 `idempotent: true` on an operation means it is safe to send again: with
 the package's `idempotency:` block, because it takes the key; without
@@ -7579,6 +7614,13 @@ address isn't set. A case that fails is `conform.failed`.
 - **`search`** has four: *keep*, *search* (two ids read, best first),
   *no hits* and *remove*. It has no live run, which would fill the app's
   own index.
+- **`bot_check`** has four: *pass*, a token sent where `input:` maps it
+  and the verdict read as a pass; *fail*, a verdict that doesn't pass;
+  *low score*, a pass scoring under the threshold read as a fail, skipped
+  for a package that reads no score; and *unavailable*, a `503` read as a
+  provider that can't be reached, which refuses the request. It has no
+  live run, since a token comes only from the provider's widget in a
+  person's browser.
 - **`documents`** has two: *render*, a document's HTML sent where
   `input:` maps it and the PDF read where `pdf:` says; and
   *unavailable*, a `503` read as `unavailable`, so the subscriber's
@@ -7596,8 +7638,8 @@ holds each run with the release's digest, so a run speaks only for the
 files it ran against. A suite that fails refuses nothing: the release can
 be published, and the registry leaves it out of that capability's listing.
 
-> The suites of `ai`, `email`, `receiving`, `search`, `publishing` and
-> `documents` are built, and so is the run a release shows,
+> The suites of `ai`, `email`, `receiving`, `search`, `publishing`,
+> `documents` and `bot_check` are built, and so is the run a release shows,
 > pinned to its digest; the registry's listing reads it from the
 > verifier's answer. So is the app's own integrations' run of the suite
 > against the provider, which the contract run takes through `--live`
@@ -9054,8 +9096,11 @@ again, and how its answer is classified and read.
   written out (`connection.value_invalid` otherwise). It sends `Accept:
   application/json`, the body's `Content-Type`, `User-Agent: jadpo`, the
   credential as its scheme sends it, and the key in the package's header.
+  `CredentialScheme.form_field` sends it as the body's last field instead
+  ([A credential in the body](#a-credential-in-the-body)).
   A `credential:` naming a scheme other than `CredentialScheme.bearer`,
-  `.header`, `.basic` and `.aws_sigv4` is `package.provider_invalid`.
+  `.header`, `.basic`, `.aws_sigv4` and `.form_field` is
+  `package.provider_invalid`.
 - **The package driver** is one driver for every package connection,
   over the fetch its host gives. Natively that is an HTTP/1.1 client on
   the worker's thread, with its connections kept per host, checking the

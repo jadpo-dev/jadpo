@@ -1564,6 +1564,48 @@ fn request(
             address_and_body(plan.protocol, op, &base, shown_members, &shown_numbers)?;
         (url, body, None)
     };
+    // A credential sent as a field of the body (chunk C5b): added to the
+    // body that goes out, last, and never to what shows of it, which the
+    // call log, a recording and a step's fingerprint are made from, as no
+    // header's credential shows.
+    let form_field = match (plan.credential, credential) {
+        (Some(sent), Some(credential)) if sent.scheme == CredentialScheme::FormField => {
+            Some(credential)
+        }
+        _ => None,
+    };
+    let (body, shown) = match form_field {
+        None => (body, shown),
+        Some(credential) => {
+            let Some(name) = plan.credential_field.as_ref() else {
+                return Err(Unready::Misconfigured);
+            };
+            let text = match body {
+                Body::Form(text) => text,
+                Body::None if !op.method.reads_query() => String::new(),
+                // A body that isn't a form, or none for a `GET`: the
+                // credential has nowhere to go, and nothing is sent.
+                _ => return Err(Unready::Misconfigured),
+            };
+            let shown = shown.or_else(|| {
+                Some(Shown {
+                    url: url.clone(),
+                    body: (!text.is_empty()).then(|| text.clone()),
+                })
+            });
+            let field = format!(
+                "{}={}",
+                jadpo_value::encoding::to_url_component(name),
+                jadpo_value::encoding::to_url_component(credential.secret.as_ref())
+            );
+            let sent = if text.is_empty() {
+                field
+            } else {
+                format!("{text}&{field}")
+            };
+            (Body::Form(sent), shown)
+        }
+    };
     let (content_type, body, raw_body) = match body {
         Body::None => (None, None, None),
         Body::Json(text) => (Some("application/json".to_string()), Some(text), None),
@@ -1627,6 +1669,8 @@ fn request(
                 };
                 headers.push((name.clone(), secret.to_string()));
             }
+            // In the body already, above.
+            CredentialScheme::FormField => {}
             CredentialScheme::Basic => headers.push((
                 "Authorization".to_string(),
                 format!(
@@ -2495,6 +2539,7 @@ mod tests {
             address: Address::Setting(0),
             credential,
             credential_header: None,
+            credential_field: None,
             request_id_header: None,
             headers: Vec::new(),
             protocol: Protocol::JsonHttp,

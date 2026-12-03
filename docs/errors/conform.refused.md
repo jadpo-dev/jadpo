@@ -1,6 +1,6 @@
 # `conform.refused`
 
-The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, `search` or `publishing`, which have no live run.
+The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, `search`, `publishing` or `bot_check`, which have no live run.
 
 ## Why Jadpo refuses it
 
@@ -16,7 +16,9 @@ way, through the connection the app's `email:` names, to the app's own
 sender address, so no one else gets mail; it is refused when `email:`
 names another connection. `receiving` has no live run: receiving takes
 messages off a queue and acknowledges them, so it would take the app's
-own messages from it.
+own messages from it. `bot_check` has none either: a token comes only from
+the provider's widget, solved in a person's browser, so no run can make
+one to check.
 
 Without those, the only thing it could send is a stand-in key to a
 guessed address, and a failure would say nothing about the package.

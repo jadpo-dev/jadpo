@@ -88,6 +88,9 @@ pub struct Reach {
     /// `credential_header:`, the header `CredentialScheme.header` sends the
     /// credential in (chunk 5.5v7).
     pub credential_header: Option<String>,
+    /// `credential_field:`, the form field `CredentialScheme.form_field`
+    /// sends the credential in (chunk C5b).
+    pub credential_field: Option<String>,
     /// `request_id_header:`, the header the provider's answers carry a
     /// request ID in (chunk O2).
     pub request_id_header: Option<String>,
@@ -850,6 +853,7 @@ pub fn reach(db: &dyn Db, project: Project, home: &PackageHome) -> Option<Reach>
                 reach.oauth = Some(oauth);
             }
             Some("credential_header") => reach.credential_header = text_of(&member),
+            Some("credential_field") => reach.credential_field = text_of(&member),
             Some("request_id_header") => reach.request_id_header = text_of(&member),
             Some("headers") => {
                 if let Some(Const::List(items)) = member.value().as_ref().map(Const::from_expr) {
