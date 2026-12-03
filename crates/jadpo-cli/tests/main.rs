@@ -30,6 +30,7 @@ mod audit_kept;
 mod backfill_rules;
 mod backfills;
 mod background_budget;
+mod background_telemetry;
 mod batch_calls;
 mod batch_limits;
 mod batch_operators;
