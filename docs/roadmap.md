@@ -242,6 +242,14 @@ these chunks are what is left on either side.
   when `jadpo package add @jadpo/gemini` installs it.
   Rows: area 21, "The Gemini package"; area 19, "The rest of geospatial and
   AI".
+- [ ] **R15 The bot-check packages on the registry** `sonnet · high`, once
+  the registry takes releases again: area 16, "Jadpo's bot-check
+  packages". `Turnstile.v0`, `Hcaptcha.v1` and `Recaptcha.v1` moved from
+  Jadpo's tests to repositories of their own under jadpo-dev and released
+  as `@jadpo/turnstile`, `@jadpo/hcaptcha` and `@jadpo/recaptcha`, the
+  tests keeping their own copies. Done when `jadpo package add
+  @jadpo/turnstile` installs it.
+  Rows: area 16, "The bot-check packages on the registry".
 
 ## Reviewing a change
 
@@ -424,14 +432,7 @@ work below (Richard, 2026-11-08).
      an app shows "Connected" from the read, and deleting an organisation
      leaves no row in `jadpo_grants` and revokes at the provider.
      Rows: area 11, "OAuth grants".
-   - [ ] **C5b A credential sent in the request body** `opus · high`: area
-     11, "Credentials", and its notes, "A credential sent in the request
-     body" (decided by Richard, 2026-12-03). `CredentialScheme.form_field`
-     with `credential_field:` in `provider.jadpo`, never logged, traced or
-     recorded; then packages for Cloudflare Turnstile, hCaptcha and Google
-     reCAPTCHA filling `bot_check`. Done when each package passes `jadpo
-     package conform <pkg> bot_check` against a local fake of its API.
-     Rows: area 16, "Bot protection".
+   - [x] **C5b A credential sent in the request body**: [A credential in the body](language/11-integrations.md#a-credential-in-the-body), [Jadpo's bot-check packages](language/16-built-in-services.md#jadpos-bot-check-packages), their decisions in the notes of areas 11 and 16, and compiler-runtime §2.6, "Bot checks".
    - [ ] **K12d Walking a list through a grant** `opus · high`, when an app
      needs it: area 11, "Calling with a grant"; area 12, "Batches".
      `batches.each` whose `from:` is a provider's list operation called

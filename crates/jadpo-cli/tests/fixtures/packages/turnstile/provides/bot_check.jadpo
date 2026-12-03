@@ -1,0 +1,11 @@
+/// Validates each token with the address of the visitor who solved it.
+provide bot_check {
+    check: {
+        call: siteverify.verify
+        input: {
+            response: check.token
+            remoteip: check.client_address
+        }
+        passed: response.success
+    }
+}

@@ -1,0 +1,11 @@
+public resource siteverify {
+    verify: {
+        method: HttpMethod.post
+        path: "/turnstile/v0/siteverify"
+        input: VerifyRequest
+        output: TokenVerdict
+        changes: false
+        source: PackageSource.written
+        docs: "https://developers.cloudflare.com/turnstile/get-started/server-side-validation/"
+    }
+}

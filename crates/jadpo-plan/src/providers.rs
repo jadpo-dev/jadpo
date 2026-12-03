@@ -468,6 +468,7 @@ pub(crate) fn connection_plan(
                 "bearer" => Some(CredentialScheme::Bearer),
                 "basic" => Some(CredentialScheme::Basic),
                 "header" => Some(CredentialScheme::Header),
+                "form_field" => Some(CredentialScheme::FormField),
                 "aws_sigv4" if key_id.is_some() => Some(CredentialScheme::AwsSigV4),
                 _ => None,
             };
@@ -495,6 +496,7 @@ pub(crate) fn connection_plan(
         address,
         credential,
         credential_header: reach.credential_header.clone(),
+        credential_field: reach.credential_field.clone(),
         request_id_header: reach
             .request_id_header
             .as_ref()

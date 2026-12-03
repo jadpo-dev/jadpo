@@ -1,0 +1,6 @@
+/// hCaptcha: each request's challenge token verified through hCaptcha's
+/// siteverify API, as the `bot_check` capability.
+package Hcaptcha.v1 {
+    licence: Licence.apache_2_0
+    jadpo: "1.0"
+}

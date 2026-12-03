@@ -6224,7 +6224,10 @@ its host ("A pooled HTTP client" below).
 and "Acting for each user: OAuth grants"). A connection's credential in
 the plan is a `CredentialPlan`: the scheme its package sends it with
 (`CredentialScheme`: bearer, basic, a named header, AWS Signature
-Version 4) and its source (`CredentialSource`). The one source built is
+Version 4, or a form field, `FormField`, which `provider::request` adds
+last to the form-encoded body that goes out and to nothing it shows, so
+the call log, a recording and a step's fingerprint never hold it; chunk
+C5b) and its source (`CredentialSource`). The one source built is
 `Setting { secret, key_id }`, one credential for the whole connection:
 the secret setting's number, and an AWS key's id beside it, so the
 scheme says only how a credential is sent and the source every setting
@@ -6659,6 +6662,12 @@ operation is called as `provider::call` calls any, its input built from the
 token, `Ctx::client` and settings and read back through its codec, and the
 verdict and score read from the answer. Both executors share it, the
 compiled corpus's "bot checks" project proving the same records.
+`jadpo package conform <package> bot_check` (`conform_suites::bot_check`,
+chunk C5b) calls `bot_check::check` in a scratch app with a checked
+route, against the local fake answering the package's recording with
+the verdict and score put where the mapping reads them; Jadpo's Turnstile,
+hCaptcha and reCAPTCHA packages, in `crates/jadpo-cli/tests/fixtures/packages/`,
+pass it.
 
 **Files and a file's run** (area 16; area 12, "How a file's run is kept"). The `files` capability's
 first part is on the seam: `jadpo_runtime::files` sends a store's `put`
