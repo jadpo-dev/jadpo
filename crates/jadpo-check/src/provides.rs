@@ -5,9 +5,10 @@
 //! `provides/<capability>.jadpo` maps each standard operation of a
 //! capability onto the package's own, as data: field paths, literals,
 //! lists, nested blocks, enum tables and `each:` with `as:`. `email`'s,
-//! `receiving`'s, `ai`'s and `bot_check`'s are read whole by their own
-//! readers ([`crate::mail`], [`crate::receiving`], [`crate::ai_mapping`],
-//! [`crate::bot_check`]), which already refuse anything but data. Every other mapping is checked here:
+//! `receiving`'s, `search`'s, `ai`'s and `bot_check`'s are read whole by
+//! their own readers ([`crate::mail`], [`crate::receiving`],
+//! [`crate::search_mapping`], [`crate::ai_mapping`], [`crate::bot_check`]),
+//! which already refuse anything but data. Every other mapping is checked here:
 //!
 //! - it names a capability a package may fill: Jadpo owns the list, and
 //!   `database`, `cache` and `schedules` are filled only by its built-in
@@ -15,7 +16,7 @@
 //! - it is data, with no call or expression anywhere in it, since any
 //!   computing belongs in the package's decoders and encoders;
 //! - and, while that capability's mapping isn't read yet (`files`,
-//!   `publishing`, `search`, `documents` and `scanning`), it
+//!   `publishing`, `documents` and `scanning`), it
 //!   is `toolchain.not_built_yet`, since it would be accepted and never
 //!   used.
 
@@ -42,7 +43,7 @@ pub const FILLABLE: [&str; 9] = [
 pub const BUILT_IN_ONLY: [&str; 3] = ["database", "cache", "schedules"];
 
 /// The capabilities whose mapping is read and used.
-pub const READ: [&str; 4] = ["email", "receiving", "ai", "bot_check"];
+pub const READ: [&str; 5] = ["email", "receiving", "search", "ai", "bot_check"];
 
 const DATA_REASON: &str = "A capability mapping is data: field paths, literals, lists, nested blocks, enum tables, and `each:` with `as:` to map a list element by element. It has no calls or expressions, so the compiler can check both sides of it; any computing is done in the package's decoders and encoders.";
 
@@ -139,7 +140,7 @@ fn not_read(capability: &str, span: Span, folder: &str) -> Diagnostic {
     )
     .at(span, "decided, not built")
     .reason(format!(
-        "Area 11 lets a package fill `{capability}` with `provides/{capability}.jadpo`, but nothing reads that mapping yet: only `email`'s, `receiving`'s, `ai`'s and `bot_check`'s are read. Accepted, it would never be used."
+        "Area 11 lets a package fill `{capability}` with `provides/{capability}.jadpo`, but nothing reads that mapping yet: only `email`'s, `receiving`'s, `search`'s, `ai`'s and `bot_check`'s are read. Accepted, it would never be used."
     ))
     .next(format!(
         "Leave `{folder}/provides/{capability}.jadpo` out for now; the package's own operations can still be called"

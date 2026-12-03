@@ -291,6 +291,14 @@ pub trait Capability {
         false
     }
 
+    /// Whether it stands for a search engine whose place PostgreSQL's own
+    /// search takes, as in `jadpo dev` and tests (area 16, "An engine
+    /// instead of PostgreSQL"; chunk C4): the engine is asked nothing and
+    /// kept up to date with nothing.
+    fn searches_on_postgres(&self) -> bool {
+        false
+    }
+
     /// Whether it is the local driver of bot checks, which passes every
     /// check in development and tests, in place of the package that makes
     /// them (area 16, "Bot protection"; chunk C5).

@@ -164,6 +164,7 @@ pub mod rows;
 pub mod runner;
 pub mod schedules;
 pub mod sealed;
+pub mod search;
 pub mod serve;
 pub mod sigv4;
 pub mod slots;
