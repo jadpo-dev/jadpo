@@ -160,9 +160,10 @@ pub async fn settle_within(
                 let mut stop: LocalFuture<'_, ()> = Box::pin(async {
                     let _ = race(within.as_mut(), host.stopping()).await;
                 });
-                let attempted =
+                let attempted = crate::boxed(|| {
                     attempt_delivery(executor, ctx, &budget, delivery.clone(), Some(&mut stop))
-                        .await;
+                })
+                .await;
                 match attempted {
                     Some((_, state))
                         if state == SUCCEEDED || state == FAILED || state == OUTCOME_UNKNOWN =>
@@ -410,7 +411,9 @@ async fn drive(
                 let sent = host
                     .telemetry()
                     .map(|_| (Sent::of(&delivery), now, host.monotonic_ms()));
-                let attempted = attempt_delivery(executor, &mut ctx, budget, delivery, None).await;
+                let attempted =
+                    crate::boxed(|| attempt_delivery(executor, &mut ctx, budget, delivery, None))
+                        .await;
                 if let Some((sent, start_ms, began)) = sent
                     && let Some((outcome, state)) = &attempted
                 {
@@ -424,7 +427,8 @@ async fn drive(
             // inline.
             Piece::Batch(start) => {
                 let (ran, more) =
-                    Box::pin(crate::batches::run_within(executor, host, budget, &start)).await;
+                    crate::boxed(|| crate::batches::run_within(executor, host, budget, &start))
+                        .await;
                 split(runs, more, &mut queue);
                 Some(match ran {
                     crate::batches::Ran::Failed(why) => Outcome::Fault(Box::new(crate::Fault {
@@ -598,7 +602,7 @@ pub(crate) async fn attempt_delivery(
     ctx.set_steps(0);
     let call_key = ctx.swap_call_key(None);
     let reused = ctx.swap_reused(Vec::new());
-    let attempted = attempt(executor, ctx, budget, delivery, within).await;
+    let attempted = crate::boxed(|| attempt(executor, ctx, budget, delivery, within)).await;
     ctx.set_steps(counted);
     ctx.swap_call_key(call_key);
     ctx.swap_reused(reused);
@@ -918,19 +922,16 @@ async fn attempt(
             match crate::publishing::published(&events, &delivery, type_name, traceparent) {
                 Ok(published) => match package.as_ref().filter(|_| !caught) {
                     Some(package) => {
-                        let sending = crate::publishing::send_package(
-                            executor, ctx, connection, package, &published,
+                        let sending = cut_short(
+                            || {
+                                crate::publishing::send_package(
+                                    executor, ctx, connection, package, &published,
+                                )
+                            },
+                            budget,
+                            within,
                         );
-                        match within {
-                            Some(stop) => match race(sending, stop).await {
-                                First::Left(outcome) => Ok(outcome),
-                                First::Right(()) => Err(Cut::ShuttingDown),
-                            },
-                            None => match race(sending, budget.cut()).await {
-                                First::Left(outcome) => Ok(outcome),
-                                First::Right(cut) => Err(cut),
-                            },
-                        }
+                        sending.await
                     }
                     None => send(ctx, published.call(connection), budget, within).await,
                 },
@@ -950,17 +951,19 @@ async fn attempt(
             let span = delivery.trace.map(|parent| ctx.new_span(parent));
             ctx.background_mut().set_delivery_span(span);
             let traceparent = span.or_else(|| ctx.trace()).map(|trace| trace.header());
-            Box::pin(to_addresses(
-                ctx,
-                &events,
-                &delivery,
-                entity,
-                type_name,
-                holder,
-                traceparent,
-                budget,
-                within,
-            ))
+            crate::boxed(|| {
+                to_addresses(
+                    ctx,
+                    &events,
+                    &delivery,
+                    entity,
+                    type_name,
+                    holder,
+                    traceparent,
+                    budget,
+                    within,
+                )
+            })
             .await
         }
         // A person's erasure in another store, or their entry in the log,
@@ -968,17 +971,12 @@ async fn attempt(
         // and each settled as any delivery is, so a store that can't do it
         // yet is tried again, and at last left for an operator.
         Target::ErasureIn { store } => {
-            let applying = crate::erasure::apply_delivery(ctx, store, &delivery);
-            match within {
-                Some(stop) => match race(applying, stop).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(()) => Err(Cut::ShuttingDown),
-                },
-                None => match race(applying, budget.cut()).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(cut) => Err(cut),
-                },
-            }
+            let applying = cut_short(
+                || crate::erasure::apply_delivery(ctx, store, &delivery),
+                budget,
+                within,
+            );
+            applying.await
         }
         Target::ErasureLog(log) => {
             match crate::erasure::log_write(ctx, log, &delivery.value) {
@@ -1013,55 +1011,32 @@ async fn attempt(
         // taken out once gone (area 16; chunk C4), settled as any delivery
         // is.
         Target::Search { entity, .. } => {
-            let keeping = async {
-                match crate::search::deliver(executor, ctx, entity, &delivery.value).await {
-                    crate::search::Kept::Done => Outcome::Value(Value::Unit),
-                    crate::search::Kept::Failed(failure) => Outcome::Failed(failure),
-                    crate::search::Kept::Fault(kind) => {
-                        Outcome::Fault(ctx.fault(kind, Frame::ENTRY))
-                    }
-                }
-            };
-            match within {
-                Some(stop) => match race(keeping, stop).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(()) => Err(Cut::ShuttingDown),
-                },
-                None => match race(keeping, budget.cut()).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(cut) => Err(cut),
-                },
-            }
+            let keeping = cut_short(
+                || searched(executor, ctx, entity, &delivery.value),
+                budget,
+                within,
+            );
+            keeping.await
         }
         // A person's erasure asked of a provider, after the main commit
         // (area 15, "Erasure at providers"), settled as any delivery is.
         Target::ErasureAt { connection } => {
-            let asking = crate::erasure::at_provider(executor, ctx, connection, &delivery);
-            match within {
-                Some(stop) => match race(asking, stop).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(()) => Err(Cut::ShuttingDown),
-                },
-                None => match race(asking, budget.cut()).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(cut) => Err(cut),
-                },
-            }
+            let asking = cut_short(
+                || crate::erasure::at_provider(executor, ctx, connection, &delivery),
+                budget,
+                within,
+            );
+            asking.await
         }
         // One step of a data request (area 15, "Data requests"), settled
         // as any delivery is.
         Target::PrivacySteps { .. } => {
-            let stepping = crate::http::privacy_steps::deliver(executor, ctx, &delivery);
-            match within {
-                Some(stop) => match race(stepping, stop).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(()) => Err(Cut::ShuttingDown),
-                },
-                None => match race(stepping, budget.cut()).await {
-                    First::Left(outcome) => Ok(outcome),
-                    First::Right(cut) => Err(cut),
-                },
-            }
+            let stepping = cut_short(
+                || crate::http::privacy_steps::deliver(executor, ctx, &delivery),
+                budget,
+                within,
+            );
+            stepping.await
         }
         // A file held by no record (area 16, "Deleting and erasing";
         // chunk B3): its bytes deleted under its key, which a repeat sends
@@ -1072,7 +1047,7 @@ async fn attempt(
         Target::Files { connection } => match crate::files::released_parts(&delivery.value) {
             Some((store, key)) if store == *connection => {
                 let now = crate::steps::wall(ctx);
-                match Box::pin(crate::files::decide(ctx, connection, &key, now)).await {
+                match crate::boxed(|| crate::files::decide(ctx, connection, &key, now)).await {
                     // Another database's records hold it: it stays.
                     Ok(crate::files::Decided::Held) => Ok(Outcome::Value(Value::Unit)),
                     Err(_) => Ok(Outcome::Failed(Box::new(crate::unavailable()))),
@@ -1081,7 +1056,8 @@ async fn attempt(
                         let sent = send(ctx, call, budget, within).await;
                         if matches!(sent, Ok(Outcome::Value(_))) {
                             let gone = if ctx.started().files().counting(connection).len() > 1 {
-                                Box::pin(crate::files::record_gone(ctx, connection, &key)).await
+                                crate::boxed(|| crate::files::record_gone(ctx, connection, &key))
+                                    .await
                             } else {
                                 database
                                     .query_once(
@@ -1115,7 +1091,10 @@ async fn attempt(
         Target::Email { connection } => {
             let emails = &events.plan.emails;
             let rendered = match emails.email(&subscriber.event) {
-                Some(email) => crate::email::message(executor, ctx, emails, email, &delivery).await,
+                Some(email) => {
+                    crate::boxed(|| crate::email::message(executor, ctx, emails, email, &delivery))
+                        .await
+                }
                 None => Err(Outcome::Fault(ctx.fault(
                     FaultKind::Defect("an email this build doesn't have".into()),
                     Frame::ENTRY,
@@ -1143,19 +1122,16 @@ async fn attempt(
                     // package (chunk L2e).
                     match (emails.package_of(connection), caught) {
                         (Some(package), false) => {
-                            let sending = crate::email::send_package(
-                                executor, ctx, connection, package, &message,
+                            let sending = cut_short(
+                                || {
+                                    crate::email::send_package(
+                                        executor, ctx, connection, package, &message,
+                                    )
+                                },
+                                budget,
+                                within,
                             );
-                            match within {
-                                Some(stop) => match race(sending, stop).await {
-                                    First::Left(outcome) => Ok(outcome),
-                                    First::Right(()) => Err(Cut::ShuttingDown),
-                                },
-                                None => match race(sending, budget.cut()).await {
-                                    First::Left(outcome) => Ok(outcome),
-                                    First::Right(cut) => Err(cut),
-                                },
-                            }
+                            sending.await
                         }
                         _ => {
                             let mut call = Call::new(
@@ -1229,7 +1205,9 @@ async fn attempt(
                             tenant: outbox::tenant(subscriber, &delivery.value),
                         },
                     };
-                    run_job(executor, ctx, &delivery, subscriber, job, budget, within).await
+                    let running =
+                        || run_job(executor, ctx, &delivery, subscriber, job, budget, within);
+                    crate::boxed(running).await
                 }
             }
         }
@@ -1241,12 +1219,9 @@ async fn attempt(
                 && (jadpo_std::email::PrivacyNotice::with_key(&subscriber.event).is_some()
                     || subscriber.event == jadpo_std::email::PRIVACY_ADDRESS_CHECK_EMAIL) =>
         {
-            let made = Box::pin(crate::email::privacy_request(
-                executor,
-                ctx,
-                &subscriber.event,
-                &delivery,
-            ))
+            let made = crate::boxed(|| {
+                crate::email::privacy_request(executor, ctx, &subscriber.event, &delivery)
+            })
             .await;
             match made {
                 Err(outcome) => Ok(outcome),
@@ -1259,7 +1234,9 @@ async fn attempt(
                             tenant: outbox::tenant(subscriber, &delivery.value),
                         },
                     };
-                    run_job(executor, ctx, &delivery, subscriber, job, budget, within).await
+                    let running =
+                        || run_job(executor, ctx, &delivery, subscriber, job, budget, within);
+                    crate::boxed(running).await
                 }
             }
         }
@@ -1290,7 +1267,8 @@ async fn attempt(
             if let Some(connection) = &subscriber.through {
                 ctx.enter_package(connection);
             }
-            let ran = run_job(executor, ctx, &delivery, subscriber, job, budget, within).await;
+            let running = || run_job(executor, ctx, &delivery, subscriber, job, budget, within);
+            let ran = crate::boxed(running).await;
             if subscriber.through.is_some() {
                 ctx.leave_package();
             }
@@ -1427,19 +1405,7 @@ async fn send(
     within: Option<&mut crate::LocalFuture<'_, ()>>,
 ) -> Result<Outcome, Cut> {
     let name = call.name();
-    let sent = {
-        let sending = crate::effects::call(ctx, call);
-        match within {
-            Some(stop) => match race(sending, stop).await {
-                First::Left(sent) => sent,
-                First::Right(()) => return Err(Cut::ShuttingDown),
-            },
-            None => match race(sending, budget.cut()).await {
-                First::Left(sent) => sent,
-                First::Right(cut) => return Err(cut),
-            },
-        }
-    };
+    let sent = cut_short(|| crate::effects::call(ctx, call), budget, within).await?;
     Ok(match sent {
         Ok(value) => Outcome::Value(value),
         Err(Unanswered::Failed(code)) => {
@@ -1448,6 +1414,48 @@ async fn send(
         Err(Unanswered::Failure(failure)) => Outcome::Failed(failure),
         Err(Unanswered::Fault(kind)) => Outcome::Fault(ctx.fault(kind, Frame::ENTRY)),
     })
+}
+
+/// The future `make` makes raced against `within` while a route waits for
+/// it, or else against `budget`'s limit, as [`send`] races a call: what it
+/// gave, or why it was cut. Made and boxed outside the caller's frame
+/// ([`crate::boxed`]), so a delivery's many kinds of work keep none of
+/// their futures in [`attempt`]'s.
+fn cut_short<'a, F: Future + 'a>(
+    make: impl FnOnce() -> F,
+    budget: &'a Budget<'_>,
+    within: Option<&'a mut crate::LocalFuture<'_, ()>>,
+) -> crate::LocalFuture<'a, Result<F::Output, Cut>> {
+    let work = crate::boxed(make);
+    match within {
+        Some(stop) => Box::pin(async move {
+            match race(work, stop).await {
+                First::Left(done) => Ok(done),
+                First::Right(()) => Err(Cut::ShuttingDown),
+            }
+        }),
+        None => Box::pin(async move {
+            match race(work, budget.cut()).await {
+                First::Left(done) => Ok(done),
+                First::Right(cut) => Err(cut),
+            }
+        }),
+    }
+}
+
+/// A record kept in its search engine as it now is, or taken out once
+/// gone (area 16; chunk C4): a delivery's outcome.
+async fn searched(
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    entity: &str,
+    value: &Value,
+) -> Outcome {
+    match crate::search::deliver(executor, ctx, entity, value).await {
+        crate::search::Kept::Done => Outcome::Value(Value::Unit),
+        crate::search::Kept::Failed(failure) => Outcome::Failed(failure),
+        crate::search::Kept::Fault(kind) => Outcome::Fault(ctx.fault(kind, Frame::ENTRY)),
+    }
 }
 
 /// The event `delivery` carries posted to each address the record its
