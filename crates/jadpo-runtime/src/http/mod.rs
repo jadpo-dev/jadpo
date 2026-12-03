@@ -1375,6 +1375,8 @@ async fn run_route(
     // The challenge widget's token, checked before anything runs and
     // within the deadline (area 16, "Bot protection"; chunk C5); taken as
     // given for a generated test's request answered with what it forces.
+    // Made and boxed in a frame of its own, so neither the check nor its
+    // provider call is held in, or built on, this deep frame.
     if route.bot_check
         && exchanged.is_none()
         && !ctx.forcing()
@@ -1713,7 +1715,20 @@ const BOT_CHECK_FAILED: (u16, &str, &str) = (
 /// `bot_check_failed` for a token that didn't pass, 503 `unavailable` for
 /// a provider that can't be reached or answered unreadably, 504 once the
 /// deadline passes; `None` when it passed.
-async fn bot_checked(
+fn bot_checked<'f>(
+    app: &'f App<'_>,
+    executor: &'f dyn Executor,
+    ctx: &'f mut Ctx<'_>,
+    request: &'f Request,
+    request_id: &'f str,
+    deadline: &'f mut crate::LocalFuture<'_, ()>,
+) -> crate::LocalFuture<'f, Option<Response>> {
+    Box::pin(bot_check_run(
+        app, executor, ctx, request, request_id, deadline,
+    ))
+}
+
+async fn bot_check_run(
     app: &App<'_>,
     executor: &dyn Executor,
     ctx: &mut Ctx<'_>,
