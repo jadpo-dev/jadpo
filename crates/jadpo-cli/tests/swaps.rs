@@ -357,6 +357,318 @@ fn a_swap_where_a_migration_was_due_leaves_it_to_jadpo_migrate_new() {
     ok(&jadpo(&root, &["check"]));
 }
 
+/// A room app that stored its own slots inside values kept as JSON, a
+/// `List<Slot>` and a list of shifts each holding one (chunk Q19).
+fn rota(name: &str) -> PathBuf {
+    let root = folder(name);
+    write(&root, "app.jadpo", ROOMS[0].1);
+    write(&root, SLOT, ROOMS[1].1);
+    write(
+        &root,
+        "domains/rooms/types/shift.jadpo",
+        "use rooms/types { ShiftName, Slot }\n\n/// A shift on a rota, and when it runs.\ntype Shift = Object {\n    name: ShiftName\n    slot: Slot\n}\n",
+    );
+    write(
+        &root,
+        "domains/rooms/types/shift_name.jadpo",
+        "/// What a shift is called.\ntype ShiftName = Text {\n    max_length: 40\n}\n",
+    );
+    write(
+        &root,
+        "domains/rooms/entities/room.jadpo",
+        "use rooms/types { Shift, Slot }\n\n/// A room, the slots it is open for and the shifts that staff it.\nentity Room {\n    id: Uuid\n    slots: List<Slot>\n    shifts: List<Shift>?\n}\n",
+    );
+    ok(&jadpo(&root, &["migrate", "new", "initial"]));
+    ok(&jadpo(&root, &["records", "update"]));
+    ok(&jadpo(&root, &["check"]));
+    edit(
+        &root,
+        SLOT,
+        "decline type.standard_exists: \"Kept until the swap\"\n",
+        "",
+    );
+    root
+}
+
+const DAY: &str =
+    r#"{"starts_at": "2026-10-26T09:00:00.000Z", "ends_at": "2026-10-26T17:00:00.000Z"}"#;
+const MORNING: &str =
+    r#"{"starts_at": "2026-10-25T09:00:00.000Z", "ends_at": "2026-10-25T12:30:00.000Z"}"#;
+
+#[test]
+fn a_swapped_type_inside_a_value_kept_as_json_is_converted_in_place() {
+    let root = rota("inside");
+    let fixed = jadpo(&root, &["fix", "Slot", "swap"]);
+    ok(&fixed);
+    let name = latest(&root);
+    assert!(name.ends_with("_swap_slot"), "{name}");
+    assert!(
+        fixed
+            .stdout
+            .contains("no decision needed: each stored value is converted to its standard type"),
+        "{}",
+        fixed.stdout
+    );
+    let changes = file(&root, &name, "changes.jadpo");
+    for field in ["slots", "shifts"] {
+        assert!(
+            changes.contains(&format!(
+                "    // `Room.{field}` holds `Slot`s, swapped for the standard `InstantRange`:\n"
+            )),
+            "{changes}"
+        );
+    }
+    let sql = file(&root, &name, "postgres.sql");
+    for field in ["slots", "shifts"] {
+        assert!(
+            sql.contains(&format!(
+                "-- rewrite Room.{field}: in Jadpo, 1000 rows a batch, each batch its own transaction, rewriting the stored values the field's type no longer reads"
+            )),
+            "{sql}"
+        );
+    }
+    ok(&jadpo(&root, &["check"]));
+    if !jadpo_test::live() {
+        return;
+    }
+    let url = first_applied(&root, "swap_inside");
+    statement(
+        &url,
+        &format!(
+            r#"INSERT INTO "room" ("id", "slots", "shifts") SELECT gen_random_uuid(), '[{DAY}, {MORNING}]', CASE WHEN n % 2 = 0 THEN '[{{"name": "early", "slot": {MORNING}}}]'::jsonb END FROM generate_series(1, 1500) AS n"#
+        ),
+    );
+    // A value the type reads as it is now is left as it is.
+    statement(
+        &url,
+        r#"INSERT INTO "room" ("id", "slots", "shifts") VALUES ('00000000-0000-4000-8000-000000000009', '[]', '[]')"#,
+    );
+    let applied = jadpo(&root, &["migrate", "apply", "--url", &url]);
+    ok(&applied);
+    // Only the values the type no longer reads are rewritten.
+    for (field, said) in [
+        ("slots", "1500 rows rewritten in 2 batches in Jadpo"),
+        ("shifts", "750 rows rewritten in 1 batch in Jadpo"),
+    ] {
+        assert!(
+            applied
+                .stdout
+                .lines()
+                .any(|line| line.contains(&format!("Room.{field}")) && line.ends_with(said)),
+            "{}",
+            applied.stdout
+        );
+    }
+    let range = |start: &str, end: &str| {
+        format!(r#"{{"start": "2026-10-{start}Z", "end": "2026-10-{end}Z"}}"#)
+    };
+    let day = range("26T09:00:00", "26T17:00:00");
+    let morning = range("25T09:00:00", "25T12:30:00");
+    assert_eq!(
+        rows(
+            &url,
+            &format!(r#"SELECT count(*) FROM "room" WHERE "slots" = '[{day}, {morning}]'::jsonb"#)
+        ),
+        [["1500"]]
+    );
+    assert_eq!(
+        rows(
+            &url,
+            &format!(
+                r#"SELECT count(*) FILTER (WHERE "shifts" = '[{{"name": "early", "slot": {morning}}}]'::jsonb), count(*) FILTER (WHERE "shifts" IS NULL) FROM "room""#
+            )
+        ),
+        [["750", "750"]]
+    );
+    assert_eq!(
+        rows(
+            &url,
+            r#"SELECT "slots"::text, "shifts"::text FROM "room" WHERE "id" = '00000000-0000-4000-8000-000000000009'"#
+        ),
+        [["[]", "[]"]]
+    );
+}
+
+#[test]
+fn a_value_inside_that_doesnt_convert_stops_the_migration_and_keeps_it() {
+    let root = rota("inside-unconverted");
+    ok(&jadpo(&root, &["fix", "Slot", "swap"]));
+    if !jadpo_test::live() {
+        return;
+    }
+    let url = first_applied(&root, "swap_inside_unconverted");
+    let backwards =
+        r#"{"starts_at": "2026-10-26T17:00:00.000Z", "ends_at": "2026-10-26T09:00:00.000Z"}"#;
+    statement(
+        &url,
+        &format!(
+            r#"INSERT INTO "room" ("id", "slots") VALUES ('00000000-0000-4000-8000-000000000001', '[{DAY}]'), ('00000000-0000-4000-8000-000000000002', '[{DAY}, {backwards}]')"#
+        ),
+    );
+    let applied = jadpo(&root, &["migrate", "apply", "--url", &url]);
+    assert_eq!(applied.code, 1, "{}{}", applied.stdout, applied.stderr);
+    let said = format!("{}{}", applied.stdout, applied.stderr);
+    assert!(said.contains("start_not_after_end"), "{said}");
+    assert!(
+        said.contains("00000000-0000-4000-8000-000000000002"),
+        "{said}"
+    );
+    assert!(!said.contains("2026-10-26"), "{said}");
+    // Nothing is lost or half converted: the batch rolled back.
+    assert_eq!(
+        rows(
+            &url,
+            r#"SELECT count(*) FROM "room" WHERE "slots"::text LIKE '%starts_at%'"#
+        ),
+        [["2"]]
+    );
+    // Once the record is put right, the migration carries on.
+    statement(
+        &url,
+        &format!(
+            r#"UPDATE "room" SET "slots" = '[{DAY}]' WHERE "id" = '00000000-0000-4000-8000-000000000002'"#
+        ),
+    );
+    ok(&jadpo(&root, &["migrate", "apply", "--url", &url]));
+    assert_eq!(
+        rows(
+            &url,
+            r#"SELECT count(*) FROM "room" WHERE "slots"::text LIKE '%"start"%' AND "slots"::text NOT LIKE '%starts_at%'"#
+        ),
+        [["2"]]
+    );
+}
+
+/// A room booking app whose own reference type is held as text, then
+/// named `Uuid` when Jadpo added the standard type of that name: the
+/// clash a release brings, on a `Text` in a column of its own (chunk Q19).
+fn references(name: &str) -> PathBuf {
+    let root = folder(name);
+    write(&root, "app.jadpo", "application {}\n");
+    write(
+        &root,
+        "domains/rooms/types/reference.jadpo",
+        "/// A room booking's reference.\ntype Reference = Text {\n    max_length: 36\n}\n",
+    );
+    write(
+        &root,
+        "domains/rooms/entities/booking.jadpo",
+        "use rooms/types { Reference }\n\n/// A room booked under a reference, and the one it replaced.\nentity Booking {\n    id: Uuid\n    reference: Reference\n    replaced: Reference?\n}\n",
+    );
+    ok(&jadpo(&root, &["migrate", "new", "initial"]));
+    ok(&jadpo(&root, &["records", "update"]));
+    ok(&jadpo(&root, &["check"]));
+    fs::remove_file(root.join("domains/rooms/types/reference.jadpo")).expect("remove");
+    write(
+        &root,
+        "domains/rooms/types/uuid.jadpo",
+        "/// A room booking's reference.\ntype Uuid = Text {\n    max_length: 36\n}\n",
+    );
+    edit(
+        &root,
+        "domains/rooms/entities/booking.jadpo",
+        "use rooms/types { Reference }\n\n",
+        "",
+    );
+    edit(
+        &root,
+        "domains/rooms/entities/booking.jadpo",
+        "    reference: Reference\n    replaced: Reference?\n",
+        "    reference: Uuid\n    replaced: Uuid?\n",
+    );
+    root
+}
+
+#[test]
+fn a_clash_on_text_in_a_column_of_its_own_is_converted_by_its_reader() {
+    let root = references("text");
+    // While the clash stands the name already means the standard type, so
+    // the migration was due before the swap, and `jadpo migrate new`
+    // writes it.
+    ok(&jadpo(&root, &["fix", "Uuid", "swap"]));
+    let fixed = jadpo(&root, &["migrate", "new", "swap_uuid"]);
+    ok(&fixed);
+    let name = latest(&root);
+    assert!(name.ends_with("_swap_uuid"), "{name}");
+    assert!(
+        fixed
+            .stdout
+            .contains("no decision needed: each stored value is converted to its standard type"),
+        "{}",
+        fixed.stdout
+    );
+    let changes = file(&root, &name, "changes.jadpo");
+    assert!(
+        changes.contains("    // `Booking.reference` was held as text, now the standard `Uuid`:\n"),
+        "{changes}"
+    );
+    let sql = file(&root, &name, "postgres.sql");
+    for field in ["reference", "replaced"] {
+        assert!(
+            sql.contains(&format!(
+                "-- backfill Booking.{field}: in Jadpo, 1000 rows a batch"
+            )),
+            "{sql}"
+        );
+    }
+    ok(&jadpo(&root, &["check"]));
+    if !jadpo_test::live() {
+        return;
+    }
+    let url = first_applied(&root, "swap_text");
+    statement(
+        &url,
+        r#"INSERT INTO "booking" ("id", "reference", "replaced") SELECT gen_random_uuid(), gen_random_uuid()::text, CASE WHEN n % 2 = 0 THEN upper(gen_random_uuid()::text) END FROM generate_series(1, 1500) AS n"#,
+    );
+    let applied = jadpo(&root, &["migrate", "apply", "--url", &url]);
+    ok(&applied);
+    assert!(
+        applied
+            .stdout
+            .contains("1500 rows filled in 2 batches in Jadpo"),
+        "{}",
+        applied.stdout
+    );
+    assert_eq!(
+        rows(
+            &url,
+            r#"SELECT count(*) FILTER (WHERE "reference__2"::text = "reference"), count(*) FILTER (WHERE "replaced__2"::text = lower("replaced")), count(*) FILTER (WHERE "replaced__2" IS NULL AND "replaced" IS NULL) FROM "booking""#
+        ),
+        [["1500", "750", "750"]]
+    );
+}
+
+#[test]
+fn text_that_isnt_the_standard_type_stops_the_migration_and_keeps_it() {
+    let root = references("text-unconverted");
+    ok(&jadpo(&root, &["fix", "Uuid", "swap"]));
+    ok(&jadpo(&root, &["migrate", "new", "swap_uuid"]));
+    if !jadpo_test::live() {
+        return;
+    }
+    let url = first_applied(&root, "swap_text_unconverted");
+    statement(
+        &url,
+        r#"INSERT INTO "booking" ("id", "reference") VALUES ('00000000-0000-4000-8000-000000000001', 'ROOM-0042')"#,
+    );
+    let applied = jadpo(&root, &["migrate", "apply", "--url", &url]);
+    assert_eq!(applied.code, 1, "{}{}", applied.stdout, applied.stderr);
+    let said = format!("{}{}", applied.stdout, applied.stderr);
+    assert!(
+        said.contains("00000000-0000-4000-8000-000000000001"),
+        "{said}"
+    );
+    assert!(said.contains("`Uuid`"), "{said}");
+    assert!(!said.contains("ROOM-0042"), "{said}");
+    assert_eq!(
+        rows(
+            &url,
+            r#"SELECT "reference", ("reference__2" IS NULL)::text FROM "booking""#
+        ),
+        [["ROOM-0042", "true"]]
+    );
+}
+
 /// Applies the first migration only, to a database of its own.
 fn first_applied(root: &Path, database: &str) -> String {
     let server = jadpo_test::database::server().unwrap_or_else(|e| panic!("{e}"));

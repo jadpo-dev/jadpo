@@ -853,6 +853,16 @@ gives: the fix ends by naming `jadpo acceptance new swap_<name>`.
   nothing to decide: each part of the standard type is read from the
   member the swap renamed, by the part's own reader, then kept and checked
   by the field's rules. `changes.jadpo` says so in a comment.
+- **Inside a value kept as JSON.** A swapped type held inside a
+  structured value, as in a `List<Slot>` or an object holding a `Slot`,
+  is converted where it is: the value stays in its column, each such
+  object in it is read as above, and the whole value is then read by the
+  field's type now, as a request's body is, and written back in place.
+  A value its type already reads is left as it is.
+- **Held as text.** A type that held text in a column of its own, as a
+  `type.standard_clash` on a `Text` does, moves to the standard type's
+  columns, each stored text read whole by the standard type's own reader,
+  the one every boundary reads it with.
 - **A value that doesn't convert** stops the migration at its record,
   naming the record's key and the rule, never the value, as any backfill
   that faults does. A `backfill:` written for the field replaces the
@@ -13693,8 +13703,8 @@ what Jadpo took from each, is in the
 |---|---|
 | Everything on this page not listed below | Built |
 | What keys held as data allow: `crypto.verify_totp` and HS256 in `crypto.verify_jwt` | Not built yet |
-| A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Not built yet: the migration checks those values and refuses while one is stored |
-| Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Not built yet: its migration asks for the `backfill:` any column changing type takes |
+| A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built: the migration converts each one where it is and rewrites the value in place ([Swap to the standard type](#swap-to-the-standard-type)) |
+| Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
 | A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |
 | What [Personal data](15-personal-data.md) does with each standard type's personal data category | Built: a field of such a type is hashed in logs and histories, and when its category is sensitive it is kept out of caches and its reads are recorded ([What is built: Personal data](15-personal-data.md#what-is-built)) |
 | The rest of geospatial and AI | Partly built: [What is built: Geospatial](20-geospatial.md#what-is-built) and [What is built: AI](21-ai.md#what-is-built) say which parts |
