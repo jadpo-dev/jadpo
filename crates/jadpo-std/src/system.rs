@@ -689,6 +689,89 @@ pub const PROVIDER_SIGN_INS: SystemTable = SystemTable {
     }],
 };
 
+/// OAuth grants (area 11, "Where grants are kept"; chunk K12): one for
+/// each connection and owner, in the owner entity's store, its tokens
+/// sealed with `grants: { encryption_key: }` and bound to the connection
+/// and the owner, so a token moved to another row opens for no one. The
+/// scopes are those the provider granted, space-separated.
+pub const GRANTS: SystemTable = SystemTable {
+    table: "jadpo_grants",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("connection", SqlType::Text, false),
+        column("owner", SqlType::Uuid, false),
+        column("scopes", SqlType::Text, false),
+        column("access_token", SqlType::Bytes, false),
+        column("refresh_token", SqlType::Bytes, true),
+        column("expires_at", SqlType::Timestamp, true),
+        column("connected_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["connection", "owner"],
+        rule: "one grant for each connection and owner",
+    }],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["owner"],
+        reason: "finding an erased owner's grants",
+    }],
+};
+
+/// Connections under way (area 11, "Connecting"; chunk K12): each found by
+/// its `state`'s digest and taken once, for the owner and the connection
+/// it was started for, bound to the browser session or API token that
+/// started it, with its PKCE verifier sealed as a grant's tokens are. Ten
+/// minutes each.
+pub const GRANT_STARTS: SystemTable = SystemTable {
+    table: "jadpo_grant_starts",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("connection", SqlType::Text, false),
+        column("owner", SqlType::Uuid, false),
+        column("state", SqlType::Text, false),
+        column("verifier", SqlType::Bytes, false),
+        column("session", SqlType::Uuid, true),
+        column("expires_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["state"],
+        rule: "system grant starts",
+    }],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["expires_at"],
+        reason: "system grant starts",
+    }],
+};
+
+/// Grants deleted and waiting to be revoked at their provider (area 11,
+/// "Disconnecting"; area 15, "What erasure reaches"; chunk K12): written
+/// with the deletion, by a disconnection or an erasure, its tokens still
+/// sealed as they were, and deleted once the provider confirms, retried
+/// until then.
+pub const GRANT_REVOCATIONS: SystemTable = SystemTable {
+    table: "jadpo_grant_revocations",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("connection", SqlType::Text, false),
+        column("owner", SqlType::Uuid, false),
+        column("access_token", SqlType::Bytes, false),
+        column("refresh_token", SqlType::Bytes, true),
+        column("since", SqlType::Timestamp, false),
+        column("attempts", SqlType::Int4, false),
+        column("next_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["next_at"],
+        reason: "finding the revocations due",
+    }],
+};
+
 /// Who a first sign-in linked (area 8, "A person the app has not seen";
 /// chunk A7): each way in and the subject it names, a provider's or an
 /// external token's, to the user `on_first_sign_in:`'s action gave, so
@@ -1254,7 +1337,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 37] = [
+pub const ALL: [&SystemTable; 40] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1270,6 +1353,9 @@ pub const ALL: [&SystemTable; 37] = [
     &SIGN_IN_REQUESTS,
     &SIGN_IN_LINKS,
     &PROVIDER_SIGN_INS,
+    &GRANTS,
+    &GRANT_STARTS,
+    &GRANT_REVOCATIONS,
     &PRIVACY_ADDRESS_CHECKS,
     &PRIVACY_REQUESTS,
     &BATCH_RUNS,

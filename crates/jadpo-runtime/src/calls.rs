@@ -8,6 +8,8 @@
 //! - [`provider`]: a provider package's operation (area 11), and
 //!   [`provider_maps`] and [`mapped`], how an `attempt` maps a failure of
 //!   one, or of a package's action, by its code.
+//! - [`documents_pdf`]: `documents.pdf` (area 16), through the
+//!   `documents` capability.
 //! - [`ai`]: `ai.generate`, `ai.stream`, `ai.embed` and `ai.embed_all`
 //!   (area 21), each by its site as the plan decodes it ([`Asked`]).
 //! - [`translate`], [`render_prompt`] and [`escape`]: a translation call
@@ -224,6 +226,31 @@ pub fn mapped(
             )),
             inner,
         )),
+    }
+}
+
+// --- documents ----------------------------------------------------------------------
+
+/// `documents.pdf(document, locale:)` at site `at` (area 16, "Documents";
+/// chunk C6b), given `html`, the HTML the document's template gave: the
+/// PDF's `Bytes` through the connection `documents:` names, the package's
+/// functions run by `functions`; `timed_out` for its `attempt` to map.
+pub async fn documents_pdf(
+    ctx: &mut Ctx<'_>,
+    plan: Plan<'_>,
+    functions: &dyn Functions,
+    html: &Value,
+    at: u32,
+) -> Called {
+    use crate::documents::Rendered;
+    // The call's span names the site it is at (chunk 10.3c).
+    ctx.at(at);
+    // Boxed, so an executor's frame that awaits it stays small.
+    match Box::pin(crate::documents::pdf(ctx, plan, functions, html, at)).await {
+        Rendered::Pdf(bytes) => Called::Value(bytes),
+        Rendered::TimedOut => Called::broke(jadpo_std::RuleKey::TimedOut, None),
+        Rendered::Failed(failure) => Called::Failed(failure),
+        Rendered::Fault(kind) => Called::fault(ctx, kind, at),
     }
 }
 

@@ -121,6 +121,39 @@ pub struct Reach {
     /// Whether it gives `erasure:` (chunk V6);
     /// [`crate::provider_erasure`] reads and checks it.
     pub erasure: bool,
+    /// `oauth:`, the provider's OAuth addresses, when a connection's
+    /// credential is an OAuth grant (area 11, "OAuth grants"; chunk K12);
+    /// [`crate::packages`] checks them.
+    pub oauth: Option<OAuthReach>,
+}
+
+/// A provider's `oauth:` (chunk K12), as written: where the browser asks
+/// the owner's consent, where the code is exchanged for tokens, and where
+/// a token is revoked, when the provider says how.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct OAuthReach {
+    pub authorize: Option<String>,
+    pub token: Option<String>,
+    pub revoke: Option<String>,
+}
+
+/// A connection's `credential: OAuthGrant { ... }` (area 11, "OAuth
+/// grants"; chunk K12), its settings and values checked where they are
+/// written; [`crate::grants`] checks the owner and the rest of the app.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WrittenGrant {
+    /// The owner's entity, as written, and where.
+    pub owner: Option<String>,
+    pub owner_at: (String, u32, u32),
+    /// The settings its client's id and secret are read from.
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+    /// The scopes it asks for, in the order written.
+    pub scopes: Vec<String>,
+    /// The path on the app's own site the callback redirects to.
+    pub return_to: Option<String>,
+    /// Where `credential:` is written.
+    pub at: (String, u32, u32),
 }
 
 /// A provider's `aws:` (chunk 7.7c), as written; [`crate::packages`]
@@ -244,6 +277,9 @@ pub struct PackageConnection {
     pub erasure_key: Option<ErasureKey>,
     /// `max_concurrent:`, lowering its package's (chunk 7.6c).
     pub max_concurrent: Option<u32>,
+    /// `credential: OAuthGrant { ... }` (chunk K12): a grant owned by one of
+    /// the app's records in place of a credential setting.
+    pub grant: Option<WrittenGrant>,
     /// `outbound:`, the hosts its package's service asks for that the
     /// connection grants it, in the order written (chunk K11).
     pub outbound: Vec<String>,
@@ -307,6 +343,9 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
     // A connection `publishing:` names needs no `domains:` either, since
     // only the runtime's deliveries call it (chunk J5b).
     let publishing = crate::published::named_in(db, project, "publishing");
+    // Nor does the one `documents:` names, which only `documents.pdf`
+    // calls (chunk C6b).
+    let documents = crate::documents::written_connection(db, project);
     for found in singletons(db, project, "application") {
         for (key, member) in tree::members(found.list.clone()) {
             if name_text(&key).as_deref() != Some("connections") {
@@ -332,7 +371,8 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
                     domains: &domains,
                     emailed: emailed.as_deref() == Some(connection.as_str())
                         || bulk.as_deref() == Some(connection.as_str())
-                        || publishing.contains(&connection),
+                        || publishing.contains(&connection)
+                        || documents.as_deref() == Some(connection.as_str()),
                 };
                 let Some(home) = reader.package(package, &homes, &mut out.problems) else {
                     continue;
@@ -792,6 +832,18 @@ pub fn reach(db: &dyn Db, project: Project, home: &PackageHome) -> Option<Reach>
                         .to_string()
                 });
             }
+            Some("oauth") => {
+                let mut oauth = OAuthReach::default();
+                for (key, inner) in tree::members(member.block()) {
+                    match name_text(&key).as_deref() {
+                        Some("authorize") => oauth.authorize = text_of(&inner),
+                        Some("token") => oauth.token = text_of(&inner),
+                        Some("revoke") => oauth.revoke = text_of(&inner),
+                        _ => {}
+                    }
+                }
+                reach.oauth = Some(oauth);
+            }
             Some("credential_header") => reach.credential_header = text_of(&member),
             Some("request_id_header") => reach.request_id_header = text_of(&member),
             Some("headers") => {
@@ -846,6 +898,31 @@ fn text_of(member: &ast::Member) -> Option<String> {
         Some(Const::Str(text)) => Some(text),
         _ => None,
     }
+}
+
+/// An HTTPS address's origin, `https://oauth2.googleapis.com`.
+fn https_origin(address: &str) -> Option<String> {
+    let rest = address.strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    (!host.is_empty()).then(|| format!("https://{}", host.to_ascii_lowercase()))
+}
+
+/// The keys a connection's `credential: OAuthGrant { }` gives (area 11,
+/// "OAuth grants"; chunk K12), each required.
+pub const GRANT_KEYS: [&str; 5] = ["owner", "client_id", "client_secret", "scopes", "return_to"];
+
+/// The built-in type a connection's credential names when it is a grant.
+pub const OAUTH_GRANT: &str = "OAuthGrant";
+
+/// `credential: OAuthGrant { ... }`'s members, when the credential is
+/// written as a grant: `Some(None)` for `OAuthGrant` with no block.
+pub(crate) fn grant_written(member: &ast::Member) -> Option<Option<ast::MemberList>> {
+    let value = member.value()?;
+    let (ty, fields) = match &value {
+        ast::Expr::RecordExpr(record) => (record.expr()?, record.member_list()),
+        other => (other.clone(), member.block()),
+    };
+    (tree::written(ty.syntax()) == OAUTH_GRANT).then_some(fields)
 }
 
 /// A package setting as written, `Text` or `Text { default: "x" }`: its
@@ -1089,6 +1166,7 @@ impl Reader<'_> {
             polls: Vec::new(),
             erasure_key: None,
             max_concurrent: None,
+            grant: None,
             outbound: Vec::new(),
             reach: reach.clone(),
         };
@@ -1141,6 +1219,43 @@ impl Reader<'_> {
                             .next("Remove `webhooks:`, or declare how the provider signs its webhooks in the package's `provider.jadpo`"),
                     ),
                 },
+                // A grant owned by one of the app's records (chunk K12),
+                // for a package whose `oauth:` says how its owners consent.
+                "credential" if grant_written(member).is_some() || reach.oauth.is_some() => {
+                    match grant_written(member) {
+                        Some(fields) if reach.oauth.is_some() => {
+                            read.grant = Some(self.grant(member, fields, out));
+                        }
+                        Some(_) => out.push(
+                            self.invalid(
+                                format!(
+                                    "`{}`'s credential is an `OAuthGrant`, but `{package}` declares no `oauth:`",
+                                    self.connection
+                                ),
+                                self.value_span(member),
+                                "no OAuth addresses",
+                            )
+                            .reason(format!(
+                                "An owner connects their account through the provider's consent page and token address, which the package's `provider.jadpo` gives as `oauth:`; `{package}` gives none, so its API takes the app's own credential."
+                            ))
+                            .next("Write `credential: config.<name>`, a secret setting, or give the package's `provider.jadpo` its `oauth: { authorize: token: }` addresses"),
+                        ),
+                        None => out.push(
+                            self.invalid(
+                                format!(
+                                    "`{}`'s credential must be an `OAuthGrant`",
+                                    self.connection
+                                ),
+                                self.value_span(member),
+                                "not a grant",
+                            )
+                            .reason(format!(
+                                "`{package}` acts for each owner with their own consent, through its `oauth:`, so each call uses the grant of the owner it names, never one credential for the whole app."
+                            ))
+                            .next("Write `credential: OAuthGrant { owner: <Entity>  client_id: config.<name>  client_secret: config.<name>  scopes: [\"<scope>\"]  return_to: \"/<path>\" }`"),
+                        ),
+                    }
+                }
                 "credential" => match &reach.credential {
                     Some(scheme) if scheme == AWS_SIGV4 => {
                         if let Some((key_id, secret)) = self.aws_credential(member, out) {
@@ -1238,7 +1353,15 @@ impl Reader<'_> {
                 format!("Add `domains: [<domain>]`, listing the domains that call `{}`", self.connection),
             ));
         }
-        if let Some(scheme) = &reach.credential
+        if reach.oauth.is_some() && !given.contains("credential") {
+            out.push(missing(
+                "credential",
+                format!(
+                    "`{package}` acts for each owner with their own consent, through its `oauth:`, so the connection says whose grants it holds and the client they are made for."
+                ),
+                "Add `credential: OAuthGrant { owner: <Entity>  client_id: config.<name>  client_secret: config.<name>  scopes: [\"<scope>\"]  return_to: \"/<path>\" }`".to_string(),
+            ));
+        } else if let Some(scheme) = &reach.credential
             && !given.contains("credential")
         {
             out.push(missing(
@@ -1906,6 +2029,200 @@ impl Reader<'_> {
             .collect()
     }
 
+    /// `credential: OAuthGrant { owner: client_id: client_secret: scopes:
+    /// return_to: }` (area 11, "OAuth grants"; chunk K12): each key once,
+    /// the client's id a setting and its secret a secret setting, at least
+    /// one scope, each a scope-token as RFC 6749 §3.3 writes one, and a
+    /// path on the app's own site to come back to.
+    fn grant(
+        &self,
+        member: &ast::Member,
+        fields: Option<ast::MemberList>,
+        out: &mut Vec<Diagnostic>,
+    ) -> WrittenGrant {
+        let at = node_span(self.path, member.syntax());
+        let mut grant = WrittenGrant {
+            owner: None,
+            owner_at: (at.path.clone(), at.start, at.end),
+            client_id: None,
+            client_secret: None,
+            scopes: Vec::new(),
+            return_to: None,
+            at: (at.path.clone(), at.start, at.end),
+        };
+        let shape = "`credential: OAuthGrant { owner: <Entity>  client_id: config.<name>  client_secret: config.<name>  scopes: [\"<scope>\"]  return_to: \"/<path>\" }`";
+        let mut given: BTreeSet<String> = BTreeSet::new();
+        for (key, entry) in tree::members(fields) {
+            let written = name_text(&key).unwrap_or_default();
+            let key_span = node_span(self.path, key.syntax());
+            if !given.insert(written.clone()) {
+                out.push(
+                    Diagnostic::new(
+                        &rule::CONNECTION_KEY_INVALID,
+                        format!("`{}`'s grant gives `{written}:` twice", self.connection),
+                    )
+                    .at(key_span, "given again")
+                    .reason("Each of a grant's keys says one thing once.")
+                    .next(format!("Remove one of the `{written}:` keys")),
+                );
+                continue;
+            }
+            let span = self.value_span(&entry);
+            match written.as_str() {
+                "owner" => {
+                    let value = entry.value();
+                    match value.as_ref().and_then(|value| match value {
+                        ast::Expr::NameRef(name) => tree::name_ref_text(name),
+                        _ => None,
+                    }) {
+                        Some(owner) => {
+                            grant.owner = Some(owner);
+                            grant.owner_at = (span.path.clone(), span.start, span.end);
+                        }
+                        None => out.push(
+                            self.invalid(
+                                format!("`{}`'s grant `owner:` isn't an entity", self.connection),
+                                span,
+                                "not an entity's name",
+                            )
+                            .reason("A grant belongs to one of the app's records, not to a session: `owner:` names the entity whose records hold grants, such as `User` or `Organisation`.")
+                            .next("Write `owner: <Entity>`, naming the entity whose records connect"),
+                        ),
+                    }
+                }
+                "client_id" => match self.reads(&entry) {
+                    Some(field) => {
+                        if let Some(setting) = config(self.db, self.project).setting(&field)
+                            && setting.ty.to_string() != "Text"
+                        {
+                            out.push(
+                                self.invalid(
+                                    format!("`{}`'s `client_id:` must be a `Text` setting", self.connection),
+                                    span,
+                                    format!("`{field}` is `{}`", setting.ty).as_str(),
+                                )
+                                .reason("The client's id is what the provider registered the app as, sent as it is in the consent address, so it is a `Text` setting.")
+                                .next(format!("Declare `{field}: Text` in `config.jadpo`")),
+                            );
+                        } else {
+                            grant.client_id = Some(field);
+                        }
+                    }
+                    None => out.push(
+                        self.invalid(
+                            format!("`{}`'s `client_id:` isn't a setting", self.connection),
+                            span,
+                            "not a setting",
+                        )
+                        .reason("The client's id differs between the provider's registrations for each deployment, so it is read from a setting.")
+                        .next("Declare `<name>: Text` in `config.jadpo`, and write `client_id: config.<name>`"),
+                    ),
+                },
+                "client_secret" => {
+                    grant.client_secret = self.secret(&entry, "client secret", out);
+                }
+                "scopes" => grant.scopes = self.scopes(&entry, out),
+                "return_to" => match text_of(&entry) {
+                    Some(path) if jadpo_std::http::site_path(&path) => {
+                        grant.return_to = Some(path);
+                    }
+                    _ => out.push(
+                        self.invalid(
+                            format!(
+                                "`{}`'s `return_to:` isn't a path on the app's own site",
+                                self.connection
+                            ),
+                            span,
+                            "not a path",
+                        )
+                        .reason("The callback sends the person back to `return_to:` once the provider answers, so it is a path on the app's own site, starting with one `/`, never another site.")
+                        .next("Write `return_to: \"/<path>\"`, the frontend's page for the connection"),
+                    ),
+                },
+                other => {
+                    let near = nearest(other, GRANT_KEYS.iter().copied());
+                    let problem = Diagnostic::new(
+                        &rule::CONNECTION_KEY_INVALID,
+                        format!("`{}`'s grant has no key `{other}:`", self.connection),
+                    )
+                    .at(key_span.clone(), "not a grant's key")
+                    .reason(format!(
+                        "A grant gives {}.",
+                        crate::and_list(
+                            &GRANT_KEYS
+                                .iter()
+                                .map(|key| format!("`{key}:`"))
+                                .collect::<Vec<_>>()
+                        )
+                    ));
+                    out.push(match near {
+                        Some(near) => problem
+                            .next(format!("Use `{near}:` instead of `{other}:`"))
+                            .edit(key_span, near),
+                        None => problem.next(format!("Remove `{other}:`")),
+                    });
+                }
+            }
+        }
+        for key in GRANT_KEYS {
+            if !given.contains(key) {
+                out.push(
+                    Diagnostic::new(
+                        &rule::CONNECTION_KEY_MISSING,
+                        format!("`{}`'s grant doesn't give `{key}:`", self.connection),
+                    )
+                    .at(at.clone(), format!("no `{key}:`"))
+                    .reason("A grant says whose records hold it, the client the provider registered the app as and its secret, the scopes it asks the owner for, and where the person comes back to.")
+                    .next(format!("Write {shape}")),
+                );
+            }
+        }
+        grant
+    }
+
+    /// `scopes: ["calendar.events"]`: at least one, each once, each a
+    /// scope-token as RFC 6749 §3.3 writes one.
+    fn scopes(&self, member: &ast::Member, out: &mut Vec<Diagnostic>) -> Vec<String> {
+        let span = self.value_span(member);
+        let mut scopes = Vec::new();
+        let reason = "The scopes are what the consent page asks the owner for, and each operation the connection calls names the one it needs, so each is a scope-token: printable characters other than a space, `\"` and `\\`.";
+        match member.value().as_ref().map(Const::from_expr) {
+            Some(Const::List(items)) if !items.is_empty() => {
+                for item in items {
+                    match item {
+                        Const::Str(scope) if jadpo_std::http::scope_token(&scope) => {
+                            if !scopes.contains(&scope) {
+                                scopes.push(scope);
+                            }
+                        }
+                        _ => {
+                            out.push(
+                                self.invalid(
+                                    format!("`{}`'s `scopes:` holds something that isn't a scope", self.connection),
+                                    span.clone(),
+                                    "not a scope-token",
+                                )
+                                .reason(reason)
+                                .next("Write each scope as the provider's documentation spells it, such as `scopes: [\"calendar.events\"]`"),
+                            );
+                            return Vec::new();
+                        }
+                    }
+                }
+            }
+            _ => out.push(
+                self.invalid(
+                    format!("`{}`'s `scopes:` lists no scope", self.connection),
+                    span,
+                    "no scopes",
+                )
+                .reason(reason)
+                .next("Write the scopes the connection's calls need, such as `scopes: [\"calendar.events\"]`"),
+            ),
+        }
+        scopes
+    }
+
     /// A key read from a secret setting, `config.<name>`: `what` names it
     /// for a problem.
     fn secret(
@@ -2452,6 +2769,26 @@ pub fn hosts(db: &dyn Db, project: Project, domains: bool) -> Vec<Row> {
                 row.address = Some(host.clone());
                 row.image = Some(image.clone());
                 row.reached_for = format!("{package}'s service");
+                rows.push(row);
+            }
+        }
+        // An OAuth grant's tokens are exchanged and revoked at the
+        // provider's own addresses (area 11, "Connecting"; chunk K12); the
+        // browser, not the app, goes to its consent address.
+        if connection.grant.is_some()
+            && let Some(oauth) = &reach.oauth
+        {
+            let mut seen: Vec<String> = Vec::new();
+            for address in [&oauth.token, &oauth.revoke].into_iter().flatten() {
+                let Some(origin) = https_origin(address) else {
+                    continue;
+                };
+                if seen.contains(&origin) {
+                    continue;
+                }
+                seen.push(origin.clone());
+                let mut row = base(format!("`{origin}`, for its OAuth tokens"));
+                row.address = Some(origin);
                 rows.push(row);
             }
         }

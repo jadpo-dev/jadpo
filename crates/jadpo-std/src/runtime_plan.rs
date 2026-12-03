@@ -92,6 +92,11 @@ pub struct RuntimePlan {
     /// The connection `ai:` names and its models (area 21), when the
     /// application asks a model.
     pub ai: Option<AiPlan>,
+    /// The connection `documents:` names and how its package's mapping
+    /// makes a PDF (area 16, "Documents"; chunk C6b), when the
+    /// application names one.
+    #[serde(default)]
+    pub documents: Option<crate::documents::DocumentsPlan>,
     /// Every prompt that checks (area 21).
     pub prompts: PromptPlan,
     /// The locales the application supports, when it declares them (area

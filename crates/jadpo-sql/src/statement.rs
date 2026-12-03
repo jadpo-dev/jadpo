@@ -1538,6 +1538,31 @@ pub struct Erase<'a> {
     /// two tables are in this store: each person it erases leaves them
     /// (area 16, "The log").
     pub flags: Option<&'a str>,
+    /// The records it deletes that own OAuth grants (area 11, "OAuth
+    /// grants"; chunk K12), whose grants go with them.
+    pub grants: &'a [Granted<'a>],
+}
+
+/// The records of the entity numbered `entity` own grants through
+/// `connections` (chunk K12): an erasure deletes them, and moves those of
+/// `revocable`, whose provider takes a revocation, to
+/// `jadpo_grant_revocations` at `now`, their tokens as they were sealed, for
+/// the runtime to revoke once it commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Granted<'a> {
+    pub entity: usize,
+    pub connections: &'a [String],
+    pub revocable: &'a [String],
+    pub now: &'a str,
+}
+
+/// `values` as a list of SQL text literals, each escaped: `'a', 'b'`.
+fn text_list(values: &[String]) -> String {
+    values
+        .iter()
+        .map(|value| format!("'{}'", value.replace('\'', "''")))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// One person's erasure in one store (area 15, "Erasure"; chunks P3 and
@@ -1572,6 +1597,7 @@ pub fn erase(erasure: Erase<'_>) -> String {
         people,
         keys,
         flags,
+        grants,
     } = erasure;
     let mut parts = vec![walk(root, tables, follows)];
     for (i, keep) in keeps.iter().enumerate() {
@@ -1717,6 +1743,50 @@ pub fn erase(erasure: Erase<'_>) -> String {
             ident(column),
             erased(*entity)
         ));
+    }
+    // Each record's OAuth grants go with it, those a provider revokes
+    // kept to be revoked once it commits (area 15, "What erasure reaches";
+    // chunk K12).
+    for (i, granted) in grants.iter().enumerate() {
+        let ended = format!("grants_ended{}", i + 1);
+        parts.push(format!(
+            "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({}) AND {} IN ({})\n  RETURNING {}, {}, {}, {}, {}\n)",
+            ident(&ended),
+            ident(jadpo_std::system::GRANTS.table),
+            ident("owner"),
+            erased(granted.entity),
+            ident("connection"),
+            text_list(granted.connections),
+            ident("id"),
+            ident("connection"),
+            ident("owner"),
+            ident("access_token"),
+            ident("refresh_token"),
+        ));
+        if !granted.revocable.is_empty() {
+            let now = granted.now;
+            parts.push(format!(
+                "{} AS (\n  INSERT INTO {} ({}, {}, {}, {}, {}, {}, {}, {})\n  SELECT {}, {}, {}, {}, {}, {now}, 0, {now} FROM {}\n  WHERE {} IN ({})\n)",
+                ident(&format!("grants_revoking{}", i + 1)),
+                ident(jadpo_std::system::GRANT_REVOCATIONS.table),
+                ident("id"),
+                ident("connection"),
+                ident("owner"),
+                ident("access_token"),
+                ident("refresh_token"),
+                ident("since"),
+                ident("attempts"),
+                ident("next_at"),
+                ident("id"),
+                ident("connection"),
+                ident("owner"),
+                ident("access_token"),
+                ident("refresh_token"),
+                ident(&ended),
+                ident("connection"),
+                text_list(granted.revocable),
+            ));
+        }
     }
     // An audited record's history goes with it (area 16, "Audit trail";
     // chunk B11): each of `audited`, the number of an entity and its born

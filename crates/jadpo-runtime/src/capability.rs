@@ -312,6 +312,13 @@ pub trait Capability {
         false
     }
 
+    /// Whether it answers every render of a document with the placeholder
+    /// PDF, as `jadpo dev` and tests do (area 13, "Documents"; chunk C6b):
+    /// the provider is asked nothing.
+    fn renders_placeholder_documents(&self) -> bool {
+        false
+    }
+
     /// Scripts the next answer to a call of `operation` through
     /// `connection` (area 13, `fakes:`; chunk 7.2d), scripted by the test
     /// at `from`: whether it takes scripts, as only a package's fake does.

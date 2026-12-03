@@ -3969,6 +3969,22 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             columns::system_table(&system::PROVIDER_SIGN_INS),
         );
     }
+    // OAuth grants, the connections under way and those waiting to be
+    // revoked live beside the records that own them (area 11, "Where
+    // grants are kept"; chunk K12).
+    for store in crate::grants::grants(db, project).stores() {
+        if let Some(found) = schema.stores.get_mut(&store) {
+            for table in [
+                &system::GRANTS,
+                &system::GRANT_STARTS,
+                &system::GRANT_REVOCATIONS,
+            ] {
+                found
+                    .tables
+                    .insert(table.table.to_string(), columns::system_table(table));
+            }
+        }
+    }
     if crate::privacy::privacy(db, project).takes_requests()
         && let Some(user) =
             crate::identity::identity(db, project).variant(jadpo_std::http::PrincipalKind::User)

@@ -64,6 +64,7 @@ pub(crate) fn plans(
         sign_in: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        granting_entities: Default::default(),
         apart: Default::default(),
         provider_keys: Default::default(),
     };

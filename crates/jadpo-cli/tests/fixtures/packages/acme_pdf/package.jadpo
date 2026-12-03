@@ -1,0 +1,6 @@
+/// Acme PDF: a hosted API that turns HTML into a PDF, as the `documents`
+/// capability.
+package AcmePdf.v1 {
+    licence: Licence.apache_2_0
+    jadpo: "1.0"
+}

@@ -72,6 +72,9 @@ pub enum Through {
     Prompt(String),
     /// A text sent for an embedding.
     Embedding,
+    /// A document's HTML sent to be made a PDF (area 16, "Documents";
+    /// chunk C6b).
+    Document,
     /// An email, by its type's name.
     Email(String),
     /// A webhook's reply, by the action that answers it.
@@ -92,6 +95,7 @@ impl Through {
             Through::File => "a file".to_string(),
             Through::Prompt(name) => format!("prompt {name}"),
             Through::Embedding => "an embedding".to_string(),
+            Through::Document => "a document's PDF".to_string(),
             Through::Email(name) => format!("email {name}"),
             Through::Reply(name) => format!("reply {name}"),
             Through::Published(name) => format!("published {name}"),
@@ -107,6 +111,7 @@ impl Through {
             Through::File => "file",
             Through::Prompt(_) => "prompt",
             Through::Embedding => "embedding",
+            Through::Document => "document",
             Through::Email(_) => "email",
             Through::Reply(_) => "reply",
             Through::Published(_) => "published",
@@ -514,6 +519,18 @@ impl Walk<'_> {
                     },
                     &all,
                     &declared,
+                );
+            }
+            // A document's HTML, sent to be made a PDF (chunk C6b).
+            Callee::Pdf { connection } => {
+                self.sends(
+                    flow,
+                    &Exit {
+                        connection: connection.clone(),
+                        through: Through::Document,
+                    },
+                    &all,
+                    &[],
                 );
             }
             Callee::Embed { .. } => {

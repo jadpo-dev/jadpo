@@ -543,6 +543,45 @@ pub(crate) fn table(
             }
         }
     }
+    // Each grant's three routes the runtime answers (area 11,
+    // "Connecting"; chunk K12), in the same API, at the origin the provider
+    // sends the person back to.
+    if let Some(api) = passkey_api
+        && serving(&out.apis[api].name)
+    {
+        let grants = &jadpo_check::grants::grants(db, project).connections;
+        for (at, connection) in grants.iter().enumerate() {
+            for step in jadpo_std::http::GrantStep::ALL {
+                let segments = step.segments(&connection.name);
+                out.routes.push(RoutePlan {
+                    key: format!("route {} /{}", step.method().word(), segments.join("/")),
+                    method: step.method(),
+                    segments: segments.into_iter().map(Segment::Fixed).collect(),
+                    api: api as u32,
+                    input: None,
+                    output: None,
+                    status: step.status(),
+                    deadline_ms: jadpo_std::http::DEFAULT_DEADLINE_MS,
+                    run: Run::Grant(at as u32, step),
+                    settle: None,
+                    stream: false,
+                    sends: None,
+                    links: false,
+                    immutable: false,
+                    cache: None,
+                    keys: None,
+                    args: Vec::new(),
+                    authentication: step.authentication(),
+                    caller: (step.authentication().needs_caller())
+                        .then_some(jadpo_std::http::PrincipalKind::User),
+                    confirm: false,
+                    rate_limit: None,
+                    file: "generated".to_string(),
+                    line: 0,
+                });
+            }
+        }
+    }
     // The magic-link routes the runtime answers (area 8, "Magic links"),
     // in the same API; the redemption only with API tokens.
     if let Some(magic) = identity.magic_link_routes()

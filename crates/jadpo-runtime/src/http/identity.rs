@@ -2075,6 +2075,7 @@ mod tests {
             magic_links: None,
             privacy: None,
             providers: None,
+            grants: None,
         }
     }
 
