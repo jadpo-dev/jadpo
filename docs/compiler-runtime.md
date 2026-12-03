@@ -1058,7 +1058,8 @@ approval` reads the commit through `git cat-file --batch` into an in-memory
 file set (`jadpo_db::FileSet`, loaded by `load_files`, §2.2, "Loading"),
 checks it with the same compiler and keeps its manifest, its declines and its
 personal-data report in `build/before/<commit>/`, used again while this
-compiler wrote them.
+compiler wrote them: its version and the size and modification time of
+its binary, since two `jadpo`s of one version can build differently.
 `jadpo_check::approval` then reads both sides as manifests, the graph's
 canonical JSON, rather than as `Graph`s, since a kept manifest is all the
 before side has: it compares their nodes and edges for the source, the
@@ -7376,7 +7377,9 @@ release-please's and dist's workflows make releases
   incident` therefore needs only `check` of the stamped commit with the
   stamped compiler, not rustc, fetching that release when it isn't the
   one running: it keeps each commit's build ids, placed declarations and
-  decoded paths in `build/incident/<commit>.json` (chunks E0e and E4).
+  decoded paths in `build/incident/<commit>.json` (chunks E0e and E4),
+  taken again only by the compiler that kept them: this binary (its
+  version, size and modification time), or the fetched release.
 - **Toolchain pinning.** Each Jadpo release pins one Rust toolchain and
   ships the runtime crates' `Cargo.lock`. `jadpo build` writes a
   `rust-toolchain.toml` into the generated crate, builds `--locked` and
