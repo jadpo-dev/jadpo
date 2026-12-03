@@ -672,7 +672,7 @@ impl Reader<'_, '_> {
                                     Given::Text(text) => Input::Text(text.clone()),
                                     Given::Int(n) => Input::Int(*n),
                                     Given::Bool(flag) => Input::Bool(*flag),
-                                    Given::Other => return None,
+                                    Given::Decimal(_) | Given::Other => return None,
                                 }
                             }
                             Mapped::Text(text) => Input::Text(text.clone()),

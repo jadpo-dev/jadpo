@@ -9,8 +9,10 @@
 //! whether only the store sets it or no update changes it (chunk 10.4b), the
 //! actions and queries listed under `actions:`, every decline of a rule
 //! the catalogue marks as a security rule, the sign-in settings that have
-//! a limit (area 8, "Magic links"), and the company's own git locations
-//! (area 11, "Installing safely"). Routes made public are read from the
+//! a limit (area 8, "Magic links"), the bot check's connection and whether
+//! it lets requests through while its provider is down (area 16, "Bot
+//! protection"), and the company's own git locations (area 11,
+//! "Installing safely"). Routes made public are read from the
 //! API record, which says so already.
 //!
 //! ```text
@@ -259,6 +261,17 @@ fn entries(db: &dyn Db, project: Project) -> Vec<Entry> {
         entry.push(format!(
             "failed_codes_per_day: {}",
             magic.failed_codes_per_day
+        ));
+        out.push(entry);
+    }
+    // The bot check (area 16, "Bot protection"; chunk C5): letting
+    // requests through while its provider can't be reached needs a person.
+    let bot = crate::bot_check::settings(db, project);
+    if let Some(connection) = &bot.connection {
+        let mut entry = Entry::new(format!("bot_check {connection}"));
+        entry.push(format!(
+            "pass_when_unreachable: {}",
+            bot.pass_when_unreachable
         ));
         out.push(entry);
     }

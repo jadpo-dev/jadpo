@@ -1990,6 +1990,13 @@ impl Plan {
                 *key = bulk_key;
             }
         }
+        // How a route's bot check is made through its connection's package
+        // (area 16, "Bot protection"; chunk C5), where a route is checked.
+        if routes.routes.iter().any(|route| route.bot_check) {
+            routes.bot_check = jadpo_check::bot_check::model(db, project)
+                .as_ref()
+                .and_then(|model| bot_check_plan(model, &numbering, &setting_number));
+        }
         // `GET <prefix>/flags` answers a tenant's flags only to its
         // members (chunk B17).
         if jadpo_check::flags::flags(db, project)
@@ -2929,7 +2936,7 @@ fn ai_package(
                 Given::Text(text) => AiInput::Text(text.clone()),
                 Given::Int(n) => AiInput::Int(*n),
                 Given::Bool(flag) => AiInput::Bool(*flag),
-                Given::Other => return None,
+                Given::Decimal(_) | Given::Other => return None,
             },
         })
     }
@@ -3106,4 +3113,45 @@ fn personal_types(
         }
     }
     out
+}
+
+/// The bot check `model` reads as the plan holds it: each setting by its
+/// number, the operation by its own; `None` when a setting has none.
+fn bot_check_plan(
+    model: &jadpo_check::bot_check::Model,
+    numbering: &providers::Numbering,
+    setting: &dyn Fn(&str) -> Option<u32>,
+) -> Option<jadpo_std::bot_check::BotCheckPlan> {
+    use jadpo_check::bot_check::Input;
+    use jadpo_std::bot_check::Mapped;
+    let mapped = |input: &Input| -> Option<Mapped> {
+        Some(match input {
+            Input::Config(name) => Mapped::Setting(setting(name)?),
+            Input::Text(text) => Mapped::Text(text.clone()),
+            Input::Int(n) => Mapped::Int(*n),
+            Input::Bool(flag) => Mapped::Bool(*flag),
+            Input::Decimal(n) => Mapped::Decimal(*n),
+            Input::Token => Mapped::Token,
+            Input::ClientAddress => Mapped::ClientAddress,
+        })
+    };
+    Some(jadpo_std::bot_check::BotCheckPlan {
+        connection: model.connection.clone(),
+        operation: model.operation.clone(),
+        called: numbering.number(&model.connection, &model.operation)?,
+        input: model
+            .input
+            .iter()
+            .map(|(member, input)| Some((member.clone(), mapped(input)?)))
+            .collect::<Option<Vec<_>>>()?,
+        passed: model.passed.clone(),
+        score: match &model.score {
+            Some((at, threshold)) => Some(jadpo_std::bot_check::ScorePlan {
+                at: at.clone(),
+                threshold: mapped(threshold)?,
+            }),
+            None => None,
+        },
+        pass_when_unreachable: model.pass_when_unreachable,
+    })
 }
