@@ -1,0 +1,10 @@
+/// A response token to verify, with the address of the visitor it came
+/// from.
+public type VerifyRequest = Object {
+    response: Text {
+        personal: none
+    }
+    remoteip: Text? {
+        personal: PersonalData.online
+    }
+}

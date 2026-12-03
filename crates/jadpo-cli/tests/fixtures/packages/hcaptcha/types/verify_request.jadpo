@@ -1,0 +1,13 @@
+/// A widget's token to verify, the address of the visitor who solved it,
+/// and the site key it must have been issued for.
+public type VerifyRequest = Object {
+    response: Text {
+        personal: none
+    }
+    remoteip: Text? {
+        personal: PersonalData.online
+    }
+    sitekey: Text {
+        personal: none
+    }
+}
