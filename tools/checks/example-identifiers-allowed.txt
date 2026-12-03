@@ -704,3 +704,8 @@ verbs
 # The field that holds a published event's payload, as a Jadpo app posts it
 # (`{"id", "type", "data"}`; area 11, "Receiving its events").
 data
+# What a service run beside the app does when it stops and is started again
+# (area 11, "Services"; chunk K11b), and clippy's `cast_precision_loss` and
+# `cast_sign_loss` lints
+restarted
+loss

@@ -1142,8 +1142,6 @@ rules! {
         "An entity's `search:` holds something it doesn't take, or leaves out what it needs";
     SEARCH_UNDECLARED: "search.undeclared", area 16, Error, Agent,
         "A query searches an entity by words that has no `search:` section";
-    SERVICES_UNAVAILABLE: "services.unavailable", area 14, Error, Human,
-        "The running app couldn't be asked about its services, because it isn't running on this machine, or couldn't do what was asked of one";
     SEED_FAILED: "seed.failed", area 14, Error, Agent,
         "A seed `jadpo seed` ran stopped at a call that failed or faulted, and the calls before it stay in the database";
     SEED_PRODUCTION_REFUSED: "seed.production_refused", area 14, Error, Human,
@@ -1240,6 +1238,8 @@ rules! {
         "A variable is given a value that nothing ever reads";
     SEMANTIC_WRONG_NAME_KIND: "semantic.wrong_name_kind", area 1, Error, Agent,
         "A name is used as a type or a failure, and it is something else";
+    SERVICES_UNAVAILABLE: "services.unavailable", area 14, Error, Human,
+        "The running app couldn't be asked about its services, because it isn't running on this machine, or couldn't do what was asked of one";
     STEP_CONTEXT: "step.context", area 12, Error, Human,
         "An action makes several changing calls from somewhere a retry can't carry on where it stopped, such as a route whose API doesn't require `Idempotency-Key`";
     STEP_ENCRYPTION_KEY_REQUIRED: "step.encryption_key_required", area 12, Error, Human,

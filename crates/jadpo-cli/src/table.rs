@@ -2018,19 +2018,19 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--deployable",
                 value: Some("name"),
-                description: "Ask this deployable, running on this machine, not jadpo dev",
+                description: "Ask this deployable running here",
                 values: &[],
             },
             Flag {
                 name: "--follow",
                 value: None,
-                description: "Keep printing what the service writes, for logs",
+                description: "Keep printing what the service writes",
                 values: &[],
             },
             Flag {
                 name: "--since",
                 value: Some("time"),
-                description: "Only what it wrote since then: 10m, 2h, 1d or a UTC time",
+                description: "Only lines since 10m, 2h, 1d or a UTC time",
                 values: &[],
             },
         ],
@@ -2041,11 +2041,11 @@ pub static COMMANDS: &[Command] = &[
             },
             Example {
                 description: "Start a service afresh",
-                command: "jadpo services restart pdfs",
+                command: "jadpo services restart renderer",
             },
             Example {
                 description: "Follow what a production service writes",
-                command: "jadpo services logs pdfs --follow --deployable app",
+                command: "jadpo services logs renderer --follow --deployable app",
             },
         ],
         arguments_rule: &rule::CLI_SERVICES_ARGUMENTS,
