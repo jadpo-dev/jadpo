@@ -1730,13 +1730,21 @@ in `shared/providers/<name>/<version>/`, merging your corrections.
 to its newest release of the same major version, and a package from the
 registry to its newest release of that major version at least three days old,
 or one marked urgent, naming the newer ones it skipped; `--to <version>` takes
-that release at once. An installed
+that release at once. A package made from another Jadpo app's API is made
+again from the folder or address its lock line names: an additive change
+is its next minor version, and a breaking one a new major version
+installed beside it, listing each of the app's calls it breaks ([When the
+other app changes](11-integrations.md#when-the-other-app-changes));
+`--api <name>` picks the API of a folder whose app has several. An installed
 folder changed by hand (`package.digest_mismatch`) is installed again
 from its source, even when its release is the newest. It lists each
 surface entry added, changed or removed, marked `used by the app`, then
 under `Needs a person` each change of what the app uses that an acceptance
 must list: the review [Records and
-manifest](18-records-and-manifest.md#package-upgrades) describes. `remove` is refused while
+manifest](18-records-and-manifest.md#package-upgrades) describes. A package
+from git needs a person's acceptance once installed
+(`PackageChange.git_source`), unless its repository is under one of
+`packages:`'s `own_sources:`. `remove` is refused while
 the app's code has `use packages/<name>` (`install.in_use`).
 
 `update <name> --plan` takes the same release and changes nothing. It
@@ -1820,12 +1828,6 @@ is listed, and the command passes. It is the one check that goes online
 
 Not built yet:
 
-- `jadpo package update` of a package made from another Jadpo app, which
-  is `toolchain.not_built_yet` ([When the other app
-  changes](11-integrations.md#when-the-other-app-changes)). A package from
-  git needs a person's acceptance once installed
-  (`PackageChange.git_source`), unless its repository is under one of
-  `packages:`'s `own_sources:`.
 - `jadpo package import` for `smithy`, `postman`, `har` and `dts`. They
   are `toolchain.not_built_yet` until first needed.
 
@@ -2117,8 +2119,8 @@ read yet (`toolchain.not_built_yet`).
 <!-- topic: commands-for-services-calls-email-and-stored-data -->
 
 These commands change a feature flag while your app runs, show what your app
-sent outside while you develop it, the provider calls and the email, reach
-the files it keeps, and check a deploy before it happens.
+sent outside while you develop it, the provider calls and the email, and
+reach the files it keeps.
 
 | Command | Does |
 |---|---|
@@ -2132,8 +2134,6 @@ the files it keeps, and check a deploy before it happens.
 | `jadpo logs` | The events the app logged under `jadpo dev` |
 | `jadpo email` | The dev inbox and the sending domain's records |
 | `jadpo files` | Lists, reads and copies a store's files |
-| `jadpo batches` | Lists batch runs; `show`, `cancel` |
-| `jadpo runs unfinished --build <build id>` | Lists the multi-step runs a deploy would stop |
 | `jadpo manifest send` | Gives the monitoring product each build's manifest |
 
 ### `jadpo flags`
@@ -2391,6 +2391,24 @@ file is `cli.files_arguments`, with the nearest, and a store that can't be
 reached, read or written, or whose settings have no value here, is
 `files.unavailable`.
 
+Not built yet:
+
+- `jadpo dev grants add <connection> --owner <id>`, which makes a fake
+  OAuth grant for local development ([OAuth grants](11-integrations.md#oauth-grants)).
+
+## Commands for batches, deploys and search indexes
+<!-- topic: commands-for-batches-deploys-and-search-indexes -->
+
+These commands act on what a running app keeps in its database: its batch
+runs, the runs a deploy would stop, and the index a search engine keeps
+an entity's words in.
+
+| Command | Does |
+|---|---|
+| `jadpo batches` | Lists batch runs; `show`, `cancel` |
+| `jadpo runs unfinished --build <build id>` | Lists the multi-step runs a deploy would stop |
+| `jadpo search reindex <Entity>` | Rebuilds an entity's index in its search engine |
+
 ### `jadpo batches`
 
 Shows the app's batch runs, its file reads and writes and its
@@ -2450,12 +2468,42 @@ each running batch run whose call the build changes, which fails. A footer
 and one hint follow. `--url` and `--store` work as for `jadpo deliveries`
 (`runs.unavailable`).
 
-Not built yet:
+### `jadpo search reindex`
 
-- `jadpo dev grants add <connection> --owner <id>`, which makes a fake
-  OAuth grant for local development ([OAuth grants](11-integrations.md#oauth-grants)).
-- `jadpo search reindex`, which rebuilds a search index from the
-  database ([Search](16-built-in-services.md#search)).
+Rebuilds the index a search engine keeps an entity's words in, from the
+entity's records ([An engine instead of PostgreSQL](16-built-in-services.md#an-engine-instead-of-postgresql)):
+after the index was emptied, on a new index, or when it fell out of step.
+It takes `--json`.
+
+- It sends each record's document, a page at a time in `id` order,
+  through the connection the entity's `search:` names, as the app keeps
+  it after each commit: the searched fields and the tenancy reference,
+  never another field. Once the engine has answered it reads the record
+  again, and sends one that changed meanwhile again, or takes out one that
+  went, an erasure among them. A record erased before is gone, so it is
+  never sent.
+- The engine's address and credential are the connection's settings, read
+  as `jadpo dev` reads them, the environment over `.env.local`; the
+  database is `--url`'s, the store's connection's setting's, or a running
+  `jadpo dev`'s.
+- It never empties the index first: the `search` capability has no
+  operation to list or clear one, and the document of a record deleted
+  was taken out by the delivery its deletion made. To start from nothing,
+  empty or make the index with the engine's own tools first.
+
+```text
+$ jadpo search reindex Product
+✓ Rebuilt the index of `Product`  1,204 records sent to `products_index`
+```
+
+A record that went while its document was out, or before it was sent,
+is counted after the records sent, as gone since and taken out. An entity the project doesn't declare,
+or doesn't search in an engine, is `cli.search_arguments`, with the
+nearest. A setting the connection reads that nothing gives, a database
+it can't reach or read, and an engine that refuses or can't be reached
+are `search.reindex_failed`: it stops at the first refusal, saying how
+many records were sent, and since sending a record again changes nothing,
+it can be run again from the start.
 
 ## Commands for services run beside the app
 <!-- topic: commands-for-services-run-beside-the-app -->
@@ -4787,6 +4835,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `index.accept_source_write_failed` | `schema index-accept` | Recommended index could not be written to source |
 | `index.recommendation_field_missing` | `schema index-accept` | Recommended field no longer exists |
 | `index.recommendation_unknown` | `schema index-accept` | Index recommendation is not current |
+| `install.call_broken` | `check` | A change to the app's API breaks a call another app in the same repository makes through the package it made from that API ([Installing errors](11-integrations.md#installing-errors)) |
 | `install.fetch_failed` | `package add`, `update` | Installing a package couldn't read its git repository, or found no release there at the tag you gave, or couldn't read another Jadpo app's API ([Installing errors](11-integrations.md#installing-errors)) |
 | `install.in_use` | `package remove` | A package `jadpo package remove` was asked to remove is still brought in by the app's code ([Installing errors](11-integrations.md#installing-errors)) |
 | `install.link_refused` | `check`, `test` in CI | A package is linked to a checkout in a CI run or a production build ([Installing errors](11-integrations.md#installing-errors)) |
@@ -4966,6 +5015,7 @@ other commands replace.
 | `cli.schema_rename_arguments` | `schema` | Schema rename command has invalid arguments |
 | `cli.schema_snapshot_arguments` | `schema` | Schema snapshot command requires an output path |
 | `cli.schema_sql_arguments` | `schema` | Schema SQL command has invalid arguments |
+| `cli.search_arguments` | `search` | A `jadpo search` command names no action or one it doesn't have, or an entity the project doesn't declare or doesn't search in an engine |
 | `cli.seed_arguments` | `seed` | A `jadpo seed` command names no seed, one the project doesn't have, or more than one |
 | `cli.services_arguments` | `services` | A `jadpo services` command names an action it doesn't have, a service the app doesn't run, or an option its action doesn't take |
 | `cli.signal_handler_failed` | `dev` | SIGTERM and ctrl-c couldn't be watched, so `jadpo dev` runs without them, and a signal ends it at once |
@@ -5016,6 +5066,7 @@ against one.
 | `schedules.no_tick` | `schedules run`, `deliveries retry` | A schedule was run by hand against a deployment, and no tick of the app picked the run up in time, so nothing ran |
 | `schedules.run_failed` | `schedules run`, `deliveries retry` | A schedule run by hand ended in a failure, or its run on the app never ended |
 | `schedules.unavailable` | `schedules`, `deliveries retry`, `why` | The app's schedules couldn't be read from their database, because it can't be reached or has no table for them yet |
+| `search.reindex_failed` | `search reindex` | An entity's index couldn't be rebuilt in its engine, because nothing sets the engine's settings, the database or the engine can't be reached, or the engine refused a record |
 | `seed.failed` | `seed` | A seed `jadpo seed` ran stopped at a call that failed or faulted, and the calls before it stay in the database |
 | `seed.production_refused` | `seed` | A seed was run against a database that isn't on this machine, which may be production |
 | `seed.unavailable` | `seed` | The database a seed runs against couldn't be reached, so nothing was run |
@@ -5035,7 +5086,7 @@ Each row says what is built and what is specified but not built yet.
 | Error messages | Built: one error per mistake, in the field order [Error messages](#error-messages) gives, `impact` only when it says something, edits on the next step where one exists, and help links to each error's page on the site. |
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
-| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `dev grants`, `search reindex`, `console` and `mcp`. |
+| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `dev grants`, `console` and `mcp`. |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init` ([Generated CI](#generated-ci)). |

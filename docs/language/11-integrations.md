@@ -6895,18 +6895,121 @@ tell what made the call.
 
 ### When the other app changes
 
-An additive change to the other API regenerates as a minor version
-through `jadpo package update`, and `jadpo check` says when yours is out
-of date. A breaking change, which already needs an acceptance in the
-other app ([The public API record](07-http.md#the-public-api-record)),
+An additive change to the other API makes the package again as a minor
+version through `jadpo package update`, and `jadpo check` says when yours
+is out of date. A breaking change, which already needs an acceptance in
+the other app ([The public API record](07-http.md#the-public-api-record)),
 becomes a new major version, installed side by side while callers move.
+In one repository, `jadpo check` in the called app also names each call
+of the other apps that a change breaks, before it merges.
 
-In one repository, `jadpo check` in the called app reads the other apps'
-locks and reports which of their calls a change breaks, before it merges.
+The shop calls the depot through its package, as it calls any provider:
 
-> Making a package from another app again, through `jadpo package
-> update`, and reporting breaks across apps aren't built yet: `update`
-> of a package whose source is `app` is `toolchain.not_built_yet`.
+`domains/orders/actions/send_parcel.jadpo`:
+
+```jadpo check project=app-events file=domains/orders/actions/send_parcel.jadpo
+use app { depot }
+use packages/depot
+
+/// Asks the depot to ship a parcel.
+action send_parcel(request: Depot.ShipRequest) -> Unit {
+    depot.parcels.create(request)
+}
+```
+
+`jadpo package update depot` reads the depot's API again, from the
+folder or address its lock line names, and makes the package again. How
+the API changed since the package was made decides the version, judged as
+the depot's own `jadpo check` judges it
+([Breaking changes](07-http.md#breaking-changes)):
+
+- **Nothing changed:** the package is up to date.
+- **An additive change**, such as a new route or a field callers may leave
+  out, is the next minor version, `1.1.0`, in place of the one installed.
+  A change to descriptions alone is the next patch.
+- **A breaking change**, which already needs an acceptance in the depot,
+  is a new major version, `Depot.v2` at `2.0.0`, installed beside
+  `Depot.v1` from the same source while callers move
+  ([Two versions side by side](#two-versions-side-by-side-lazy-loading-and-the-package-cache)).
+
+Here the depot's `ShipRequest` gains a field callers must send:
+
+```jadpo fragment
+// ../depot/domains/shipping/types/ship_request.jadpo
+type ShipRequest = Input {
+    tracking_code: TrackingCode
+    /// How heavy the parcel is, in grams.
+    weight_grams: Int {
+        min: 1
+    }
+}
+```
+
+The update lists each break, and each of the shop's calls it breaks:
+
+```text
+$ jadpo package update depot
+✓ Added Depot.v2 2.0.0 beside Depot.v1
+    folder  packages/depot/v2
+    source  app ../depot
+    read    exactly, from its x-jadpo fields
+
+  Breaks since Depot.v1 1.0.0
+    + ShipRequest.weight_grams  callers must send it
+
+  Calls to move to Depot.v2
+    ~ depot.parcels.create      domains/orders/actions/send_parcel.jadpo:6
+
+✓ package added  Depot.v2 2.0.0 · 1 break · 1 call to move
+
+→ jadpo check  lists what to move to Depot.v2
+```
+
+While both are held, every name through the package carries its version
+(`Depot.v2.ShipRequest`). Point the connection's `package:` at
+`Depot.v2`, move each call, then `jadpo package remove Depot.v1`. `update
+--plan` shows the same and changes nothing. An app with several APIs that
+the lock names none of is given `--api <name>`.
+
+`jadpo check` says when a package made from another app's folder is out
+of date, as an alert, since what was installed still compiles:
+
+```text
+▲ alert  `Depot.v1` 1.0.0 is out of date: `../depot`'s API has changed
+  since it was made, and `jadpo package update depot` makes it again
+```
+
+It compares the document the other app's code gives now, when that app
+checks, with the one the package was made from. A package made from an
+address isn't compared, since `jadpo check` never goes online, and an
+older major version held beside a newer one is meant to be behind.
+
+**In one repository**, `jadpo check` in the called app reads the other
+apps' locks and reports which of their calls a change breaks, before it
+merges. For each package another app in the same git repository made
+from this app's folder that is out of date, it compares that package with
+the one the API makes now, and names each call the change breaks
+([`install.call_broken`](../errors/install.call_broken.md)). The depot's
+check, beside the acceptance its breaking change needs:
+
+```text
+✗ error  This change breaks `../shop`'s call to `parcels.create`
+  --> ../shop/domains/orders/actions/send_parcel.jadpo:6:5
+   │
+ 6 │     depot.parcels.create(request)
+   │     ^^^^^^^^^^^^^^^^^^^^ through Depot.v1 1.0.0
+  reason  `../shop` calls it through the package it made from this app's API,
+          and callers must now send `ShipRequest.weight_grams`.
+  next    Keep the API as it was, or run `jadpo package update depot` in
+          `../shop` and move this call to the new major version it adds, in
+          this change (agent)
+  rule    install.call_broken
+```
+
+Making the shop's package again in the same change, and moving its call,
+clears it: a package made from the API as it is now has nothing broken.
+Only calls are named; a subscriber to an event whose payload breaks finds
+it when its package is made again.
 
 
 ## Capabilities
@@ -10164,6 +10267,7 @@ package's name, as its types are.
 | Connections to packages and the network report | Built. |
 | Lazy loading, the package cache and two versions side by side | Built. |
 | The OpenAPI importer, and the scoped review of an import's types | Built. |
+| [Packages from other Jadpo apps](#packages-from-other-jadpo-apps): `add` in one step, `update` making one again, `jadpo check`'s alert when one is out of date and the called app's report of the calls a change breaks | Built. |
 | Provider calls, decoding, `wire_parts:` and retries | Built, with the provider's request ID from `request_id_header:` on each call's span ([How provider calls are made](#how-provider-calls-are-made)). |
 | A provider's failures read by `wire_status:` and `wire_name:` ([A provider's failures](#a-providers-failures)) | Built. |
 | Walking a list operation's pages with `batches.each` or a file helper's write ([Pages of results](#pages-of-results)) | Partly built: both walk the list a page at a time. Not built yet: a `batches.each` whose `each:` action makes outside calls ([Jobs and events](12-jobs-and-events.md#walking-records-or-a-providers-list-batcheseach)). |
@@ -10200,8 +10304,8 @@ an action of one name and a public action that emits
 (`package.action_invalid`), subscribing to a non-public event
 (`package.not_public`) and package code reading the app
 (`package.reads_app`) under "Package errors"; a
-surface that differs at install and a link in CI under "Installing
-errors"; a decoder that fails on a recording and a field's `decode:` and
+surface that differs at install, a link in CI and a call another app
+makes that a change breaks under "Installing errors"; a decoder that fails on a recording and a field's `decode:` and
 `encode:` that don't round-trip under "Recording errors"; a connection's
 keys, a host a service asks for that its connection doesn't grant, and a
 call through an OAuth grant outside its connection's scopes or naming no
@@ -10407,13 +10511,14 @@ public type SlotTaken = Failure {
 
 > The installing commands report these, and change
 > nothing when they do; `jadpo check` and `jadpo test` report a link in
-> CI. Like the publishing errors below they come from running a command,
+> CI, and `jadpo check` a call another app makes that a change breaks. Like the publishing errors below they come from running a command,
 > so [Command errors](14-tooling.md#command-errors) lists them too.
 
 - [`install.surface_mismatch`](../errors/install.surface_mismatch.md)
 - [`install.fetch_failed`](../errors/install.fetch_failed.md)
 - [`install.in_use`](../errors/install.in_use.md)
 - [`install.link_refused`](../errors/install.link_refused.md)
+- [`install.call_broken`](../errors/install.call_broken.md)
 
 
 ### Recording errors

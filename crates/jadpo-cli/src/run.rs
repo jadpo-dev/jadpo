@@ -612,6 +612,8 @@ pub fn spinner(args: &[String], env: &Environment) -> jadpo_term::Spinner {
         (Some("migrate"), Some("apply")) => "Applying migrations",
         // Against a deployment it waits for the app's tick (chunk 6.2d).
         (Some("schedules"), Some("run")) => "Running the schedule",
+        // Each record sent says how far it has got (chunk C4b).
+        (Some("search"), Some("reindex")) => "Rebuilding the index",
         // A schedule's run retried waits for the app's tick (chunk 6.12).
         (Some("deliveries"), Some("retry" | "resolve")) => "Acting on it",
         _ => "",

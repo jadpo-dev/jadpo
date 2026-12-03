@@ -110,6 +110,7 @@ Production
   batches       Watch and stop batch runs     list, show, cancel
   privacy       List data requests            requests
   manifest      Send manifests to monitoring  send, protocol
+  search        Rebuild a search index        reindex
   runs          Check runs before a deploy    unfinished
 
 Set up
@@ -212,6 +213,7 @@ Production
   batches       Watch and stop batch runs     list · show · cancel
   privacy       List data requests            requests
   manifest      Send manifests to monitoring  send · protocol
+  search        Rebuild a search index        reindex
   runs          Check runs before a deploy    unfinished
 
 Set up
@@ -411,6 +413,7 @@ fn help_json_is_the_whole_command_reference() {
             "batches",
             "privacy",
             "manifest",
+            "search",
             "runs",
             "new",
             "config",
@@ -912,6 +915,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "batches\tWatch and stop batch runs",
             "privacy\tList data requests",
             "manifest\tSend manifests to monitoring",
+            "search\tRebuild a search index",
             "runs\tCheck runs before a deploy",
             "new\tStart a project",
             "config\tCheck and set local settings",

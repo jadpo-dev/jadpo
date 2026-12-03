@@ -36,13 +36,13 @@ use jadpo_value::Value;
 
 use crate::support::fake_provider::FakeProvider;
 
-fn write(root: &Path, path: &str, text: &str) {
+pub(crate) fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("folders");
     fs::write(path, text).expect("write");
 }
 
-fn jadpo(cwd: &Path, args: &[&str]) -> Output {
+pub(crate) fn jadpo(cwd: &Path, args: &[&str]) -> Output {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
     if let Ok(url) = std::env::var("JADPO_TEST_DATABASE_URL") {
@@ -53,7 +53,7 @@ fn jadpo(cwd: &Path, args: &[&str]) -> Output {
 
 /// The OpenSearch package as this repository holds it, each file under
 /// `under`.
-fn package(under: &str) -> Vec<(String, String)> {
+pub(crate) fn package(under: &str) -> Vec<(String, String)> {
     fn walk(from: &Path, under: &str, out: &mut Vec<(String, String)>) {
         let mut entries: Vec<_> = fs::read_dir(from)
             .expect("a folder")
@@ -80,9 +80,9 @@ fn package(under: &str) -> Vec<(String, String)> {
     files
 }
 
-const HOME: &str = "shared/providers/open_search/v1";
+pub(crate) const HOME: &str = "shared/providers/open_search/v1";
 
-const CONFIG: &str = "config {\n    database_url: PostgresUrl\n    search_host: Url {\n        default: \"https://search.invalid\"\n    }\n    search_token: Text {\n        secret: true\n    }\n}\n";
+pub(crate) const CONFIG: &str = "config {\n    database_url: PostgresUrl\n    search_host: Url {\n        default: \"https://search.invalid\"\n    }\n    search_token: Text {\n        secret: true\n    }\n}\n";
 
 /// Area 16's "Search and policy", its notes searched in OpenSearch: each
 /// member reads only their own, and Bob's note, which uses the word three
@@ -252,7 +252,7 @@ fn shelved() -> Vec<(String, String)> {
 }
 
 /// When the test starts: 2026-10-19T09:00:00Z.
-const T0: i64 = 1_792_400_400_000;
+pub(crate) const T0: i64 = 1_792_400_400_000;
 
 struct Loaded {
     _root: PathBuf,
@@ -304,7 +304,7 @@ fn load(name: &str, host: &str) -> Option<Loaded> {
 }
 
 /// The package driver for `notes_index`, over this machine's HTTP.
-fn through_open_search(harness: &Harness) -> Faked<&Harness> {
+pub(crate) fn through_open_search(harness: &Harness) -> Faked<&Harness> {
     let driver: Rc<dyn Capability> = Rc::new(jadpo_drivers::package::JsonHttp::new(
         jadpo_host_native::fetch::NativeFetch::new(),
     ));
@@ -313,7 +313,7 @@ fn through_open_search(harness: &Harness) -> Faked<&Harness> {
 
 /// Runs the callable called `name` with `args` on `host`, giving the work
 /// it left for after its response.
-async fn act(
+pub(crate) async fn act(
     harness: &Harness,
     host: &dyn Host,
     program: &Program,
@@ -327,7 +327,7 @@ async fn act(
 }
 
 /// The `id` of the note `outcome` gave.
-fn id_of(outcome: &Outcome) -> String {
+pub(crate) fn id_of(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Value(Value::Record(record)) => match record.get("id") {
             Some(Value::Uuid(id) | Value::Text(id)) => id.to_string(),
