@@ -28,6 +28,21 @@ use jadpo_value::Value;
 /// single-threaded by design (§2.6), so nothing it awaits needs `Send`.
 pub type LocalFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
 
+/// The future `make` makes, made in this function's own frame and boxed,
+/// so the async function awaiting it keeps a pointer in its frame rather
+/// than the future whole. Unoptimised, as tests are built, each future an
+/// async function makes takes room of its own in that function's frame,
+/// held for as long as anything below it runs, so a route's or a
+/// delivery's deepest work would sit on megabytes of such frames.
+/// `Box::pin(f(..))` in an async function doesn't help, as `f(..)`'s
+/// future is made in its frame first. What a route and a delivery run is
+/// held to 1 MiB of stack by the settle test
+/// (`crates/jadpo-cli/tests/settle.rs`).
+#[inline(never)]
+pub fn boxed<'a, F: Future + 'a>(make: impl FnOnce() -> F) -> LocalFuture<'a, F::Output> {
+    Box::pin(make())
+}
+
 /// Why a store refused, as every driver classifies it (§2.6), so
 /// executors and targets agree on what happened.
 #[derive(Clone, Debug, PartialEq, Eq)]
