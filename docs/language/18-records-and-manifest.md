@@ -34,7 +34,7 @@ it.
 | Identity registry | What each renamed thing was born as | `database/identities.jadpo_record` | Yes | `jadpo fmt --layout`, `jadpo rename` and `jadpo domain …` | the compiler, `migrate`, `incident` |
 | Translation sources | For each locale and message, a hash of the default wording it was translated from, and each acceptance ([Translations as messages](10-configuration-and-time.md#translations-as-messages)) | `translations/sources.jadpo_record` in each translations folder | Yes | `jadpo translations update`, `import`, `accept` | `check`, `translations missing`, `approval` |
 | Package surface | An installed package's public surface, each entry pointing at its file ([External services](11-integrations.md)) | `packages/<name>/<version>/surface.jadpo_record` | Yes, with the package | `jadpo package check`; verified by `jadpo package add` and `update` | `check`, `package show`, reviewers, the registry |
-| Lock | Each installed package's version, digest and source: `registry`, `git` (repository, tag and commit), `path` or `link`; and the Jadpo release the project runs with, when it is pinned | `jadpo.lock` | Yes | `jadpo package add`, `update`, `remove`, `link`, `unlink`; `jadpo toolchain pin`, `unpin` | `check`, `build`, and every command, to choose the Jadpo that runs it |
+| Lock | Each installed package's version, digest and source: `registry`, `git` (repository, tag and commit), `path`, `app` (another Jadpo app's folder or address) or `link`; and the Jadpo release the project runs with, when it is pinned | `jadpo.lock` | Yes | `jadpo package add`, `update`, `remove`, `link`, `unlink`; `jadpo toolchain pin`, `unpin` | `check`, `build`, and every command, to choose the Jadpo that runs it |
 | Suggestions kept quiet and taught | The suggestions a team ignored, and the patterns it taught `jadpo suggest` ([Suggestions](14-tooling.md#suggestions)) | `ignored_suggestions.jadpo_record`, `taught_suggestions.jadpo_record` | Yes | `jadpo suggest ignore`, `jadpo suggest found` | `suggest` |
 | Acceptances | A person's decision to allow listed changes | `acceptances/` | Yes | drafted by `jadpo acceptance new`; the reason by a person | `check`, `approval` |
 | Manifest | The application graph: every node with its source place, edges, routes, schedules, hosts, policy, thresholds | `build/manifest.json` | No | `check` | every report, `approval`, `incident`, `inspect`, console, MCP |
@@ -275,8 +275,10 @@ What some entries hold:
   tag's commit: `package AcmeCouriers.v1 version 1.4.0 git
   github.com/acme/acme-couriers tag v1.4.0 commit <40 hex> digest
   sha256:<64 hex>`. A `registry` source is
-  `version <v> registry @<publisher>/<name> digest <d>`, and a `path` source is
-  `version <v> path <folder> digest <d>`. A `link` is a live folder, so
+  `version <v> registry @<publisher>/<name> digest <d>`, a `path` source is
+  `version <v> path <folder> digest <d>`, and an `app` source is `version <v> app <folder or
+  address> digest <d>`, with `api <name>` before `digest` when `--api`
+  named one. A `link` is a live folder, so
   it has no version or digest: `package AcmePricing.v2 link
   ../acme-pricing`. Versions are written like `1.4.0`, with an optional
   pre-release. A commit is 40 or 64 lower-case hex digits. Lines sort by

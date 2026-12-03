@@ -422,16 +422,7 @@ work below (Richard, 2026-11-08).
      through a package's fake and keeps it with `put`, on both executors.
      Rows: area 16, "Documents"; area 1, "`application { }`'s sections";
      area 13, "Integration fakes".
-   - [ ] **K9 Another Jadpo app's package in one step** `opus · high`: area
-     11, "Packages from other Jadpo apps" and "How the OpenAPI importer
-     reads a document"; area 7, "The `x-jadpo` fields"; area 14, "`jadpo
-     package add`". `jadpo package add ../orders` and `jadpo package add
-     <url>` from a document an API serves, and the importer reading
-     `x-jadpo-events`, so the package carries the events the other app
-     publishes and their signing scheme. Done when one page example's app
-     installs another's package in one step and receives its published
-     event.
-     Rows: area 7, "`x-jadpo-events`"; area 14, "Commands".
+   - [x] **K9 Another Jadpo app's package in one step**: area 11, "Packages from other Jadpo apps" and "How the OpenAPI importer reads a document", and its notes' decisions of 2026-12-02; area 7, "The `x-jadpo` fields"; area 14, "`jadpo package add`"; area 18, "Checking a record".
    - [ ] **K10 Breaks across apps** `opus · high` after K9: area 11, "When
      the other app changes". In one repository, `jadpo check` in the called
      app reads the other apps' locks and reports which of their calls a

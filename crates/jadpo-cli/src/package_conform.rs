@@ -963,7 +963,8 @@ pub(crate) fn place(
         Some(
             jadpo_db::Source::Registry { version, .. }
             | jadpo_db::Source::Git { version, .. }
-            | jadpo_db::Source::Path { version, .. },
+            | jadpo_db::Source::Path { version, .. }
+            | jadpo_db::Source::App { version, .. },
         ) => version.clone(),
         _ => "0.0.0".to_string(),
     };

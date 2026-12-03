@@ -294,7 +294,8 @@ fn lock(before: Option<&str>, text: &str, added: &[(usize, String)]) -> Option<F
 
 /// What identifies an installed release, and its digest: a registry
 /// release by its name and version, a git one by its repository, version
-/// and commit. A folder or a link is installed again from what it holds.
+/// and commit. A folder, another app or a link is installed again from
+/// what it holds now.
 fn release(locked: &Locked) -> Option<(String, &str)> {
     match &locked.source {
         Source::Registry {
@@ -309,6 +310,6 @@ fn release(locked: &Locked) -> Option<(String, &str)> {
             digest,
             ..
         } => Some((format!("git {repository} {version} {commit}"), digest)),
-        Source::Path { .. } | Source::Link { .. } => None,
+        Source::Path { .. } | Source::App { .. } | Source::Link { .. } => None,
     }
 }

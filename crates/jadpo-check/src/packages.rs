@@ -1619,7 +1619,8 @@ fn locked(
     let digest = match &line.source {
         Source::Registry { digest, .. }
         | Source::Git { digest, .. }
-        | Source::Path { digest, .. } => digest,
+        | Source::Path { digest, .. }
+        | Source::App { digest, .. } => digest,
         Source::Link { .. } => return,
     };
     let now = digest_of(db, project, home);
@@ -1659,7 +1660,7 @@ fn locked(
         licence_span: Some(span),
     }) = index
         && licence == PROPRIETARY
-        && !matches!(line.source, Source::Git { .. })
+        && !matches!(line.source, Source::Git { .. } | Source::App { .. })
     {
         out.push(
             Diagnostic::new(
@@ -1670,7 +1671,7 @@ fn locked(
                 ),
             )
             .at(span.clone(), "proprietary")
-            .reason("Only a package installed from git, a company's private package, may be `Licence.proprietary`; the registry and other sources carry packages others may use.")
+            .reason("Only a company's private package may be `Licence.proprietary`: one installed from git, or made from another Jadpo app's API; the registry and other sources carry packages others may use.")
             .next("Install the package from its git repository, or publish it under one of the open licences"),
         );
     }

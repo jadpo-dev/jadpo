@@ -342,6 +342,19 @@ fn lock_entries(db: &dyn Db, project: Project) -> Vec<Node> {
                 None,
                 Some(digest.clone()),
             ),
+            Source::App {
+                version,
+                from,
+                digest,
+                ..
+            } => (
+                Some(version.clone()),
+                "app",
+                Some(from.clone()),
+                None,
+                None,
+                Some(digest.clone()),
+            ),
             Source::Link { path } => (None, "link", Some(path.clone()), None, None, None),
         };
         let own_source = location
