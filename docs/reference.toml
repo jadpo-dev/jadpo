@@ -811,6 +811,9 @@ topics = [
   "capabilities",
   "built-in-service-capabilities",
 ]
+details = [
+  "proving-a-package-works",
+]
 
 [[group.page]]
 id = "using-packages"
