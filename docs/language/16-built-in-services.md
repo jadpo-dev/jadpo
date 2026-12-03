@@ -2865,7 +2865,7 @@ naming the variable to set.
   with `jadpo.kind` `schedule` or `subscriber`, and its failure
   `jadpo.failures`, by `jadpo.name` as a threshold names it
   (`home.census`); a due run's
-  lateness, its start less its due time, is `jadpo.schedule.lateness`.
+  lateness, its start less its due time, is `jadpo.schedule.delay`.
   Each tick adds its own: each schedule's skipped ticks
   (`jadpo.schedule.skipped`, by `jadpo.reason`), the deliveries waiting
   for each subscriber and how long the oldest has waited since its event

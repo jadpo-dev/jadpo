@@ -1164,7 +1164,7 @@ pub(crate) async fn run_claimed(
         let invocation = crate::telemetry::Invocation {
             what: crate::telemetry::What::Schedule {
                 key: &schedule.key,
-                lateness_ms: now.saturating_sub(due_slot),
+                delay_ms: now.saturating_sub(due_slot),
                 by_hand: reason == Some(BY_HAND),
             },
             trace: Some(trace),

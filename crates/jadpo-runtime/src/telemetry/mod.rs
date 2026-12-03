@@ -559,7 +559,7 @@ pub enum What<'a> {
     /// it has no due time of its own.
     Schedule {
         key: &'a str,
-        lateness_ms: i64,
+        delay_ms: i64,
         by_hand: bool,
     },
     /// A delivery's attempt (area 12, "How a delivery runs"; chunk O7), by

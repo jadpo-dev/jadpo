@@ -661,7 +661,7 @@ pub fn metrics(resource_of: &Resource, invocation: &Invocation<'_>, plan: Plan<'
         // A schedule's run or a delivery (chunk O7): its duration as a
         // threshold reads it, by kind, name and outcome, with a bucket at
         // each duration a threshold on it names; its failure, whether its
-        // own or the runtime's; and a due run's lateness.
+        // own or the runtime's; and a due run's delay.
         What::Schedule { key, .. } | What::Delivery { key, .. } => {
             let kind = invocation.what.kind().unwrap_or_default();
             let name = super::qualified_name(invocation.program, key);
@@ -696,17 +696,17 @@ pub fn metrics(resource_of: &Resource, invocation: &Invocation<'_>, plan: Plan<'
                 );
             }
             if let What::Schedule {
-                lateness_ms,
+                delay_ms,
                 by_hand: false,
                 ..
             } = invocation.what
             {
                 metrics.histogram(
-                    LATENESS,
+                    DELAY,
                     "s",
                     vec![text("jadpo.name", name)],
-                    lateness_ms.max(0) as f64 / 1000.0,
-                    &LATENESS_BOUNDS_S,
+                    delay_ms.max(0) as f64 / 1000.0,
+                    &DELAY_BOUNDS_S,
                 );
             }
         }
@@ -815,11 +815,11 @@ pub fn metrics(resource_of: &Resource, invocation: &Invocation<'_>, plan: Plan<'
     }] })
 }
 
-/// A due schedule run's lateness, its start less its due time (area 12,
+/// A due schedule run's delay, its start less its due time (area 12,
 /// "Watching schedules"; chunk O7), and the bounds it is kept in, in
 /// seconds: a minute's tick runs a schedule within the minute it is due.
-pub const LATENESS: &str = "jadpo.schedule.lateness";
-pub const LATENESS_BOUNDS_S: [f64; 11] = [
+pub const DELAY: &str = "jadpo.schedule.delay";
+pub const DELAY_BOUNDS_S: [f64; 11] = [
     0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 900.0, 3600.0,
 ];
 

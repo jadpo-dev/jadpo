@@ -7,7 +7,7 @@
 //! and by a Worker's cron under workerd in `workers/telemetry.rs`, both
 //! send the collector double on this machine the same things: a span of
 //! its own for each schedule run and for the delivery, the delivery's a
-//! span of the round's trace; each run's duration, lateness and failure,
+//! span of the round's trace; each run's duration, delay and failure,
 //! the delivery's duration and failure, the queue of deliveries waiting
 //! and a paused schedule's skipped tick as metrics; and the alert
 //! `sweeping` raised as a log event. None of it carries who the chore was
@@ -259,7 +259,7 @@ pub(crate) fn reaches_the_collector(
     assert_eq!(remind["parentSpanId"], delivery["spanId"]);
 
     // Each run's and the delivery's duration by kind, name and outcome, as
-    // a threshold reads them; the due run's lateness; the failures.
+    // a threshold reads them; the due run's delay; the failures.
     let sent = metrics(&parts(&received, "/v1/metrics"));
     let durations = points(&sent, "jadpo.run.duration");
     for (kind, name, outcome) in [
@@ -276,11 +276,11 @@ pub(crate) fn reaches_the_collector(
             "no duration for {kind} {name} {outcome}: {durations:#?}"
         );
     }
-    let lateness = points(&sent, "jadpo.schedule.lateness");
-    let late = lateness
+    let delays = points(&sent, "jadpo.schedule.delay");
+    let late = delays
         .iter()
         .find(|point| text(&point["attributes"], "jadpo.name") == Some("home.round"))
-        .expect("the round's lateness");
+        .expect("the round's delay");
     // Due three minutes before the tick that ran it.
     assert!(late["min"].as_f64().unwrap_or_default() >= 170.0, "{late}");
     let failures = points(&sent, "jadpo.failures");
