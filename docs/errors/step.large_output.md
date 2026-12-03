@@ -357,7 +357,7 @@ public type Payment = Object {
 }
 ```
 
-```jadpo check project=e-step-large-output-fix-1 file=shared/providers/acme_pay/v1/types/reference.jadpo hidden
+```jadpo check project=e-step-large-output-fix-1 file=shared/providers/acme_pay/v1/types/reference.jadpo hidden migrate=initial
 /// Acme Pay's reference for a record.
 public type Reference = Text {
     max_length: 40
