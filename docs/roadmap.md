@@ -414,35 +414,13 @@ work below (Richard, 2026-11-08).
      through a package's fake and keeps it with `put`, on both executors.
      Rows: area 16, "Documents"; area 1, "`application { }`'s sections";
      area 13, "Integration fakes".
-   - [ ] **K9 Another Jadpo app's package in one step** `opus · high`: area
-     11, "Packages from other Jadpo apps" and "How the OpenAPI importer
-     reads a document"; area 7, "The `x-jadpo` fields"; area 14, "`jadpo
-     package add`". `jadpo package add ../orders` and `jadpo package add
-     <url>` from a document an API serves, and the importer reading
-     `x-jadpo-events`, so the package carries the events the other app
-     publishes and their signing scheme. Done when one page example's app
-     installs another's package in one step and receives its published
-     event.
-     Rows: area 7, "`x-jadpo-events`"; area 14, "Commands".
+   - [x] **K9 Another Jadpo app's package in one step**: area 11, "Packages from other Jadpo apps" and "How the OpenAPI importer reads a document", and its notes' decisions of 2026-12-02; area 7, "The `x-jadpo` fields"; area 14, "`jadpo package add`"; area 18, "Checking a record".
    - [ ] **K10 Breaks across apps** `opus · high` after K9: area 11, "When
      the other app changes". In one repository, `jadpo check` in the called
      app reads the other apps' locks and reports which of their calls a
      change breaks, before it merges. Done when a breaking change to one
      app's API names the other app's call.
-   - [ ] **K11 Services run by Jadpo** `opus · high`: area 11, "Running a
-     service in a container" and "Services"; area 18, "Acceptances"; area
-     17, "Packages and services that need a person". A package's `runs:`
-     (image by digest, port, `asks:`), the connection's `outbound:` grants
-     with `NetworkChange.host_added`, a new or changed image's
-     `PackageChange.service_image`, the two mistakes area 11 lists as not
-     reported yet (an image not accepted, an `asks:` host not granted), the
-     three settings Jadpo always applies, a private network and the address
-     handed to the connection, through any engine serving the
-     Docker-compatible API, `jadpo dev` starting the services, and tests
-     keeping fakes. Done when `jadpo dev` starts a stateless service an
-     example's package declares and the app calls it.
-     Rows: area 11, "Services (`runs:`)"; area 18, "Acceptances"; area 17,
-     "`jadpo approval`"; area 14, "Commands".
+   - [x] **K11 Services run by Jadpo**: [Running a service in a container](language/11-integrations.md#running-a-service-in-a-container) and [how `jadpo dev` runs one](language/11-integrations.md#how-jadpo-dev-runs-a-service), [Acceptances](language/18-records-and-manifest.md#acceptances), [`connection.asks_not_granted`](errors/connection.asks_not_granted.md), and the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [ ] **K11b `jadpo services` and services in production** `opus · high`
      after K11: area 11, "Services"; area 14, "Commands for services, calls,
      email and stored data", "A native deployable" and "A Workers
@@ -453,6 +431,18 @@ work below (Richard, 2026-11-08).
      call to it in the request's trace; and a Workers connection giving
      `host:`. Done when a native deployable runs and restarts its service.
      Rows: area 11, "Services (`runs:`)"; area 14, "Commands".
+   - [ ] **K11c A service reaching the hosts it is granted** `opus · high`
+     **needs a maintainer** after K11b: how a service run by Jadpo reaches
+     the hosts its connection's `outbound:` grants, and nothing else, which
+     the Docker-compatible API can't say on its own.
+     Recommended: an egress gateway image Jadpo builds and pins in each
+     release, as it does the verifier's, on the app's network and on one
+     with a way out, answering DNS for the granted names only and passing
+     their TCP 80 and 443 through by name, so a service needs no proxy
+     setting (Gotenberg's Chromium reads none). Area 11, "Services". Done
+     when a service granted one host reaches it and no other, in `jadpo
+     dev` and a native deployable.
+     Rows: area 11, "Services (`runs:`)".
    - [ ] **K12 OAuth grants: the credential and connecting** `opus · xhigh`:
      area 11, "OAuth grants" to "Disconnecting"; area 15, "The personal-data
      report"; area 17, "Reviewing a change". The `OAuthGrant` credential

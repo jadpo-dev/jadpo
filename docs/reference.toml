@@ -870,6 +870,7 @@ details = [
 [[group.page]]
 title = "Running a service in a container"
 status = ["11-integrations: Services"]
+missing = "`jadpo services`, services in a deployable, and granted hosts reached"
 topics = [
   "running-a-service-in-a-container",
 ]

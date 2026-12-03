@@ -264,6 +264,19 @@ pub(crate) fn import(call: &Call) -> Reply {
     )
 }
 
+/// The package `document` describes, named `name` at `version`, with
+/// where it came from and its digest; why it can't be read otherwise
+/// (`jadpo package add` from another Jadpo app, chunk K9).
+pub(crate) fn read_openapi(
+    document: &serde_json::Value,
+    name: &str,
+    version: &str,
+    from: &str,
+    digest: &str,
+) -> Result<model::Package, String> {
+    openapi::read(document, name, version, from, digest).map_err(|openapi::Invalid(why)| why)
+}
+
 /// Each type the description adds whose file isn't there, matched to a
 /// type of the folder the description no longer has whose members are the
 /// same, one to one: a type renamed in code, which an import would
@@ -427,6 +440,9 @@ fn report(
     if !package.failures.is_empty() {
         rows.push(("failures".to_string(), package.failures.len().to_string()));
     }
+    if !package.events.is_empty() {
+        rows.push(("events".to_string(), events_row(package)));
+    }
     let mut screen = Screen::new();
     screen.push(Block::Status {
         outcome: Outcome::Success,
@@ -521,6 +537,9 @@ fn report(
             "failures",
         )));
     }
+    if !package.events.is_empty() {
+        facts.push(Fact::plain(count(package.events.len(), "event", "events")));
+    }
     if !findings.is_empty() {
         facts.push(Fact::plain(format!("{} to check", findings.len())));
     }
@@ -569,6 +588,7 @@ fn report(
         ),
         ("types", Json::from(package.types.len())),
         ("failures", Json::from(package.failures.len())),
+        ("events", events_json(package)),
         (
             "added",
             Json::array(added.iter().map(|what| Json::from(what.as_str()))),
@@ -597,6 +617,29 @@ fn report(
         ),
     ]);
     Reply::screen(screen, data)
+}
+
+/// The events row: how many, and the scheme they're signed with.
+pub(crate) fn events_row(package: &model::Package) -> String {
+    let n = package.events.len();
+    format!(
+        "{n}, signed as {}",
+        match package.provider.webhooks {
+            Some("standard_webhooks") => "Standard Webhooks",
+            Some(other) => other,
+            None => "nothing",
+        }
+    )
+}
+
+/// Each event as `--json` gives it: its name in code and on the wire.
+pub(crate) fn events_json(package: &model::Package) -> Json {
+    Json::array(package.events.iter().map(|(name, event)| {
+        Json::object([
+            ("name", Json::from(name.as_str())),
+            ("wire_name", Json::from(event.wire.as_str())),
+        ])
+    }))
 }
 
 /// What is left to check, grouped by what to do, each group's places
@@ -632,7 +675,7 @@ pub(crate) fn to_check(findings: &[model::Finding]) -> Option<Block> {
 }
 
 /// `Tidepool.v1` as its name and version.
-fn named(written: &str) -> Option<(String, String)> {
+pub(crate) fn named(written: &str) -> Option<(String, String)> {
     let (name, version) = written.split_once('.')?;
     let name_ok = name.starts_with(|c: char| c.is_ascii_uppercase())
         && name.chars().all(|c| c.is_ascii_alphanumeric());
@@ -649,7 +692,7 @@ fn named(written: &str) -> Option<(String, String)> {
 /// and its version's major number, or its date as `v2024_06_20`; `v1`
 /// when it gives neither, as a Jadpo application's, whose version is a
 /// hash of its record.
-fn derived(document: &serde_json::Value) -> (String, String) {
+pub(crate) fn derived(document: &serde_json::Value) -> (String, String) {
     let title = document
         .pointer("/info/title")
         .and_then(serde_json::Value::as_str)
@@ -662,6 +705,11 @@ fn derived(document: &serde_json::Value) -> (String, String) {
         .pointer("/info/version")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
+    // A Jadpo application's version is a hash of its record, which can be
+    // all digits.
+    if is_jadpo_application(document) {
+        return (name, "v1".to_string());
+    }
     let version = version.strip_prefix('v').unwrap_or(version);
     let parts: Vec<&str> = version.split(['-', '.']).collect();
     let digits = |part: &&str| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit());
@@ -678,6 +726,19 @@ fn derived(document: &serde_json::Value) -> (String, String) {
     (name, label)
 }
 
+/// Whether `document` is a Jadpo application's: one of its operations
+/// carries `x-jadpo-changes`, which every one of them does (area 7).
+pub(crate) fn is_jadpo_application(document: &serde_json::Value) -> bool {
+    document
+        .get("paths")
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flat_map(|paths| paths.values())
+        .filter_map(serde_json::Value::as_object)
+        .flat_map(|item| item.values())
+        .any(|operation| operation.get("x-jadpo-changes").is_some())
+}
+
 /// `path` from the project's root when it is inside it, else as given.
 fn relative(root: &Path, path: &Path) -> String {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
@@ -692,7 +753,7 @@ fn relative(root: &Path, path: &Path) -> String {
 }
 
 /// `sha256:` and the SHA-256 of the file's bytes.
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(bytes);
     format!(

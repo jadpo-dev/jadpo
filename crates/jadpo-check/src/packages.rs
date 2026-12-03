@@ -763,7 +763,10 @@ fn provider(db: &dyn Db, project: Project, package: &Package, out: &mut Vec<Diag
                     );
                 }
             }
-            "runs" => nested_keys(&path, &key, &member, &RUNS_KEYS, out),
+            "runs" => {
+                nested_keys(&path, &key, &member, &RUNS_KEYS, out);
+                runs(&path, &member, out);
+            }
             "aws" => nested_keys(&path, &key, &member, &AWS_KEYS, out),
             "webhooks" => webhooks(&path, &member, out),
             "max_concurrent" if crate::connections::whole(&member).is_none() => out.push(
@@ -826,6 +829,106 @@ fn provider(db: &dyn Db, project: Project, package: &Package, out: &mut Vec<Diag
             .reason("Where an API is comes from exactly one place: `hosts:` when it is on the internet, `runs:` when Jadpo runs it in a container, or neither when the app gives `host:` on the connection.")
             .next("Keep `hosts:` or `runs:`, and remove the other"),
         );
+    }
+}
+
+/// `runs:` (area 11, "Services"; chunk K11): the image Jadpo runs,
+/// pinned by its digest so the package's own digest pins exactly what
+/// runs; the port it listens on inside its container; and the hosts it
+/// asks to reach, each a host's name alone.
+fn runs(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) {
+    let members = tree::members(member.block());
+    let span = node_span(path, member.syntax());
+    let value_span = |inner: &ast::Member| {
+        inner.value().map_or_else(
+            || node_span(path, inner.syntax()),
+            |value| node_span(path, value.syntax()),
+        )
+    };
+    let find = |key: &str| {
+        members
+            .iter()
+            .find(|(name, _)| tree::name_text(name).as_deref() == Some(key))
+            .map(|(_, inner)| inner)
+    };
+    match find("image") {
+        Some(inner) => {
+            let text = match inner.value().as_ref().map(crate::types::Const::from_expr) {
+                Some(crate::types::Const::Str(text)) => Some(text),
+                _ => None,
+            };
+            if text.as_deref().and_then(jadpo_std::services::pinned).is_none() {
+                let shown = text.unwrap_or_else(|| {
+                    inner
+                        .value()
+                        .map(|value| tree::written(value.syntax()))
+                        .unwrap_or_default()
+                });
+                out.push(
+                    Diagnostic::new(
+                        &rule::PACKAGE_PROVIDER_INVALID,
+                        format!("`{shown}` isn't pinned by its digest"),
+                    )
+                    .at(value_span(inner), "no digest")
+                    .reason("A service's `image:` is the image's name with its digest, `<name>:<tag>@sha256:<64 hex digits>`, so the package's own digest pins exactly what runs and an upgrade can't swap in another image unseen.")
+                    .next("Write the image with the digest its registry gives for the tag, such as `image: \"gotenberg/gotenberg:8@sha256:<digest>\"`"),
+                );
+            }
+        }
+        None => out.push(
+            Diagnostic::new(&rule::PACKAGE_PROVIDER_INVALID, "`runs:` doesn't give `image:`")
+                .at(span.clone(), "no `image:`")
+                .reason("`runs:` names the container image Jadpo starts for the provider, pinned by its digest.")
+                .next("Add `image: \"<name>:<tag>@sha256:<digest>\"`"),
+        ),
+    }
+    match find("port") {
+        Some(inner) => {
+            if crate::connections::whole(inner).is_none_or(|port| !(1..=65535).contains(&port)) {
+                out.push(
+                    Diagnostic::new(
+                        &rule::PACKAGE_PROVIDER_INVALID,
+                        "`port:` must be a port from 1 to 65535",
+                    )
+                    .at(value_span(inner), "not a port")
+                    .reason("`port:` is the port the service listens on inside its container; Jadpo publishes it and hands the connection the address, so two packages may both use 3000.")
+                    .next("Write the port the image's documentation gives, such as `port: 3000`"),
+                );
+            }
+        }
+        None => out.push(
+            Diagnostic::new(&rule::PACKAGE_PROVIDER_INVALID, "`runs:` doesn't give `port:`")
+                .at(span, "no `port:`")
+                .reason("`port:` is the port the service listens on inside its container, which Jadpo publishes and hands the connection.")
+                .next("Add `port:` with the port the image's documentation gives, such as `port: 3000`"),
+        ),
+    }
+    if let Some(inner) = find("asks") {
+        let hosts = match inner.value().as_ref().map(crate::types::Const::from_expr) {
+            Some(crate::types::Const::List(items)) => items
+                .into_iter()
+                .map(|item| match item {
+                    crate::types::Const::Str(text) => Some(text),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>(),
+            _ => None,
+        };
+        let bad = match &hosts {
+            None => Some("`asks:` isn't a list of hosts' names".to_string()),
+            Some(hosts) => hosts
+                .iter()
+                .find(|host| !jadpo_std::services::host_name(host))
+                .map(|host| format!("`{host}` isn't a host's name")),
+        };
+        if let Some(bad) = bad {
+            out.push(
+                Diagnostic::new(&rule::PACKAGE_PROVIDER_INVALID, bad)
+                    .at(value_span(inner), "not hosts' names")
+                    .reason("`asks:` lists the hosts the service needs to reach, each a host's name alone with no scheme, port, path or wildcard; the app grants each with `outbound:` on its connection.")
+                    .next("Write each host's name as text, such as `asks: [\"fonts.googleapis.com\"]`"),
+            );
+        }
     }
 }
 
@@ -1516,7 +1619,8 @@ fn locked(
     let digest = match &line.source {
         Source::Registry { digest, .. }
         | Source::Git { digest, .. }
-        | Source::Path { digest, .. } => digest,
+        | Source::Path { digest, .. }
+        | Source::App { digest, .. } => digest,
         Source::Link { .. } => return,
     };
     let now = digest_of(db, project, home);
@@ -1556,7 +1660,7 @@ fn locked(
         licence_span: Some(span),
     }) = index
         && licence == PROPRIETARY
-        && !matches!(line.source, Source::Git { .. })
+        && !matches!(line.source, Source::Git { .. } | Source::App { .. })
     {
         out.push(
             Diagnostic::new(
@@ -1567,7 +1671,7 @@ fn locked(
                 ),
             )
             .at(span.clone(), "proprietary")
-            .reason("Only a package installed from git, a company's private package, may be `Licence.proprietary`; the registry and other sources carry packages others may use.")
+            .reason("Only a company's private package may be `Licence.proprietary`: one installed from git, or made from another Jadpo app's API; the registry and other sources carry packages others may use.")
             .next("Install the package from its git repository, or publish it under one of the open licences"),
         );
     }

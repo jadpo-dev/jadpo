@@ -23,6 +23,10 @@
 //! → jadpo package show postcodes  shows what it offers
 //! ```
 //!
+//! Given another Jadpo app's folder or its API's address, `add` first makes
+//! that API's package (`package_app`, chunk K9), then verifies, installs
+//! and locks it as an `app` source like any other.
+//!
 //! `link` points the lock at a live checkout, which every check then
 //! compiles in the installed folder's place (`jadpo_db::load`); the line it
 //! replaces is kept in `.jadpo/links` for `unlink` to restore. CI refuses
@@ -295,6 +299,17 @@ pub(crate) fn surface_publisher(text: &str) -> Option<String> {
 /// which the surface's version has to be. `shown` is how the reader
 /// knows the folder, for its problems' paths.
 fn verify(folder: &Path, tag: Option<&str>, shown: &str, command: &str) -> Result<Verified, Reply> {
+    verify_with(folder, tag, shown, command, &[])
+}
+
+/// [`verify`], leaving out the findings whose rules `unasked` names.
+fn verify_with(
+    folder: &Path,
+    tag: Option<&str>,
+    shown: &str,
+    command: &str,
+    unasked: &[&str],
+) -> Result<Verified, Reply> {
     let compiled = match compile(folder, command) {
         Ok(compiled) => compiled,
         Err(Some(reply)) => return Err(reply),
@@ -315,6 +330,7 @@ fn verify(folder: &Path, tag: Option<&str>, shown: &str, command: &str) -> Resul
     let (publishers, refusing): (Vec<Diagnostic>, Vec<Diagnostic>) = compiled
         .problems
         .iter()
+        .filter(|d| !unasked.contains(&d.rule.id))
         .cloned()
         .partition(|d| publishing::publishers_to_answer(d.rule));
     if !refusing.is_empty() {
@@ -417,6 +433,22 @@ fn verify(folder: &Path, tag: Option<&str>, shown: &str, command: &str) -> Resul
         surface,
         surface_text: committed.into_owned(),
     })
+}
+
+/// Verifies a package made from another app's API (chunk K9) as
+/// [`verify`] does any. Its fields carry no personal-data labels, which
+/// only its own publisher could give, so `package.personal_unlabelled` in
+/// the scratch app doesn't refuse it: installed, its fields count as ones
+/// that may hold personal data, as any installed package's unlabelled
+/// fields do (area 15, "What a package sends").
+fn verify_made(folder: &Path, shown: &str) -> Result<Verified, Reply> {
+    verify_with(
+        folder,
+        None,
+        shown,
+        "package add",
+        &[rule::PACKAGE_PERSONAL_UNLABELLED.id],
+    )
 }
 
 /// A package that doesn't compile: its problems in its folder, as the
@@ -531,6 +563,26 @@ fn counts(surface: &Surface) -> Vec<Fact> {
     out
 }
 
+/// What a package made from another app's API holds, for a footer:
+/// `2 operations`, `3 types`, `1 event`.
+fn made_counts(package: &crate::package_import::model::Package) -> Vec<Fact> {
+    let operations: usize = package
+        .resources
+        .values()
+        .map(|resource| resource.operations.len())
+        .sum();
+    [
+        (operations, "operation"),
+        (package.types.len(), "type"),
+        (package.failures.len(), "failure"),
+        (package.events.len(), "event"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, noun)| Fact::plain(plural(n, noun, &format!("{noun}s"))))
+    .collect()
+}
+
 /// A lock line's source in words: `path ../postcodes`, `git <repository>
 /// tag v2.1.0`.
 pub(crate) fn source_words(source: &Source) -> String {
@@ -540,6 +592,10 @@ pub(crate) fn source_words(source: &Source) -> String {
             repository, tag, ..
         } => format!("git {repository} tag {tag}"),
         Source::Registry { name, .. } => format!("registry {name}"),
+        Source::App { from, api, .. } => match api {
+            Some(api) => format!("app {from}, its `{api}` API"),
+            None => format!("app {from}"),
+        },
         Source::Link { path } => format!("a link to {path}"),
     }
 }
@@ -548,7 +604,8 @@ pub(crate) fn version_of(source: &Source) -> Option<&str> {
     match source {
         Source::Path { version, .. }
         | Source::Git { version, .. }
-        | Source::Registry { version, .. } => Some(version),
+        | Source::Registry { version, .. }
+        | Source::App { version, .. } => Some(version),
         Source::Link { .. } => None,
     }
 }
@@ -691,8 +748,13 @@ fn checkout(clone: &Path, commit: &str, repository: &str) -> Result<(), Reply> {
 /// Where `add` was told to install from.
 enum Wanted {
     Path(PathBuf),
-    Git { repository: String, tag: String },
+    Git {
+        repository: String,
+        tag: String,
+    },
     Registry(ScopedName),
+    /// Another Jadpo app's API, its package already made (chunk K9).
+    App(Box<crate::package_app::Made>),
 }
 
 pub fn add(call: &Call) -> Reply {
@@ -703,7 +765,7 @@ pub fn add(call: &Call) -> Reply {
     let Some(written) = call.arguments.get(1) else {
         return Reply::failed(arguments(
             "`jadpo package add` needs a package".to_string(),
-            "A package is added by its registry name, from its folder, or from a git repository at a release tag."
+            "A package is added by its registry name, from its folder, from a git repository at a release tag, or from another Jadpo app's folder or API address."
                 .to_string(),
             "Run `jadpo package add @<publisher>/<name>`, `jadpo package add <folder>` or `jadpo package add <repository>@v<version>`"
                 .to_string(),
@@ -731,6 +793,12 @@ pub fn add(call: &Call) -> Reply {
         }
     }
     let wanted = match written.rsplit_once('@') {
+        _ if crate::package_app::is_address(written) => {
+            match crate::package_app::from_served(call, written) {
+                Ok(made) => Wanted::App(Box::new(made)),
+                Err(reply) => return reply,
+            }
+        }
         _ if written.starts_with('@') => match registry::name_to_add(written) {
             Some(Ok(name)) => Wanted::Registry(name),
             Some(Err(reply)) => return reply,
@@ -745,16 +813,18 @@ pub fn add(call: &Call) -> Reply {
             if folder.join(jadpo_db::PACKAGE_INDEX).is_file() {
                 Wanted::Path(folder)
             } else if folder.join(jadpo_db::PROJECT_FILE).is_file() {
-                return Reply::failed(
-                    Diagnostic::new(
-                        &rule::TOOLCHAIN_NOT_BUILT_YET,
-                        "Adding another Jadpo app's API isn't built yet",
-                    )
-                    .reason(format!(
-                        "`{written}` is a Jadpo app, whose package comes from its OpenAPI document with the importer."
-                    ))
-                    .next("Add a package's own folder, or a git repository at a release tag, meanwhile"),
-                );
+                let locked = relative(&root, &folder);
+                if locked.contains(char::is_whitespace) {
+                    return Reply::failed(arguments(
+                        format!("`{written}` can't be locked: its path has a space"),
+                        format!("`{}` writes each source as one word.", jadpo_db::LOCK),
+                        "Move the app to a folder whose path has no spaces".to_string(),
+                    ));
+                }
+                match crate::package_app::from_folder(call, &folder, locked, written) {
+                    Ok(made) => Wanted::App(Box::new(made)),
+                    Err(reply) => return reply,
+                }
             } else if let Some(name) = registry::name_to_add(written) {
                 match name {
                     Ok(name) => Wanted::Registry(name),
@@ -772,6 +842,15 @@ pub fn add(call: &Call) -> Reply {
             }
         }
     };
+    for flag in ["--as", "--api"] {
+        if call.value(flag).is_some() && !matches!(wanted, Wanted::App(_)) {
+            return Reply::failed(arguments(
+                format!("`{flag}` goes with another Jadpo app's API"),
+                "It names the package made from an app's folder or address, or which of the app's APIs it is made from; any other package names itself.".to_string(),
+                format!("Run `jadpo package add {written}`"),
+            ));
+        }
+    }
     let lines = match read_lock(&root) {
         Ok(lines) => lines,
         Err(reply) => return reply,
@@ -875,6 +954,26 @@ pub fn add(call: &Call) -> Reply {
             };
             (verified, source, Some(scratch))
         }
+        Wanted::App(made) => {
+            if made.from.contains(char::is_whitespace) {
+                return Reply::failed(arguments(
+                    format!("`{written}` can't be locked: it has a space"),
+                    format!("`{}` writes each source as one word.", jadpo_db::LOCK),
+                    "Give the API's address without spaces".to_string(),
+                ));
+            }
+            let verified = match verify_made(&made.folder, written) {
+                Ok(verified) => verified,
+                Err(reply) => return reply,
+            };
+            let source = Source::App {
+                version: verified.version.clone(),
+                from: made.from.clone(),
+                api: made.api.clone(),
+                digest: verified.digest.clone(),
+            };
+            (verified, source, None)
+        }
     };
     if lines.iter().any(|line| line.package == verified.package) {
         let name = folder_name(&verified.package);
@@ -955,7 +1054,26 @@ pub fn add(call: &Call) -> Reply {
     if let Some(fetched) = &from_registry {
         rows.extend(registry::origin_rows(fetched, registry::now_seconds()));
     }
-    rows.push(("surface".to_string(), "matches its code".to_string()));
+    let made = match &wanted {
+        Wanted::App(made) => Some(&made.package),
+        _ => None,
+    };
+    match made {
+        // Made here from the app's document, its surface with it.
+        Some(package) => {
+            rows.push((
+                "read".to_string(),
+                "exactly, from its x-jadpo fields".to_string(),
+            ));
+            if !package.events.is_empty() {
+                rows.push((
+                    "events".to_string(),
+                    crate::package_import::events_row(package),
+                ));
+            }
+        }
+        None => rows.push(("surface".to_string(), "matches its code".to_string())),
+    }
     let mut screen = Screen::new().with(Block::Status {
         outcome: Outcome::Success,
         text: format!("Added {} {}", verified.package, verified.version),
@@ -970,7 +1088,10 @@ pub fn add(call: &Call) -> Reply {
         "{} {}",
         verified.package, verified.version
     ))];
-    facts.extend(counts(&verified.surface));
+    match made {
+        Some(package) => facts.extend(made_counts(package)),
+        None => facts.extend(counts(&verified.surface)),
+    }
     verified.alert(&mut screen);
     screen.push(Block::summary(Outcome::Success, "package added", facts));
     // Named as it was added: from the registry, by its registry name,
@@ -990,6 +1111,9 @@ pub fn add(call: &Call) -> Reply {
         ("digest", Json::from(verified.digest.as_str())),
         ("package_alerts", verified.alerts_json()),
     ];
+    if let Some(package) = made {
+        data.push(("events", crate::package_import::events_json(package)));
+    }
     if let Some(fetched) = &from_registry {
         let publisher = &fetched.package.publisher;
         data.extend([
@@ -1067,6 +1191,25 @@ pub fn update(call: &Call) -> Reply {
                     .to_string(),
                 format!("Run `jadpo package unlink {name}` first"),
             ));
+        }
+        // Area 11, "When the other app changes": an additive change made a
+        // minor version, a breaking one a new major beside it.
+        Source::App { from, .. } => {
+            return Reply::failed(
+                Diagnostic::new(
+                    &rule::TOOLCHAIN_NOT_BUILT_YET,
+                    format!(
+                        "Moving `{}` to what `{from}` serves now isn't built yet",
+                        line.package
+                    ),
+                )
+                .reason("A package made from another Jadpo app's API is made again when that API changes, as a minor version for an additive change and a new major beside it for a breaking one; this compiler doesn't make it again yet.")
+                .next(format!(
+                    "Keep `{}` at {} meanwhile",
+                    line.package,
+                    version_of(&line.source).unwrap_or("its version")
+                )),
+            );
         }
         Source::Registry { name, version, .. } => {
             let update = match registry::for_update(call, &root, name, version, !intact) {
@@ -1553,7 +1696,8 @@ fn digest_of_source(source: &Source) -> Option<&str> {
     match source {
         Source::Registry { digest, .. }
         | Source::Git { digest, .. }
-        | Source::Path { digest, .. } => Some(digest),
+        | Source::Path { digest, .. }
+        | Source::App { digest, .. } => Some(digest),
         Source::Link { .. } => None,
     }
 }

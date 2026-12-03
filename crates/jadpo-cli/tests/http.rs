@@ -335,6 +335,12 @@ impl Dev {
         Dev::launch_with(root, None, Vec::new(), Vec::new(), true)
     }
 
+    /// As [`Dev::start_with_providers`], in `env`: a container engine
+    /// `DOCKER_HOST` names for the services it starts (chunk K11).
+    pub(super) fn start_in(root: &Path, env: Environment, fake: Vec<String>) -> Dev {
+        Dev::launch_in(root, None, fake, Vec::new(), false, env)
+    }
+
     fn launch(root: &Path, url: Option<String>, fake: Vec<String>, sandbox: Vec<String>) -> Dev {
         Dev::launch_with(root, url, fake, sandbox, false)
     }
@@ -345,6 +351,24 @@ impl Dev {
         fake: Vec<String>,
         sandbox: Vec<String>,
         export_telemetry: bool,
+    ) -> Dev {
+        Dev::launch_in(
+            root,
+            url,
+            fake,
+            sandbox,
+            export_telemetry,
+            Environment::empty(),
+        )
+    }
+
+    fn launch_in(
+        root: &Path,
+        url: Option<String>,
+        fake: Vec<String>,
+        sandbox: Vec<String>,
+        export_telemetry: bool,
+        env: Environment,
     ) -> Dev {
         let out = Buffer::default();
         let stop = Arc::new(AtomicBool::new(false));
@@ -364,7 +388,7 @@ impl Dev {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 let mut err = Buffer::default();
-                serve_to(&args, &Environment::empty(), &mut out, &mut err, &|| {
+                serve_to(&args, &env, &mut out, &mut err, &|| {
                     stop.load(Ordering::SeqCst)
                 })
             })

@@ -1,0 +1,332 @@
+//! Another Jadpo app's package in one step (area 11, "Packages from other
+//! Jadpo apps"; area 14, "`jadpo package add`"; chunk K9): `jadpo package
+//! add ../orders` reads the API of the app in that folder, and `jadpo
+//! package add https://api.orders.example/v1` the document that API
+//! serves, then makes the package the OpenAPI importer makes of it, exact
+//! from its `x-jadpo` fields and with the events the app publishes, at
+//! version 1.0.0 with its surface written, for `add` to verify, install
+//! and lock as it does any package.
+//!
+//! - **A folder** holding `app.jadpo` is compiled as it stands, and its
+//!   document worked out as its `jadpo check` would write it to
+//!   `build/openapi/`, so nothing stale is read and nothing is written in
+//!   it. The app has to check cleanly. With several APIs, `--api` names
+//!   one.
+//! - **An address** is the API's, as a client calls it: the document is
+//!   `<address>/openapi.json`, where every API serves it (area 7,
+//!   "Serving the document"), or the address itself when it ends in
+//!   `.json`. It is fetched once over HTTPS, or HTTP to this machine,
+//!   never following a redirect, at most 8 MB, with the key in
+//!   `JADPO_PACKAGE_KEY`, when it is set, as `Authorization: Bearer`, since
+//!   a document needs its API's sign-in. What comes back is untrusted: it
+//!   is read only as JSON, by the importer, and refused unless it is a
+//!   Jadpo application's.
+//!
+//! The lock records the folder or the address as given, as an `app`
+//! source.
+
+use std::path::{Path, PathBuf};
+
+use jadpo_diag::{Diagnostic, rule};
+
+use crate::package::{Scratch, and_list, arguments, write_failed};
+use crate::package_import::model;
+use crate::run::{Call, Reply};
+
+/// Where the key that reads a served document comes from.
+pub(crate) const KEY_VARIABLE: &str = "JADPO_PACKAGE_KEY";
+
+/// The most of a served document that is read.
+const MOST: usize = 8 << 20;
+
+/// The version a package made from another app's API is installed at.
+pub(crate) const FIRST_VERSION: &str = "1.0.0";
+
+/// A package made from another app's API, in a scratch folder, ready for
+/// `add` to verify.
+pub(crate) struct Made {
+    _scratch: Scratch,
+    /// The package's folder, its `package.jadpo` at the root.
+    pub(crate) folder: PathBuf,
+    pub(crate) package: model::Package,
+    /// The folder, from the project's root, or the address, as the lock
+    /// records it.
+    pub(crate) from: String,
+    /// The API's name, when `--api` gave it.
+    pub(crate) api: Option<String>,
+}
+
+/// Whether `written` is an address rather than a folder or a package.
+pub(crate) fn is_address(written: &str) -> bool {
+    written.starts_with("https://") || written.starts_with("http://")
+}
+
+/// The package of the API of the app in `folder`, which `written` names.
+pub(crate) fn from_folder(
+    call: &Call,
+    folder: &Path,
+    from: String,
+    written: &str,
+) -> Result<Made, Reply> {
+    let loaded = jadpo_db::load(folder);
+    let (db, project) = (&loaded.db, loaded.project);
+    // Every finding is an error (area 1).
+    let errors = jadpo_check::check(db, project).len();
+    if errors > 0 || !loaded.unreadable.is_empty() {
+        return Err(Reply::failed(
+            Diagnostic::new(
+                &rule::INSTALL_FETCH_FAILED,
+                format!("`{written}`'s API can't be read"),
+            )
+            .reason(format!(
+                "The app there doesn't check: {}, and its API is read from code that checks.",
+                crate::package::plural(errors.max(1), "error", "errors")
+            ))
+            .next(format!(
+                "Run `jadpo check` in `{written}` and fix what it says, then add it again"
+            )),
+        ));
+    }
+    let title = jadpo_check::routes::openapi::title(db, project);
+    let documents = jadpo_check::routes::openapi::documents(db, project, &title);
+    let wanted = call.value("--api");
+    let names: Vec<String> = documents.iter().map(|(api, _)| api.clone()).collect();
+    let document = match (wanted, documents.as_slice()) {
+        (_, []) => {
+            return Err(Reply::failed(
+                Diagnostic::new(
+                    &rule::INSTALL_FETCH_FAILED,
+                    format!("`{written}` has no API to call"),
+                )
+                .reason("Its package is made from the OpenAPI document of one of its APIs, and it has no routes.")
+                .next(format!("Give `{written}` a route group, or add the package of an app that has one")),
+            ));
+        }
+        (None, [(_, document)]) => document,
+        (None, _) => {
+            return Err(Reply::failed(arguments(
+                format!("`{written}` has {} APIs", names.len()),
+                format!(
+                    "Its package is made from one API's document, and it has {}.",
+                    and_list(&crate::run::quoted(&names))
+                ),
+                format!(
+                    "Run `jadpo package add {written} --api {}`, naming the API to call",
+                    names[0]
+                ),
+            )));
+        }
+        (Some(api), _) => match documents.iter().find(|(name, _)| name == api) {
+            Some((_, document)) => document,
+            None => {
+                return Err(Reply::failed(arguments(
+                    format!("`{written}` has no API `{api}`"),
+                    format!("Its APIs are {}.", and_list(&crate::run::quoted(&names))),
+                    format!(
+                        "Run `jadpo package add {written} --api {}`",
+                        jadpo_diag::nearest(api, names.iter().map(String::as_str))
+                            .unwrap_or(&names[0])
+                    ),
+                )));
+            }
+        },
+    };
+    let bytes = document.to_document().into_bytes();
+    let api = wanted.map(str::to_string);
+    made(call, &bytes, from, api, written)
+}
+
+/// The package of the API served at `address`.
+pub(crate) fn from_served(call: &Call, address: &str) -> Result<Made, Reply> {
+    if call.value("--api").is_some() {
+        return Err(Reply::failed(arguments(
+            "`--api` doesn't go with an address".to_string(),
+            "An address is one API's already; `--api` names one of the APIs of an app's folder."
+                .to_string(),
+            format!("Run `jadpo package add {address}`"),
+        )));
+    }
+    if address.contains(char::is_whitespace) || address.contains(['?', '#']) {
+        return Err(Reply::failed(arguments(
+            format!("`{address}` isn't an API's address"),
+            "An API's address is where its routes are, such as `https://api.orders.example/v1`, with no spaces, query or fragment.".to_string(),
+            "Give the address the API is called at".to_string(),
+        )));
+    }
+    let document = if address.ends_with(".json") {
+        address.to_string()
+    } else {
+        format!("{}/openapi.json", address.trim_end_matches('/'))
+    };
+    let key = call
+        .environment
+        .var(KEY_VARIABLE)
+        .filter(|key| !key.is_empty());
+    if let Some(key) = &key
+        && !key.bytes().all(|b| b.is_ascii_graphic())
+    {
+        return Err(Reply::failed(
+            Diagnostic::new(
+                &rule::CLI_PACKAGE_ARGUMENTS,
+                format!("{KEY_VARIABLE} isn't a key"),
+            )
+            .reason("A key is sent as `Authorization: Bearer`, so it is one word of printable characters.")
+            .next(format!("Set {KEY_VARIABLE} to a key the API accepts, as it was issued")),
+        ));
+    }
+    let fetched = crate::download::get_once(&document, key, MOST).map_err(|said| {
+        Reply::failed(
+            Diagnostic::new(
+                &rule::INSTALL_FETCH_FAILED,
+                format!("`{document}` couldn't be read"),
+            )
+            .reason(said)
+            .next("Check the API's address, then run the command again"),
+        )
+    })?;
+    match fetched.status {
+        200 => {}
+        401 | 403 => {
+            let reason = match key {
+                Some(_) => format!(
+                    "It answered {}: the API doesn't accept the key in {KEY_VARIABLE} for its document.",
+                    fetched.status
+                ),
+                None => format!(
+                    "It answered {}: the API serves its document to callers it signs in, and {KEY_VARIABLE} isn't set.",
+                    fetched.status
+                ),
+            };
+            return Err(Reply::failed(
+                Diagnostic::new(
+                    &rule::INSTALL_FETCH_FAILED,
+                    format!("`{document}` couldn't be read"),
+                )
+                .reason(reason)
+                .next_for(
+                    format!(
+                        "Set {KEY_VARIABLE} to a service key the API accepts, then run the command again"
+                    ),
+                    jadpo_diag::Decider::Human,
+                ),
+            ));
+        }
+        404 => {
+            return Err(Reply::failed(
+                Diagnostic::new(
+                    &rule::INSTALL_FETCH_FAILED,
+                    format!("`{document}` couldn't be read"),
+                )
+                .reason("It answered 404: no document is served there, as an API whose entry says `serve_openapi: false` serves none.")
+                .next("Check the API's address; in one repository, add the app's folder instead"),
+            ));
+        }
+        status => {
+            return Err(Reply::failed(
+                Diagnostic::new(
+                    &rule::INSTALL_FETCH_FAILED,
+                    format!("`{document}` couldn't be read"),
+                )
+                .reason(format!("It answered {status}."))
+                .next("Check the API's address, then run the command again"),
+            ));
+        }
+    }
+    made(call, &fetched.body, address.to_string(), None, address)
+}
+
+/// The package `bytes`, another app's document, makes, in a scratch
+/// folder with its surface written at [`FIRST_VERSION`].
+fn made(
+    call: &Call,
+    bytes: &[u8],
+    from: String,
+    api: Option<String>,
+    written: &str,
+) -> Result<Made, Reply> {
+    let document: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| {
+        Reply::failed(
+            Diagnostic::new(
+                &rule::CLI_PACKAGE_UNREADABLE,
+                format!("`{written}`'s document isn't JSON"),
+            )
+            .reason("Another Jadpo app's API is read from the OpenAPI document it serves, which is JSON.")
+            .next("Give the address of a Jadpo app's API"),
+        )
+    })?;
+    if document.get("openapi").is_none() || !crate::package_import::is_jadpo_application(&document)
+    {
+        return Err(Reply::failed(arguments(
+            format!("`{written}` isn't a Jadpo app's API"),
+            "`jadpo package add` makes a package exactly from a Jadpo app's OpenAPI document and its `x-jadpo` fields, and this document has none. Another provider's document is imported as the app's own integration, where what it leaves out can be corrected.".to_string(),
+            "Save the document and run `jadpo package import openapi <file>`".to_string(),
+        )));
+    }
+    let (name, version) = match call.value("--as") {
+        Some(written_as) => crate::package_import::named(written_as).ok_or_else(|| {
+            Reply::failed(
+                Diagnostic::new(
+                    &rule::CLI_PACKAGE_ARGUMENTS,
+                    format!("`{written_as}` isn't a package's name and version"),
+                )
+                .reason("A package is named in `UpperCamelCase` with its version: `Orders.v1`.")
+                .next("Give `--as` a name and version, such as `--as Orders.v1`"),
+            )
+        })?,
+        None => crate::package_import::derived(&document),
+    };
+    let digest = crate::package_import::digest(bytes);
+    let package = crate::package_import::read_openapi(&document, &name, &version, &from, &digest)
+        .map_err(|why| {
+        Reply::failed(
+            Diagnostic::new(
+                &rule::CLI_PACKAGE_NOT_OPENAPI,
+                format!("`{written}`'s document isn't one the importer reads"),
+            )
+            .reason(format!(
+                "The importer reads OpenAPI 3.0 and 3.1, and {why}."
+            ))
+            .next("Give the address of a Jadpo app's API"),
+        )
+    })?;
+    let failed =
+        |error: std::io::Error| write_failed("package add", "a scratch folder", &error.to_string());
+    let scratch = Scratch::new().map_err(failed)?;
+    let folder = scratch.0.join("package");
+    for (path, text) in package.files() {
+        let text = jadpo_fmt::format_file(&text).unwrap_or(text);
+        let to = folder.join(&path);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(failed)?;
+        }
+        std::fs::write(&to, text).map_err(failed)?;
+    }
+    // Its surface, at the version it is installed at, as `jadpo package
+    // check` writes a package's own.
+    let compiled = crate::package::compile(&folder, "package add").map_err(|reply| {
+        reply.unwrap_or_else(|| {
+            Reply::failed(
+                Diagnostic::new(
+                    &rule::CLI_PACKAGE_NOT_OPENAPI,
+                    format!("`{written}`'s document made no package"),
+                )
+                .reason("The importer wrote no package index from it.")
+                .next("Give the address of a Jadpo app's API"),
+            )
+        })
+    })?;
+    if let Some(surface) = compiled.surface() {
+        std::fs::write(
+            folder.join(jadpo_db::record::SURFACE_FILE),
+            surface.text(Some(FIRST_VERSION)),
+        )
+        .map_err(failed)?;
+    }
+    Ok(Made {
+        _scratch: scratch,
+        folder,
+        package,
+        from,
+        api,
+    })
+}

@@ -114,6 +114,12 @@ pub(crate) fn outdated(call: &Call) -> Reply {
         };
         match &line.source {
             Source::Path { path, .. } => entry.from = path.clone(),
+            // Another app's API moves with `update`, read afresh from the
+            // app; `outdated` reads nothing but releases.
+            Source::App { from, .. } => {
+                entry.kind = "app";
+                entry.from = from.clone();
+            }
             Source::Link { path } => {
                 entry.kind = "link";
                 entry.from = path.clone();
