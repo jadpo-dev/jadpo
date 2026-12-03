@@ -660,7 +660,11 @@ pub enum Address {
     },
     /// The connection's `host:`, the `Url` setting numbered here.
     Setting(u32),
-    /// Neither: a service Jadpo runs (`runs:`), not built yet.
+    /// A service Jadpo runs (`runs:`, chunk K11), at the address the host
+    /// that started it hands the connection: the plan's
+    /// [`ConnectionPlan::service`] says what it runs.
+    Service,
+    /// None that can be read: a setting it needs isn't declared.
     Unknown,
 }
 
@@ -730,6 +734,10 @@ pub struct ConnectionPlan {
     /// "Calling"; chunk 7.6c): its package's `max_concurrent:`, or the
     /// connection's lower one; `None` for no cap.
     pub max_concurrent: Option<u32>,
+    /// The service Jadpo runs for it, when its package has `runs:` and the
+    /// connection gives no `host:` (chunk K11).
+    #[serde(default)]
+    pub service: Option<crate::services::ServicePlan>,
 }
 
 impl ConnectionPlan {
@@ -740,7 +748,7 @@ impl ConnectionPlan {
         let address = match &self.address {
             Address::Hosts { environment, .. } => Some(*environment),
             Address::Setting(at) => Some(*at),
-            Address::Unknown => None,
+            Address::Service | Address::Unknown => None,
         };
         let fills = self.host_fills.iter().filter_map(|fill| match fill.value {
             HostValue::Setting(at) => Some(at),
@@ -867,6 +875,11 @@ pub struct CallSite {
     /// Whether a timeout is the call's `timed_out` failure, which its
     /// `attempt` maps, rather than the runtime's `unavailable`.
     pub timed_out: bool,
+    /// Whether the call is safe to send again whatever its operation says:
+    /// a published event's, whose message carries the event's id, so a
+    /// receiver that keeps ids keeps it once (chunk J5b).
+    #[serde(default)]
+    pub again: bool,
 }
 
 /// The operation a call's site calls (chunk 8.1d2).

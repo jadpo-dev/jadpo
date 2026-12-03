@@ -5332,8 +5332,8 @@ minutes, as a magic link does.
 <!-- topic: documents -->
 
 A document is something your app renders for people to keep, such as an
-invoice as a PDF. The `documents` capability renders a typed template to
-HTML or PDF, exactly as email renders a message. A document is a
+invoice. The `documents` capability renders a typed template to HTML or
+PDF, exactly as email renders a message. A document is a
 `type X = Document { ... }` whose fields are the values its template
 uses. It lives in its domain's `documents/` folder, beside its `.html`
 template. The template follows the strict
@@ -5341,19 +5341,118 @@ template. The template follows the strict
 the locale it is given, and is wrapped in the optional
 `shared/documents/layout.html`.
 
-Not built yet: `documents:` is `toolchain.not_built_yet` where it is written, so
-this is the design. Here an invoice is rendered to a PDF by a subscriber, through
-Gotenberg, and kept as a file:
+Here an invoice is rendered to HTML, and a test reads what it gives.
 
-```jadpo fragment
-// domains/billing/documents/invoice_document.jadpo
+The document's type, `domains/billing/documents/invoice_document.jadpo`:
+
+```jadpo check project=documents-invoice file=domains/billing/documents/invoice_document.jadpo
 /// An invoice as the customer receives it.
 type InvoiceDocument = Document {
-    number: InvoiceNumber
-    customer_name: PersonName
+    number: Text
+    customer_name: Text
     total: PresentationText
 }
+```
 
+Its template, `domains/billing/documents/invoice_document.html`:
+
+```jadpo check project=documents-invoice file=domains/billing/documents/invoice_document.html
+<h1>{{ translations.billing.invoice_heading(number: number) }}</h1>
+<p>{{ customer_name }}</p>
+<p>{{ total }}</p>
+```
+
+Its heading is one of the domain's messages,
+`domains/billing/translations/invoice_heading.jadpo`:
+
+```jadpo check project=documents-invoice file=domains/billing/translations/invoice_heading.jadpo
+/// An invoice's heading.
+type InvoiceHeading = Message {
+    number: Text
+}
+```
+
+`domains/billing/translations/en_gb.jadpo`:
+
+```jadpo check project=documents-invoice file=domains/billing/translations/en_gb.jadpo
+translations {
+    invoice_heading: "Invoice {number}"
+}
+```
+
+The layout every document is wrapped in, `shared/documents/layout.html`:
+
+```jadpo check project=documents-invoice file=shared/documents/layout.html
+<!doctype html>
+<html dir="{{ locale.direction }}">
+<body>
+{{ content }}
+</body>
+</html>
+```
+
+`app.jadpo` gives the app's name and its one locale:
+
+```jadpo check project=documents-invoice file=app.jadpo
+application {
+    display_name: "Acme"
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+A test beside the type renders one,
+`domains/billing/documents/invoice_document.test.jadpo`:
+
+```jadpo check project=documents-invoice file=domains/billing/documents/invoice_document.test.jadpo
+test "an invoice is rendered to HTML, its values escaped" {
+    var html: Text = documents.html(
+        InvoiceDocument {
+            number: "INV-7"
+            customer_name: "Ada <Lovelace> & Co"
+            total: "£12.50"
+        },
+        locale: Locale.en_gb
+    )
+    assert html == "<!doctype html>\n<html dir=\"ltr\">\n<body>\n<h1>Invoice INV-7</h1>\n<p>Ada &lt;Lovelace&gt; &amp; Co</p>\n<p>£12.50</p>\n\n</body>\n</html>\n"
+}
+```
+
+- `documents.html(document, locale:)` gives the rendered HTML as `Text`,
+  for previews and for a PDF to be made from. It is pure, so a test reads
+  what it gives, and it may be called wherever a translation may.
+- The template reads the document's fields and `locale`, the locale it
+  is rendered in: `{{ locale.direction }}`, and translations and
+  `text.format` written in it without a `locale:`. It may include an
+  email partial as an email's template does
+  ([Partials](#partials-pieces-several-emails-share)).
+- What it writes out is escaped as an email's HTML is
+  ([What is written out](#what-is-written-out)): `&`, `<`, `>`, `"` and
+  `'` become character references, a translation's placeholders
+  included. Markup goes in only as an `Html` value, which holds only what
+  the sanitiser keeps ([Text formats](19-standard-library.md#text-formats)).
+- The layout reads `content`, the document's HTML, written as it is, and
+  `locale`. `documents: { layout: "shared/documents/letterhead.html" }`
+  names another file in `shared/documents/` as the layout. Leave it out
+  and `shared/documents/layout.html` is used if it exists, and Jadpo's
+  plain layout otherwise: the template's own HTML, as it is.
+- A document with no template, a template beside no document and a file
+  in `shared/documents/` that isn't the layout are
+  `email.template_missing`; a field the template never writes is
+  `email.field_unused`, which you can decline; a template that does more
+  than read, translate and format is `email.template_not_allowed`; and a
+  `documents:` that holds anything else, or names a layout that isn't
+  there, is `documents.settings_invalid`.
+
+Not built yet: PDFs. `documents.pdf` and `documents: { connection: }` are
+`toolchain.not_built_yet` where they are written, so this is the design.
+Here an invoice is rendered to a PDF by a subscriber, through Gotenberg,
+and kept as a file:
+
+```jadpo fragment
 // app.jadpo
 application {
     connections: {
@@ -5372,17 +5471,13 @@ var pdf: Bytes = attempt documents.pdf(InvoiceDocument { ... }, locale: customer
 var file: File = attempt invoices.put(pdf, FileType.pdf)
 ```
 
-- `documents.pdf(document, locale:)` returns the PDF's `Bytes`.
-  `documents.html(document, locale:)` returns the rendered HTML, for
-  previews.
-- `documents: { layout: ... }` names the shared document layout file.
-  Leave it out and `shared/documents/layout.html` is used if it exists,
-  and Jadpo's plain layout otherwise.
+- `documents.pdf(document, locale:)` returns the PDF's `Bytes`, made
+  from the HTML `documents.html` gives.
 - The connection turns HTML into a PDF. It is Gotenberg as a container
   package, which `jadpo dev` starts in development
   ([Services](11-integrations.md#services)), or a hosted API's package,
-  such as DocRaptor or PDFShift. `documents:` with no connection that
-  provides `documents` is a compile error.
+  such as DocRaptor or PDFShift. `documents: { connection: }` naming a
+  connection that doesn't provide `documents` is a compile error.
 - Rendering is heavy work, so it runs in subscribers, never in a route,
   and no more renders run at once than the provider's `max_concurrent:`
   allows ([How polls and `max_concurrent:` run](11-integrations.md#how-polls-and-max_concurrent-run)).
@@ -5394,7 +5489,8 @@ var file: File = attempt invoices.put(pdf, FileType.pdf)
 
 An app that must make a PDF today describes a rendering service as a package
 ([Call an outside API](../guides/06-call-an-outside-api.md)), calls it from an
-action, and keeps the bytes it answers with `put` ([Files](#files)).
+action with the HTML `documents.html` gives, and keeps the bytes it answers
+with `put` ([Files](#files)).
 
 ## Search
 <!-- topic: search -->
@@ -8119,7 +8215,7 @@ The errors this page describes are built with the feature they belong to.
 | Flags | Built: `flags { }` of `Bool` and enum flags with their `default:`, `owner:` and `expires:`; `flags.<name>` in actions, tests and a route's `run:` arguments, worked out for the caller from `jadpo_flags` in `flags: { store: }`, held in each server's memory and fixed for the operation; a test's `flags:`; `flag.unknown`, `flag.read_context` and `flag.expired` ([Flag rules: declaring, reading, testing](#flag-rules-declaring-reading-testing)). `jadpo flags list`, `set`, `reset` and `remove`, each change logged in `jadpo_flag_changes`; `flag.value_untested`; and `client: true` with each API's `GET /flags` ([Flag rules: changing, listing, removing](#flag-rules-changing-listing-removing)). A person's erasure takes their `id` out of `jadpo_flags` and `jadpo_flag_changes`, and `jadpo migrate new --drop jadpo_flags` drops both once the last flag has gone ([The log](#the-log), [Removing](#removing)). Flags decided by tenant, `by: FlagKey.tenant`: each read naming the tenant (`flag.tenant_read`), named tenants and a share of tenants, `jadpo flags set --tenants`, and `GET /flags?tenant=` for a member ([A flag for each tenant](#a-flag-for-each-tenant)). |
 | Audit | Built, interpreted and compiled: an entity's `audit:`, an entry in the same transaction as each change, a change a delete's cascade makes included, linked to the delete by `cause_entity` and `cause_id` ([Changes a delete's cascade makes](#changes-a-deletes-cascade-makes)); `history` with the record's `read` grant and the fields the caller can read; retention by the purge schedule, and a field's own retention blanking the history's copies of it ([A field with its own retention](#a-field-with-its-own-retention)); a `File` kept as its id, name, size and digest ([Files in a history](#files-in-a-history)); a marked field as a keyed hash, and a sealed field and a `PasswordHash` as changed with no value ([Personal data in a history](#personal-data-in-a-history)); a person's records deleted in code ([Deleting a person's records](#deleting-a-persons-records)); entries deleted with their record by erasure, and `<erased>` in place of the person's values in the history of each record it keeps ([Erasure and the records it keeps](#erasure-and-the-records-it-keeps)); `AuditEntryRecorded` to subscribers and through `publishing` ([Sending audit entries elsewhere](#sending-audit-entries-elsewhere)); and the permissions report's line ([Audit trail](#audit-trail)). |
 | Search | Partly built: on PostgreSQL, `search: { fields: language: }` with its generated column, GIN index and migrations, `matches` with a `SearchText`, the best matches first in keyset pages, and policy over every search ([Search](#search)); in an engine, `store:` naming a connection whose package provides `search`, only equality filters reaching it, its ranked ids read back through the query under policy, a page at a time, every committed change and every erasure reaching it through the outbox, and PostgreSQL's search in its place in `jadpo dev` and tests ([An engine instead of PostgreSQL](#an-engine-instead-of-postgresql)), interpreted and compiled. Not built yet: `jadpo search reindex`. |
-| Documents | Not built yet: the application's `documents:` is `toolchain.not_built_yet` where it is written. |
+| Documents | Partly built: `type X = Document` in a domain's `documents/` with its `.html` template under the email template rules, the layout in `shared/documents/layout.html` or the one `documents: { layout: }` names, and `documents.html(document, locale:)`, rendering the same HTML interpreted and compiled ([Documents](#documents)). Not built yet: `documents.pdf` and `documents: { connection: }`, each `toolchain.not_built_yet` where it is written. |
 | Bot protection | Not built yet: the application's `bot_check:` and a route's are `toolchain.not_built_yet` where they are written. |
 | Outgoing webhooks | Built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on each entity whose `webhooks:` lists them, the records of any number of entities each receiving only their own events, each address with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). |
 | The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, and from a Worker's cron, which tests run under workerd; schedule runs and deliveries as spans of their own, with their durations, failures and lateness, the tick's metrics of skipped ticks, the queue of deliveries waiting and unfinished records, and the alerts' log events, natively and from a Worker; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
@@ -8141,6 +8237,7 @@ The errors this page describes are built with the feature they belong to.
 - [`email.attachment_limit`](../errors/email.attachment_limit.md)
 - [`email.connection_required`](../errors/email.connection_required.md)
 - [`email.sent_context`](../errors/email.sent_context.md)
+- [`documents.settings_invalid`](../errors/documents.settings_invalid.md)
 - [`search.settings_invalid`](../errors/search.settings_invalid.md)
 - [`search.undeclared`](../errors/search.undeclared.md)
 - [`connection.memory_cache`](../errors/connection.memory_cache.md)

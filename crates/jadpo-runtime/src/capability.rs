@@ -240,6 +240,9 @@ pub enum Source {
     /// A package's fake, answering from the operation's recording with its
     /// placeholders filled (chunk 7.2d2).
     Recording,
+    /// A service Jadpo runs beside the app, which `jadpo dev` started
+    /// (area 11, "Services"; chunk K11).
+    Service,
 }
 
 impl Source {
@@ -253,6 +256,7 @@ impl Source {
             Source::Generated => "generated",
             Source::Sandbox => "sandbox",
             Source::Recording => "recording",
+            Source::Service => "service",
         }
     }
 }
@@ -288,6 +292,15 @@ pub trait Capability {
     /// stands in for, a mail package's included (area 13, "One fake per
     /// capability"; chunk 7.3c).
     fn catches_mail(&self) -> bool {
+        false
+    }
+
+    /// Whether it catches each event published through its connection in
+    /// place of sending it, as a test's host and `jadpo dev` do: then an
+    /// event a package would publish is handed to it whole, as a webhook's
+    /// is, rather than sent through the package's mapped operation (area
+    /// 12, "In development and tests nothing leaves"; chunk J5b).
+    fn catches_published(&self) -> bool {
         false
     }
 
@@ -869,6 +882,10 @@ impl<H: Host> Host for Faked<H> {
 
     fn call_log(&self) -> Option<&dyn crate::call_log::CallLog> {
         self.host.call_log()
+    }
+
+    fn service_address(&self, connection: &str) -> Option<String> {
+        self.host.service_address(connection)
     }
 
     fn keeps_timelines(&self) -> bool {

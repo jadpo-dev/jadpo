@@ -1,6 +1,6 @@
 # `email.field_unused`
 
-An email or partial has a field no template and no subject writes.
+An email, partial or document has a field no template and no subject writes.
 
 ## Why Jadpo refuses it
 

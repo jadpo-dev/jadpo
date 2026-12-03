@@ -1,6 +1,6 @@
 # `email.template_missing`
 
-An email has no template, or a template has no email.
+An email or a document has no template, or a template has neither.
 
 ## Why Jadpo refuses it
 

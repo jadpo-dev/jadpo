@@ -408,10 +408,15 @@ that ran more than one query, or a query no index serves, is flagged on
 its line ([The request timeline in
 `jadpo dev`](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)).
 
-Not built yet:
-
-- `jadpo dev` starting the services the app's connections declare
-  ([External services](11-integrations.md)).
+**Services.** Each connection to a package Jadpo runs as a container
+(`runs:`) gets its service, started through the container engine the
+machine has once its image is accepted, and its calls go to it rather than
+a fake; `--fake <connection>` keeps them faked and starts nothing. The
+ready screen's `services` row gives each one's address on this machine, or
+why it isn't running, with an alert saying what to do: accept its image,
+or install and start Docker Desktop or Podman. Saves keep the services in
+step, and stopping removes them ([How `jadpo dev` runs a
+service](11-integrations.md#how-jadpo-dev-runs-a-service)).
 
 ### `jadpo ci`
 
@@ -1700,6 +1705,19 @@ hidden files and locked with its version, digest and source. A repository
 or tag that can't be read is `install.fetch_failed`. An install that adds
 a name the app already uses is undone.
 
+Given another Jadpo app's folder, `jadpo package add ../depot`, or the
+address its API is called at, `jadpo package add
+https://api.depot.example`, it makes that API's package in one step,
+from the OpenAPI document the app's `jadpo check` would write or the one
+its API serves at `<address>/openapi.json`, exactly, with the events the
+app publishes, then verifies, installs and locks it as `app` with the
+folder or address ([Packages from other Jadpo
+apps](11-integrations.md#packages-from-other-jadpo-apps)). `--api <name>`
+picks one of a folder's APIs, `--as <Name.vN>` names the package, and
+`JADPO_PACKAGE_KEY` holds the service key an address's document is read
+with. A document that isn't a Jadpo application's is
+`cli.package_arguments`: import it with `jadpo package import`.
+
 ### `jadpo package import`
 
 Turns a published description of an API into the app's own integration,
@@ -1802,11 +1820,12 @@ is listed, and the command passes. It is the one check that goes online
 
 Not built yet:
 
-- `jadpo package add` from another Jadpo app's folder (its OpenAPI, such as
-  `../orders`), or from a URL serving an OpenAPI document. Another app's
-  folder says `toolchain.not_built_yet` until the importer. A package from git needs a person's
-  acceptance once installed (`PackageChange.git_source`), unless its
-  repository is under one of `packages:`'s `own_sources:`.
+- `jadpo package update` of a package made from another Jadpo app, which
+  is `toolchain.not_built_yet` ([When the other app
+  changes](11-integrations.md#when-the-other-app-changes)). A package from
+  git needs a person's acceptance once installed
+  (`PackageChange.git_source`), unless its repository is under one of
+  `packages:`'s `own_sources:`.
 - `jadpo package import` for `smithy`, `postman`, `har` and `dts`. They
   are `toolchain.not_built_yet` until first needed.
 
@@ -1907,12 +1926,12 @@ nothing (`recording.failed`). A missing or wrong
 ([Proving a package works](11-integrations.md#proving-a-package-works))
 in a scratch app holding the package as installed. By default it uses the
 package's recordings and a local fake, so nothing leaves your machine. `ai` runs six cases ([AI](21-ai.md)), `email` four,
-`receiving` three and `search` four.
+`receiving` three, `search` four and `publishing` three.
 
 `--live` runs them against the provider's API through the app's
 connection to the package, and is refused without it, its credential or
-address, or `ai:` or `email:` through it (`conform.refused`). `receiving`
-and `search` have no live run. A case that fails is `conform.failed`.
+address, or `ai:` or `email:` through it (`conform.refused`). `receiving`,
+`search` and `publishing` have no live run. A case that fails is `conform.failed`.
 
 ### `jadpo package protocol`
 
@@ -2173,7 +2192,7 @@ Shows the provider calls `jadpo dev` made, faked or real. It takes
 
 - `jadpo calls` is a table of the last 500 calls, oldest first, each with
   its id, operation, source (`generated`, `scripted`, `sandbox`,
-  `recording`), how it ended, its time and its request, then a footer and
+  `recording`, `service`), how it ended, its time and its request, then a footer and
   one hint.
 - `calls show <id>` prints one call in full, laid out: what was sent,
   never its headers, and what came back.
@@ -4178,7 +4197,7 @@ one that does. Every deployable's tick deletes what has expired, which
 any instance may.
 
 A package's `provider.jadpo` has a `runs:` of its own, for a container, which
-isn't built yet and [is a different thing](11-integrations.md#two-words-that-mean-two-things).
+[is a different thing](11-integrations.md#two-words-that-mean-two-things).
 
 ### `target:`, what it is built for
 
@@ -4659,7 +4678,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `acceptance.no_reason` | `check`, `build` | An acceptance this change adds has no `///` line above `acceptance` saying why a person accepted the changes it lists |
 | `acceptance.unmatched` | `check`, `build` | Acceptance lists a change this change doesn't make |
 | `conform.failed` | `package conform`, `test` | A package's answers to `jadpo package conform` don't fit the capability it fills, or the suite couldn't run |
-| `conform.refused` | `package conform`, `test` | The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving` or `search`, which have no live run |
+| `conform.refused` | `package conform`, `test` | The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, `search` or `publishing`, which have no live run |
 | `protocol.mismatch` | `package protocol` | A registry's OpenAPI document differs from the registry protocol |
 | `protocol.unreadable` | `package protocol` | The document given to `jadpo package protocol` couldn't be read as OpenAPI's JSON |
 | `recording.failed` | `package record`, `ai record` | A recording by `jadpo package record` or `jadpo ai record` got no answer worth keeping from the sandbox or the model, or its call couldn't be made |
@@ -4688,7 +4707,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `index.accept_source_write_failed` | `schema index-accept` | Recommended index could not be written to source |
 | `index.recommendation_field_missing` | `schema index-accept` | Recommended field no longer exists |
 | `index.recommendation_unknown` | `schema index-accept` | Index recommendation is not current |
-| `install.fetch_failed` | `package add`, `update` | Installing a package couldn't read its git repository, or found no release there at the tag you gave ([Installing errors](11-integrations.md#installing-errors)) |
+| `install.fetch_failed` | `package add`, `update` | Installing a package couldn't read its git repository, or found no release there at the tag you gave, or couldn't read another Jadpo app's API ([Installing errors](11-integrations.md#installing-errors)) |
 | `install.in_use` | `package remove` | A package `jadpo package remove` was asked to remove is still brought in by the app's code ([Installing errors](11-integrations.md#installing-errors)) |
 | `install.link_refused` | `check`, `test` in CI | A package is linked to a checkout in a CI run or a production build ([Installing errors](11-integrations.md#installing-errors)) |
 | `install.surface_mismatch` | `package add`, `update` | The package you are installing has code that offers something different from its committed `surface.jadpo_record` ([Installing errors](11-integrations.md#installing-errors)) |

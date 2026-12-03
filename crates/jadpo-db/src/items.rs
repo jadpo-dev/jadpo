@@ -47,6 +47,7 @@ impl ItemKind {
             ItemKind::Type(Base::EmailPartial) => "email partial",
             ItemKind::Type(Base::Message) => "message",
             ItemKind::Type(Base::Prompt) => "prompt",
+            ItemKind::Type(Base::Document) => "document",
             ItemKind::Type(_) => "type",
             ItemKind::Function => "function",
             ItemKind::Constant => "constant",
@@ -111,6 +112,10 @@ pub enum Base {
     /// `type X = Prompt { ... }` (area 21, "Prompts as files"): what a
     /// model is asked, its fields the placeholders of its `.prompt` file.
     Prompt,
+    /// `type X = Document { ... }` (area 16, "Documents"): something the
+    /// app renders for people to keep, its fields what its `.html`
+    /// template reads.
+    Document,
     /// A built-in representation or another named type, as written.
     Named(String),
 }
@@ -131,6 +136,7 @@ impl Base {
             "EmailPartial" => Base::EmailPartial,
             "Message" => Base::Message,
             "Prompt" => Base::Prompt,
+            "Document" => Base::Document,
             other => Base::Named(other.to_string()),
         }
     }
@@ -147,6 +153,7 @@ impl Base {
                 | Base::EmailPartial
                 | Base::Message
                 | Base::Prompt
+                | Base::Document
         )
     }
 }

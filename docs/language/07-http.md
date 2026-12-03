@@ -2021,11 +2021,10 @@ package, with no corrections or recordings
 | `x-jadpo-events` | The document, when the app publishes events | The events `publishing:` sends outward ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)): `signature`, `standard_webhooks`, the scheme each is signed with, and `events`, each by the type it is named by outside, its payload a component schema, `{"parcel.shipped": {"$ref": "#/components/schemas/ParcelShipped"}}`. An audit entry, the runtime's own event, is listed with an empty schema |
 
 Each operation is tagged with its route group, and the group's `///`
-description is the tag's, so an importer names a resource after it.
-
-> Jadpo's importer doesn't read `x-jadpo-events` yet: a package made from
-> another Jadpo app's document has its operations, not the events that
-> app publishes.
+description is the tag's, so an importer names a resource after it. The
+importer reads `x-jadpo-events` as the events the package receives as
+webhooks, signed with the scheme it names
+([Receiving its events](11-integrations.md#receiving-its-events)).
 
 ## The public API record
 <!-- topic: the-public-api-record -->
@@ -2346,7 +2345,7 @@ where an app uses it.
 | `settle:` | Built: a route waits for the work its action set off ([Waiting for follow-on work](#waiting-for-follow-on-work), and `route.settle_invalid`). |
 | Streaming | Built: a route whose action returns an `AiStream` sends a model's answer as server-sent events ([Streaming a model's answer](#streaming-a-models-answer), and `route.stream_invalid`). |
 | Failure wording from a build | Built: `jadpo check` writes `<api>.failures.<locale>.json` beside each OpenAPI document, and `jadpo build` copies each served API's beside its deployable, in `build/target/<deployable>/openapi/` ([`jadpo build`](14-tooling.md#jadpo-build)). |
-| `x-jadpo-events` | Partly built: each API's document carries it ([The `x-jadpo` fields](#the-x-jadpo-fields)); the importer doesn't read it yet. |
+| `x-jadpo-events` | Built: each API's document carries it ([The `x-jadpo` fields](#the-x-jadpo-fields)), and the OpenAPI importer reads it into the package's `webhooks:` and its events, each holding its payload as `data` ([Receiving its events](11-integrations.md#receiving-its-events)). |
 | Rate limits | Built: a route's own `rate_limit:` and an API's, counted in the Redis store `rate_limits:` names, natively and on Workers ([Rate limits](16-built-in-services.md#rate-limits)). |
 | Classifying breaking changes and their acceptances | Built ([Acceptances](18-records-and-manifest.md#acceptances)). |
 | Conditional headers | Built: `If-Match` and `If-Unmodified-Since` answered 412 `precondition_failed` by the runtime's HTTP component once the route is found, before anything runs, on any method; `If-None-Match` and `If-Modified-Since` change nothing ([Conditional headers](#conditional-headers)). |

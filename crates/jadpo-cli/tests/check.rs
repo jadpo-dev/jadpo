@@ -240,7 +240,7 @@ fn layout_problems_name_the_file_without_a_frame() {
         output.stdout,
         "error: `helpers/` isn't a folder a domain has
  --> domains/planning/helpers/dates.jadpo
-  reason: A domain holds only `entities/`, `types/`, `failures/`, `actions/`, `queries/`, `libraries/`, `routes/`, `schedules/`, `events/`, `subscribers/`, `emails/`, `translations/`, `prompts/` and `fixtures/`, each named after what its files declare.
+  reason: A domain holds only `entities/`, `types/`, `failures/`, `actions/`, `queries/`, `libraries/`, `routes/`, `schedules/`, `events/`, `subscribers/`, `emails/`, `translations/`, `prompts/`, `documents/` and `fixtures/`, each named after what its files declare.
   next: Move the file to `domains/planning/types/day.jadpo` (agent)
   rule: layout.unknown_location
   help: https://jadpo.dev/docs/errors/layout.unknown_location
@@ -352,7 +352,7 @@ fn a_cap_on_calls_from_workers_is_said_to_count_per_instance() {
         ),
         (
             "shared/providers/acme_pdf/v1/provider.jadpo",
-            "/// Acme's PDF service, run beside the app.\nprovider {\n    protocol: Protocol.json_http\n    runs: {\n        image: \"acme/pdf:1\"\n        port: 3000\n    }\n}\n",
+            "/// Acme's PDF service, run beside the app.\nprovider {\n    protocol: Protocol.json_http\n    runs: {\n        image: \"acme/pdf:1@sha256:4a2b7c1e9d0f3a5b6c8d7e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b\"\n        port: 3000\n    }\n}\n",
         ),
         (
             "shared/providers/acme_pdf/v1/types/page_text.jadpo",
@@ -461,7 +461,7 @@ fn a_file_that_isnt_jadpo_and_that_nothing_uses_is_an_error() {
     assert_eq!(output.code, 1, "{}", output.stdout);
     assert!(
         output.stdout.contains(
-            "error: `notes.md` isn't used by any declaration\n --> domains/lodging/actions/notes.md\n  reason: A code folder holds Jadpo and the files its declarations use: an email's templates beside it in `emails/`, and a prompt's text and recordings beside it in `prompts/`. Nothing uses `notes.md`.\n  next: Move it out of `domains/`, or delete it if nothing needs it (agent)\n  rule: layout.asset_unreferenced\n"
+            "error: `notes.md` isn't used by any declaration\n --> domains/lodging/actions/notes.md\n  reason: A code folder holds Jadpo and the files its declarations use: an email's templates beside it in `emails/`, a document's template beside it in `documents/`, and a prompt's text and recordings beside it in `prompts/`. Nothing uses `notes.md`.\n  next: Move it out of `domains/`, or delete it if nothing needs it (agent)\n  rule: layout.asset_unreferenced\n"
         ),
         "{}",
         output.stdout

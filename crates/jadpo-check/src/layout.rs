@@ -33,6 +33,7 @@ fn holding(folder: Folder) -> &'static str {
         Folder::Emails => "one email per file",
         Folder::Translations => "one message per file, and one language file for each locale",
         Folder::Prompts => "one prompt per file, each with its `.prompt` text beside it",
+        Folder::Documents => "one document per file, each with its `.html` template beside it",
         Folder::Fixtures => "test data shared by the domain's tests",
         Folder::Resources => "one resource of the provider's API per file",
         Folder::Provides => "one capability mapping per file",
@@ -226,6 +227,12 @@ fn folder_rules(
             out.push(shared_email(path, source, item));
             continue;
         }
+        // `shared/documents/` holds only the document layout; a document
+        // is rendered by a domain, from its own `documents/` (area 16).
+        if folder == Folder::Documents && location.ownership == Ownership::Shared {
+            out.push(shared_document(path, source, item));
+            continue;
+        }
         if folder == Folder::Translations
             && item.kind == ItemKind::Singleton
             && item.name != "translations"
@@ -259,6 +266,22 @@ fn shared_email(path: &str, source: &ast::SourceFile, item: &Item) -> Diagnostic
     .reason("`shared/emails/` holds the layout every email is wrapped in and the partials every domain's emails may include; an email is sent by a domain, so its type and templates sit in that domain's `emails/`.")
     .next(format!(
         "Move `{}` and its templates to `domains/<domain>/emails/{file}.jadpo`",
+        item.name
+    ))
+}
+
+/// A declaration in `shared/documents/`, which holds only the document
+/// layout.
+fn shared_document(path: &str, source: &ast::SourceFile, item: &Item) -> Diagnostic {
+    let file = to_snake(&item.name);
+    Diagnostic::new(
+        &rule::LAYOUT_WRONG_FOLDER,
+        format!("`{}` is in `shared/documents/`", item.name),
+    )
+    .at(name_span(source, path, item.index, None), "belongs in a domain's `documents/`")
+    .reason("`shared/documents/` holds only the document layout every document is wrapped in; a document is rendered by a domain, so its type and template sit in that domain's `documents/`.")
+    .next(format!(
+        "Move `{}` and its template to `domains/<domain>/documents/{file}.jadpo`",
         item.name
     ))
 }

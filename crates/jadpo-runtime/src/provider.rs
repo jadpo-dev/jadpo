@@ -946,6 +946,19 @@ async fn made(
             "a provider's operation the plan doesn't have".into(),
         ));
     };
+    // A published event's call is safe to send again whatever its
+    // operation says, since its message carries the event's id (chunk
+    // J5b): no answer is tried again, never parked.
+    let again;
+    let op = if site.call.again && op.repeat == Repeat::Unkeyed {
+        again = OperationPlan {
+            repeat: Repeat::Safe,
+            ..op.clone()
+        };
+        &again
+    } else {
+        op
+    };
     let operation = op.name.as_str();
     let name = format!("{connection}.{operation}");
     let at = op.connection;
@@ -1435,8 +1448,19 @@ fn request(
             Some(Value::Text(text)) => (text.to_string(), text.to_string()),
             _ => return Err(Unready::Misconfigured),
         },
+        // A service Jadpo runs (chunk K11): the address the host that
+        // started it hands over, which no setting chose; with none, an
+        // address that never answers, so the call is the provider down,
+        // and a fake answers it in a test.
+        Address::Service => {
+            let base = ctx
+                .service_address(name)
+                .unwrap_or_else(|| format!("http://{name}.service.invalid"));
+            (base.clone(), base)
+        }
         Address::Unknown => return Err(Unready::Misconfigured),
     };
+    let handed = matches!(plan.address, Address::Service);
     // A host's placeholder takes its setting's value only as one DNS label
     // (chunk K2), so no value moves the call elsewhere.
     let mut base = base;
@@ -1458,7 +1482,13 @@ fn request(
     if base.contains(['{', '}']) {
         return Err(Unready::Misconfigured);
     }
-    let base = sendable(&base).ok_or(Unready::Misconfigured)?;
+    // An address the host handed a service over is plain HTTP on this
+    // machine or the app's own network, which no setting can move.
+    let base = if handed {
+        base
+    } else {
+        sendable(&base).ok_or(Unready::Misconfigured)?
+    };
     // The input as the package's JSON, each secret as its kind alone: what
     // a step's fingerprint and the development call log are made from
     // (area 19, "Where a secret can go").
@@ -2394,6 +2424,7 @@ mod tests {
             error_code: None,
             sandbox: Vec::new(),
             max_concurrent: None,
+            service: None,
         }
     }
 

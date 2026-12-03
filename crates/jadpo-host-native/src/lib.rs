@@ -70,6 +70,7 @@ pub mod fetch;
 pub mod files;
 pub mod http;
 mod instance;
+pub mod services;
 mod signals;
 pub mod spamassassin;
 pub mod tls;
@@ -307,6 +308,9 @@ pub struct NativeHost {
     /// `jadpo dev`'s call log, which keeps each provider call with its
     /// values (chunk 7.2d).
     call_log: Option<CallLog>,
+    /// The address of each service Jadpo runs, by connection (chunk K11),
+    /// as whoever started them hands them over.
+    services: Option<services::Addresses>,
     /// Where each request's timeline goes, when every invocation keeps
     /// one, as `jadpo dev`'s do (chunk E0).
     timelines: Option<Timelines>,
@@ -487,6 +491,14 @@ impl NativeHost {
         self
     }
 
+    /// Hands each connection to a service Jadpo runs the address in
+    /// `addresses`, which whoever starts the services keeps current
+    /// (chunk K11).
+    pub fn with_services(mut self, addresses: services::Addresses) -> NativeHost {
+        self.services = Some(addresses);
+        self
+    }
+
     /// Accepts `issuer`'s tokens in place of the configured external-token
     /// issuer's, fetching nothing from it: `jadpo dev`'s, and only its.
     #[cfg(feature = "testing")]
@@ -551,6 +563,10 @@ impl Host for NativeHost {
 
     fn call_log(&self) -> Option<&dyn jadpo_runtime::call_log::CallLog> {
         self.call_log.as_ref().map(|log| log.0.as_ref())
+    }
+
+    fn service_address(&self, connection: &str) -> Option<String> {
+        self.services.as_ref()?.get(connection)
     }
 
     fn keeps_timelines(&self) -> bool {

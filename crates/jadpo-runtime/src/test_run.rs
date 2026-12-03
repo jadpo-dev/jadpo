@@ -240,6 +240,9 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     let fake = Rc::new(ProviderFake::new());
     let ai = Rc::new(AiFake::new());
     let mail = plan.mail_connections();
+    // An event published through a package is caught whole by the host,
+    // as a webhook's is (chunk J5b).
+    let publishers = plan.package_publishers();
     let faked = match plan.ai_connection() {
         Some(models) => Faked::new(host).with(models, Rc::clone(&ai) as Rc<dyn Capability>),
         None => Faked::new(host),
@@ -278,7 +281,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     let faked = plan
         .provider_connections()
         .into_iter()
-        .filter(|connection| !mail.contains(connection))
+        .filter(|connection| !mail.contains(connection) && !publishers.contains(connection))
         .fold(faked, |faked, connection| {
             if engines.iter().any(|engine| engine == connection) {
                 let searching: Rc<dyn Capability> =
@@ -976,6 +979,10 @@ impl Capability for Published {
         self.0.call(call)
     }
 
+    fn catches_published(&self) -> bool {
+        true
+    }
+
     fn source(&self) -> crate::capability::Source {
         crate::capability::Source::Fake
     }
@@ -1193,6 +1200,10 @@ impl<H: Host> Host for AtClock<H> {
 
     fn call_log(&self) -> Option<&dyn crate::call_log::CallLog> {
         self.host.call_log()
+    }
+
+    fn service_address(&self, connection: &str) -> Option<String> {
+        self.host.service_address(connection)
     }
 
     fn keeps_timelines(&self) -> bool {
