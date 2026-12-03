@@ -1255,7 +1255,10 @@ fn used_by(project_dir: &Path) -> BTreeSet<String> {
         }
     }
     // Each email template's syntax and typed body (area 16, chunk 7.3).
-    for path in jadpo_check::emails::template_paths(db, project) {
+    for path in jadpo_check::emails::template_paths(db, project)
+        .into_iter()
+        .chain(jadpo_check::documents::template_paths(db, project))
+    {
         let Some(text) = project
             .records(db)
             .iter()

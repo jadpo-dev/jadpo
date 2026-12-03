@@ -210,6 +210,7 @@ impl Body<'_> {
                 | Reach::FixtureFile { .. }
                 | Reach::Translation { .. }
                 | Reach::Prompt(_)
+                | Reach::Document(_)
                 | Reach::Flag(_),
             ) => Fallible::Never,
             // How a model answers is a condition of the call, recorded
