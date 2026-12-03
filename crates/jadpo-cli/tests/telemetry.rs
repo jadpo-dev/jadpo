@@ -221,7 +221,7 @@ fn answer(
 }
 
 /// Every span, metric or log record in what was sent on `path`.
-fn parts(received: &[Received], path: &str) -> Vec<Value> {
+pub(crate) fn parts(received: &[Received], path: &str) -> Vec<Value> {
     received
         .iter()
         .filter(|one| one.path == path)
@@ -229,7 +229,7 @@ fn parts(received: &[Received], path: &str) -> Vec<Value> {
         .collect()
 }
 
-fn spans(payloads: &[Value]) -> Vec<Value> {
+pub(crate) fn spans(payloads: &[Value]) -> Vec<Value> {
     payloads
         .iter()
         .flat_map(|payload| {
@@ -248,7 +248,7 @@ fn spans(payloads: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn metrics(payloads: &[Value]) -> Vec<Value> {
+pub(crate) fn metrics(payloads: &[Value]) -> Vec<Value> {
     payloads
         .iter()
         .flat_map(|payload| {
@@ -267,7 +267,7 @@ fn metrics(payloads: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn records(payloads: &[Value]) -> Vec<Value> {
+pub(crate) fn records(payloads: &[Value]) -> Vec<Value> {
     payloads
         .iter()
         .flat_map(|payload| {
@@ -287,7 +287,7 @@ fn records(payloads: &[Value]) -> Vec<Value> {
 }
 
 /// An attribute's value in an OTLP attribute list.
-fn attribute<'a>(list: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn attribute<'a>(list: &'a Value, key: &str) -> Option<&'a Value> {
     list.as_array()?
         .iter()
         .find(|attribute| attribute["key"] == key)

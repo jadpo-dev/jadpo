@@ -2,7 +2,7 @@
 record surface 1
 
 package AmazonSqs.v2012_11_05
-    /// Amazon SQS: a queue's messages received as the app's events.
+    /// Amazon SQS: a queue's messages received as the app's events, and the app's events published to a queue.
     file package.jadpo
     kind provider
     version 1.0.0
@@ -34,6 +34,16 @@ operation messages.receive_message
     source written https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_ReceiveMessage.html
     confirmed recordings/messages.receive_message.json
 
+operation messages.send_message
+    file resources/messages.jadpo
+    request POST /
+    input SendMessageRequest
+    output SendMessageResult
+    changes
+    fails QueueDoesNotExist
+    source written https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_SendMessage.html
+    confirmed recordings/messages.send_message.json
+
 type DeleteMessageRequest = Object
     /// The message to delete from its queue, by the handle it was received with.
     file types/delete_message_request.jadpo
@@ -57,6 +67,17 @@ type ReceiveMessageResult = Object
     /// The messages received, none when the queue had none to give.
     file types/receive_message_result.jadpo
     messages: List<QueueMessage>?
+
+type SendMessageRequest = Object
+    /// One message to send to a queue: its body, the event the app publishes.
+    file types/send_message_request.jadpo
+    message_body: Text { min_length: 1 }
+    queue_url: Text
+
+type SendMessageResult = Object
+    /// The id SQS gave the message it took.
+    file types/send_message_result.jadpo
+    message_id: Text
 
 failure QueueDoesNotExist
     /// The queue the connection names doesn't exist.

@@ -540,7 +540,15 @@ shape match on the recorded fields. It decides the field as a backfill in
 Jadpo whose code digest is the conversion's, so the SQL is an ordinary
 one, and the plan carries the `Swap` in place of a callable; the runner
 reads each part from its member by the part's text reader and writes it
-as any backfill's value. Each standard type's data entry carries the
+as any backfill's value. The `Swap`'s `held` says where the old column
+holds it (chunk Q19): the object itself; text, read whole by the
+standard type's reader; or inside a structured value kept as JSON, at
+the places a `Within` names, found by walking the old and new recorded
+shapes together. That last is decided as the rewrite a `backfill:` gives
+a structured field, and the plan numbers the standard type's codec in
+the JSON table, so the runner converts each object where it is, writes
+it by that codec, and reads the whole value by the field's codec before
+it is kept. Each standard type's data entry carries the
 `release` that added it, which the clash names.
 
 **Renaming.** `jadpo_check::rename` is `jadpo rename`'s code and the
@@ -3348,6 +3356,25 @@ the level `level_of` gives; a tick sends what was logged since. Every
 duration a threshold names is a histogram bucket (`RuntimePlan::
 buckets`). A start with nowhere to send fails
 (`deployable::start`).
+
+**Background work in telemetry** (area 16, "What is sent"; area 12,
+"Watching schedules"; chunk O7). A schedule's run and a delivery's
+attempt are `telemetry::What::Schedule` and `What::Delivery`, encoded
+by the same `otlp::traces` and `otlp::metrics` as a request: a run's
+root span is `INTERNAL` in its own trace, a delivery's `CONSUMER` under
+the span its event carried. `schedules::run_claimed` and the runner's
+`drive` hand each to `Telemetry::ran` from the fresh `Ctx` it ran in,
+the delivery's span the one `run_job` (or a publish) made, kept on
+`Background::delivery_span`; `ran` keeps the payloads as pending rather
+than deferring them, since a native host's deferred work is taken only
+after a response. `Serving::tick` waits for `Telemetry::ticked`, which
+logs each alert the tick raised, adds `otlp::ticked` (skipped ticks,
+`Ticked::waiting` from `schedules::WAITING` across the stores, measured
+only when the program has telemetry, and the unfinished-record gauges)
+and sends it with what is pending and the logs; the runner's
+`invocation` waits for `Telemetry::left` before it ends. A native
+deployable's `tick` command builds its host's `Telemetry` as a server's
+workers do.
 
 **When the collector can't be reached** (area 16, "When the collector
 can't be reached"; chunk O6). `Telemetry::answered` and `flush` hand
@@ -6398,6 +6425,31 @@ seconds, and reads the result as `Value` when it settles,
 published event (`connections::publishers`). Live under workerd in
 `crates/jadpo-cli/tests/workers/publishing.rs`, the producer binding a
 queue binding to the test's own Worker.
+
+**Publishing through a package** (area 12, "Publishing events
+outward"; area 11, "How a package provides a capability"; chunk J5b).
+`jadpo_check::publish_mapping::mappings` reads each package's
+`provides/publishing.jadpo` against its operation (`Mapped`: an event
+part with its `Form`, a setting, a value, an object or a list's one
+item), and `published::publishing` accepts a connection to a package
+whose mapping reads, giving each setting as the connection does
+(`Published::package`). The plan puts the mapping on the delivery's
+target, `Target::Publish { package: Some(PackagePublish) }`, its
+operation numbered as every provider operation is. The runner asks the
+host's driver for the connection whether it `catches_published` (a
+test's `Caught` and `jadpo dev`'s `PublishLog` do, so the connection is
+left out of the package fakes, as a mail package's is); otherwise
+`publishing::send_package` builds the input from the event, with
+`event.message` as `jadpo_std::publishing::queue_message` and a `Bytes`
+field given its Base64, reads it with the operation's codec and calls
+it through `provider::call` with `CallSite::again`, which sends an
+unkeyed operation as safe to repeat. The answer delivers it, and a
+failure settles the delivery as a subscriber's call's does
+(`outbox::after`). `jadpo package conform <package> publishing`
+(`conform_suites::publishing`) runs its three cases against the local
+fake. Live against a local SQS in
+`crates/jadpo-cli/tests/publishing_packages.rs`, interpreted and as a
+native deployable.
 
 **Addresses customers register** (area 16, "Outgoing webhooks"; chunks
 C1b and C1c). `jadpo_check::outgoing::webhooks` reads every entity whose

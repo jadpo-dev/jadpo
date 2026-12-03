@@ -283,6 +283,68 @@ pub struct PublishedEvent {
 pub struct Published {
     pub connection: String,
     pub events: Vec<PublishedEvent>,
+    /// How its package publishes an event, when it is a connection to a
+    /// package that provides `publishing` (chunk J5b).
+    pub package: Option<PackagePublish>,
+}
+
+/// A package's `provide publishing` for one connection (chunk J5b): the
+/// operation each event is published through, and its input, each setting
+/// the mapping reads given as that connection gives it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PackagePublish {
+    pub operation: String,
+    pub input: Vec<(String, PublishInput)>,
+}
+
+/// What one field of a package's publishing operation is given, for one
+/// connection.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PublishInput {
+    Event(crate::publish_mapping::Part, crate::publish_mapping::Form),
+    /// Read from the app's setting of this name.
+    Config(String),
+    Text(String),
+    Int(i64),
+    Bool(bool),
+    Object(Vec<(String, PublishInput)>),
+    One(Vec<(String, PublishInput)>),
+}
+
+/// `mapped`, each setting it reads given as `connection` gives it: `None`
+/// when one is given something no input takes.
+fn publish_input(
+    mapped: &[(String, crate::publish_mapping::Mapped)],
+    connection: &crate::connections::PackageConnection,
+) -> Option<Vec<(String, PublishInput)>> {
+    use crate::connections::Given;
+    use crate::publish_mapping::Mapped;
+    mapped
+        .iter()
+        .map(|(name, value)| {
+            let given = match value {
+                Mapped::Event(part, form) => PublishInput::Event(*part, *form),
+                Mapped::Setting(setting) => match connection
+                    .settings
+                    .iter()
+                    .find(|(name, _)| name == setting)
+                    .map(|(_, given)| given)?
+                {
+                    Given::Setting(name) => PublishInput::Config(name.clone()),
+                    Given::Text(text) => PublishInput::Text(text.clone()),
+                    Given::Int(n) => PublishInput::Int(*n),
+                    Given::Bool(flag) => PublishInput::Bool(*flag),
+                    Given::Other => return None,
+                },
+                Mapped::Text(text) => PublishInput::Text(text.clone()),
+                Mapped::Int(n) => PublishInput::Int(*n),
+                Mapped::Bool(flag) => PublishInput::Bool(*flag),
+                Mapped::Object(fields) => PublishInput::Object(publish_input(fields, connection)?),
+                Mapped::One(fields) => PublishInput::One(publish_input(fields, connection)?),
+            };
+            Some((name.clone(), given))
+        })
+        .collect()
 }
 
 /// Everything `publishing:` chooses, and the problems with it.
@@ -306,7 +368,7 @@ impl Publishing {
     }
 }
 
-const REASON: &str = "`publishing:` names each connection events leave the app through, one with `driver: Driver.webhook` or, on Workers, `driver: Driver.cloudflare_queues`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.";
+const REASON: &str = "`publishing:` names each connection events leave the app through, one with `driver: Driver.webhook`, on Workers one with `driver: Driver.cloudflare_queues`, or one to a package that provides `publishing`, and lists, in `events:`, the events it publishes: each a `public` event of one of the app's domains, or `AuditEntryRecorded` while an entity keeps an audit trail. Every event listed becomes an outside system's contract, so only events a domain offers as `public` leave.";
 
 /// The connections `publishing:` names, read.
 #[salsa::tracked(returns(ref))]
@@ -316,6 +378,8 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
     let kinds = crate::data::connections(db, project);
     let lookup = Lookup::within(db, project, &Ownership::Root);
     let received = named_in(db, project, "receiving");
+    let packages = &crate::connections::package_connections(db, project).connections;
+    let mappings = crate::publish_mapping::mappings(db, project);
     for found in singletons(db, project, "application") {
         for (key, member) in tree::members(found.list.clone()) {
             if name_text(&key).as_deref() != Some("publishing") {
@@ -346,11 +410,12 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
                 };
                 let span = node_span(&found.path, name.syntax());
                 let queue = kinds.kind(&connection) == Some(ConnectionKind::CloudflareQueue);
+                let package = packages.iter().find(|known| known.name == connection);
                 // A queue the app receives turns each message into one of
                 // its own events, so publishing to it would reach the
-                // app's own subscribers through an outside queue (chunk
-                // J5).
-                if queue && received.contains(&connection) {
+                // app's own subscribers through an outside queue (chunks
+                // J5 and J5b).
+                if (queue || package.is_some()) && received.contains(&connection) {
                     reader.invalid(
                         span,
                         format!("`{connection}` is a queue the app receives, so it can't publish to it"),
@@ -359,17 +424,44 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
                     );
                     continue;
                 }
-                if !queue && !hooks.list.iter().any(|hook| hook.name == connection) {
+                // A connection to a package publishes through its
+                // `provide publishing` (chunk J5b).
+                let mut through = None;
+                if let Some(package) = package {
+                    let Some(mapping) = mappings.of.get(&package.folder) else {
+                        if !mappings.broken.contains(&package.folder) {
+                            reader.invalid(
+                                span,
+                                format!("`{}` doesn't provide `publishing`", package.package),
+                                "can't publish events",
+                                "Name a connection whose package has `provides/publishing.jadpo`, or one with `driver: Driver.webhook`",
+                            );
+                        }
+                        continue;
+                    };
+                    let Some(input) = publish_input(&mapping.input, package) else {
+                        continue;
+                    };
+                    through = Some(PackagePublish {
+                        operation: mapping.operation.clone(),
+                        input,
+                    });
+                } else if !queue && !hooks.list.iter().any(|hook| hook.name == connection) {
+                    // A connection to a package that doesn't read is
+                    // reported where it is written.
+                    if crate::connections::names_package(&found.list, &connection) {
+                        continue;
+                    }
                     let next = match kinds.kind(&connection) {
                         None => format!(
-                            "Add `{connection}` to `connections:` with `driver: Driver.webhook` or `driver: Driver.cloudflare_queues`, or name one that has it"
+                            "Add `{connection}` to `connections:` with `driver: Driver.webhook`, `driver: Driver.cloudflare_queues` or a `package:` that provides `publishing`, or name one that has it"
                         ),
-                        Some(_) => "Name a connection with `driver: Driver.webhook` or `driver: Driver.cloudflare_queues`".to_string(),
+                        Some(_) => "Name a connection with `driver: Driver.webhook`, `driver: Driver.cloudflare_queues` or a `package:` that provides `publishing`".to_string(),
                     };
                     reader.invalid(
                         span,
                         format!("`{connection}` isn't a connection events are published through"),
-                        "not a webhook's or a queue's connection",
+                        "not a webhook's, a queue's or a package's connection",
                         &next,
                     );
                     continue;
@@ -377,7 +469,8 @@ pub fn publishing(db: &dyn Db, project: Project) -> Publishing {
                 if out.list.iter().any(|known| known.connection == connection) {
                     continue;
                 }
-                if let Some(published) = reader.connection(&connection, span, &entry) {
+                if let Some(mut published) = reader.connection(&connection, span, &entry) {
+                    published.package = through;
                     out.list.push(published);
                 }
             }
@@ -499,6 +592,7 @@ impl Reader<'_, '_> {
         Some(Published {
             connection: name.to_string(),
             events: events.into_iter().map(|(event, _)| event).collect(),
+            package: None,
         })
     }
 

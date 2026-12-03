@@ -1542,6 +1542,48 @@ fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// Background work in telemetry on a native deployable (area 16, "What is
+/// sent"; area 12, "Watching schedules"; chunk O7): compiled, the household
+/// of `background_telemetry.rs`, ticked by its `tick` command as another
+/// scheduler would, sends the collector double on this machine its
+/// schedules' runs, its delivery, the tick's metrics and its alert before
+/// each tick ends, carrying no value from its data.
+#[test]
+fn a_deployable_s_tick_sends_its_background_work_to_the_collector() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/background-telemetry");
+    super::background_telemetry::project_at(&root, super::background_telemetry::NATIVE);
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let binary = root.join("build/target/app/app");
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("background").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let collector = super::telemetry::Collector::start();
+    let buffer = target.join(format!("background-unsent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&buffer);
+    let settings = [
+        ("DATABASE_URL", url.as_str()),
+        ("COLLECTOR", collector.address.as_str()),
+        ("JADPO_TELEMETRY_BUFFER", &buffer.to_string_lossy()),
+    ];
+    super::background_telemetry::reaches_the_collector(&collector, &database, &url, || {
+        let (mut child, lines) = start_with(&binary, &["tick"], &settings);
+        let line = ticked(&lines, 60, |_| true);
+        assert_eq!(line["problems"], serde_json::json!([]), "{line}");
+        assert_eq!(ended(&mut child, 30), Some(0));
+    });
+    let _ = std::fs::remove_dir_all(&buffer);
+}
+
 /// Path IDs on a native deployable (area 16, "Path IDs"; chunk E1):
 /// compiled, the lobby of `path_ids.rs` sends each request's path and
 /// key on its root span, and `jadpo path` draws each against the

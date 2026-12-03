@@ -258,7 +258,7 @@ fn watched() -> Result<Arc<AtomicBool>, Vec<Value>> {
 /// what it holds, and it ends with `runtime.stopped`.
 fn tick(deployable: &Deployable, log: &Log) -> Result<ExitCode, Vec<Value>> {
     let stop = watched()?;
-    let (program, _) = configured(deployable)?;
+    let (program, values) = configured(deployable)?;
     let runtime = Runtime::new().map_err(|error| {
         vec![problem(
             "runtime",
@@ -294,7 +294,24 @@ fn tick(deployable: &Deployable, log: &Log) -> Result<ExitCode, Vec<Value>> {
         return Err(stores.problems);
     }
     let logged = Rc::new(Logged::new(*log, drivers.unbuilt()));
-    let host = Rc::new(NativeHost::new().with_drivers(drivers).with_log(*log));
+    // Its runs', deliveries' and its own telemetry, sent before it ends,
+    // what the collector can't be sent kept in the folder a server's
+    // workers share (chunk O7).
+    let unsent = telemetry_unsent(deployable, &program, &values, log);
+    let environment = |name: &str| std::env::var(name).ok();
+    let telemetry = jadpo_runtime::deployable::telemetry(
+        &program,
+        &values,
+        &environment,
+        &log.stamp(),
+        Rc::new(crate::fetch::NativeFetch::new()),
+        unsent.map(|unsent| Rc::new(unsent) as Rc<dyn Unsent>),
+    );
+    let mut host = NativeHost::new().with_drivers(drivers).with_log(*log);
+    if let Some(telemetry) = telemetry {
+        host = host.with_telemetry(Rc::new(telemetry));
+    }
+    let host = Rc::new(host);
     // A tick is a start like any other: the scheduler's next run tries again.
     let replay = jadpo_runtime::deployable::replay_erasures(&*host, program.plan(), log);
     match unless_stopped(&runtime, &stop, replay) {

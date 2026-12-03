@@ -875,6 +875,11 @@ pub struct CallSite {
     /// Whether a timeout is the call's `timed_out` failure, which its
     /// `attempt` maps, rather than the runtime's `unavailable`.
     pub timed_out: bool,
+    /// Whether the call is safe to send again whatever its operation says:
+    /// a published event's, whose message carries the event's id, so a
+    /// receiver that keeps ids keeps it once (chunk J5b).
+    #[serde(default)]
+    pub again: bool,
 }
 
 /// The operation a call's site calls (chunk 8.1d2).
