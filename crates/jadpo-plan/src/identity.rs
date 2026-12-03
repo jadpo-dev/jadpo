@@ -179,7 +179,7 @@ impl Planner<'_> {
         if grants.connections.is_empty() {
             return None;
         }
-        let holder = format!("{}::uuid", jadpo_sql::placeholder(0));
+        let holder = statements::grant_owner();
         Some(jadpo_std::http::GrantsPlan {
             encryption_key: None,
             connections: grants
@@ -198,9 +198,7 @@ impl Planner<'_> {
                     token: connection.token.clone(),
                     revoke: connection.revoke.clone(),
                     may_update: self.model.entity(&connection.owner).and_then(|entity| {
-                        self.gated(entity, Effect::Update, 1, &holder, |held| {
-                            format!("SELECT 1 WHERE {held}")
-                        })
+                        self.gated(entity, Effect::Update, 1, &holder, statements::may_update)
                     }),
                 })
                 .collect(),

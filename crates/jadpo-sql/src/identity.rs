@@ -13,6 +13,18 @@ pub fn holder() -> String {
     ident("principal_id")
 }
 
+/// The owner a grant's statement is asked about (area 11, "Who may
+/// connect"; chunk K12): its first parameter, an `id`.
+pub fn grant_owner() -> String {
+    format!("{}::uuid", crate::placeholder(0))
+}
+
+/// A row when the caller may `update` the owner `held` names, none when
+/// it may not or there is no such record (chunk K12).
+pub fn may_update(held: &str) -> String {
+    format!("SELECT 1 WHERE {held}")
+}
+
 /// A user's API tokens that haven't ended, oldest first, whose user the
 /// caller may read: `$1` the user, `$2` the time now.
 pub fn tokens(held: &str) -> String {
