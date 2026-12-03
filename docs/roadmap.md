@@ -402,11 +402,10 @@ work below (Richard, 2026-11-08).
    - [x] **K10 Breaks across apps**: [When the other app changes](language/11-integrations.md#when-the-other-app-changes), `jadpo package update` made again from another app's API, an out-of-date alert and [`install.call_broken`](errors/install.call_broken.md), with the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [x] **K11 Services run by Jadpo**: [Running a service in a container](language/11-integrations.md#running-a-service-in-a-container) and [how `jadpo dev` runs one](language/11-integrations.md#how-jadpo-dev-runs-a-service), [Acceptances](language/18-records-and-manifest.md#acceptances), [`connection.asks_not_granted`](errors/connection.asks_not_granted.md), and the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [x] **K11b `jadpo services` and services in production**: [How a native deployable runs its services](language/11-integrations.md#how-a-native-deployable-runs-its-services), [Services on Workers](language/11-integrations.md#services-on-workers), [`jadpo services`](language/14-tooling.md#jadpo-services), [A native deployable](language/14-tooling.md#a-native-deployable), and the decisions of 2026-12-03 in [area 11's notes](language/notes/11-integrations.md).
-   - [ ] **C6c PDFs answered whole, and Gotenberg** `opus · high`
-     **needs a maintainer** after K11b: whether an operation's `output:
-     Bytes` reads its answer's whole body, so a provider that answers with
-     the PDF itself, as Gotenberg does, can fill `documents`.
-     Recommended: yes: an operation whose `output:` is `Bytes` is its
+   - [ ] **C6c PDFs answered whole, and Gotenberg** `opus · high` after
+     K11b: an operation's `output: Bytes` reads its answer's whole body, so
+     a provider that answers with the PDF itself, as Gotenberg does, can
+     fill `documents`. Decided (Richard, 2026-12-03, area 11's notes): yes: an operation whose `output:` is `Bytes` is its
      answer's whole body, recorded and faked as Base64, and `pdf:
      response` reads it; then Gotenberg's package, run as a service.
      Area 11, "Decoding" and "How a package provides a capability"; area
@@ -415,10 +414,10 @@ work below (Richard, 2026-11-08).
      Rows: area 16, "Documents"; area 11, "The `documents` capability
      through a package".
    - [ ] **K11c A service reaching the hosts it is granted** `opus · high`
-     **needs a maintainer** after K11b: how a service run by Jadpo reaches
-     the hosts its connection's `outbound:` grants, and nothing else, which
-     the Docker-compatible API can't say on its own.
-     Recommended: an egress gateway image Jadpo builds and pins in each
+     after K11b: how a service run by Jadpo reaches the hosts its
+     connection's `outbound:` grants, and nothing else, which the
+     Docker-compatible API can't say on its own. Decided (Richard,
+     2026-12-03, area 11's notes): an egress gateway image Jadpo builds and pins in each
      release, as it does the verifier's, on the app's network and on one
      with a way out, answering DNS for the granted names only and passing
      their TCP 80 and 443 through by name, so a service needs no proxy
@@ -438,6 +437,24 @@ work below (Richard, 2026-11-08).
      a revoked grant raises its event, on both executors.
      Rows: area 8, "OAuth grants"; area 11, "OAuth grants"; area 17, "`jadpo
      dev grants add`"; area 13, "Integration fakes"; area 14, "Commands".
+   - [ ] **K12c A grant's status, and a grant that follows its owner**
+     `opus · high` after K12b: area 11, "OAuth grants", and its notes,
+     "Whether an owner is connected" and "A grant follows its owner's
+     record" (decided by Richard, 2026-12-03). A generated read of one
+     owner's grant, its scopes and when it connected and never its tokens,
+     under the owner's grants; and deleting an owner's record deletes its
+     grants and queues their revocation, as a disconnection does. Done when
+     an app shows "Connected" from the read, and deleting an organisation
+     leaves no row in `jadpo_grants` and revokes at the provider.
+     Rows: area 11, "OAuth grants".
+   - [ ] **C5b A credential sent in the request body** `opus · high`: area
+     11, "Credentials", and its notes, "A credential sent in the request
+     body" (decided by Richard, 2026-12-03). `CredentialScheme.form_field`
+     with `credential_field:` in `provider.jadpo`, never logged, traced or
+     recorded; then packages for Cloudflare Turnstile, hCaptcha and Google
+     reCAPTCHA filling `bot_check`. Done when each package passes `jadpo
+     package conform <pkg> bot_check` against a local fake of its API.
+     Rows: area 16, "Bot protection".
    - [ ] **K14 Keeping a streamed prompt's calls** `opus · high`
      **needs a maintainer** to decide when a stream's call is written, since
      the route reads the stream after its action has ended: area 21,
