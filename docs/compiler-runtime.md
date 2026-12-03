@@ -4482,7 +4482,8 @@ the tenant's id), which actions emit through what they call
 (`emitting`, from a `Fact::Emits` in each body's facts) and where each
 keeps its outbox (`outbox_store`: the store it writes, else
 `events: { store: }`, else `event.store_required`; nothing defaults to a
-store called `main`, §2.10); a subscriber whose
+store called `main`, §2.10; the schema gives that store its outbox
+tables even when it holds no entity); a subscriber whose
 action reaches a list that doesn't name `Access.system` is
 `policy.system_grant_missing` (`policy::reach::system_refused`). The
 plan holds the subscriber table (`jadpo_std::subscriber::EventsPlan`,

@@ -320,7 +320,7 @@ type PriceList = Text {
 }
 ```
 
-```jadpo check project=e-step-too-many-fix-2 file=domains/bakery/failures/sheet_not_kept.jadpo hidden
+```jadpo check project=e-step-too-many-fix-2 file=domains/bakery/failures/sheet_not_kept.jadpo hidden migrate=initial
 /// The sheets store had no room for a sheet.
 type SheetNotKept = Failure {
     kind: FailureKind.unavailable

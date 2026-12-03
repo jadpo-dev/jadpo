@@ -6668,7 +6668,7 @@ translations {
 
 `domains/shop/actions/welcome.jadpo`:
 
-```jadpo check project=capabilities-email file=domains/shop/actions/welcome.jadpo
+```jadpo check project=capabilities-email file=domains/shop/actions/welcome.jadpo migrate=initial
 use shop/types { CustomerName }
 use shop/emails { WelcomeEmail }
 
