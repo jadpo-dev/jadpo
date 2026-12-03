@@ -1,0 +1,15 @@
+/// Verifies each token with the address of the visitor it came from; a
+/// v3 token scoring under the connection's threshold fails, and a v2
+/// token, which has no score, is decided by its verdict alone.
+provide bot_check {
+    check: {
+        call: siteverify.verify
+        input: {
+            response: check.token
+            remoteip: check.client_address
+        }
+        passed: response.success
+        score: response.score
+        threshold: settings.score_threshold
+    }
+}

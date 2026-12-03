@@ -71,7 +71,7 @@ pub const PROPRIETARY: &str = "proprietary";
 
 /// The keys `provider.jadpo`'s `provider { }` may hold (area 11, "How the
 /// API is reached").
-pub const PROVIDER_KEYS: [&str; 19] = [
+pub const PROVIDER_KEYS: [&str; 20] = [
     "protocol",
     "hosts",
     "runs",
@@ -89,6 +89,7 @@ pub const PROVIDER_KEYS: [&str; 19] = [
     "description",
     "aws",
     "credential_header",
+    "credential_field",
     "headers",
     "request_id_header",
 ];
@@ -126,7 +127,22 @@ pub const PROTOCOLS: [&str; 4] = ["json_http", "form_http", "multipart_http", "a
 
 /// How a provider's credential is sent: `CredentialScheme.<name>` (area
 /// 11, "How the API is reached").
-pub const CREDENTIAL_SCHEMES: [&str; 4] = ["bearer", "header", "basic", "aws_sigv4"];
+pub const CREDENTIAL_SCHEMES: [&str; 5] = ["bearer", "header", "basic", "aws_sigv4", "form_field"];
+
+/// The longest name `credential_field:` gives a form field (chunk C5b).
+pub const CREDENTIAL_FIELD_LIMIT: usize = 64;
+
+/// Whether `name` can be the form field `CredentialScheme.form_field`
+/// sends the credential in: 1 to 64 letters, digits, `_`, `-` and `.`, so
+/// it is one field as every form reader takes it, never brackets that
+/// would read as an object's member (chunk C5b).
+pub fn credential_field_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= CREDENTIAL_FIELD_LIMIT
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
 
 /// The keys of `hosts:`.
 pub const HOST_KEYS: [&str; 2] = ["live", "sandbox"];
@@ -784,6 +800,7 @@ fn provider(db: &dyn Db, project: Project, package: &Package, out: &mut Vec<Diag
             ),
             "settings" => crate::connections::provider_settings(&path, &member, out),
             "credential_header" => credential_header(&path, &member, out),
+            "credential_field" => credential_field(&path, &member, out),
             "request_id_header" => request_id_header(&path, &member, "provider", out),
             "headers" => headers(&path, &member, out),
             "imported" => {
@@ -819,6 +836,7 @@ fn provider(db: &dyn Db, project: Project, package: &Package, out: &mut Vec<Diag
     }
     aws_needs(&path, &decl, out);
     header_needs(&path, &decl, out);
+    field_needs(&path, &decl, out);
     host_placeholders(&path, &decl, out);
     if let (Some(hosts), Some(_)) = (seen.get("hosts"), seen.get("runs")) {
         out.push(
@@ -958,6 +976,30 @@ fn credential_header(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>
             .at(span, "not a header's name")
             .reason("`CredentialScheme.header` sends the connection's credential in the header `credential_header:` names, as the provider's documentation spells it, and never in one the driver writes itself (`Authorization`, `Content-Type`, `Accept`, `User-Agent`, `Host`).")
             .next("Write the header's name as text, such as `credential_header: \"x-api-key\"`"),
+        );
+    }
+}
+
+/// `credential_field:` (chunk C5b): the field of a form-encoded body
+/// `CredentialScheme.form_field` sends the credential in.
+fn credential_field(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) {
+    let span = member.value().map_or_else(
+        || node_span(path, member.syntax()),
+        |value| node_span(path, value.syntax()),
+    );
+    let fits = matches!(
+        member.value().as_ref().map(crate::types::Const::from_expr),
+        Some(crate::types::Const::Str(name)) if credential_field_name(&name)
+    );
+    if !fits {
+        out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`credential_field:` isn't a field the credential can go in",
+            )
+            .at(span, "not a form field's name")
+            .reason("`CredentialScheme.form_field` sends the connection's credential as the field of each request's form-encoded body that `credential_field:` names, as the provider's documentation spells it: 1 to 64 letters, digits, `_`, `-` and `.`.")
+            .next("Write the field's name as text, such as `credential_field: \"secret\"`"),
         );
     }
 }
@@ -1149,6 +1191,61 @@ fn header_needs(path: &str, decl: &ast::SingletonDecl, out: &mut Vec<Diagnostic>
             .next("Remove `credential_header:`, or write `credential: CredentialScheme.header`"),
         ),
         _ => {}
+    }
+}
+
+/// `CredentialScheme.form_field` names its field with `credential_field:`,
+/// and only it does; and it sends its bodies form-encoded, since the
+/// credential is one of their fields (chunk C5b).
+fn field_needs(path: &str, decl: &ast::SingletonDecl, out: &mut Vec<Diagnostic>) {
+    let members = tree::members(decl.member_list());
+    let find = |key: &str| {
+        members
+            .iter()
+            .find(|(name, _)| tree::name_text(name).as_deref() == Some(key))
+            .map(|(_, member)| member)
+    };
+    let written = |key: &str| {
+        find(key)
+            .and_then(ast::Member::value)
+            .map(|value| tree::written(value.syntax()))
+    };
+    let field = written("credential").as_deref() == Some("CredentialScheme.form_field");
+    match (field, find("credential_field")) {
+        (true, None) => out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`provider` doesn't give `credential_field:`",
+            )
+            .at(node_span(path, decl.syntax()), "no `credential_field:`")
+            .reason("`CredentialScheme.form_field` sends the credential as a field of the request's body, which `credential_field:` names.")
+            .next("Add `credential_field: \"<name>\"`, the field the provider's documentation names, such as `\"secret\"`"),
+        ),
+        (false, Some(member)) => out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`credential_field:` goes with `CredentialScheme.form_field` alone",
+            )
+            .at(node_span(path, member.syntax()), "no form field credential")
+            .reason("Only `CredentialScheme.form_field` sends the credential as a field of the request's body; the other schemes send it in a header.")
+            .next("Remove `credential_field:`, or write `credential: CredentialScheme.form_field`"),
+        ),
+        _ => {}
+    }
+    if field && written("protocol").as_deref() != Some("Protocol.form_http") {
+        let span = find("protocol").map_or_else(
+            || node_span(path, decl.syntax()),
+            |member| node_span(path, member.syntax()),
+        );
+        out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`CredentialScheme.form_field` needs `protocol: Protocol.form_http`",
+            )
+            .at(span, "not form-encoded")
+            .reason("The credential goes as a field of a form-encoded body (`application/x-www-form-urlencoded`), so every request's body is one.")
+            .next("Write `protocol: Protocol.form_http`"),
+        );
     }
 }
 

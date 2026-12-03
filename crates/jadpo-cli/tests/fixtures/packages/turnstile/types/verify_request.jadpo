@@ -1,0 +1,10 @@
+/// A widget's token to validate, with the address of the visitor who
+/// solved it.
+public type VerifyRequest = Object {
+    response: Text {
+        personal: none
+    }
+    remoteip: Text? {
+        personal: PersonalData.online
+    }
+}
