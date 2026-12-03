@@ -276,8 +276,7 @@ What some entries hold:
   github.com/acme/acme-couriers tag v1.4.0 commit <40 hex> digest
   sha256:<64 hex>`. A `registry` source is
   `version <v> registry @<publisher>/<name> digest <d>`, a `path` source is
-  `version <v> path <folder> digest <d>`, and an `app` source, a package
-  made from another Jadpo app's API, is `version <v> app <folder or
+  `version <v> path <folder> digest <d>`, and an `app` source is `version <v> app <folder or
   address> digest <d>`, with `api <name>` before `digest` when `--api`
   named one. A `link` is a live folder, so
   it has no version or digest: `package AcmePricing.v2 link
