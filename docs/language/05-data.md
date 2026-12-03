@@ -3560,7 +3560,10 @@ reads as its shape.
 **Any other change may read less.** The migration checks every stored
 value in batches, before anything else in the migration, and `jadpo
 migrate apply` refuses it while any value doesn't read. A `backfill:`
-rewrites those values instead; you need to write one only then. Here `Tag`
+rewrites those values instead; you need to write one only then. A type
+`jadpo fix` swapped for a standard one inside such a value needs none:
+the migration converts each where it is and rewrites the value
+([Swap to the standard type](19-standard-library.md#swap-to-the-standard-type)). Here `Tag`
 gets shorter, and parcels whose label no longer fits are relabelled:
 
 ```jadpo check project=structured-migration file=app.jadpo hidden
@@ -3808,7 +3811,8 @@ variant, a structured value or a value in several columns isn't
 offered, so such a field's value is worked out from the record's other
 fields. A field whose type `jadpo fix` swapped for a standard type needs
 no backfill: each value its old column holds as JSON is converted by its
-shape
+shape, and each it holds as text is read by the standard type's own
+reader
 ([Swap to the standard type](19-standard-library.md#swap-to-the-standard-type)).
 A type that takes other columns, an `Int` becoming an amount of
 money, moves the same way. Here a code held as a number becomes text:

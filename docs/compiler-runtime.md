@@ -540,7 +540,15 @@ shape match on the recorded fields. It decides the field as a backfill in
 Jadpo whose code digest is the conversion's, so the SQL is an ordinary
 one, and the plan carries the `Swap` in place of a callable; the runner
 reads each part from its member by the part's text reader and writes it
-as any backfill's value. Each standard type's data entry carries the
+as any backfill's value. The `Swap`'s `held` says where the old column
+holds it (chunk Q19): the object itself; text, read whole by the
+standard type's reader; or inside a structured value kept as JSON, at
+the places a `Within` names, found by walking the old and new recorded
+shapes together. That last is decided as the rewrite a `backfill:` gives
+a structured field, and the plan numbers the standard type's codec in
+the JSON table, so the runner converts each object where it is, writes
+it by that codec, and reads the whole value by the field's codec before
+it is kept. Each standard type's data entry carries the
 `release` that added it, which the clash names.
 
 **Renaming.** `jadpo_check::rename` is `jadpo rename`'s code and the
@@ -3358,6 +3366,25 @@ the level `level_of` gives; a tick sends what was logged since. Every
 duration a threshold names is a histogram bucket (`RuntimePlan::
 buckets`). A start with nowhere to send fails
 (`deployable::start`).
+
+**Background work in telemetry** (area 16, "What is sent"; area 12,
+"Watching schedules"; chunk O7). A schedule's run and a delivery's
+attempt are `telemetry::What::Schedule` and `What::Delivery`, encoded
+by the same `otlp::traces` and `otlp::metrics` as a request: a run's
+root span is `INTERNAL` in its own trace, a delivery's `CONSUMER` under
+the span its event carried. `schedules::run_claimed` and the runner's
+`drive` hand each to `Telemetry::ran` from the fresh `Ctx` it ran in,
+the delivery's span the one `run_job` (or a publish) made, kept on
+`Background::delivery_span`; `ran` keeps the payloads as pending rather
+than deferring them, since a native host's deferred work is taken only
+after a response. `Serving::tick` waits for `Telemetry::ticked`, which
+logs each alert the tick raised, adds `otlp::ticked` (skipped ticks,
+`Ticked::waiting` from `schedules::WAITING` across the stores, measured
+only when the program has telemetry, and the unfinished-record gauges)
+and sends it with what is pending and the logs; the runner's
+`invocation` waits for `Telemetry::left` before it ends. A native
+deployable's `tick` command builds its host's `Telemetry` as a server's
+workers do.
 
 **When the collector can't be reached** (area 16, "When the collector
 can't be reached"; chunk O6). `Telemetry::answered` and `flush` hand

@@ -648,15 +648,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
     - [x] **Q17 Totals the runtime keeps**: area 5, "Totals the runtime keeps", and its notes, "Totals the runtime keeps, as built"; area 6, "A one-step update that refuses"; area 9, "What else shows a field"; area 18, "Acceptances"; compiler-runtime §2.6, "The runtime"; `docs/errors/data.total_invalid.md` and `docs/errors/data.total_type.md`.
     - [x] **Q18 Backfills held to rules, and money backfilled**: area 5, "Rules across an entity's fields" and "How a backfill runs", and its notes, "Backfills held to rules across an entity's fields, as built"; area 19, "Storing money", and its notes, "A new required amount of money, as built".
-    - [ ] **Q19 The rest of a swap under stored data** `opus · high` after
-      Q18: area 19, "Swap to the standard type"; area 5, "Changing a
-      column's type" and "Computed backfills". A swapped type held inside a
-      value stored as JSON, such as a `List<Slot>`, converted by the
-      migration in place of the refusal, and one held in a column of its own
-      converted through the `backfill:` any column changing type takes. Done
-      when `jadpo fix`'s swap of each migrates stored records on PostgreSQL.
-      Rows: area 19, "A swapped type held inside", "Converting a swapped
-      type".
+    - [x] **Q19 The rest of a swap under stored data**: area 19, "Swap to the standard type", and its notes, "The rest of a swap under stored data"; area 5, "Changing a column's type" and "Migrating structured values".
 11. Background work and tests (areas 12 and 13), added by the audit of
     2026-11-08.
     - [x] **J3 Delivery and operator gaps**: area 12, "How long between tries", "Running background work" and "Watching schedules", and its notes; `cli.signal_handler_failed`'s page.
@@ -732,17 +724,7 @@ work below (Richard, 2026-11-08).
     - [x] **O4 Who may read an app's telemetry**: area 16, "Who may read the telemetry" and its notes, "Roles in the manifest protocol"; area 9, "The permissions report", and its notes, "What a role sees, as built"; area 18, "Production builds", and its notes; compiler-runtime §2.6, "The manifest protocol".
     - [x] **O5 What a backup service reads**: area 15, "What a backup service reads" and "What a restore needs", and its notes; area 19, "Encrypted fields"; area 14, "Starting".
     - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
-    - [ ] **O7 Background work in telemetry** `opus · high`: area 16, "What
-      is sent"; area 12, "Watching schedules" and "How a delivery runs".
-      Spans of their own for schedule runs and deliveries; the tick's
-      metrics, each schedule's lateness, duration, skipped ticks and
-      failures, the queue's size and its oldest delivery's age; the alerts'
-      log events sent to the collector; and a test running a Workers
-      deployable's sending under workerd. Done when a schedule run's span,
-      metrics and alert reach a collector the test runs, natively and under
-      workerd.
-      Rows: area 16, "The `telemetry:` section"; area 12, "Sending the
-      metrics".
+    - [x] **O7 Background work in telemetry**: area 16, "What is sent" and its notes, "Background work in telemetry, as built"; area 12, "Watching schedules" and "How a delivery runs"; compiler-runtime §2.6, "Background work in telemetry".
     - [ ] **O8 Trace context on Jadpo's own calls** `opus · high`
       **needs a maintainer** to decide which calls carry it: area 16, "Trace
       context and request IDs from outside"; area 11, "How provider calls
