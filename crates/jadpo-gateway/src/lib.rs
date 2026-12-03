@@ -8,7 +8,7 @@
 //!
 //! - **DNS** ([`dns`]): a granted name's address is the gateway's own, and
 //!   any other name doesn't exist. Nothing is looked up for a service.
-//! - **TCP 443** ([`hello`]): the server name in the TLS ClientHello says
+//! - **TCP 443** ([`tls`]): the server name in the TLS ClientHello says
 //!   where to connect; the connection is then passed through untouched.
 //! - **TCP 80** ([`http`]): the request's `Host` says where to connect.
 //!
@@ -33,8 +33,8 @@
 pub mod address;
 pub mod dns;
 pub mod grants;
-pub mod hello;
 pub mod http;
+pub mod tls;
 
 use std::io::{self, Read as _, Write as _};
 use std::net::{
@@ -254,7 +254,7 @@ impl Gateway {
         let peer = peer.ip();
         let _ = stream.set_read_timeout(Some(WAIT));
         let (read, longest): (fn(&[u8]) -> Read, usize) = if port == 443 {
-            (hello::server_name, hello::LONGEST)
+            (tls::server_name, tls::LONGEST)
         } else {
             (http::host, http::LONGEST)
         };
@@ -511,11 +511,11 @@ mod tests {
     #[test]
     fn a_granted_host_is_reached_by_its_name() {
         let running = gateway(&["desk-pdfs=fonts.example.com"], Vec::new(), true);
-        let hello = hello::tests::client_hello(Some("fonts.example.com"), true);
-        let back = send(running.port, &hello);
+        let opening = tls::tests::handshake(Some("fonts.example.com"), true);
+        let back = send(running.port, &opening);
         assert!(back.starts_with("fonts|"), "{back}");
-        // The hello is passed on whole and untouched.
-        assert_eq!(back.as_bytes()["fonts|".len()..], hello[..]);
+        // The handshake is passed on whole and untouched.
+        assert_eq!(back.as_bytes()["fonts|".len()..], opening[..]);
 
         let running = gateway(&["desk-pdfs=fonts.example.com"], Vec::new(), false);
         let request = b"GET /css HTTP/1.1\r\nHost: fonts.example.com\r\n\r\n";
@@ -528,9 +528,9 @@ mod tests {
     #[test]
     fn a_host_not_granted_is_refused() {
         let running = gateway(&["desk-pdfs=fonts.example.com"], Vec::new(), true);
-        let hello = hello::tests::client_hello(Some("tracker.example.com"), false);
-        assert_eq!(send(running.port, &hello), "");
-        let unnamed = hello::tests::client_hello(None, false);
+        let opening = tls::tests::handshake(Some("tracker.example.com"), false);
+        assert_eq!(send(running.port, &opening), "");
+        let unnamed = tls::tests::handshake(None, false);
         assert_eq!(send(running.port, &unnamed), "");
         let said = running.said.lock().expect("said").clone();
         assert_eq!(said.len(), 2, "{said:?}");
@@ -567,10 +567,10 @@ mod tests {
             vec!["desk-scans"],
             true,
         );
-        let hello = hello::tests::client_hello(Some("tracker.example.com"), false);
-        assert_eq!(send(running.port, &hello), "");
-        let hello = hello::tests::client_hello(Some("fonts.example.com"), false);
-        assert!(send(running.port, &hello).starts_with("fonts|"));
+        let opening = tls::tests::handshake(Some("tracker.example.com"), false);
+        assert_eq!(send(running.port, &opening), "");
+        let opening = tls::tests::handshake(Some("fonts.example.com"), false);
+        assert!(send(running.port, &opening).starts_with("fonts|"));
     }
 
     #[test]
@@ -637,18 +637,18 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
         let port = listener.local_addr().expect("an address").port();
         std::thread::spawn(move || gateway.pass(&listener, 443));
-        let hello = hello::tests::client_hello(Some("fonts.example.com"), false);
-        let back = send(port, &hello);
+        let opening = tls::tests::handshake(Some("fonts.example.com"), false);
+        let back = send(port, &opening);
         assert!(back.starts_with("fonts|"), "{back}");
-        assert_eq!(back.as_bytes()["fonts|".len()..], hello[..]);
+        assert_eq!(back.as_bytes()["fonts|".len()..], opening[..]);
 
         // Led by a host nobody is granted, or a port other than 80 and
         // 443, the way out closes the connection.
-        assert_eq!(send(out_at.port(), b"tracker.example.com:443\nhello"), "");
-        assert_eq!(send(out_at.port(), b"fonts.example.com:22\nhello"), "");
+        assert_eq!(send(out_at.port(), b"tracker.example.com:443\nping"), "");
+        assert_eq!(send(out_at.port(), b"fonts.example.com:22\nping"), "");
         assert_eq!(
-            send(out_at.port(), b"fonts.example.com:443\nhello"),
-            "fonts|hello"
+            send(out_at.port(), b"fonts.example.com:443\nping"),
+            "fonts|ping"
         );
         let said = said.lock().expect("said").clone();
         assert_eq!(
@@ -678,7 +678,7 @@ mod tests {
         let out = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
         let port = out.local_addr().expect("an address").port();
         std::thread::spawn(move || way_out.way_out(&out, "desk--gateway"));
-        assert_eq!(send(port, b"fonts.example.com:443\nhello"), "");
+        assert_eq!(send(port, b"fonts.example.com:443\nping"), "");
         assert_eq!(
             said.lock().expect("said").clone(),
             ["refused 127.0.0.1: only the gateway may use the way out"]

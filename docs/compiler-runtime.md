@@ -3310,7 +3310,7 @@ deployable's test runs a built binary against the engine double
 **A service's granted hosts** (area 11, "How a service reaches the hosts
 it is granted"; chunk K11c). `jadpo-gateway` is the egress gateway's one
 program, std-only: DNS answers (`dns`), the server name of a TLS
-ClientHello (`hello`) and a request's `Host` (`http`), which addresses are
+ClientHello (`tls`) and a request's `Host` (`http`), which addresses are
 public (`address`), and `Gateway`, run as the gateway (`pass`,
 `answer_dns`, connecting `Through` its way out) or the way out
 (`way_out`), each connection's service found by looking its container up

@@ -35,24 +35,24 @@ pub fn server_name(bytes: &[u8]) -> Read {
         at += 5 + length;
         if message.len() >= 4 {
             if message[0] != 1 {
-                return Read::Refused("it didn't start with a ClientHello");
+                return Read::Refused("it didn't start a TLS handshake");
             }
             let size = usize::from(message[1]) << 16
                 | usize::from(message[2]) << 8
                 | usize::from(message[3]);
             if size + 4 > LONGEST {
-                return Read::Refused("its ClientHello is too long");
+                return Read::Refused("its TLS handshake is too long");
             }
             if message.len() >= size + 4 {
-                return hello(&message[4..size + 4]);
+                return named(&message[4..size + 4]);
             }
         }
     }
 }
 
 /// The server name in a ClientHello's body.
-fn hello(body: &[u8]) -> Read {
-    let refused = Read::Refused("its ClientHello can't be read");
+fn named(body: &[u8]) -> Read {
+    let refused = Read::Refused("its TLS handshake can't be read");
     let mut reader = Reader { bytes: body, at: 0 };
     // The version and the random.
     if reader.skip(2 + 32).is_none() {
@@ -145,7 +145,7 @@ pub(crate) mod tests {
     /// A ClientHello naming `name`, when it names one, with an extension
     /// before the name's as clients send them, in one record or, with
     /// `split`, two.
-    pub(crate) fn client_hello(name: Option<&str>, split: bool) -> Vec<u8> {
+    pub(crate) fn handshake(name: Option<&str>, split: bool) -> Vec<u8> {
         let mut extensions = Vec::new();
         // Supported groups first.
         extensions.extend_from_slice(&[0x00, 0x0a, 0x00, 0x04, 0x00, 0x02, 0x00, 0x1d]);
@@ -190,13 +190,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_name_a_hello_asks_for_is_read() {
-        let hello = client_hello(Some("Fonts.Example.com"), false);
+    fn the_name_a_handshake_asks_for_is_read() {
+        let opening = handshake(Some("Fonts.Example.com"), false);
         assert_eq!(
-            server_name(&hello),
+            server_name(&opening),
             Read::Name("fonts.example.com".to_string())
         );
-        let split = client_hello(Some("fonts.example.com"), true);
+        let split = handshake(Some("fonts.example.com"), true);
         assert_eq!(
             server_name(&split),
             Read::Name("fonts.example.com".to_string())
@@ -204,34 +204,34 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_hello_cut_short_needs_more() {
-        let hello = client_hello(Some("fonts.example.com"), true);
-        for end in [0, 3, 5, 20, hello.len() - 1] {
-            assert_eq!(server_name(&hello[..end]), Read::More, "{end}");
+    fn a_handshake_cut_short_needs_more() {
+        let opening = handshake(Some("fonts.example.com"), true);
+        for end in [0, 3, 5, 20, opening.len() - 1] {
+            assert_eq!(server_name(&opening[..end]), Read::More, "{end}");
         }
     }
 
     #[test]
-    fn a_hello_naming_no_server_or_not_tls_is_refused() {
+    fn a_handshake_naming_no_server_or_not_tls_is_refused() {
         assert_eq!(
-            server_name(&client_hello(None, false)),
+            server_name(&handshake(None, false)),
             Read::Refused("it names no server")
         );
         assert_eq!(
             server_name(b"GET / HTTP/1.1\r\n\r\n"),
             Read::Refused("it isn't TLS")
         );
-        // Extensions said to run past the hello's end.
-        let mut garbled = client_hello(Some("fonts.example.com"), false);
+        // Extensions said to run past the handshake's end.
+        let mut garbled = handshake(Some("fonts.example.com"), false);
         garbled[82..84].copy_from_slice(&[0xff, 0xff]);
         assert!(matches!(server_name(&garbled), Read::Refused(_)));
         // A record that isn't a handshake, or a handshake that isn't a
-        // hello.
-        let mut alert = client_hello(Some("fonts.example.com"), false);
+        // opening.
+        let mut alert = handshake(Some("fonts.example.com"), false);
         alert[5] = 2;
         assert_eq!(
             server_name(&alert),
-            Read::Refused("it didn't start with a ClientHello")
+            Read::Refused("it didn't start a TLS handshake")
         );
     }
 }
