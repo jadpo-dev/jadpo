@@ -608,7 +608,7 @@ async fn generated(
         // connection (area 21, "Tests"), and so does its generated
         // default: an answer of the call's type, made as the model would
         // send it.
-        let faked = !matches!(source, Source::Live | Source::Sandbox);
+        let faked = !matches!(source, Source::Live | Source::Sandbox | Source::Service);
         let (answer, faked) = match answer {
             #[cfg(feature = "testing")]
             Answer::Generated => (Answer::Wire(generated_answer(ctx, ai, site, &asked)), true),

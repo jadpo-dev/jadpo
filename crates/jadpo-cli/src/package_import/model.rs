@@ -20,6 +20,9 @@ pub struct Package {
     pub types: BTreeMap<String, TypeDecl>,
     /// By name.
     pub failures: BTreeMap<String, FailureDecl>,
+    /// The events the provider sends, by name: a Jadpo application's,
+    /// from its document's `x-jadpo-events` (area 7; chunk K9).
+    pub events: BTreeMap<String, EventDecl>,
     /// What the description leaves to check, in the order found.
     pub findings: Vec<Finding>,
     /// Whether it was read exactly, from a Jadpo application's `x-jadpo`
@@ -56,6 +59,9 @@ pub struct Provider {
     pub idempotency: Option<Idempotency>,
     /// Where the provider's error code is in a failed response.
     pub error_code: Option<String>,
+    /// The `SignatureScheme` its webhooks are signed with, `standard_webhooks`
+    /// for the events a Jadpo application publishes (chunk K9).
+    pub webhooks: Option<&'static str>,
     /// The description, as the command was given it, and its digest.
     pub file: String,
     pub digest: String,
@@ -163,6 +169,19 @@ pub struct FailureDecl {
     pub wire_status: Option<u16>,
 }
 
+/// An event the provider sends, read as a webhook: what it is named on
+/// the wire, and the type its body's `data` holds (chunk K9). The body a
+/// Jadpo application publishes is `{"id", "type", "data"}`, and a package's
+/// event is read from the body's root, so the payload is its `data` field.
+#[derive(Clone, Debug)]
+pub struct EventDecl {
+    pub doc: Option<String>,
+    /// `parcel.shipped`.
+    pub wire: String,
+    /// `ParcelShippedData`.
+    pub data: String,
+}
+
 /// Something the description leaves to check: where, and what to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finding {
@@ -207,6 +226,9 @@ impl Package {
                     swap(failure);
                 }
             }
+        }
+        for event in self.events.values_mut() {
+            swap(&mut event.data);
         }
         for mapped in &mut self.mapped {
             swap(&mut mapped.at);
@@ -262,6 +284,12 @@ impl Package {
                 failure_file(name, failure),
             );
         }
+        for (name, event) in &self.events {
+            out.insert(
+                format!("events/{}.jadpo", snake(name)),
+                event_file(name, event),
+            );
+        }
         out
     }
 
@@ -304,6 +332,14 @@ impl Package {
         }
         if let Some(path) = &provider.error_code {
             out.push_str(&format!("    error_code: {}\n", quote(path)));
+        }
+        // Each event's id and type where a Jadpo application's body has
+        // them; its time is the signature's (area 11, "How webhooks are
+        // received").
+        if let Some(check) = provider.webhooks {
+            out.push_str(&format!(
+                "    webhooks: {{\n        check: SignatureScheme.{check}\n        event_id: \"id\"\n        event_type: \"type\"\n    }}\n"
+            ));
         }
         out.push_str(&format!(
             "    imported: {{\n        file: {}\n        digest: {}\n",
@@ -451,6 +487,16 @@ fn failure_file(name: &str, failure: &FailureDecl) -> String {
         out.push_str(&format!("    wire_status: {status}\n"));
     }
     out.push_str("}\n");
+    out
+}
+
+fn event_file(name: &str, event: &EventDecl) -> String {
+    let mut out = doc(event.doc.as_deref(), "");
+    out.push_str(&format!(
+        "public type {name} = Event {{\n    wire_name: {}\n    occurred_at: Instant\n    data: {}\n}}\n",
+        quote(&event.wire),
+        event.data
+    ));
     out
 }
 

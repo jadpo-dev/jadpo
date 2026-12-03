@@ -160,7 +160,7 @@ Rust 1.88 or later).
 | `jadpo-value` | Runtime values, operators, JSON codecs, validation, standard-library implementations | yes |
 | `jadpo-runtime` | Everything in §2.6, behind a `Host` trait | yes |
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
-| `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver; the inbox with email | |
+| `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -3250,6 +3250,22 @@ record's steps (`Ctx::steps_reached`, `Response::steps`) stay for what
 a span leaves out, a call's request and answer and a step's place in
 its record.
 
+**Services run by Jadpo** (area 11, "Services"; chunk K11). A
+connection to a package with `runs:` and no `host:` is planned as
+`Address::Service`, with its `ServicePlan` (image, port, granted hosts)
+on the `ConnectionPlan`. The runtime asks the host for its address
+(`Host::service_address`), which nothing a setting holds can move, and
+with none sends to `http://<connection>.service.invalid`, so the call is
+the provider down and a test's fake answers it as any other.
+`jadpo_host_native::services` is the engine's client, std-only HTTP/1.1
+over its Unix socket: it finds the engine, makes the app's network with
+address translation off, pulls by digest and creates each container with
+the three settings. `jadpo dev` (`dev_services`) starts each accepted
+service, keeps `NativeHost::with_services`' addresses current on every
+reload and removes what it started when it stops; its call log names
+the source `service`. Its tests run against an engine double on a Unix
+socket (`jadpo-cli`'s `services`).
+
 **Request timelines** (area 17, "The request timeline in `jadpo dev`";
 chunk E0). `jadpo_runtime::timeline` keeps what a span leaves out, for a
 host that asks (`Host::keeps_timelines`, `jadpo dev`'s native host) or a
@@ -3914,6 +3930,23 @@ its output joined unescaped; `emails::include_cycles` refuses a cycle.
 `Body::sent_emails` and lowered to `Expr::SentEmails`, which
 `Effect::SentEmails` answers from the email connection's
 `Capability::caught()` as `SentEmail` records (`email::sent_email`).
+
+**Documents rendered to HTML** (area 16, "Documents"; chunk C6). A
+document (`Base::Document`, `FieldsBase::Document`) sits in a domain's
+`Folder::Documents`, its `.html` read as a record
+(`jadpo_db::is_document_template`); `documents::analysis` pairs each with
+its template and picks the layout (`documents: { layout: }`'s, or
+`shared/documents/layout.html`), and `documents::template_host` gives a
+document's template its `locale` and fields under the email template
+checks, with a `DocumentShape`. Its callable, keyed `document
+<domain>.<Type>`, takes the document and the locale: `lower_template`
+binds each field from the document with a `Var` of a `Field` read, and
+returns what it writes through the layout's callable, `document layout
+html`, given `content` and `locale`. `documents.html(document, locale:)`
+is `Body::document_html`, `Reach::Document`, lowered to a plain
+`Callee::Function` call of that callable, so both executors run it as
+any function and deployables reach it through `reachable_bodies`;
+nothing in the runtime is new.
 
 **Bulk mail** (area 16, "Bulk mail"; chunk L2e). `BulkEmailMessage` is
 read as `Base::EmailMessage` everywhere but the graph, whose

@@ -160,8 +160,13 @@ pub fn projects() -> Vec<(String, Vec<(String, String)>)> {
         let project = attr("project").unwrap_or_else(|| format!("example-{n}"));
         let file = attr("file").unwrap_or_else(|| "main.jadpo".to_string());
         // A test's fixture files are part of its project (area 13,
-        // "Files"), which its tests read.
-        if !file.ends_with(".jadpo") && !file.contains("/fixtures/files/") {
+        // "Files"), which its tests read, and so are a document's template
+        // and the document layout, which `documents.html` runs (area 16,
+        // "Documents").
+        let document = file.ends_with(".html")
+            && (file.starts_with("shared/documents/")
+                || file.split('/').nth(2) == Some("documents"));
+        if !file.ends_with(".jadpo") && !file.contains("/fixtures/files/") && !document {
             continue;
         }
         // A later block of the same file replaces it, as the page's

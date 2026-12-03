@@ -608,6 +608,9 @@ impl Body<'_> {
             if head == crate::prompts::PROMPTS && member == "render" {
                 return self.prompt_render(call, &written);
             }
+            if head == crate::documents::NAMESPACE && member == "html" {
+                return self.document_html(call, &written);
+            }
             // Nothing else a generated namespace holds is called: `clock.now`
             // is a value, and the rest wait for their areas.
             let span = self.span(callee);

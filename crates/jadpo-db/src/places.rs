@@ -253,6 +253,10 @@ pub enum Folder {
     /// `type X = Prompt` files, each with its `<name>.prompt` text beside
     /// it (area 21).
     Prompts,
+    /// `type X = Document` files, each with its `<name>.html` template
+    /// beside it (area 16, "Documents"); in `shared/`, only the document
+    /// layout.
+    Documents,
     Fixtures,
     /// A provider package's operations, one `resource` per file (area 11).
     Resources,
@@ -262,7 +266,7 @@ pub enum Folder {
 }
 
 impl Folder {
-    pub const ALL: [Folder; 16] = [
+    pub const ALL: [Folder; 17] = [
         Folder::Entities,
         Folder::Types,
         Folder::Failures,
@@ -276,13 +280,14 @@ impl Folder {
         Folder::Emails,
         Folder::Translations,
         Folder::Prompts,
+        Folder::Documents,
         Folder::Fixtures,
         Folder::Resources,
         Folder::Provides,
     ];
 
     /// The folders a domain may hold.
-    pub const DOMAIN: [Folder; 14] = [
+    pub const DOMAIN: [Folder; 15] = [
         Folder::Entities,
         Folder::Types,
         Folder::Failures,
@@ -296,6 +301,7 @@ impl Folder {
         Folder::Emails,
         Folder::Translations,
         Folder::Prompts,
+        Folder::Documents,
         Folder::Fixtures,
     ];
 
@@ -316,14 +322,16 @@ impl Folder {
     ];
 
     /// The folders `shared/` may hold: `emails/` for the layout and the
-    /// partials every domain's emails may include (area 16).
-    pub const SHARED: [Folder; 6] = [
+    /// partials every domain's emails may include, and `documents/` for
+    /// the document layout (area 16).
+    pub const SHARED: [Folder; 7] = [
         Folder::Types,
         Folder::Libraries,
         Folder::Failures,
         Folder::Translations,
         Folder::Prompts,
         Folder::Emails,
+        Folder::Documents,
     ];
 
     pub fn name(self) -> &'static str {
@@ -341,6 +349,7 @@ impl Folder {
             Folder::Emails => "emails",
             Folder::Translations => "translations",
             Folder::Prompts => "prompts",
+            Folder::Documents => "documents",
             Folder::Fixtures => "fixtures",
             Folder::Resources => "resources",
             Folder::Provides => "provides",
@@ -358,7 +367,7 @@ impl Folder {
             Folder::Entities => *kind == ItemKind::Entity,
             Folder::Types => matches!(
                 kind,
-                ItemKind::Type(base) if !matches!(base, Base::Failure | Base::Event | Base::EmailMessage | Base::EmailPartial | Base::Message | Base::Prompt)
+                ItemKind::Type(base) if !matches!(base, Base::Failure | Base::Event | Base::EmailMessage | Base::EmailPartial | Base::Message | Base::Prompt | Base::Document)
             ),
             Folder::Failures => *kind == ItemKind::Type(Base::Failure),
             Folder::Actions => *kind == ItemKind::Action,
@@ -377,6 +386,7 @@ impl Folder {
                 matches!(kind, ItemKind::Type(Base::Message) | ItemKind::Singleton)
             }
             Folder::Prompts => *kind == ItemKind::Type(Base::Prompt),
+            Folder::Documents => *kind == ItemKind::Type(Base::Document),
             Folder::Fixtures => *kind == ItemKind::Fixture,
             Folder::Resources => *kind == ItemKind::Resource,
             Folder::Provides => *kind == ItemKind::Provide,

@@ -16,7 +16,7 @@ use crate::tree::{self, node_span};
 
 /// The sections `application { }` holds and this compiler builds, in the
 /// order the error lists them, each read by its area's check.
-pub const SECTIONS: [&str; 22] = [
+pub const SECTIONS: [&str; 23] = [
     // Area 1: the Jadpo release line.
     "jadpo",
     // Area 8: the app's name, and how long a revoked caller may act.
@@ -34,10 +34,13 @@ pub const SECTIONS: [&str; 22] = [
     // Area 10: the client's address, and the root translations' review.
     "client_address",
     "translations",
-    // Area 16: rate limits' store, flags' store, email, and telemetry.
+    // Area 16: rate limits' store, flags' store, email, documents, and
+    // telemetry. Of `documents:`, the layout; its `connection:` is
+    // refused where it is written (`crate::documents`).
     "rate_limits",
     "flags",
     "email",
+    "documents",
     "telemetry",
     // Area 12: where events, schedules and steps are kept, queues read,
     // and the events published outward.
@@ -57,14 +60,10 @@ pub const SECTIONS: [&str; 22] = [
 
 /// The sections an area page decides that this compiler doesn't build,
 /// each with why accepting it would mislead.
-pub const NOT_BUILT: [(&str, &str); 3] = [
+pub const NOT_BUILT: [(&str, &str); 2] = [
     (
         "bot_check",
         "Checking a challenge token before a route or Jadpo's own public endpoints run is bot protection, which isn't built yet: accepted, every request would get through.",
-    ),
-    (
-        "documents",
-        "Turning the documents Jadpo renders into PDFs through a `documents` connection isn't built yet: accepted, no document would be made.",
     ),
     (
         "scanning",

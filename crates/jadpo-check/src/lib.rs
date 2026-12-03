@@ -10,6 +10,7 @@
 //! position so the same source always gives the same output.
 
 pub mod acceptances;
+pub mod added_lines;
 pub mod ai;
 pub mod ai_keep;
 pub mod ai_limits;
@@ -33,6 +34,7 @@ pub mod databases;
 pub mod declines;
 pub mod deployables;
 pub mod disk;
+pub mod documents;
 pub mod domain_move;
 pub mod emails;
 pub mod erasure;
@@ -463,6 +465,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
         out.extend(prompts::prompt_problems(db, project).iter().cloned());
         out.extend(emails::email_problems(db, project).iter().cloned());
+        out.extend(documents::problems(db, project).iter().cloned());
         out.extend(assets::asset_problems(db, project).iter().cloned());
         out.extend(personal_reads::unread_problems(db, project).iter().cloned());
         out.extend(disk::disk_problems(db, project).iter().cloned());
@@ -536,6 +539,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(polls::polls(db, project).problems.iter().cloned());
         out.extend(rate_limits::rate_limits_problems(db, project));
         out.extend(caches::memory_problems(db, project).iter().cloned());
+        out.extend(connections::asks_problems(db, project).iter().cloned());
         out.extend(
             receiving::cloudflare_queues(db, project)
                 .problems

@@ -429,6 +429,11 @@ fn erasure_row(db: &dyn Db, project: Project, connection: &str, sends: &[&Sent])
                 "**Erasure:** the provider's `{call}` erases its copy, with the key in `{key}`."
             )
         }
+        Erasure::Service => {
+            json.set("status", "service");
+            "**Erasure:** a service Jadpo runs beside the app, which keeps nothing it is sent."
+                .to_string()
+        }
         Erasure::OwnStore => {
             json.set("status", "own_store");
             "**Erasure:** the app's own store: a file goes with the records that hold it."
