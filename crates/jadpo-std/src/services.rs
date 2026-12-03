@@ -77,11 +77,15 @@ pub fn pinned(image: &str) -> Option<PinnedImage> {
 
 /// Whether `host` is a host's name alone, as `asks:` and `outbound:` write
 /// one: lower-case DNS labels joined by dots, at least two of them, with
-/// no scheme, port, path or wildcard.
+/// no scheme, port, path or wildcard, and the last not all digits, so an
+/// address isn't taken for a name.
 pub fn host_name(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
     host.len() <= 253
         && labels.len() >= 2
+        && labels
+            .last()
+            .is_some_and(|last| !last.bytes().all(|b| b.is_ascii_digit()))
         && labels.iter().all(|label| {
             !label.is_empty()
                 && label.len() <= 63
@@ -129,6 +133,7 @@ mod tests {
             "*.googleapis.com",
             "fonts.googleapis.com/css",
             "Fonts.googleapis.com",
+            "93.184.215.14",
         ] {
             assert!(!host_name(not), "{not}");
         }

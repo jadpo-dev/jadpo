@@ -1885,6 +1885,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "jadpo-gateway"
+version = "0.7.0"
+
+[[package]]
 name = "jadpo-graph"
 version = "0.7.0"
 dependencies = [

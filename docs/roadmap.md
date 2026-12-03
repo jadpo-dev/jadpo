@@ -413,18 +413,7 @@ work below (Richard, 2026-11-08).
      invoice through `documents.pdf`.
      Rows: area 16, "Documents"; area 11, "The `documents` capability
      through a package".
-   - [ ] **K11c A service reaching the hosts it is granted** `opus · high`
-     after K11b: how a service run by Jadpo reaches the hosts its
-     connection's `outbound:` grants, and nothing else, which the
-     Docker-compatible API can't say on its own. Decided (Richard,
-     2026-12-03, area 11's notes): an egress gateway image Jadpo builds and pins in each
-     release, as it does the verifier's, on the app's network and on one
-     with a way out, answering DNS for the granted names only and passing
-     their TCP 80 and 443 through by name, so a service needs no proxy
-     setting (Gotenberg's Chromium reads none). Area 11, "Services". Done
-     when a service granted one host reaches it and no other, in `jadpo
-     dev` and a native deployable.
-     Rows: area 11, "Services (`runs:`)".
+   - [x] **K11c A service reaching the hosts it is granted**: [How a service reaches the hosts it is granted](language/11-integrations.md#how-a-service-reaches-the-hosts-it-is-granted), the decisions of 2026-12-03 in [area 11's notes](language/notes/11-integrations.md), `deploy/gateway/` and compiler-runtime, "A service's granted hosts".
    - [x] **K12 OAuth grants: the credential and connecting**: [OAuth grants](language/11-integrations.md#oauth-grants), its decisions in [the notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "OAuth grants".
    - [ ] **K12b Calling with a grant** `opus · high` after K12: area 11,
      "Calling with a grant", "Disconnecting" and "In development and tests";

@@ -34,6 +34,7 @@ tooling = [
     "jadpo-cldr",
     "jadpo-registry",
     "jadpo-verifier",
+    "jadpo-gateway",
     "jadpo-cli",
 ]
 
