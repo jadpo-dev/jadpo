@@ -293,6 +293,74 @@ test "a failed assertion shows its values" {
 }
 "#;
 
+/// Work that only emits, writing no record (area 12, "Events"): a
+/// schedule's action, a subscriber's and a route's, each emitting an
+/// event and nothing else, in the store `events: { store: }` names, which
+/// holds no entity. Its event reaches the outbox there compiled as
+/// interpreted, and the subscriber's delivery runs.
+pub(crate) const EMIT_ONLY: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n    }\n    events: {\n        store: main\n    }\n}\n",
+    ),
+    (
+        "policy.jadpo",
+        "use home\n\npolicy {\n    actions: {\n        home.call_now: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/home/events/chore_due.jadpo",
+        "/// A chore came due.\ntype ChoreDue = Event {\n    chore: Text {\n        max_length: 40\n    }\n}\n",
+    ),
+    (
+        "domains/home/events/reminder_sent.jadpo",
+        "/// Someone was reminded of a chore.\ntype ReminderSent = Event {\n    chore: Text {\n        max_length: 40\n    }\n}\n",
+    ),
+    (
+        "domains/home/types/round_called.jadpo",
+        "/// What calling round answers.\ntype RoundCalled = Output {\n    called: Bool\n}\n",
+    ),
+    (
+        "domains/home/actions/call_round.jadpo",
+        "use home/events { ChoreDue }\n\n/// Says the sweeping is due, and writes nothing.\naction call_round() -> Unit {\n    emit ChoreDue {\n        chore: \"sweep\"\n    }\n}\n",
+    ),
+    (
+        "domains/home/actions/remind.jadpo",
+        "use home/events { ChoreDue, ReminderSent }\n\n/// Reminds someone of a chore, and writes nothing.\naction remind(event: ChoreDue) -> Unit {\n    emit ReminderSent {\n        chore: event.chore\n    }\n}\n",
+    ),
+    (
+        "domains/home/actions/call_now.jadpo",
+        "use home/events { ChoreDue }\nuse home/types { RoundCalled }\n\n/// Says the dusting is due, and writes nothing.\naction call_now() -> RoundCalled {\n    emit ChoreDue {\n        chore: \"dust\"\n    }\n    return RoundCalled {\n        called: true\n    }\n}\n",
+    ),
+    (
+        "domains/home/schedules/round.jadpo",
+        "use home/actions { call_round }\n\n/// Calls round every minute.\nschedule round {\n    every: 1m\n    run: call_round()\n}\n",
+    ),
+    (
+        "domains/home/subscribers/reminders.jadpo",
+        "use home/actions { remind }\nuse home/events { ChoreDue }\n\n/// Reminds whoever each chore is due for.\nsubscriber reminders {\n    on: ChoreDue\n    run: remind(event)\n}\n",
+    ),
+    (
+        "domains/home/routes/rounds.jadpo",
+        "use home/actions { call_now }\nuse home/types { RoundCalled }\n\n/// Calling round by hand.\nroutes Rounds {\n    prefix: /rounds\n\n    /// Calls round now.\n    POST / {\n        authentication: RouteAuthentication.none\n        output: RoundCalled\n        run: call_now()\n    }\n}\n",
+    ),
+    (
+        "domains/home/schedules/round.test.jadpo",
+        "use home/events { ChoreDue, ReminderSent }\n\ntest \"a round that writes nothing says the sweeping is due\" {\n    round.run()\n    assert emitted ChoreDue {\n        chore: \"sweep\"\n    }\n    assert emitted ReminderSent {\n        chore: \"sweep\"\n    }\n}\n",
+    ),
+    (
+        "domains/home/routes/rounds.test.jadpo",
+        "use home/events { ChoreDue, ReminderSent }\n\ntest \"a round called by hand says the dusting is due\" {\n    var response: Response = request {\n        method: HttpMethod.post\n        path: \"/rounds\"\n    }\n    assert response.code == none\n    assert emitted ChoreDue {\n        chore: \"dust\"\n    }\n    assert emitted ReminderSent {\n        chore: \"dust\"\n    }\n}\n",
+    ),
+];
+
+/// [`EMIT_ONLY`]'s files, owned.
+pub(crate) fn emit_only() -> Vec<(String, String)> {
+    EMIT_ONLY
+        .iter()
+        .map(|(path, text)| (path.to_string(), text.to_string()))
+        .collect()
+}
+
 /// A package's action whose failure the calling action handles with an
 /// outcome `match` after reading a plan, so its snapshot is open: the call
 /// runs in a savepoint its failure returns to, compiled as interpreted
@@ -775,6 +843,10 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
         (
             "a recursion to the limits".into(),
             corpus_project(&recursion, "compiled-recursion").expect("it checks"),
+        ),
+        (
+            "work that only emits".into(),
+            corpus_project(&emit_only(), "compiled-emit-only").expect("it checks"),
         ),
         (
             "data builders without policy".into(),
@@ -1327,6 +1399,9 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
     assert_eq!(counted("an export run to its end"), Some((1, 1)));
     assert_eq!(counted("a package's action caught"), Some((2, 2)));
     assert_eq!(counted("a recursion to the limits"), Some((4, 2)));
+    // A schedule's, a subscriber's and a route's action that only emit,
+    // in a store that holds no entity, their events kept and delivered.
+    assert_eq!(counted("work that only emits"), Some((4, 4)));
     // A data builder in a test runs without policy, on an entity whose
     // `create:` grants no one, and a route after it with policy (chunk
     // 10.4d).

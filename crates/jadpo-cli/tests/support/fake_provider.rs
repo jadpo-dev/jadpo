@@ -40,6 +40,9 @@ impl Request {
 /// What a test runs while a request is held, before it is answered.
 type Hold = Arc<dyn Fn(&Request) + Send + Sync>;
 
+/// What answers a request no answer is scripted for: its status and body.
+type Respond = Arc<dyn Fn(&Request) -> (u16, String) + Send + Sync>;
+
 /// A scripted answer's status, body, how long it waits first, in
 /// milliseconds, and the headers it adds.
 type Answer = (u16, String, u64, Vec<(String, String)>);
@@ -49,6 +52,7 @@ struct State {
     requests: Vec<Request>,
     answers: VecDeque<Answer>,
     hold: Option<Hold>,
+    respond: Option<Respond>,
 }
 
 pub struct FakeProvider {
@@ -127,6 +131,13 @@ impl FakeProvider {
         self.state.lock().expect("state").hold = Some(Arc::new(hold));
     }
 
+    /// Answers each request no answer is scripted for with what `respond`
+    /// gives, in place of `200 {}`: a provider that keeps state, such as a
+    /// search engine's index (chunk C4b).
+    pub fn respond(&self, respond: impl Fn(&Request) -> (u16, String) + Send + Sync + 'static) {
+        self.state.lock().expect("state").respond = Some(Arc::new(respond));
+    }
+
     /// Every request so far.
     pub fn requests(&self) -> Vec<Request> {
         self.state.lock().expect("state").requests.clone()
@@ -193,12 +204,17 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
     if let Some(hold) = hold {
         hold(&request);
     }
-    let (status, reply, wait, extra) = state
-        .lock()
-        .expect("state")
-        .answers
-        .pop_front()
-        .unwrap_or_else(|| (200, "{}".to_string(), 0, Vec::new()));
+    let (scripted, respond) = {
+        let mut state = state.lock().expect("state");
+        (state.answers.pop_front(), state.respond.clone())
+    };
+    let (status, reply, wait, extra) = scripted.unwrap_or_else(|| match respond {
+        Some(respond) => {
+            let (status, body) = respond(&request);
+            (status, body, 0, Vec::new())
+        }
+        None => (200, "{}".to_string(), 0, Vec::new()),
+    });
     if wait > 0 {
         std::thread::sleep(Duration::from_millis(wait));
     }

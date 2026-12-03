@@ -576,56 +576,111 @@ pub async fn deliver(
     if on_postgres(ctx, &engine.connection) {
         return Kept::Done;
     }
-    let Some(database) = ctx.capabilities().database(&engine.store) else {
-        return Kept::Failed(Box::new(crate::unavailable()));
-    };
-    let rows = match database
+    match keep(executor, ctx, engine, id).await {
+        Ok(_) => Kept::Done,
+        Err(kept) => kept,
+    }
+}
+
+/// What keeping a record in its engine sent last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent {
+    /// Its document, as the record now is.
+    Kept,
+    /// Its removal: the record is gone, or went while its document was
+    /// out.
+    TakenOut,
+}
+
+/// How many times a record's document is sent before the engine is left
+/// to the delivery its next change makes: each send after the first is
+/// for a change, an erasure among them, that committed while the one
+/// before was out.
+pub const KEEP_ROUNDS: usize = 3;
+
+/// The document of record `id` as `engine` is given it, each field's text
+/// by name; `None` once the record is gone.
+async fn document(
+    database: &dyn crate::Database,
+    engine: &EnginePlan,
+    id: [u8; 16],
+) -> Result<Option<Vec<(String, Option<String>)>>, Kept> {
+    let rows = database
         .query_once(&engine.read, &[SqlValue::Uuid(id)])
         .await
-    {
-        Ok(rows) => rows,
-        Err(_) => return Kept::Failed(Box::new(crate::unavailable())),
+        .map_err(|_| Kept::Failed(Box::new(crate::unavailable())))?;
+    Ok(rows.first().map(|row| {
+        engine
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(at, (name, _))| {
+                let text = match row.get(at) {
+                    Some(SqlValue::Text(text)) => Some(text.clone()),
+                    _ => None,
+                };
+                (name.clone(), text)
+            })
+            .collect()
+    }))
+}
+
+/// Keeps record `id` of `engine`'s entity in its engine as it now is, or
+/// takes it out once it is gone (area 16, "Kept up to date after commit";
+/// chunks C4 and C4b), and reads it again once the engine has answered:
+/// a record that changed while its document was out, or went, an erasure
+/// among them, is sent again, so the engine never keeps a document the
+/// record no longer has. What it sent last; a failure or a fault as `Err`,
+/// never [`Kept::Done`].
+pub async fn keep(
+    executor: &dyn crate::Executor,
+    ctx: &mut Ctx<'_>,
+    engine: &EnginePlan,
+    id: [u8; 16],
+) -> Result<Sent, Kept> {
+    let Some(database) = ctx.capabilities().database(&engine.store) else {
+        return Err(Kept::Failed(Box::new(crate::unavailable())));
     };
     let text = crate::read::uuid_text(&id);
-    let (operation, given) = match rows.first() {
-        Some(row) => {
-            let document = engine
-                .fields
-                .iter()
-                .enumerate()
-                .map(|(at, (name, _))| {
-                    let text = match row.get(at) {
-                        Some(SqlValue::Text(text)) => Some(text.clone()),
-                        _ => None,
-                    };
-                    (name.clone(), text)
-                })
-                .collect();
-            (
+    let mut now = document(database, engine, id).await?;
+    let mut sent = Sent::Kept;
+    for _ in 0..KEEP_ROUNDS {
+        let (operation, given) = match &now {
+            Some(document) => (
                 &engine.upsert,
                 Given {
-                    id: Some(text),
-                    document,
+                    id: Some(text.clone()),
+                    document: document.clone(),
                     ..Given::default()
                 },
-            )
+            ),
+            None => (
+                &engine.remove,
+                Given {
+                    id: Some(text.clone()),
+                    ..Given::default()
+                },
+            ),
+        };
+        let removing = now.is_none();
+        match call(ctx, executor, operation, &given, 0).await {
+            Done::Value(_) => {}
+            // The engine held no such record: it is removed already.
+            Done::Failed(failure) if removing && engine.gone.contains(&failure.code) => {}
+            Done::Failed(failure) => return Err(Kept::Failed(failure)),
+            Done::Fault(kind) => return Err(Kept::Fault(kind)),
         }
-        None => (
-            &engine.remove,
-            Given {
-                id: Some(text),
-                ..Given::default()
-            },
-        ),
-    };
-    let removing = rows.is_empty();
-    match call(ctx, executor, operation, &given, 0).await {
-        Done::Value(_) => Kept::Done,
-        // The engine held no such record: it is removed already.
-        Done::Failed(failure) if removing && engine.gone.contains(&failure.code) => Kept::Done,
-        Done::Failed(failure) => Kept::Failed(failure),
-        Done::Fault(kind) => Kept::Fault(kind),
+        sent = if removing { Sent::TakenOut } else { Sent::Kept };
+        let Some(database) = ctx.capabilities().database(&engine.store) else {
+            return Err(Kept::Failed(Box::new(crate::unavailable())));
+        };
+        let after = document(database, engine, id).await?;
+        if after == now {
+            return Ok(sent);
+        }
+        now = after;
     }
+    Ok(sent)
 }
 
 /// The document of record `id` of `engine`'s entity as its engine is

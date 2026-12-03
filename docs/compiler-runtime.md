@@ -2713,13 +2713,23 @@ fake), runs `on_postgres` instead. The schema marks each kept column
 system table `jadpo_search_pending`; `boundary::seal` takes the rows of a
 store that wrote (`TAKE_PENDING`) into `jadpo.SearchChanged` events in the
 same commit, and `search::sweep`, on the tick beside the files' sweep,
-takes those a statement outside an action left. `search::deliver` reads
-the record by `id` and sends the upsert, or the remove once it is gone, a
-`gone:` failure counting as done. `jadpo package conform <package> search`
+takes those a statement outside an action left. `search::deliver` hands
+the record to `search::keep`, which reads it by `id` and sends the upsert,
+or the remove once it is gone, a `gone:` failure counting as done, then
+reads it again and sends again while it changed meanwhile, at most
+`KEEP_ROUNDS` (3) sends (chunk C4b), so an erasure committed while a
+document was out is never left in the engine. `jadpo search reindex
+<Entity>` (`jadpo-cli`'s `search`) builds the app's host with only the
+entity's connection and store, reads the store's records' ids 100 at a
+time (`jadpo_sql::search::ids_after`, counted first by
+`count_records`), and calls `keep` for each, stopping at the first
+failure as `search.reindex_failed`. `jadpo package conform <package> search`
 runs `upsert`, `query` and `remove` against the recordings and a local
 fake. `crates/jadpo-cli/tests/search_engines.rs` runs area 16's search
 under policy through `jadpo test`, compiled too in the gate's compiled
-step, and OpenSearch's package against a provider on this machine.
+step, and OpenSearch's package against a provider on this machine;
+`search_reindex.rs` rebuilds an emptied index against an OpenSearch
+stand-in that keeps what it is sent.
 
 **Writes.** The runtime runs a write plan
 (`jadpo_std::write`, one per write site, planned in `jadpo-plan`'s
@@ -4574,7 +4584,8 @@ the tenant's id), which actions emit through what they call
 (`emitting`, from a `Fact::Emits` in each body's facts) and where each
 keeps its outbox (`outbox_store`: the store it writes, else
 `events: { store: }`, else `event.store_required`; nothing defaults to a
-store called `main`, §2.10); a subscriber whose
+store called `main`, §2.10; the schema gives that store its outbox
+tables even when it holds no entity); a subscriber whose
 action reaches a list that doesn't name `Access.system` is
 `policy.system_grant_missing` (`policy::reach::system_refused`). The
 plan holds the subscriber table (`jadpo_std::subscriber::EventsPlan`,
