@@ -6514,36 +6514,9 @@ Resend package (Resend's `POST /emails`) is the second email connection
 beside SMTP: moving between them changes `app.jadpo` and its settings
 only.
 
-For `publishing`, `provides/publishing.jadpo` maps the one operation,
-`publish:`, onto one of the package's, its `input:` keyed by the
-operation's input field names. A field is given a part of the event:
-`event.message`, the JSON a queue is sent
-([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)),
-to a text field as text or to a `Bytes` field as its bytes; `event.id`
-or `event.type` to a text field. Or it is given `settings.<name>`, a
-value written there, or a nested block: an object's fields, or the
-fields of the one item of a list of objects, since each delivery
-publishes one event. `event.message` is sent somewhere, and every
-required field is mapped (`package.provider_invalid` otherwise). SQS's
-maps `SendMessage`:
-
-```jadpo fragment
-// packages/amazon_sqs/v2012_11_05/provides/publishing.jadpo
-provide publishing {
-    publish: {
-        call: messages.send_message
-        input: {
-            queue_url: settings.queue_url
-            message_body: event.message
-        }
-    }
-}
-```
-
-Pub/Sub's `publish` takes a list of messages, each one's `data` in
-Base64, so its mapping gives `messages: { data: event.message }`, and
-Cloudflare Queues' HTTP API takes `body: event.message` with
-`content_type: "text"`, a consumer reading the text as JSON.
+For `publishing`, `provides/publishing.jadpo` maps `publish:` onto one
+of the package's operations, giving its fields parts of the event
+([How queues are received](#how-queues-are-received)).
 
 ### Erasing a person at a provider
 
@@ -6572,72 +6545,6 @@ is listed in the personal-data report. The app may add its own
 `PersonErased` subscribers.
 
 > Both declarations, the acceptance and the calls are built.
-
-### Proving a package works
-
-Each capability has a conformance suite, a set of checks any package
-filling it must pass. `jadpo package conform <package> <capability>` runs
-it against the provider's sandbox or an emulator. The registry lists a
-package for a capability only with a passing run pinned to the package's
-digest, and the app's own integrations run the suite in scheduled CI.
-Tests use one fake per capability, whatever the provider: `email.sent`
-for email, `published` for publishing.
-
-`jadpo package conform <package> <capability>` runs the suite in an app,
-in a scratch app of its own holding the package as the app installed it,
-so each case goes through the package's mapping, its request, the package
-driver's HTTP and its own types, as the app's sending or receiving does.
-By default it runs against the package's recordings and a local fake on
-this machine's loopback address, and nothing leaves the machine: every
-request goes to the fake, so a package with fixed `hosts:` runs the same
-as one whose connection gives `host:`. With `--live` it runs against the
-provider's API through the app's own connection, and it is refused
-(`conform.refused`) when there is no connection or its credential or
-address isn't set. A case that fails is `conform.failed`.
-
-- **`ai`** has six cases ([The conformance suite](21-ai.md#the-conformance-suite)).
-- **`email`** has four. A *message*, its parts sent where `input:` maps
-  them and the provider's id read where `receipt:` says; *text only*, a
-  message with no HTML sent with the part left out; an *attachment*, one
-  file's name and bytes sent; and a *rejection*, each failure `failures:`
-  maps answered as the provider refuses it and read as its
-  `EmailFailure`. The live run sends through the connection the app's
-  `email:` names, to the app's own sender address, so no one else gets
-  mail; it is refused when `email:` names another connection. A provider
-  can't be made to reject on request, so the live run skips the
-  rejection.
-- **`receiving`** has three. A batch of two *messages*, each body and
-  handle read where the mapping says; an *empty queue*, an answer with no
-  messages read as none; and *acknowledge*, a message acknowledged with
-  its handle sent. `receiving` has no live run: it would take the app's
-  own messages off its queue (`conform.refused`).
-- **`publishing`** has three. A *message*, an event published and its
-  message found in the request where `input:` maps it; *unavailable*, an
-  answer of `503` read as a failure the delivery tries again; and a
-  *refusal*, each failure the operation declares answered as the provider
-  refuses it and read as itself. `publishing` has no live run: it would
-  put a message on the queue or topic the app's connection names, which
-  whatever consumes it would act on (`conform.refused`).
-- **`search`** has four: *keep*, *search* (two ids read, best first),
-  *no hits* and *remove*. It has no live run, which would fill the app's
-  own index.
-
-**The run a release shows.** `jadpo package check` and the
-[verifier](#the-verifier) run the suite of each capability a package fills,
-as `jadpo package conform` runs it against its recordings and a local fake,
-in the pass that runs the package's code. The release's facts say how each
-ran, `conformance  email: conforms, 4 passed`, and the verifier's answer
-holds each run with the release's digest, so a run speaks only for the
-files it ran against. A suite that fails refuses nothing: the release can
-be published, and the registry leaves it out of that capability's listing.
-
-> The suites of `ai`, `email`, `receiving`, `search` and `publishing` are
-> built, the capabilities whose mappings are read, and so is the run a release shows,
-> pinned to its digest; the registry's listing reads it from the
-> verifier's answer. So is the app's own integrations' run of the suite
-> against the provider, which the contract run takes through `--live`
-> ([Tests and fakes](#tests-and-fakes)). Another capability's suite comes
-> with its mapping.
 
 ### In development
 
@@ -6712,6 +6619,70 @@ and only when an app asks for them.
 > Choosing a provider when deploying isn't built yet. It is built when
 > the first app that other people run needs it.
 
+
+## Proving a package works
+<!-- topic: proving-a-package-works -->
+
+Each capability has a conformance suite, a set of checks any package
+filling it must pass. `jadpo package conform <package> <capability>` runs
+it against the provider's sandbox or an emulator. The registry lists a
+package for a capability only with a passing run pinned to the package's
+digest, and the app's own integrations run the suite in scheduled CI.
+Tests use one fake per capability, whatever the provider: `email.sent`
+for email, `published` for publishing.
+
+`jadpo package conform <package> <capability>` runs the suite in an app,
+in a scratch app of its own holding the package as the app installed it,
+so each case goes through the package's mapping, its request, the package
+driver's HTTP and its own types, as the app's sending or receiving does.
+By default it runs against the package's recordings and a local fake on
+this machine's loopback address, and nothing leaves the machine: every
+request goes to the fake, so a package with fixed `hosts:` runs the same
+as one whose connection gives `host:`. With `--live` it runs against the
+provider's API through the app's own connection, and it is refused
+(`conform.refused`) when there is no connection or its credential or
+address isn't set. A case that fails is `conform.failed`.
+
+- **`ai`** has six cases ([The conformance suite](21-ai.md#the-conformance-suite)).
+- **`email`** has four. A *message*, its parts sent where `input:` maps
+  them and the provider's id read where `receipt:` says; *text only*, a
+  message with no HTML sent with the part left out; an *attachment*, one
+  file's name and bytes sent; and a *rejection*, each failure `failures:`
+  maps answered as the provider refuses it and read as its
+  `EmailFailure`. The live run sends through the connection the app's
+  `email:` names, to the app's own sender address, so no one else gets
+  mail; it is refused when `email:` names another connection. A provider
+  can't be made to reject on request, so the live run skips the
+  rejection.
+- **`receiving`** has three. A batch of two *messages*, each body and
+  handle read where the mapping says; an *empty queue*, an answer with no
+  messages read as none; and *acknowledge*, a message acknowledged with
+  its handle sent. `receiving` has no live run: it would take the app's
+  own messages off its queue (`conform.refused`).
+- **`publishing`** has three: *message*, its message sent where `input:`
+  maps it; *unavailable*, a `503` tried again; and *refusal*, each
+  declared failure read as itself. It has no live run, which would put a
+  message on the app's own queue.
+- **`search`** has four: *keep*, *search* (two ids read, best first),
+  *no hits* and *remove*. It has no live run, which would fill the app's
+  own index.
+
+**The run a release shows.** `jadpo package check` and the
+[verifier](#the-verifier) run the suite of each capability a package fills,
+as `jadpo package conform` runs it against its recordings and a local fake,
+in the pass that runs the package's code. The release's facts say how each
+ran, `conformance  email: conforms, 4 passed`, and the verifier's answer
+holds each run with the release's digest, so a run speaks only for the
+files it ran against. A suite that fails refuses nothing: the release can
+be published, and the registry leaves it out of that capability's listing.
+
+> The suites of `ai`, `email`, `receiving`, `search` and `publishing` are
+> built, the capabilities whose mappings are read, and so is the run a release shows,
+> pinned to its digest; the registry's listing reads it from the
+> verifier's answer. So is the app's own integrations' run of the suite
+> against the provider, which the contract run takes through `--live`
+> ([Tests and fakes](#tests-and-fakes)). Another capability's suite comes
+> with its mapping.
 
 ## Provider calls in development
 <!-- topic: provider-calls-in-development -->
@@ -8880,7 +8851,7 @@ connections: {
 
 This is the detail behind [Queues](#queues): when a message is
 acknowledged, what is parked, how messages are read and fetched, and how
-a package provides `receiving`. The Cloudflare Queues driver is under
+a package provides `receiving`, and `publishing`, the outward twin. The Cloudflare Queues driver is under
 [The Cloudflare Queues driver](#the-cloudflare-queues-driver).
 
 - **When a message is acknowledged.** Once the transaction keeping its
@@ -8963,12 +8934,43 @@ a package provides `receiving`. The Cloudflare Queues driver is under
   type may hold `none` in reads as `none` when the provider leaves its
   member out, as SQS leaves `Messages` out of an empty receive; the app's
   own contract still needs the member.
+- **How a package provides `publishing`.** `provides/publishing.jadpo`
+  maps the one operation, `publish:`, onto one of the package's, its
+  `input:` keyed by the
+  operation's input field names. A field is given a part of the event:
+  `event.message`, the JSON a queue is sent
+  ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)),
+  to a text field as text or to a `Bytes` field as its bytes; `event.id`
+  or `event.type` to a text field. Or it is given `settings.<name>`, a
+  value written there, or a nested block: an object's fields, or the
+  fields of the one item of a list of objects, since each delivery
+  publishes one event. `event.message` is sent somewhere, and every
+  required field is mapped (`package.provider_invalid` otherwise). SQS's
+  maps `SendMessage`:
+
+  ```jadpo fragment
+  // packages/amazon_sqs/v2012_11_05/provides/publishing.jadpo
+  provide publishing {
+      publish: {
+          call: messages.send_message
+          input: {
+              queue_url: settings.queue_url
+              message_body: event.message
+          }
+      }
+  }
+  ```
+
+  Pub/Sub's `publish` takes a list of messages, each one's `data` in
+  Base64, so its mapping gives `messages: { data: event.message }`, and
+  Cloudflare Queues' HTTP API takes `body: event.message` with
+  `content_type: "text"`, a consumer reading the text as JSON.
 - **The SQS package**, `AmazonSqs.v2012_11_05`, is installed with
   `jadpo package add`. It maps `ReceiveMessage` and `DeleteMessage`, and
   marks `ReceiveMessage` safe to send again, since repeating it only hides
   other messages for a while; and for `publishing`, `SendMessage`, each
-  event's message its `MessageBody`. Its tests run against a local fake of SQS's
-  JSON API that checks each signature.
+  event's message its `MessageBody`. Its tests run against a local fake
+  of SQS's JSON API that checks each signature.
 
 > Capability mappings other than `receiving`'s, `email`'s, `search`'s,
 > `publishing`'s and `ai`'s aren't built yet: one is `toolchain.not_built_yet`.
