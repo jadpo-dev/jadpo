@@ -248,6 +248,8 @@ rules! {
         "A `jadpo runs` command names an action other than `unfinished`, or leaves out its `--build`";
     CLI_SCHEDULES_ARGUMENTS: "cli.schedules_arguments", area 14, Error, Agent,
         "A `jadpo schedules` command names an action it doesn't have, or a schedule the project doesn't declare";
+    CLI_SEARCH_ARGUMENTS: "cli.search_arguments", area 14, Error, Agent,
+        "A `jadpo search` command names no action or one it doesn't have, or an entity the project doesn't declare or doesn't search in an engine";
     CLI_SEED_ARGUMENTS: "cli.seed_arguments", area 14, Error, Agent,
         "A `jadpo seed` command names no seed, one the project doesn't have, or more than one";
     CLI_SIGNAL_HANDLER_FAILED: "cli.signal_handler_failed", area 14, Error, Human,
@@ -1124,6 +1126,8 @@ rules! {
         "A schedule run by hand ended in a failure, or its run on the app never ended";
     SCHEDULES_UNAVAILABLE: "schedules.unavailable", area 14, Error, Human,
         "The app's schedules couldn't be read from their database, because it can't be reached or has no table for them yet";
+    SEARCH_REINDEX_FAILED: "search.reindex_failed", area 14, Error, Human,
+        "An entity's index couldn't be rebuilt in its engine, because nothing sets the engine's settings, the database or the engine can't be reached, or the engine refused a record";
     SEARCH_SETTINGS_INVALID: "search.settings_invalid", area 16, Error, Agent,
         "An entity's `search:` holds something it doesn't take, or leaves out what it needs";
     SEARCH_UNDECLARED: "search.undeclared", area 16, Error, Agent,

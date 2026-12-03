@@ -648,7 +648,6 @@ details = [
 [[group.page]]
 title = "Search"
 status = ["16-built-in-services: Search"]
-missing = "outside search engines and `jadpo search reindex`"
 topics = [
   "search",
 ]
@@ -954,7 +953,7 @@ id = "commands"
 title = "Commands"
 summary = "Every jadpo command, what it does and how to run it."
 status = ["14-tooling: Commands"]
-missing = "`services`, `dev grants`, `search reindex` and the debugging commands"
+missing = "`services`, `dev grants` and the debugging commands"
 
 [[group.page.section]]
 id = "the-jadpo-command"
@@ -998,7 +997,12 @@ title = "Commands for making and publishing packages"
 [[group.page.section]]
 id = "commands-for-services-calls-email-and-stored-data"
 title = "Commands for services, calls, email and stored data"
-commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "metrics", "logs", "email", "files", "batches", "runs", "manifest"]
+commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "metrics", "logs", "email", "files", "manifest"]
+
+[[group.page.section]]
+id = "commands-for-batches-deploys-and-search-indexes"
+title = "Commands for batches, deploys and search indexes"
+commands = ["batches", "runs", "search"]
 
 [[group.page.section]]
 id = "commands-for-debugging-editors-and-help"

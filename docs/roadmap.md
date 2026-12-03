@@ -381,12 +381,7 @@ work below (Richard, 2026-11-08).
    - [x] **K8 Personal-data labels on what a package sends**: area 15, "What a package sends" and "What the compiler checks", and its notes, "Personal-data labels on what a package sends, as built"; area 11, "How a release's facts, change record and fingerprints are worked out".
    - [x] **C1c Webhook addresses on a second entity**: area 16, "Outgoing webhooks" and "Addresses customers register", and its notes, "Addresses on more than one entity"; compiler-runtime, "Addresses customers register".
    - [x] **C4 Search in an engine**: area 16, "An engine instead of PostgreSQL" and its notes, "What an engine holds and is asked" to "`provide search`, as built"; area 11, "How a package provides a capability" and "Proving a package works"; area 13, "Search"; compiler-runtime, "Search in an engine".
-   - [ ] **C4b `jadpo search reindex`** `opus · high` after C4: area 16, "An
-     engine instead of PostgreSQL"; area 14, "Commands for services, calls,
-     email and stored data". Rebuilding an entity's index in its engine from
-     its records. Done when a reindex after the index is emptied answers
-     every search as before.
-     Rows: area 16, "Search"; area 14, "Commands".
+   - [x] **C4b `jadpo search reindex`**: area 16, "An engine instead of PostgreSQL" and its notes, "`jadpo search reindex`, as built"; area 14, "`jadpo search reindex`"; compiler-runtime, "Search in an engine".
    - [ ] **C5 Bot protection** `opus · high`: area 16, "Bot protection";
      area 1, "What `application { }` holds"; area 13, "Fakes for
      integrations"; area 17, "Packages and services that need a person". The
