@@ -28,6 +28,9 @@ pub enum FieldsBase {
     /// `type X = Prompt { }` (area 21): what a model is asked, its fields
     /// the placeholders of its `.prompt` file.
     Prompt,
+    /// `type X = Document { }` (area 16, "Documents"): something the app
+    /// renders for people to keep, its fields what its template reads.
+    Document,
     Failure,
     Entity,
 }
@@ -43,6 +46,7 @@ impl FieldsBase {
             "EmailPartial" => FieldsBase::EmailPartial,
             "Message" => FieldsBase::Message,
             "Prompt" => FieldsBase::Prompt,
+            "Document" => FieldsBase::Document,
             "Failure" => FieldsBase::Failure,
             _ => return None,
         })

@@ -240,6 +240,9 @@ pub enum Source {
     /// A package's fake, answering from the operation's recording with its
     /// placeholders filled (chunk 7.2d2).
     Recording,
+    /// A service Jadpo runs beside the app, which `jadpo dev` started
+    /// (area 11, "Services"; chunk K11).
+    Service,
 }
 
 impl Source {
@@ -253,6 +256,7 @@ impl Source {
             Source::Generated => "generated",
             Source::Sandbox => "sandbox",
             Source::Recording => "recording",
+            Source::Service => "service",
         }
     }
 }
@@ -876,6 +880,10 @@ impl<H: Host> Host for Faked<H> {
 
     fn call_log(&self) -> Option<&dyn crate::call_log::CallLog> {
         self.host.call_log()
+    }
+
+    fn service_address(&self, connection: &str) -> Option<String> {
+        self.host.service_address(connection)
     }
 
     fn keeps_timelines(&self) -> bool {

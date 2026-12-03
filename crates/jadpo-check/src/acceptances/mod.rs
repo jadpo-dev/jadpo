@@ -665,6 +665,10 @@ fn said(change: &str, family: &Family) -> (&'static str, &'static str) {
             "a package installed from git has no verified publisher",
             "Nothing verifies who published a package from git, as the registry does.",
         ),
+        "PackageChange.service_image" => (
+            "a service's new or changed image needs a person before it runs",
+            "Jadpo starts the image beside the app, and the app sends it data, so an upgrade mustn't swap in another image unseen.",
+        ),
         crate::provider_erasure::DATA_STAYS => (
             "a connection that can't erase the personal data it receives needs a person",
             "Erasing a person asks each provider that holds their data to erase it, and this one can't be asked.",

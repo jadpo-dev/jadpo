@@ -884,7 +884,7 @@ pub(crate) fn live_reach<'c>(
             };
             (host, chosen)
         }
-        Address::Unknown => (None, None),
+        Address::Service | Address::Unknown => (None, None),
     };
     let Some(host) = host.filter(|host| !host.is_empty()) else {
         return Err(refused(
@@ -963,7 +963,8 @@ pub(crate) fn place(
         Some(
             jadpo_db::Source::Registry { version, .. }
             | jadpo_db::Source::Git { version, .. }
-            | jadpo_db::Source::Path { version, .. },
+            | jadpo_db::Source::Path { version, .. }
+            | jadpo_db::Source::App { version, .. },
         ) => version.clone(),
         _ => "0.0.0".to_string(),
     };

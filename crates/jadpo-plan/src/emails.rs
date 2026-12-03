@@ -16,10 +16,12 @@ use jadpo_std::email::{
 use jadpo_std::subscriber::{SubscriberPlan, Target, TenantFrom};
 use jadpo_std::translation::TranslationParam;
 
-/// The key of each template's callable, by the template's path.
+/// The key of each template's callable, by the template's path: each
+/// email's, and each document's (area 16, "Documents"; chunk C6).
 pub(crate) fn template_keys(db: &dyn Db, project: Project) -> Vec<(String, Key)> {
     jadpo_check::emails::template_paths(db, project)
         .into_iter()
+        .chain(jadpo_check::documents::template_paths(db, project))
         .filter_map(|path| {
             let checked =
                 jadpo_check::types::template_body(db, project, Name::new(db, path.clone()));

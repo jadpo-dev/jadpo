@@ -91,7 +91,9 @@ ai: generate stream embed embed_all
 # authenticator only route tests call, and `test_providers.sign_in` a
 # provider only route tests sign in through (area 8). `email.sent` is
 # every email a test sent, rendered whole, read only in tests (area 16,
-# "Email"; chunk 7.3c).
+# "Email"; chunk 7.3c). `documents.html` is a document rendered to its
+# HTML in the locale given (area 16, "Documents"; chunk C6); `pdf` comes
+# with chunk C6b.
 [generated]
 clock: now advance
 config:
@@ -108,6 +110,7 @@ tsv:
 json_lines:
 oauth:
 prompts: render
+documents: html
 email: sent
 make:
 telemetry: note

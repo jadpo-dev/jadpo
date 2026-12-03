@@ -146,7 +146,9 @@ impl ConnectionDriver {
             ConnectionDriver::CloudflareQueues(_)
             | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => vec![Target::Workers],
-            ConnectionDriver::Package(plan) if plan.address == Address::Unknown => {
+            ConnectionDriver::Package(plan)
+                if matches!(plan.address, Address::Service | Address::Unknown) =>
+            {
                 vec![Target::Native]
             }
             ConnectionDriver::Postgres { .. }
@@ -423,6 +425,7 @@ mod tests {
             sandbox: Vec::new(),
             host_fills: Vec::new(),
             max_concurrent: None,
+            service: None,
         }))
     }
 
@@ -464,7 +467,7 @@ mod tests {
         assert!(limits.driver.settings().is_empty());
         let api = Connection::new("couriers", package(Address::Setting(0)));
         assert_eq!(api.targets, EVERY_TARGET);
-        let service = Connection::new("pdfs", package(Address::Unknown));
+        let service = Connection::new("pdfs", package(Address::Service));
         assert_eq!(service.targets, [Target::Native]);
         let mail = Connection::new(
             "mail",

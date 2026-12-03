@@ -439,7 +439,7 @@ anything runs, and counts the queries each request can send
 
 Calls to a provider, an outside service such as Stripe, appear in the
 timeline with their inputs and answers in full and where each answer came
-from: `recording`, `generated`, `scripted` or `sandbox`
+from: `recording`, `generated`, `scripted`, `sandbox` or `service`
 ([Provider calls in development](#provider-calls-in-development-jadpo-calls)).
 
 An action can make several calls that change something at a provider.
@@ -577,7 +577,8 @@ next call to stripe.payment_intents.create answers card_declined
 
 Every call is logged, faked or real. The log holds the connection,
 resource and operation, the input, the answer or failure in full, where the
-answer came from (`recording`, `generated`, `scripted` or `sandbox`), the
+answer came from (`recording`, `generated`, `scripted`, `sandbox` or
+`service`), the
 attempts and retries, how long it took, and the request id and span. So
 each call appears in `jadpo trace` beside the queries.
 
@@ -1030,8 +1031,9 @@ person's acceptance:
 - A third party's package installed from git rather than the registry. It
   is marked **unverified** until a person accepts it.
 - A **package's service** whose image is new or changed, shown with its
-  image, digest and the hosts it asks to reach. It never starts until
-  accepted.
+  image, digest and the hosts granted to it: "`pdfs` runs a new image,
+  `gotenberg/gotenberg:8@sha256:…`, which may reach `fonts.googleapis.com`".
+  It never starts until accepted.
 - A new outside host a service is allowed to reach.
 - A connection that receives personal data but can't erase it
   ([Erasure at providers](15-personal-data.md#erasure-at-providers)).
@@ -1350,7 +1352,7 @@ personal value in a report follows the rules for
 | `jadpo calls`, `calls show` and `calls script` | Built. |
 | Each step a request's action reached, as a trace line in `jadpo dev` | Built: each step is a line under its request's line in `jadpo dev`, and a delivery whose action reached steps gets a line of its own. |
 | `jadpo why <schedule>` | Built: it answers why a schedule didn't run ([Watching schedules](12-jobs-and-events.md#watching-schedules)). |
-| `jadpo approval` | Partly built: the report in `build/review/` in [this page's order](#reviewing-a-change), the before side built from git and its manifest kept in `build/before/<commit>/`, and the personal-data report's difference, a connection at a time. A bot check let through while its provider is down, `PolicyChange.bot_check_loosened`, among the decisions that need a person. Not built yet: the rest of that difference, which comes with the rest of that report, and a package's service, which comes with that feature. |
+| `jadpo approval` | Partly built: the report in `build/review/` in [this page's order](#reviewing-a-change), the before side built from git and its manifest kept in `build/before/<commit>/`, and the personal-data report's difference, a connection at a time. A package's service whose image is new or changed is a decision, said with its image and the hosts granted to it, and so is a bot check let through while its provider is down, `PolicyChange.bot_check_loosened`. Not built yet: the rest of that difference, which comes with the rest of that report. |
 | The request timeline and `jadpo trace` | Built: `jadpo dev` keeps each request's timeline, the last 500 in `build/dev/timelines.jsonl`, and each attempt at a delivery it set off in `build/dev/deliveries.jsonl`; a request that ran more than one query, or a query no index serves, is flagged on its line (`▲ 2 queries · no index`); `jadpo trace <id>` shows the route, the caller, each action, query and write with its time, rows, SQL and parameters, each provider call with what was sent and answered and where the answer came from, each step's state, the failure and where it was raised, the outcome and the events emitted, and each subscriber run with its state, from any start of a request's or trace's id; `--full` and `--json`; `jadpo test --keep-failed` keeps a failed test's trace in `build/test/traces/`, named in its report; a caught mail names the `jadpo trace` command for the request that sent it; an enum's variant among a statement's parameters is shown as its variant; each step shows the states its record kept while it was under way, `recorded` and `sent`, then its last; a write refused for a changed version shows the version it expected and the one found; and each subscriber run lists its own action, queries and writes under its `then` line. |
 | The other forms of `jadpo why` | Built: `jadpo why <request id>` (policy concealing or refusing a record, a line under root `policy { actions: }` deciding an action's writes or refusing it as it starts, a role checked against how its holder signed in, a lifecycle hiding a record, a route that needs signing in, a failure the app's own code raised, the reads a cache served and the events emitted), `--query`, `<event id>`, `<delivery id>` and `<Entity> <id> --as <user>`, read from what `jadpo dev` keeps and the local database; and `--log`, a request read from a production log as `jadpo incident` reads one. |
 | `jadpo call` | Built: one query or action against the database on this machine, `--input` read as a request's body, `--as <user id>` through the principal a route builds or no caller, policy always applied, a failure answered as a route's envelope, `--rollback` rolling back at the commit, a database elsewhere or with migrations pending refused, and each call kept in the timeline for `jadpo trace` and `jadpo why`, with the subscribers a committed call's events ran listed under it. |

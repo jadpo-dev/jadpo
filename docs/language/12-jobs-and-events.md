@@ -3493,6 +3493,33 @@ action ship_parcel(tracking_code: TrackingCode) -> Unit {
 }
 ```
 
+```jadpo check project=publishing-events file=domains/shipping/types/ship_request.jadpo hidden
+use shipping/types { TrackingCode }
+
+/// A parcel to ship.
+type ShipRequest = Input {
+    tracking_code: TrackingCode
+}
+```
+
+```jadpo check project=publishing-events file=domains/shipping/routes/parcels.jadpo hidden
+use shipping/types { ShipRequest }
+use shipping/actions { ship_parcel }
+
+/// The depot's parcels.
+routes Parcels {
+    prefix: /parcels
+
+    /// Ships a parcel, and announces it.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: ShipRequest
+        status: SuccessStatus.no_content
+        run: ship_parcel(input.tracking_code)
+    }
+}
+```
+
 - **What may leave.** Each listed event is a `public` event of one of
   your domains, since it becomes another system's contract, or the
   built-in `AuditEntryRecorded` while an entity keeps an audit trail

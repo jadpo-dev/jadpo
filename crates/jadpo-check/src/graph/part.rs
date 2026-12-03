@@ -905,6 +905,7 @@ impl Part<'_> {
                 "EmailPartial" => Base::EmailPartial,
                 "Message" => Base::Message,
                 "Prompt" => Base::Prompt,
+                "Document" => Base::Document,
                 _ => Base::Refines(TypeRef::Written(written_base.clone())),
             },
         };
@@ -1633,6 +1634,7 @@ fn fields_base(base: FieldsBase) -> Base {
         FieldsBase::EmailPartial => Base::EmailPartial,
         FieldsBase::Message => Base::Message,
         FieldsBase::Prompt => Base::Prompt,
+        FieldsBase::Document => Base::Document,
         FieldsBase::Failure => Base::Failure,
     }
 }

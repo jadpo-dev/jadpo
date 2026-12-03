@@ -354,6 +354,8 @@ rules! {
         "A package's answers to `jadpo package conform` don't fit the capability it fills, or the suite couldn't run";
     CONFORM_REFUSED: "conform.refused", area 14, Error, Human,
         "The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, which has no live run";
+    CONNECTION_ASKS_NOT_GRANTED: "connection.asks_not_granted", area 11, Declinable, Human,
+        "A package's service asks to reach a host that its connection's `outbound:` doesn't grant";
     CONNECTION_DISK_PATH_INVALID: "connection.disk_path_invalid", area 16, Error, Human,
         "A disk store's `path:` isn't an absolute folder outside the project";
     CONNECTION_DOMAIN_NOT_LISTED: "connection.domain_not_listed", area 11, Error, Human,
@@ -574,6 +576,8 @@ rules! {
         "A deployable's `runs:` lists something that isn't a trigger";
     DEPLOYABLE_UNSERVED: "deployable.unserved", area 14, Error, Agent,
         "No deployable serves an API the app has, or runs background work the app has";
+    DOCUMENTS_SETTINGS_INVALID: "documents.settings_invalid", area 16, Error, Agent,
+        "An application's `documents:` holds something it doesn't take, or a `layout:` that isn't a document layout";
     EFFECT_CALL_IN_LOOP: "effect.call_in_loop", area 3, Error, Agent,
         "An outside call is made for each item of a `for` loop, directly or through an action the loop calls";
     EFFECT_FUNCTION_CALLS_ACTION: "effect.function_calls_action", area 3, Error, Agent,
@@ -589,7 +593,7 @@ rules! {
     EMAIL_CONNECTION_REQUIRED: "email.connection_required", area 16, Error, Agent,
         "An action emits an email, or a feature sends one, but the application names no email connection";
     EMAIL_FIELD_UNUSED: "email.field_unused", area 16, Declinable, Agent,
-        "An email or partial has a field no template and no subject writes";
+        "An email, partial or document has a field no template and no subject writes";
     EMAIL_HEALTH_PROBLEM: "email.health_problem", area 16, Declinable, Agent,
         "An email's template fails a check of the mail health score";
     EMAIL_PARTIAL_INVALID: "email.partial_invalid", area 16, Error, Agent,
@@ -601,11 +605,11 @@ rules! {
     EMAIL_SETTINGS_INVALID: "email.settings_invalid", area 16, Error, Agent,
         "An application's `email:` or `display_name:` setting is invalid";
     EMAIL_TEMPLATE_MISSING: "email.template_missing", area 16, Error, Agent,
-        "An email has no template, or a template has no email";
+        "An email or a document has no template, or a template has neither";
     EMAIL_TEMPLATE_NOT_ALLOWED: "email.template_not_allowed", area 16, Error, Agent,
-        "An email template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
+        "An email's or a document's template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
     EMAIL_TEMPLATE_VALUE_INVALID: "email.template_value_invalid", area 16, Error, Agent,
-        "An email template writes out a value that isn't text, a number or an enum with wording, such as a date";
+        "An email's or a document's template writes out a value that isn't text, a number or an enum with wording, such as a date";
     EMAIL_UNSUBSCRIBE_MISSING: "email.unsubscribe_missing", area 16, Error, Agent,
         "A bulk email's template doesn't write its unsubscribe link";
     EVENT_EMIT_INVALID: "event.emit_invalid", area 12, Error, Agent,
@@ -715,7 +719,7 @@ rules! {
     IMPORT_UNUSED: "import.unused", area 1, Error, Agent,
         "A `use` line brings in something the file doesn't use";
     INSTALL_FETCH_FAILED: "install.fetch_failed", area 14, Error, Human,
-        "Installing a package couldn't read its git repository, or found no release there at the tag you gave";
+        "Installing a package couldn't read its git repository, or found no release there at the tag you gave, or couldn't read another Jadpo app's API";
     INSTALL_IN_USE: "install.in_use", area 14, Error, Agent,
         "A package `jadpo package remove` was asked to remove is still brought in by the app's code";
     INSTALL_LINK_REFUSED: "install.link_refused", area 14, Error, Agent,
@@ -797,7 +801,7 @@ rules! {
     PACKAGE_INDEX_INVALID: "package.index_invalid", area 11, Error, Agent,
         "A package's index is missing, or holds something an index can't";
     PACKAGE_LICENCE_NOT_ALLOWED: "package.licence_not_allowed", area 11, Error, Human,
-        "An installed package says its licence is proprietary, but it wasn't installed from a git repository";
+        "An installed package says its licence is proprietary, but it wasn't installed from a git repository or made from another Jadpo app's API";
     PACKAGE_NAME_MISMATCH: "package.name_mismatch", area 11, Error, Agent,
         "A package's index gives a different name from its folder";
     PACKAGE_NAME_TAKEN: "package.name_taken", area 11, Error, Human,
@@ -2183,6 +2187,7 @@ mod tests {
         assert_eq!(
             declinable,
             [
+                "connection.asks_not_granted",
                 "connection.memory_cache",
                 "constant.similar_exists",
                 "data.personal_into_unmarked",

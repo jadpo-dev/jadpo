@@ -287,8 +287,9 @@ config {
 | **Capability** | A job Jadpo itself does, with one API in app code whatever fills it: `database`, `email`, `files`, `ai` and the rest. One connection fills it: a driver, or a provider package whose `provides/<capability>.jadpo` maps the job onto its operations ([Capabilities](#capabilities)) | Chosen in `app.jadpo`: `email: { connection: mail }`, `store: sheets` on a `File` field | Wherever the connection that fills it runs |
 | **Built-in service** | A backend feature Jadpo provides, so the app installs nothing: feature flags, rate limits, files, email, audit, search ([Built-in services](16-built-in-services.md)). Email, files and search do their outside work through a capability; flags, rate limits and audit keep their state in the app's own stores | Where [Built-in services](16-built-in-services.md) says: `flags.jadpo`, `rate_limit:`, `type X = EmailMessage`, `File` fields | Inside the app's runtime. It is a feature, not a process or a container |
 
-A *service run by Jadpo* is a seventh term, for a thing that isn't built yet:
-[Running a service in a container](#running-a-service-in-a-container).
+A *service run by Jadpo* is a seventh term: a container Jadpo starts beside
+the app for a provider package
+([Running a service in a container](#running-a-service-in-a-container)).
 
 ### Two words that mean two things
 
@@ -297,11 +298,11 @@ A *service run by Jadpo* is a seventh term, for a thing that isn't built yet:
 | Written on | It says | Looks like | Built |
 |---|---|---|---|
 | A deployable, in `app.jadpo` | Which background work that deployable runs ([`runs:`](14-tooling.md#runs-the-background-work-it-runs)) | `runs: [Trigger.schedules]` | Yes |
-| A provider, in a package's `provider.jadpo` | The container Jadpo starts for that provider ([Running a service in a container](#running-a-service-in-a-container)) | `runs: { image: "…" port: 3000 }` | Not yet |
+| A provider, in a package's `provider.jadpo` | The container Jadpo starts for that provider ([Running a service in a container](#running-a-service-in-a-container)) | `runs: { image: "…" port: 3000 }` | In `jadpo dev`; not yet in a deployable |
 
 **"Service"** has two meanings too. A *built-in service*, such as feature
 flags, is part of Jadpo's runtime, inside the app's process. A *service run
-by Jadpo* would be a container beside it, and isn't built yet.
+by Jadpo* is a container beside it.
 
 ### How they relate
 
@@ -363,7 +364,8 @@ deployable is a Worker. Neither is an image.
 ### What is built of these
 
 Of what this page describes, these aren't built yet: running a service in a
-container; OAuth grants; the `cache`, `documents`,
+container anywhere but `jadpo dev`, and a service reaching the hosts its
+connection grants; OAuth grants; the `cache`, `documents`,
 `bot_check` and `scanning` capabilities; `publishing` through anything but
 `Driver.webhook`; an outside engine for `search`; importers other than
 `openapi`; and choosing a provider when deploying.
@@ -379,14 +381,70 @@ the record: this page's [What is built](#what-is-built) and
 
 A provider's API can be a stateless container image that Jadpo starts beside
 your app, such as Gotenberg turning HTML into PDFs or ClamAV scanning uploads.
-This is called a *service run by Jadpo*, and it isn't built yet. Its package
-declares the image with `runs:`, and Jadpo starts and supervises the container
-through Docker or Podman and hands the connection the address. This `runs:`
+This is called a *service run by Jadpo*. Its package declares the image with
+`runs:`, and Jadpo starts the container through Docker or Podman and hands
+the connection the address. `jadpo dev` starts it today; a deployable
+running its services isn't built yet. This `runs:`
 isn't the one on a deployable, which
 [lists its background work](14-tooling.md#runs-the-background-work-it-runs).
 
-Here is the design for Gotenberg's package and a connection to it, which fills
-the `documents` capability. It doesn't compile today:
+A package that runs its API as a container, and a connection that grants
+its service the one host it asks for:
+
+```jadpo check project=p-k11-service file=shared/providers/acme_pdf/v1/provider.jadpo
+/// Acme's PDF service, run beside the app.
+provider {
+    protocol: Protocol.json_http
+    runs: {
+        image: "acme/pdf:1@sha256:4a2b7c1e9d0f3a5b6c8d7e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b"
+        port: 3000
+        asks: ["fonts.example.com"]
+    }
+}
+```
+
+```jadpo check project=p-k11-service file=app.jadpo
+application {
+    connections: {
+        pdfs: {
+            package: AcmePdf.v1
+            domains: [printing]
+            outbound: ["fonts.example.com"]
+        }
+    }
+}
+```
+
+```jadpo check project=p-k11-service file=shared/providers/acme_pdf/v1/package.jadpo
+/// Acme's PDF service.
+package AcmePdf.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=p-k11-service file=domains/printing/types/line.jadpo
+/// A line of text.
+type Line = Text {
+    max_length: 200
+}
+```
+
+```jadpo check project=p-k11-service file=domains/printing/actions/echo.jadpo
+use printing/types { Line }
+
+/// Gives a line back.
+action echo(line: Line) -> Line {
+    return line
+}
+```
+
+The connection gives no address: `jadpo dev` starts the image and hands
+it one, and `jadpo test` answers its calls with the package's fake.
+
+Here is Gotenberg's package and a connection to it, which fills the
+`documents` capability. It doesn't compile today, since the `documents`
+capability isn't built:
 
 ```jadpo fragment
 // packages/gotenberg/v8/provider.jadpo
@@ -417,7 +475,7 @@ application {
 
 | `jadpo dev` | `jadpo test` | Native deployable | Workers deployable |
 |---|---|---|---|
-| Started as a container by `jadpo dev` | Never started: the package's fake answers | A container beside the app: `jadpo build` writes the configuration that runs it (Compose first), then the deployable supervises it itself | None: Workers runs no containers, so the connection gives `host:` where the service is hosted elsewhere |
+| Started as a container by `jadpo dev` | Never started: the package's fake answers | A container beside the app: `jadpo build` writes the configuration that runs it (Compose first), then the deployable supervises it itself. Not built yet | None: Workers runs no containers, so the connection gives `host:` where the service is hosted elsewhere |
 
 No built-in service starts a container, but one could use a service run by
 Jadpo through its capability, as documents would use Gotenberg.
@@ -472,11 +530,50 @@ Jadpo through its capability, as documents would use Gotenberg.
   its services itself. On Workers, which runs no containers, a service is
   hosted elsewhere and the connection gives `host:`.
 
+### How `jadpo dev` runs a service
+
+`jadpo dev` finds the engine `DOCKER_HOST` names, else the first of the
+sockets Docker, Docker Desktop, Podman, Colima and OrbStack listen on that
+answers. For each connection to a package with `runs:` it makes the app's
+network, `jadpo-<folder>-<8 hex digits of the project's path>`, pulls the
+image by its digest when the engine doesn't hold it, and starts the
+container afresh as `<network>-<connection>`, with its port published on
+`127.0.0.1` at a port the engine picks. That address is handed to the
+connection, so a call to the service goes there over plain HTTP, and the
+call log names its source `service`. The ready screen's `services` row
+gives each service's address or why it isn't running, with `--json` a
+`services` list of each one's `connection`, `image`, `state` (`running`,
+`waiting`, `no_engine`, `faked` or `failed`), `address` and `alert`.
+
+The three settings are applied to every container it creates: the
+network is a bridge with no address translation, so nothing beyond the
+machine answers the service, while its published port still answers on
+the machine; the container is never privileged and gains no new
+privileges; and it has no binds, mounts or volumes from elsewhere, so
+none of the machine's disk.
+
+A service starts only once its image is accepted: an image the default
+branch's network record runs, or one an acceptance lists as
+`<connection>: PackageChange.service_image`. With nothing to compare with
+(not a git repository, or a project new since its base) nothing is judged,
+as `jadpo check` judges nothing, and it starts. Until then its calls answer
+as a provider that is down, and an alert says how to accept it. `--fake
+<connection>` keeps a service's connection faked and starts nothing. With
+no engine, its calls answer as a provider that is down, and an alert says
+to install and start Docker Desktop or Podman. Each save keeps the
+services in step with the program: a new service starts, a changed image
+replaces its container and a removed one stops. Stopping `jadpo dev`
+removes every container it started, and the network: a service holds no
+data.
+
 ### Not built yet
 
-Jadpo starts no containers yet, and `jadpo services` isn't a command. Until it
-does, run the container yourself, with Docker, Podman or Compose, and connect
-to it as you would to any API at an address you know:
+`jadpo services` isn't a command yet, a deployable doesn't run its services,
+and a service reaches none of the hosts `outbound:` grants it: it reaches
+nothing beyond the machine, and `jadpo dev` says so. Until a deployable runs
+its services, run the container yourself in production, with Docker,
+Podman or Compose, and connect to it as you would to any API at an address
+you know:
 
 1. Start the image yourself, with its port open on the machine your app runs
    on, and keep it running and up to date yourself.
@@ -733,8 +830,9 @@ nothing is published and no one is named. The publishing bar asks for it
 
 The licence is one of `Licence.mit`, `.apache_2_0`, `.bsd_2_clause`,
 `.bsd_3_clause`, `.isc`, `.mpl_2_0`, `.unlicense` and `.proprietary`.
-Only a package installed from git may be `.proprietary`; the public
-registry refuses it
+Only a package installed from git, or made from another Jadpo app's API
+([Packages from other Jadpo apps](#packages-from-other-jadpo-apps)), may
+be `.proprietary`; the public registry refuses it
 ([`publish.licence_proprietary`](../errors/publish.licence_proprietary.md)). There is no `requires:`, because packages have no
 dependencies, and no list of files.
 
@@ -763,7 +861,7 @@ packages.
 |---|---|
 | `protocol:` | How bodies are sent: `Protocol.json_http`, `.form_http`, `.multipart_http`, `.aws_json`. Required |
 | `hosts:` | `live:` and `sandbox:`; the same host twice when the sandbox is a test credential; a host may hold one placeholder filled from a setting (`"https://{project_ref}.supabase.co"`) |
-| `runs:` | Not built yet: a container Jadpo runs instead of a fixed host: `image:` pinned by digest, `port:` it listens on inside the container, `asks:` the outbound hosts it needs ([Services](#services)). It isn't the `runs:` on a deployable |
+| `runs:` | A container Jadpo runs instead of a fixed host: `image:` pinned by digest, `port:` it listens on inside the container, `asks:` the outbound hosts it needs ([Services](#services)). It isn't the `runs:` on a deployable |
 | `credential:` | The scheme (`CredentialScheme.bearer`, a named header, basic, AWS signing), which decides the shape of credential the app gives |
 | `credential_header:` | For `CredentialScheme.header`, the named header the credential goes in alone (`"x-api-key"`); required for it and only for it |
 | `headers:` | The fixed headers every request carries, each `"Name: value"` (`["anthropic-version: 2023-06-01"]`), never one the driver writes itself |
@@ -782,7 +880,7 @@ packages.
 **Where the API is comes from exactly one place:**
 
 - `hosts:` when it is on the internet;
-- `runs:` when Jadpo runs it, which isn't built yet;
+- `runs:` when Jadpo runs it;
 - neither, when the app gives `host:` on the connection: another Jadpo
   app, a self-hosted product, or a service on Workers.
 
@@ -1457,7 +1555,9 @@ the sandbox for each one (see "Tests and fakes").
   `surface.jadpo_record`.
 - **The lock** records each package's version, digest and source:
   `registry`, `git` (the repository, the tag and the tag's commit), `path`
-  (a folder, relative to your project) or `link`
+  (a folder, relative to your project), `app` (another Jadpo app's
+  folder or address, [Packages from other Jadpo apps](#packages-from-other-jadpo-apps))
+  or `link`
   (a live checkout during development, below). A public package can never
   stand in for a git one. `jadpo check` and `jadpo build` read the lock and
   the committed folders only.
@@ -1548,9 +1648,8 @@ the sandbox for each one (see "Tests and fakes").
 > → jadpo check  checks the app against 2.1.0
 > ```
 
-Not built yet: importers other than `openapi`;
-adding another Jadpo app's OpenAPI document with `jadpo package add`;
-and a HAR capture's operations.
+Not built yet: importers other than `openapi`, and a HAR capture's
+operations.
 
 `jadpo package add <name>` is designed to look in a fixed order and record which
 step it used, so an agent never improvises where to look: the registry, the
@@ -2621,7 +2720,7 @@ application {
 - **`polls:`** changes a poll's interval, **`erasure:`** names the field
   holding the person's key at this provider, and **`development:`** lists
   what reaches the sandbox in `jadpo dev`. Each has its own section below.
-- **`outbound:`**, which isn't built yet, grants a
+- **`outbound:`** grants a
   [service run by Jadpo](#running-a-service-in-a-container) the hosts its
   package asks for.
 - **A package's own `settings:`** are given by name, such as
@@ -2909,8 +3008,8 @@ store of files on the disk driver reaches no host and isn't listed. A
 package Jadpo runs (`runs:`) is listed as the service it runs from its
 image.
 
-Not built yet: the hosts a service run by Jadpo asks for aren't in the
-report until services are built.
+Each host a connection's `outbound:` grants its service is a row of its
+own, for the package's service, `` `Gotenberg.v8`'s service ``.
 
 ## Calling
 <!-- topic: calling -->
@@ -5059,8 +5158,6 @@ listed in the surface. Library packages may ship recipes too.
 > is `publish.sample_missing`. The choices are under "Package
 > subscribers and recipes in `sample/`".
 
-Not built yet: services run by Jadpo (`runs:`).
-
 ## Several changing calls through a package
 <!-- topic: several-changing-provider-calls -->
 
@@ -6127,17 +6224,19 @@ GitHub App installation tokens (a credential scheme in the runtime).
 ## Packages from other Jadpo apps
 <!-- topic: packages-from-other-jadpo-apps -->
 
-Your app can call another Jadpo app's API through a package made from
-that app's OpenAPI document, exactly, with nothing to correct by hand.
+Your app can call another Jadpo app's API, and hear the events it
+publishes, through a package made from that app's OpenAPI document,
+exactly, with nothing to correct by hand.
 
 ### What the document carries
 
 Jadpo's OpenAPI documents carry `x-jadpo` fields that say what plain
 OpenAPI can't: `x-jadpo-changes` (the operation changes something),
 `x-jadpo-idempotency`, `x-jadpo-failure` (each failure's `code` and
-`kind`), `x-jadpo-constraints` and `x-jadpo-events`
-([OpenAPI](07-http.md#openapi)). Other tools ignore them. Every API serves
-its document at `<prefix>/openapi.json` by default.
+`kind`), `x-jadpo-constraints` and `x-jadpo-events`, the events the app
+publishes and how it signs them ([OpenAPI](07-http.md#openapi)). Other
+tools ignore them. Every API serves its document at
+`<prefix>/openapi.json` by default.
 
 The OpenAPI importer uses these fields whenever it finds them, so
 importing a Jadpo app's document gives an exact package that needs no
@@ -6146,17 +6245,287 @@ from its plain OpenAPI. There is one importer and one package format.
 
 ### Getting the package
 
-- **In one repository**, `jadpo package import openapi
-  ../orders/build/openapi/main.json --as Orders.v1` reads the other app's
-  generated OpenAPI.
-- **Across repositories**, the other app's package comes from git, like
-  any private package.
-- **For another company's public API**, download the document it serves and
-  import that the same way.
+`jadpo package add` makes it in one step, from the app's folder or from
+the address its API is called at:
 
-`jadpo package add ../orders` and `jadpo package add
-https://api.orders.example/v1`, which would do these in one step, aren't built
-yet.
+```text
+$ jadpo package add ../depot
+✓ Added Depot.v1 1.0.0
+    folder  packages/depot/v1
+    source  app ../depot
+    read    exactly, from its x-jadpo fields
+    events  1, signed as Standard Webhooks
+
+✓ package added  Depot.v1 1.0.0 · 1 operation · 2 types · 1 event
+
+→ jadpo package show depot  shows what it offers
+```
+
+- **In one repository**, `jadpo package add ../depot` reads the API
+  of the app in that folder as its code stands, the document its `jadpo
+  check` would write to `build/openapi/`, and writes nothing there. The
+  app has to check cleanly. An app with several APIs is given `--api
+  <name>`.
+- **From its address**, `jadpo package add https://api.depot.example`
+  reads `<address>/openapi.json`, where every API serves its document,
+  or the address itself when it ends in `.json`. It is fetched once, over
+  HTTPS, or HTTP only to this machine, never following a redirect, and at
+  most 8 MB. A document needs its API's sign-in, so a service key the
+  other app issued ([Service credentials](08-identity.md#service-credentials))
+  is given in `JADPO_PACKAGE_KEY`, and sent as `Authorization: Bearer`.
+  What comes back is read only as JSON, and only as a Jadpo
+  application's document.
+- **Across repositories**, the other app's package can also come from
+  git, like any private package.
+- **For another company's API**, download the document it serves and
+  import it with `jadpo package import openapi`, as the app's own
+  integration, where what plain OpenAPI leaves out can be corrected. `jadpo
+  package add` refuses a document without `x-jadpo` fields
+  (`cli.package_arguments`), since an installed package can't be
+  corrected.
+
+The package is named after the document's title, the app's name, and
+`v1`: `Depot.v1`, or what `--as Parcels.v1` gives. It is version 1.0.0,
+and it is verified, installed in `packages/<name>/<version>/` and locked
+as any package is ([Installing safely](#installing-safely)), its lock
+line's source `app` and the folder or address as given:
+`package Depot.v1 version 1.0.0 app ../depot digest sha256:…`.
+It is `Licence.proprietary`, which a package made from another app may
+be, as one from git may. Its fields carry no personal-data labels, which
+only the other app could give, so they count as ones that may hold
+personal data, as any installed package's unlabelled fields do
+([What a package sends](15-personal-data.md#what-a-package-sends)). A
+folder or address that can't be read, an app that doesn't check and an
+app with no routes are `install.fetch_failed`.
+
+### Receiving its events
+
+The package carries the events the other app publishes, and how it signs
+them, so your app hears them as it hears any provider's webhooks
+([Webhooks as events](#webhooks-as-events)). Here a shop hears each
+parcel the depot of [Publishing events outward](12-jobs-and-events.md#publishing-events-outward)
+ships. The shop gives the connection a webhook secret, which the depot's
+`publishing:` connection holds too, and the depot posts to the shop's
+`POST /webhooks/depot`.
+
+`app.jadpo`:
+
+```jadpo check project=app-events file=app.jadpo
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.database_url
+        }
+        depot: {
+            package: Depot.v1
+            domains: [orders]
+            host: config.depot_url
+            webhooks: {
+                secret: config.depot_webhook_secret
+            }
+        }
+    }
+}
+```
+
+```jadpo check project=app-events file=config.jadpo hidden
+config {
+    database_url: PostgresUrl
+    /// Where the depot's API is.
+    depot_url: Url
+    /// What the depot signs each announcement with.
+    depot_webhook_secret: Text {
+        secret: true
+    }
+}
+```
+
+`jadpo package add` wrote the provider's `webhooks:` from the document's
+`x-jadpo-events`: the depot signs as Standard Webhooks do, and each body
+it posts, `{"id": …, "type": "parcel.shipped", "data": {…}}`, gives the
+event's id and type.
+
+`packages/depot/v1/provider.jadpo`:
+
+```jadpo check project=app-events file=packages/depot/v1/provider.jadpo
+/// How depot is reached and called.
+provider {
+    protocol: Protocol.json_http
+    idempotency: {
+        header: "Idempotency-Key"
+        window: 1d
+        max_length: 255
+        in_use: "conflict"
+        reused: "idempotency_key_reused"
+    }
+    error_code: "error.code"
+    webhooks: {
+        check: SignatureScheme.standard_webhooks
+        event_id: "id"
+        event_type: "type"
+    }
+    imported: {
+        file: "../depot"
+        digest: "sha256:c1b6fc42035dfc8d448850cf5ce69f8dfd6b14fdeb21d9d61a9cdfacad55f193"
+    }
+}
+```
+
+Each event is a `public` type in the package's `events/` folder, named
+after its payload's schema, with the type the depot names it by outside
+as its `wire_name:`. A package's event is read from the body's root, so
+the payload is its `data` field, a type of its own, `<Event>Data`.
+Its `occurred_at` is the time the depot signed it, since the body gives
+none.
+
+`packages/depot/v1/events/parcel_shipped.jadpo`:
+
+```jadpo check project=app-events file=packages/depot/v1/events/parcel_shipped.jadpo
+/// A parcel left the depot.
+public type ParcelShipped = Event {
+    wire_name: "parcel.shipped"
+    occurred_at: Instant
+    data: ParcelShippedData
+}
+```
+
+```jadpo check project=app-events file=packages/depot/v1/types/parcel_shipped_data.jadpo hidden
+/// What a `ParcelShipped` event carries.
+public type ParcelShippedData = Object {
+    shipped_at: Instant
+    tracking_code: Text {
+        min_length: 1
+        max_length: 20
+    }
+}
+```
+
+```jadpo check project=app-events file=packages/depot/v1/package.jadpo hidden
+/// depot, imported from its OpenAPI document.
+package Depot.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=app-events file=packages/depot/v1/resources/parcels.jadpo hidden
+/// The depot's parcels.
+public resource parcels {
+    /// Ships a parcel, and announces it.
+    create: {
+        method: HttpMethod.post
+        path: "/parcels"
+        input: ShipRequest
+        changes: true
+        idempotent: true
+        source: PackageSource.imported
+    }
+}
+```
+
+```jadpo check project=app-events file=packages/depot/v1/types/ship_request.jadpo hidden
+/// A parcel to ship.
+public type ShipRequest = Object {
+    tracking_code: Text {
+        min_length: 1
+        max_length: 20
+    }
+}
+```
+
+```jadpo check project=app-events file=packages/depot/v1/surface.jadpo_record hidden
+// Generated by Jadpo from this package's code; update it with `jadpo package check`, never by hand.
+record surface 1
+
+package Depot.v1
+    /// depot, imported from its OpenAPI document.
+    file package.jadpo
+    kind provider
+    version 1.0.0
+    licence proprietary
+    jadpo 1.0
+
+provider
+    /// How depot is reached and called.
+    file provider.jadpo
+    protocol json_http
+    idempotency header Idempotency-Key
+    idempotency window 1d
+
+operation parcels.create
+    /// Ships a parcel, and announces it.
+    file resources/parcels.jadpo
+    request POST /parcels
+    input ShipRequest
+    changes
+    idempotent
+    source imported
+
+type ParcelShippedData = Object
+    /// What a `ParcelShipped` event carries.
+    file types/parcel_shipped_data.jadpo
+    shipped_at: Instant
+    tracking_code: Text { min_length: 1, max_length: 20 }
+
+type ShipRequest = Object
+    /// A parcel to ship.
+    file types/ship_request.jadpo
+    tracking_code: Text { min_length: 1, max_length: 20 }
+```
+
+```jadpo check project=app-events file=jadpo.lock hidden
+// Generated by Jadpo from the installed packages; update it with `jadpo package add`, `update` or `remove`, never by hand.
+record lock 1
+
+package Depot.v1 version 1.0.0 app ../depot digest sha256:7c021052f534214fe2ce34e9d5939504790a820732216a2ad0aeb0fb585fce7a
+```
+
+The shop's subscriber hears it like any of its own events:
+
+`domains/orders/subscribers/parcel_shipped.jadpo`:
+
+```jadpo check project=app-events file=domains/orders/subscribers/parcel_shipped.jadpo
+use orders/actions { keep_shipped_parcel }
+use packages/depot
+
+/// Keeps each parcel the depot ships.
+subscriber parcel_shipped {
+    on: Depot.ParcelShipped
+    run: keep_shipped_parcel(event)
+}
+```
+
+```jadpo check project=app-events file=domains/orders/entities/shipped_parcel.jadpo hidden
+/// A parcel the depot says it shipped.
+entity ShippedParcel {
+    id: Uuid
+    tracking_code: Text {
+        max_length: 20
+    }
+    shipped_at: Instant
+
+    policy: {
+        create: [Access.system]
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=app-events file=domains/orders/actions/keep_shipped_parcel.jadpo hidden migrate=initial
+use orders/entities { ShippedParcel }
+use packages/depot
+
+/// Keeps a parcel the depot says it shipped.
+action keep_shipped_parcel(event: Depot.ParcelShipped) -> ShippedParcel {
+    return ShippedParcel.create {
+        set: {
+            tracking_code: event.data.tracking_code
+            shipped_at: event.data.shipped_at
+        }
+    }
+}
+```
 
 ### Connecting to it
 
@@ -6189,7 +6558,9 @@ becomes a new major version, installed side by side while callers move.
 In one repository, `jadpo check` in the called app reads the other apps'
 locks and reports which of their calls a change breaks, before it merges.
 
-> Reporting breaks across apps isn't built yet.
+> Making a package from another app again, through `jadpo package
+> update`, and reporting breaks across apps aren't built yet: `update`
+> of a package whose source is `app` is `toolchain.not_built_yet`.
 
 
 ## Capabilities
@@ -6855,7 +7226,8 @@ scripts the read.
 
 Every call is logged, faked or real, with its connection, operation,
 inputs and answer in full (in development only, and never a secret), its
-source (`recording`, `generated`, `scripted` or `sandbox`), attempts,
+source (`recording`, `generated`, `scripted`, `sandbox` or `service`, a
+service Jadpo runs), attempts,
 duration and request id. Read it with `jadpo calls` (`--connection`,
 `--operation`, `--request`), `jadpo calls show <id>`, `jadpo trace` and
 `--json`. Calls are kept with the last 500 timelines in `build/dev/`,
@@ -7111,7 +7483,11 @@ it when you write a package by hand or a check refuses one.
   (`live:`, `sandbox:`), `idempotency:`'s (with `window:` required) and
   `runs:`'s keys; the others' values are read where they are used.
   `protocol:` is required, and `hosts:` with `runs:` is
-  `package.provider_invalid`.
+  `package.provider_invalid`. `runs:` needs `image:`, text naming the
+  image with its digest, `<name>[:<tag>]@sha256:<64 hex digits>`, and
+  `port:`, a whole number from 1 to 65535; `asks:` is a list of hosts'
+  names, lower-case DNS labels with no scheme, port, path or wildcard.
+  Anything else is `package.provider_invalid`.
 - **The kind.** A package with `resources/` needs `provider.jadpo`
   (`package.provider_missing`); a provider package carrying
   `translations/` is `package.provider_translations`.
@@ -7782,8 +8158,20 @@ which keys a connection to a package takes and needs, and what
   calls are made"), or in `jadpo dev` and `jadpo test` the package's fake
   ("Fakes and the development call log").
 
-> `outbound:` waits for services, which aren't built yet. The approval report shows host changes,
-> and a new host needs a `NetworkChange.host_added` acceptance.
+- **`outbound:`.** Taken only by a connection to a package with `runs:`
+  (`connection.key_invalid` otherwise), it is a list of hosts its
+  package's `asks:` lists, each once; another is `connection.value_invalid`.
+  A host the package asks for that the connection doesn't grant is
+  `connection.asks_not_granted`, at the connection's name, naming the
+  `outbound:` line that grants it; it is a judgement call, declined with
+  a reason above the connection, since a service may work without a host
+  it asks for. A connection that gives `host:` runs its service elsewhere,
+  so Jadpo grants it nothing and asks nothing.
+- **The network record.** A connection to a package Jadpo runs has a
+  `service <image>` line, and a `host <name>` line for each host granted
+  to it. A `service` line new on the connection, or naming another image,
+  is `PackageChange.service_image`, the connection its subject; a new
+  `host` line is `NetworkChange.host_added`, as for any connection.
 
 ## A package's names, and watching a linked checkout
 <!-- topic: package-names-and-linked-checkouts (was a-package-s-names-and-watching-a-linked-checkout) -->
@@ -7964,8 +8352,18 @@ check.
   `<Name>Type`, and listed. `oneOf` and `anyOf` of several shapes, and an
   object of any fields, are left out and listed. Shape and name
   detection is under "Shape and name detection".
+- **The events it publishes.** A Jadpo application's `x-jadpo-events`
+  gives the provider `webhooks: { check: SignatureScheme.standard_webhooks
+  event_id: "id" event_type: "type" }` and a `public` event in `events/`
+  for each event whose payload is a component schema, named after the
+  schema, its `wire_name:` the type it is named by outside, with
+  `occurred_at: Instant` and `data:`, the payload as a type of its own,
+  `<Event>Data`, since the body is `{"id", "type", "data"}`. An event with
+  no schema of its own, the runtime's audit entry, is left out and listed,
+  and so are all of them when the scheme is one the importer doesn't
+  know ([Receiving its events](#receiving-its-events)).
 - **A Jadpo application's document** (one whose operations carry
-  `x-jadpo-changes`) is read exactly: each field's type from
+  `x-jadpo-changes`) is read exactly, named `v1` whatever its version: each field's type from
   `x-jadpo-constraints`, `changes:` from `x-jadpo-changes`, `idempotent:
   true` where a key keeps the response, the provider's `idempotency:` from
   `x-jadpo-idempotency`, `error_code: "error.code"`, its failures from
@@ -9355,7 +9753,7 @@ package's name, as its types are.
 | The `email` capability with SMTP and Resend | Built. |
 | Package actions, subscribers, recipes and polls | Built. |
 | Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
-| Services (`runs:`) | Not built yet, nor is `jadpo services`. |
+| Services (`runs:`) | Partly built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)). Not built yet: `jadpo services`, a deployable running its services, a Workers connection's `host:` for one, and a service reaching the hosts `outbound:` grants. |
 | OAuth grants | Not built yet: the application's `grants:` is `toolchain.not_built_yet` where it is written, and `jadpo dev grants add` isn't a command yet. |
 | A release's facts and change record in `jadpo package check` and `show`, the previous release's examples and tests run against the new code, and `jadpo package verify` with the fingerprints ([How they are worked out](#how-a-releases-facts-change-record-and-fingerprints-are-worked-out)) | Built. |
 | [The verifier](#the-verifier): `jadpo package verify --serve`, its sandbox, the check of a commit's files and size, and its container image | Built, and running for the registry on Cloudflare Containers. |
@@ -9376,7 +9774,6 @@ These mistakes are specified but not reported yet:
 | Mistake | Reported by |
 |---|---|
 | An operation whose scope the grant does not request; a call to a grant connection without `on_behalf_of:` | `jadpo check` |
-| A service image not yet accepted; an `asks:` host not granted by `outbound:` | `jadpo check`, naming the line that grants it |
 
 The rest of the page's mistakes have examples under
 [Errors](#errors): the digest and the lock, an `emails/` folder, the
@@ -9390,7 +9787,10 @@ an action of one name and a public action that emits
 surface that differs at install and a link in CI under "Installing
 errors"; a decoder that fails on a recording and a field's `decode:` and
 `encode:` that don't round-trip under "Recording errors"; a connection's
-keys under "Connection errors". The rule that nothing public reaches
+keys, and a host a service asks for that its connection doesn't grant,
+under "Connection errors". A service image not yet accepted is
+`acceptance.missing` for `PackageChange.service_image`
+([Acceptances](18-records-and-manifest.md#acceptances)). The rule that nothing public reaches
 something private is `visibility.public_reaches_private`
 ([Project layout and modules](01-project-layout-and-modules.md)), and
 several changing calls in the wrong place are the `step.` errors of
@@ -9655,6 +10055,7 @@ public type SlotTaken = Failure {
 - [`connection.key_missing`](../errors/connection.key_missing.md)
 - [`connection.value_invalid`](../errors/connection.value_invalid.md)
 - [`connection.domain_not_listed`](../errors/connection.domain_not_listed.md)
+- [`connection.asks_not_granted`](../errors/connection.asks_not_granted.md)
 
 
 ### Time limit errors
