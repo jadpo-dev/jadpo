@@ -815,6 +815,9 @@ struct Access {
     /// Each field copy a person approved (chunk 10.7c), as `from -> to`.
     copies: BTreeSet<String>,
     sign_in: BTreeMap<String, String>,
+    /// The bot check's settings, `bot_check.pass_when_unreachable` (chunk
+    /// C5).
+    bot_check: BTreeMap<String, String>,
     /// Each role's requirement lines (chunk A10), by `domain.Role.value`.
     roles: BTreeMap<String, BTreeSet<String>>,
     /// The scopes external tokens are narrowed to, each name's scope-token
@@ -928,6 +931,14 @@ fn access(text: &str) -> Access {
                     if let Some((name, value)) = member.line.split_once(": ") {
                         out.sign_in
                             .insert(format!("{rest}.{name}"), value.to_string());
+                    }
+                }
+            }
+            "bot_check" => {
+                for member in &entry.members {
+                    if let Some((name, value)) = member.line.split_once(": ") {
+                        out.bot_check
+                            .insert(format!("bot_check.{name}"), value.to_string());
                     }
                 }
             }
@@ -1380,6 +1391,39 @@ pub fn access_needs(
             });
         }
     }
+    // A bot check that now lets requests through while its provider can't
+    // be reached (area 16, "Bot protection"; chunk C5).
+    let key = format!("bot_check.{PASS_WHEN_UNREACHABLE}");
+    if now.bot_check.get(&key).map(String::as_str) == Some("true")
+        && was.bot_check.get(&key).map(String::as_str) != Some("true")
+    {
+        let heading = now_bot_check_heading(after);
+        out.push(Need {
+            said:
+                "requests are let through without a bot check while its provider can't be reached"
+                    .to_string(),
+            subject: key,
+            change: BOT_CHECK_LOOSENED.to_string(),
+            family: Family::Access,
+            path: path.to_string(),
+            heading,
+            who: Vec::new(),
+        });
+    }
+}
+
+/// The change a bot check that passes while its provider is down is.
+pub const BOT_CHECK_LOOSENED: &str = "PolicyChange.bot_check_loosened";
+
+/// The setting that lets it.
+pub const PASS_WHEN_UNREACHABLE: &str = "pass_when_unreachable";
+
+/// The access record's `bot_check <connection>` heading in `text`.
+fn now_bot_check_heading(text: &str) -> Option<String> {
+    entries(text, &format::ACCESS)
+        .into_iter()
+        .find(|entry| entry.heading.starts_with("bot_check "))
+        .map(|entry| entry.heading)
 }
 
 // --- outside hosts, packages and domains ------------------------------------

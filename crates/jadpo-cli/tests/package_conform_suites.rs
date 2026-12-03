@@ -468,22 +468,22 @@ fn a_capability_the_package_doesnt_fill_is_named() {
 #[test]
 fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
     let root = folder("mappings");
-    let home = "shared/providers/acme_checks/v1";
+    let home = "shared/providers/acme_scans/v1";
     write(&root, "app.jadpo", "application {}\n");
     write(
         &root,
         &format!("{home}/package.jadpo"),
-        "/// Acme's bot checks.\npackage AcmeChecks.v1 {\n    licence: Licence.proprietary\n    jadpo: \"1.0\"\n}\n",
+        "/// Acme's upload scans.\npackage AcmeScans.v1 {\n    licence: Licence.proprietary\n    jadpo: \"1.0\"\n}\n",
     );
     write(
         &root,
         &format!("{home}/provider.jadpo"),
-        "/// Acme's bot-check API. The connection gives its address in `host:`.\nprovider {\n    protocol: Protocol.json_http\n}\n",
+        "/// Acme's scanning API. The connection gives its address in `host:`.\nprovider {\n    protocol: Protocol.json_http\n}\n",
     );
     write(
         &root,
-        &format!("{home}/provides/bot_check.jadpo"),
-        "/// Fills `bot_check`.\nprovide bot_check {\n    upsert: {\n        call: documents.put\n        input: {\n            id: record.id\n            words: lower(record.words)\n            boost: 2 + 1\n            tags: [\"a\", -1, Kind.plain]\n        }\n    }\n}\n",
+        &format!("{home}/provides/scanning.jadpo"),
+        "/// Fills `scanning`.\nprovide scanning {\n    upsert: {\n        call: documents.put\n        input: {\n            id: record.id\n            words: lower(record.words)\n            boost: 2 + 1\n            tags: [\"a\", -1, Kind.plain]\n        }\n    }\n}\n",
     );
     write(
         &root,
@@ -516,7 +516,7 @@ fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
     assert_eq!(
         has(
             "toolchain.not_built_yet",
-            "A package filling `bot_check` isn't built yet"
+            "A package filling `scanning` isn't built yet"
         ),
         1,
         "{found:?}"
@@ -524,7 +524,7 @@ fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
     assert_eq!(
         has(
             "package.provider_invalid",
-            "`provide bot_check` computes a value"
+            "`provide scanning` computes a value"
         ),
         2,
         "{found:?}"

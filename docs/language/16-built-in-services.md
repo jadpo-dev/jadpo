@@ -53,7 +53,7 @@ development, one fake for tests
 and a conformance suite that a package filling it must pass.
 
 The table gives each capability's whole job, and not all of it works yet.
-`bot_check` and `scanning` aren't built, and `documents` reads a PDF only
+`scanning` isn't built, and `documents` reads a PDF only
 from a JSON answer ([What is built](#what-is-built)).
 
 ## Feature flags
@@ -6371,61 +6371,251 @@ or a demo request. The browser shows a challenge widget, and your app
 checks the token it gives. `bot_check` is a capability with one
 operation, checking a token: pass or fail. A package fills it, such as
 Cloudflare Turnstile, hCaptcha or reCAPTCHA, and you name its connection
-in `application { }`. A route, or a generated feature, asks for the
-check with `bot_check: true`.
+in `application { }`. A route asks for the check with `bot_check: true`.
 
-Not built yet: `bot_check:` is `toolchain.not_built_yet` where it is written, so
-this is the design:
+Here a sales desk checks its demo requests through Acme Shield, a provider
+the app describes in its own integration; an installed package is
+connected the same way. `app.jadpo` names the connection:
 
-```jadpo fragment
-// app.jadpo
+```jadpo check project=bot-protection file=app.jadpo
 application {
     connections: {
-        turnstile: {
-            package: Turnstile.v0
-            credential: config.turnstile_secret
+        shield: {
+            package: AcmeShield.v1
+            credential: config.shield_key
+            host: config.shield_host
+            site_key: config.shield_site
         }
     }
     bot_check: {
-        connection: turnstile
+        connection: shield
     }
 }
+```
 
-// domains/sales/routes/demo_requests.jadpo
-POST / {
-    authentication: RouteAuthentication.none
-    input: DemoForm
-    output: DemoReceived
-    status: SuccessStatus.created
-    run: request_demo(input)
-    bot_check: true
+`config.jadpo`:
+
+```jadpo check project=bot-protection file=config.jadpo
+config {
+    shield_host: Url {
+        default: "https://shield.example"
+    }
+    shield_key: Text {
+        secret: true
+    }
+    shield_site: Text
+}
+```
+
+`policy.jadpo` lets anyone ask for a demo:
+
+```jadpo check project=bot-protection file=policy.jadpo
+use sales
+
+policy {
+    actions: {
+        sales.request_demo: [Access.public]
+    }
+}
+```
+
+`domains/sales/types/demo_form.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/types/demo_form.jadpo
+/// A demo request.
+type DemoForm = Input {
+    company: Text {
+        max_length: 80
+    }
+}
+```
+
+`domains/sales/types/demo_received.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/types/demo_received.jadpo
+/// A demo request taken.
+type DemoReceived = Output {
+    company: Text {
+        max_length: 80
+    }
+}
+```
+
+`domains/sales/actions/request_demo.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/actions/request_demo.jadpo
+use sales/types { DemoForm, DemoReceived }
+
+/// Takes a demo request.
+action request_demo(enquiry: DemoForm) -> DemoReceived {
+    return DemoReceived {
+        company: enquiry.company
+    }
+}
+```
+
+The route asks for the check, in `domains/sales/routes/demo_requests.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/routes/demo_requests.jadpo
+use sales/types { DemoForm, DemoReceived }
+use sales/actions { request_demo }
+
+/// Demo requests, which scripts can't send.
+routes DemoRequests {
+    prefix: /demo-requests
+
+    POST / {
+        authentication: RouteAuthentication.none
+        input: DemoForm
+        output: DemoReceived
+        status: SuccessStatus.created
+        run: request_demo(input)
+        bot_check: true
+    }
+}
+```
+
+The integration, in `shared/providers/acme_shield/v1/`, describes the provider's one operation and
+maps the check onto it ([How a package checks a token](#how-a-package-checks-a-token)).
+`package.jadpo` and `provider.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/package.jadpo
+/// Acme Shield.
+package AcmeShield.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/provider.jadpo
+/// Acme Shield's token check, each request carrying the account's key as
+/// a bearer credential.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.bearer
+    error_code: "code"
+    settings: {
+        site_key: Text
+        score_threshold: Decimal {
+            default: 0.5
+        }
+    }
+}
+```
+
+`resources/siteverify.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/resources/siteverify.jadpo
+public resource siteverify {
+    verify: {
+        method: HttpMethod.post
+        path: "/siteverify"
+        input: VerifyRequest
+        output: TokenVerdict
+        changes: false
+        source: PackageSource.written
+    }
+}
+```
+
+`types/verify_request.jadpo` and `types/token_verdict.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/types/verify_request.jadpo
+/// A token to check.
+public type VerifyRequest = Object {
+    response: Text {
+        personal: none
+    }
+    remoteip: Text? {
+        personal: PersonalData.online
+    }
+    sitekey: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/types/token_verdict.jadpo
+/// Whether the token passed, and how likely its sender is a person.
+public type TokenVerdict = Object {
+    token_valid: Bool
+    score: Decimal?
+}
+```
+
+`provides/bot_check.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/provides/bot_check.jadpo
+/// Checks each token with the address it came from; a request scoring
+/// under the connection's threshold fails.
+provide bot_check {
+    check: {
+        call: siteverify.verify
+        input: {
+            response: check.token
+            remoteip: check.client_address
+            sitekey: settings.site_key
+        }
+        passed: response.token_valid
+        score: response.score
+        threshold: settings.score_threshold
+    }
 }
 ```
 
 - **Jadpo's own public endpoints are checked too,** the magic-link and
-  privacy requests, whenever `bot_check:` names a connection.
+  data requests, whenever `bot_check:` names a connection. These are the
+  generated features anyone may call to have something sent; no other
+  generated route takes the check.
 - **The frontend shows the widget.** The token travels in the
   `X-Bot-Check` header, never in the route's input, and is checked
-  before the action runs, within the request's deadline.
+  once the caller is known and before the input is read or anything
+  runs, within the request's deadline. A token is used once, so the
+  frontend resets its widget after each request. The route's OpenAPI
+  operation lists the header and the failure.
 - **A failed check** is the built-in failure `bot_check_failed` (403),
   worded from translations like every failure
   ([Failures for client apps](10-configuration-and-time.md#failures-for-client-apps)).
-- **reCAPTCHA's score** gets a threshold setting on its connection.
-- **An unreachable provider refuses the request,** so the check fails
-  closed. Letting requests through while it is down needs an
-  [acceptance](18-records-and-manifest.md#acceptances), listed in the
-  approval report.
+  A request with no token, or one longer than 2,048 characters, fails
+  without a call.
+- **reCAPTCHA's score** gets a threshold setting on its connection: the
+  package names the score in its answer and the setting each connection
+  gives, and a request scoring under it fails.
+- **An unreachable provider refuses the request,** `unavailable` (503),
+  so the check fails closed. Letting requests through while it is down is
+  `pass_when_unreachable: true` in `bot_check:`, which needs an
+  [acceptance](18-records-and-manifest.md#acceptances),
+  `PolicyChange.bot_check_loosened`, listed in the approval report. An
+  answer that can't be read, or a connection whose settings are refused,
+  is never a pass.
 - **Development and tests pass every check** through a local driver,
   and a test can script `bot_check_failed`
   ([Fakes for integrations](13-testing.md#fakes-for-integrations)).
 - `bot_check: true` with no `bot_check:` connection is a compile error
-  naming the setting to add.
+  naming the setting to add
+  ([`bot_check.settings_invalid`](../errors/bot_check.settings_invalid.md)).
 
-An app that needs a check today takes the widget's token in the route's input, describes
-the challenge service as a package
-([Call an outside API](../guides/06-call-an-outside-api.md)), and calls it first
-in the action. Every public route already has a [rate limit](#rate-limits),
-which slows a script but does not stop one.
+### How a package checks a token
+
+The package maps the check onto one of its operations in
+`provides/bot_check.jadpo`, as data, the way
+[a package provides any capability](11-integrations.md#how-a-package-provides-a-capability),
+as Acme Shield's does above:
+
+- **`input:`** gives the operation's fields: `check.token`, the
+  widget's token; `check.client_address`, the address the request
+  counts as ([Client addresses](10-configuration-and-time.md#client-addresses)),
+  which only a field the provider can go without takes, since it may be
+  unknown; `settings.<name>`, a setting the package declares; or a value
+  written there.
+- **`passed:`** names the `Bool` in the answer that says the token
+  passed.
+- **`score:` and `threshold:`** are for a provider that scores each
+  request: where the score is, and a `Decimal` setting of the package's,
+  or a number, it must reach.
+
+A mapping that isn't data, or doesn't match the package's operation, is
+[`package.provider_invalid`](../errors/package.provider_invalid.md).
 
 ## Outgoing webhooks
 <!-- topic: outgoing-webhooks -->
@@ -8510,7 +8700,7 @@ The errors this page describes are built with the feature they belong to.
 | Audit | Built, interpreted and compiled: an entity's `audit:`, an entry in the same transaction as each change, a change a delete's cascade makes included, linked to the delete by `cause_entity` and `cause_id` ([Changes a delete's cascade makes](#changes-a-deletes-cascade-makes)); `history` with the record's `read` grant and the fields the caller can read; retention by the purge schedule, and a field's own retention blanking the history's copies of it ([A field with its own retention](#a-field-with-its-own-retention)); a `File` kept as its id, name, size and digest ([Files in a history](#files-in-a-history)); a marked field as a keyed hash, and a sealed field and a `PasswordHash` as changed with no value ([Personal data in a history](#personal-data-in-a-history)); a person's records deleted in code ([Deleting a person's records](#deleting-a-persons-records)); entries deleted with their record by erasure, and `<erased>` in place of the person's values in the history of each record it keeps ([Erasure and the records it keeps](#erasure-and-the-records-it-keeps)); `AuditEntryRecorded` to subscribers and through `publishing` ([Sending audit entries elsewhere](#sending-audit-entries-elsewhere)); and the permissions report's line ([Audit trail](#audit-trail)). |
 | Search | Built: on PostgreSQL, `search: { fields: language: }` with its generated column, GIN index and migrations, `matches` with a `SearchText`, the best matches first in keyset pages, and policy over every search ([Search](#search)); in an engine, `store:` naming a connection whose package provides `search`, only equality filters reaching it, its ranked ids read back through the query under policy, a page at a time, every committed change and every erasure reaching it through the outbox, and PostgreSQL's search in its place in `jadpo dev` and tests ([An engine instead of PostgreSQL](#an-engine-instead-of-postgresql)), interpreted and compiled; and `jadpo search reindex`, rebuilding an entity's index from its records. |
 | Documents | Built: `type X = Document` in a domain's `documents/` with its `.html` template under the email template rules, the layout in `shared/documents/layout.html` or the one `documents: { layout: }` names, and `documents.html(document, locale:)`, rendering the same HTML interpreted and compiled ([Documents](#documents)); `documents.pdf(document, locale:)` through the connection `documents: { connection: }` names, a package mapping the `documents` capability onto an operation that changes nothing, `timed_out` for its `attempt` to map, a render a route reaches refused (`documents.pdf_in_route`), the provider's `max_concurrent:` held to, the placeholder PDF in tests and `jadpo dev`, and `jadpo package conform <package> documents`, interpreted and compiled ([PDFs](#pdfs)). A provider whose answer is the PDF itself, read whole, as Gotenberg's package, run as a service by `jadpo dev`, answers. |
-| Bot protection | Not built yet: the application's `bot_check:` and a route's are `toolchain.not_built_yet` where they are written. |
+| Bot protection | Partly built: the `bot_check` capability through a package's `provides/bot_check.jadpo`, its score against the connection's threshold included; `application { bot_check: }`, a route's `bot_check: true`, and Jadpo's own magic-link and data requests, checked from `X-Bot-Check` before anything runs, within the deadline; `bot_check_failed`; failing closed, or letting requests through with `pass_when_unreachable: true` and its acceptance, listed in the approval report; the local driver in `jadpo dev` and tests, with `fakes: { bot_check: }`, interpreted and compiled ([Bot protection](#bot-protection)). Not built yet: packages for Cloudflare Turnstile, hCaptcha and Google reCAPTCHA, which send their secret in the request body through `CredentialScheme.form_field`. |
 | Outgoing webhooks | Built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on each entity whose `webhooks:` lists them, the records of any number of entities each receiving only their own events, each address with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). |
 | The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, and from a Worker's cron, which tests run under workerd; schedule runs and deliveries as spans of their own, with their durations, failures and lateness, the tick's metrics of skipped ticks, the queue of deliveries waiting and unfinished records, and the alerts' log events, natively and from a Worker; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
 | Path IDs | Built: each request a route or a webhook answers carries its `path` and `path_key`, on its root span, its duration's metric, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)); path coverage and production path counts in `jadpo test`, and production counts and query cost in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |
@@ -8535,6 +8725,7 @@ The errors this page describes are built with the feature they belong to.
 - [`documents.settings_invalid`](../errors/documents.settings_invalid.md)
 - [`search.settings_invalid`](../errors/search.settings_invalid.md)
 - [`search.undeclared`](../errors/search.undeclared.md)
+- [`bot_check.settings_invalid`](../errors/bot_check.settings_invalid.md)
 - [`connection.memory_cache`](../errors/connection.memory_cache.md)
 - [`rate_limits.store_invalid`](../errors/rate_limits.store_invalid.md)
 - [`rate_limits.store_required`](../errors/rate_limits.store_required.md)

@@ -739,6 +739,7 @@ topics = [
 [[group.page]]
 title = "Bot protection"
 status = ["16-built-in-services: Bot protection"]
+missing = "packages for Turnstile, hCaptcha and reCAPTCHA"
 topics = [
   "bot-protection",
 ]

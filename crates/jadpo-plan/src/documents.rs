@@ -67,7 +67,7 @@ fn inputs(
                         Setting::Text(text) => PdfInput::Text(text.clone()),
                         Setting::Int(n) => PdfInput::Int(*n),
                         Setting::Bool(flag) => PdfInput::Bool(*flag),
-                        Setting::Other => return None,
+                        Setting::Decimal(_) | Setting::Other => return None,
                     }
                 }
             };

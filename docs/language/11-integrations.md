@@ -7215,8 +7215,9 @@ support can't arise.
 
 This table is the whole design. Built so far: `database` on PostgreSQL, `cache`
 on Redis and in memory, `email`, `receiving`, `schedules`, `ai`, `files` on the
-disk and S3, `search`, `documents` through a hosted API's package, and
-`publishing` through `Driver.webhook`, Cloudflare Queues and a package.
+disk and S3, `search`, `documents` through a hosted API's package,
+`bot_check` through a package, and `publishing` through `Driver.webhook`,
+Cloudflare Queues and a package.
 The others aren't built yet ([What is built](#what-is-built)).
 
 Some things are not capabilities:
@@ -7351,8 +7352,8 @@ provide email {
   in the table above that a package may fill. One that isn't a
   capability, or `database`, `cache` or `schedules`, which only Jadpo's
   own drivers fill, is `package.provider_invalid`. A mapping for a
-  capability whose mapping isn't read yet (`files`, `bot_check`,
-  `scanning`) is `toolchain.not_built_yet`.
+  capability whose mapping isn't read yet (`files`, `scanning`) is
+  `toolchain.not_built_yet`.
 - **Email attachments are part of the capability.** A `File` field on an
   `EmailMessage` is an attachment. It is read from its store when the
   message is sent, and checked against the mapping's
@@ -7596,7 +7597,7 @@ files it ran against. A suite that fails refuses nothing: the release can
 be published, and the registry leaves it out of that capability's listing.
 
 > The suites of `ai`, `email`, `receiving`, `search`, `publishing` and
-> `documents` are built, the capabilities whose mappings are read, and so is the run a release shows,
+> `documents` are built, and so is the run a release shows,
 > pinned to its digest; the registry's listing reads it from the
 > verifier's answer. So is the app's own integrations' run of the suite
 > against the provider, which the contract run takes through `--live`

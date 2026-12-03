@@ -263,6 +263,17 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
         }
         None => Rc::clone(&fake) as Rc<dyn Capability>,
     };
+    // Every bot check passes through the local driver, unless the test
+    // scripts it (area 13, "Bot checks"; chunk C5); its package's own
+    // operations still answer through the package's fake.
+    let bots = Rc::new(crate::bot_check::LocalBotChecks::new(Some(Rc::clone(
+        &answering,
+    ))));
+    let checking = plan.bot_check_connection();
+    let faked = match checking {
+        Some(connection) => faked.with(connection, Rc::clone(&bots) as Rc<dyn Capability>),
+        None => faked,
+    };
     // A search engine's connection searches on PostgreSQL in the engine's
     // place (area 13, "Search"; chunk C4), its own operations still
     // answered by the package's fake.
@@ -285,7 +296,11 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     let faked = plan
         .provider_connections()
         .into_iter()
-        .filter(|connection| !mail.contains(connection) && !publishers.contains(connection))
+        .filter(|connection| {
+            !mail.contains(connection)
+                && !publishers.contains(connection)
+                && Some(*connection) != checking
+        })
         .fold(faked, |faked, connection| {
             if engines.iter().any(|engine| engine == connection) {
                 let searching: Rc<dyn Capability> =
@@ -384,6 +399,7 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
     }
     let mut usage = fake.usage();
     usage.extend(ai.usage());
+    usage.extend(bots.usage());
     let timeline = kept_timeline(&ctx, executor.places());
     let what_ran = what_ran(&mut ctx, started_ms);
     let requests = ctx.request_paths().to_vec();

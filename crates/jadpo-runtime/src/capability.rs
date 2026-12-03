@@ -324,6 +324,13 @@ pub trait Capability {
         false
     }
 
+    /// Whether it is the local driver of bot checks, which passes every
+    /// check in development and tests, in place of the package that makes
+    /// them (area 16, "Bot protection"; chunk C5).
+    fn checks_bots(&self) -> bool {
+        false
+    }
+
     /// Scripts the next answer to a call of `operation` through
     /// `connection` (area 13, `fakes:`; chunk 7.2d), scripted by the test
     /// at `from`: whether it takes scripts, as only a package's fake does.

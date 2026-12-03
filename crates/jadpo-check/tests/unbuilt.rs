@@ -1,8 +1,8 @@
 //! Protections the area pages promise that aren't built yet are
 //! `toolchain.not_built_yet` where they are written (each area's "What is
 //! built"), never accepted and then ignored, nor reported as wrong syntax:
-//! area 15's event `retention:`, and the application's and a route's
-//! `bot_check:`. Area 15's `person: true` is built (chunk P1,
+//! area 15's event `retention:`. Area 16's `bot_check:` is built (chunk
+//! C5, [`crate::bot_check`]), and area 15's `person: true` is built (chunk P1,
 //! [`crate::persons`]), and so are `retention:` on an entity and its
 //! fields (chunk P2, [`crate::retention`]), a reference's `erase:` (chunk
 //! P3, [`crate::erasure`]) and area 16's audit trail (chunk B11,
@@ -46,28 +46,6 @@ fn an_events_retention_is_refused() {
 }
 
 #[test]
-fn a_routes_bot_check_is_not_built_yet_rather_than_unknown() {
-    refused_once(
-        r#"action ping() -> Unit {
-    assert true
-}
-
-routes Pings {
-    prefix: /pings
-
-    POST / {
-        authentication: RouteAuthentication.none
-        status: SuccessStatus.no_content
-        run: ping()
-        bot_check: true
-    }
-}
-"#,
-        "`bot_check:`",
-    );
-}
-
-#[test]
 fn a_field_named_like_an_unbuilt_section_is_a_field() {
     let found = problems(
         r#"type Amount = Int {}
@@ -100,21 +78,6 @@ fn a_misspelt_section_is_still_unknown() {
         found
             .iter()
             .all(|problem| !problem.contains("toolchain.not_built_yet")),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn an_applications_bot_check_is_not_built_yet() {
-    let found = support::problems(
-        Layout::Loose,
-        &[(
-            "app.jadpo",
-            "application {\n    bot_check: {\n        connection: turnstile\n    }\n}\n",
-        )],
-    );
-    assert!(
-        found.len() == 1 && found[0].contains("toolchain.not_built_yet:"),
         "{found:?}"
     );
 }

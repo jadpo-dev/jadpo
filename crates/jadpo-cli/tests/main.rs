@@ -41,6 +41,7 @@ mod batch_tests;
 mod batches;
 mod binary;
 mod blank_bodies;
+mod bot_checks;
 mod build;
 mod build_reports;
 mod bulk_mail;

@@ -298,7 +298,45 @@ fn a_route_waits_for_its_follow_on_work_then_answers_with_its_query() {
     if !jadpo_test::live() {
         return;
     }
-    let loaded = jadpo_db::load(&root);
+    on_route_stack(|| served(&root));
+    // The project's own route tests, on a disposable database.
+    let tested = jadpo(&root, &["test", "--seed", "1"]);
+    assert_eq!(tested.code, 0, "{}{}", tested.stdout, tested.stderr);
+    assert!(
+        tested
+            .stdout
+            .contains("5 passed, 3 route tests, 2 generated tests"),
+        "{}",
+        tested.stdout
+    );
+}
+
+/// The stack the shop's requests are served on: half of the 2 MiB Rust
+/// gives a test's thread, as the Workers route tests hold a route to half
+/// of a Worker's stack (docs/compiler-runtime.md §2.6, "A route's stack,
+/// natively"). A route, its action and the deliveries it waits for, two
+/// deep, run on it, so frames on that path that grow overflow here, in a
+/// test, rather than on a thread with less room. With their futures
+/// boxed ([`jadpo_runtime::boxed`]) this takes about 0.41 MB of it.
+const ROUTE_STACK: usize = 1024 * 1024;
+
+/// Runs `work` on a thread of its own with [`ROUTE_STACK`] of stack.
+fn on_route_stack(work: impl FnOnce() + Send) {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .name("settle-route-stack".into())
+            .stack_size(ROUTE_STACK)
+            .spawn_scoped(scope, work)
+            .expect("a thread");
+        if let Err(panic) = thread.join() {
+            std::panic::resume_unwind(panic);
+        }
+    });
+}
+
+/// The shop at `root` served request by request, on a live database.
+fn served(root: &Path) {
+    let loaded = jadpo_db::load(root);
     let steps = jadpo_check::data::migrations::store_steps(
         jadpo_check::data::migrations::migrations(&loaded.db, loaded.project),
     );
@@ -452,16 +490,6 @@ fn a_route_waits_for_its_follow_on_work_then_answers_with_its_query() {
             "no order placed twice"
         );
     });
-    // The project's own route tests, on a disposable database.
-    let tested = jadpo(&root, &["test", "--seed", "1"]);
-    assert_eq!(tested.code, 0, "{}{}", tested.stdout, tested.stderr);
-    assert!(
-        tested
-            .stdout
-            .contains("5 passed, 3 route tests, 2 generated tests"),
-        "{}",
-        tested.stdout
-    );
 }
 
 const FILES: &[(&str, &str)] = &[

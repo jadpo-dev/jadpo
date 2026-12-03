@@ -59,6 +59,7 @@ pub mod across;
 pub mod ai;
 pub mod audit;
 pub mod batch;
+pub mod bot_check;
 mod builtin;
 pub mod caches;
 pub mod canonical;

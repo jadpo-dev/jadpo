@@ -453,7 +453,21 @@ impl Worker {
 /// a 500 whose fault says so, and nothing runs, rather than answering as
 /// though it were 1970 (chunk 5.8a). A deployable checks [`Host::now_ms`]
 /// before it listens, so this is the last line, not the first.
-pub async fn serve_request(
+///
+/// Its future is boxed as it is made ([`crate::boxed`]), so whoever awaits
+/// it, a host's connection or a test, keeps none of it in its own frame.
+pub fn serve_request<'a>(
+    app: &'a App<'_>,
+    executor: &'a dyn Executor,
+    host: &'a dyn Host,
+    worker: &'a Worker,
+    request: &'a Request,
+) -> crate::LocalFuture<'a, Response> {
+    Box::pin(served(app, executor, host, worker, request))
+}
+
+/// [`serve_request`]'s answer.
+async fn served(
     app: &App<'_>,
     executor: &dyn Executor,
     host: &dyn Host,
@@ -487,7 +501,8 @@ pub async fn serve_request(
     }
     let id = request_id(&ctx, answered);
     let mut response =
-        answer_request(app, executor, &mut ctx, request, &id, Some(&worker.ready)).await;
+        crate::boxed(|| answer_request(app, executor, &mut ctx, request, &id, Some(&worker.ready)))
+            .await;
     response.deferred = ctx.take_deferred();
     response.calls = ctx.take_calls();
     response.steps = ctx.take_steps(0);
@@ -564,7 +579,8 @@ async fn answer_request(
     // context and request IDs from outside"; chunk O2). Its external IDs
     // are kept on its root span.
     let trace = trace_started(ctx, request);
-    let mut response = respond(app, executor, ctx, request, request_id, ready).await;
+    let mut response =
+        crate::boxed(|| respond(app, executor, ctx, request, request_id, ready)).await;
     trace_answered(ctx, &mut response, trace);
     path_answered(ctx, &mut response);
     response.client = ctx.client().map(str::to_string);
@@ -691,12 +707,14 @@ async fn respond(
     // address ("Uploading"), when the path's store is one that keeps
     // files; `/files/...` is any other route's otherwise.
     if let Some((store, link)) = downloads::path(request)
-        && let Some(response) = downloads::answer(ctx, request, request_id, store, link).await
+        && let Some(response) =
+            crate::boxed(|| downloads::answer(ctx, request, request_id, store, link)).await
     {
         return response;
     }
     if let Some(address) = uploads::path(request)
-        && let Some(response) = uploads::answer(ctx, request, request_id, address).await
+        && let Some(response) =
+            crate::boxed(|| uploads::answer(ctx, request, request_id, address)).await
     {
         return response;
     }
@@ -726,15 +744,17 @@ async fn respond(
             if !headers_readable(request) {
                 return runtime_failure(HEADER_UNREADABLE, request_id, None);
             }
-            let mut response = crate::webhooks::answer(
-                app,
-                executor,
-                webhooks,
-                (at as usize, plan),
-                ctx,
-                request,
-                request_id,
-            )
+            let mut response = crate::boxed(|| {
+                crate::webhooks::answer(
+                    app,
+                    executor,
+                    webhooks,
+                    (at as usize, plan),
+                    ctx,
+                    request,
+                    request_id,
+                )
+            })
             .await;
             response.route = app.routes.webhook_label(at);
             return response;
@@ -752,7 +772,7 @@ async fn respond(
         }
         // Boxed, so what it holds never adds to the stack a request's
         // deepest work runs on.
-        let mut response = Box::pin(erasure_log::answer(ctx, request, request_id)).await;
+        let mut response = crate::boxed(|| erasure_log::answer(ctx, request, request_id)).await;
         response.route = app.routes.erasure_log_label();
         return response;
     }
@@ -775,7 +795,8 @@ async fn respond(
     if let Some(response) = limited {
         return response;
     }
-    let mut response = route_request(app, executor, ctx, request, request_id, found).await;
+    let mut response =
+        crate::boxed(|| route_request(app, executor, ctx, request, request_id, found)).await;
     if deferred
         && !response.counted
         && let Some(limited) = by_address(ctx, request_id).await
@@ -913,7 +934,8 @@ async fn route_request(
     // A `HEAD` serves nothing, so it keeps none of the events what it runs
     // emits (area 7, "A `GET` that runs an action"; chunk Q16).
     ctx.set_serves_nothing(request.method == "HEAD");
-    let mut response = run_route(app, executor, ctx, request, request_id, (number, route)).await;
+    let mut response =
+        crate::boxed(|| run_route(app, executor, ctx, request, request_id, (number, route))).await;
     ctx.set_serves_nothing(false);
     ctx.set_deadline(None);
     response.route = app.routes.label(number);
@@ -1304,7 +1326,7 @@ async fn run_route(
     let caller = if let Some(admitted) = admitted {
         Some(admitted)
     } else if route.authentication.needs_caller() {
-        let checked = identity::authenticate(app, executor, ctx, request, route);
+        let checked = crate::boxed(|| identity::authenticate(app, executor, ctx, request, route));
         match race(checked, &mut deadline).await {
             First::Left(Ok(admitted)) => {
                 reissued = admitted.reissued;
@@ -1373,6 +1395,19 @@ async fn run_route(
             None => caller.key.clone(),
         },
     );
+    // The challenge widget's token, checked before anything runs and
+    // within the deadline (area 16, "Bot protection"; chunk C5); taken as
+    // given for a generated test's request answered with what it forces.
+    // Made and boxed in a frame of its own, so neither the check nor its
+    // provider call is held in, or built on, this deep frame.
+    if route.bot_check
+        && exchanged.is_none()
+        && !ctx.forcing()
+        && let Some(refused) =
+            bot_checked(app, executor, ctx, request, request_id, &mut deadline).await
+    {
+        return refused;
+    }
     let mut response = match (exchanged, &route.run) {
         // The exchange runs nothing: the key's read signed its token.
         (Some(exchanged), _) => exchange(request, request_id, exchanged),
@@ -1380,15 +1415,17 @@ async fn run_route(
         // "Passkeys"), with no idempotency key: a replayed answer is never
         // answered from a stored response.
         (None, Run::Passkey(step)) => {
-            let answered = passkeys::answer(
-                app,
-                executor,
-                ctx,
-                request,
-                request_id,
-                *step,
-                caller.as_ref().map(|caller| (caller, browser)),
-            );
+            let answered = crate::boxed(|| {
+                passkeys::answer(
+                    app,
+                    executor,
+                    ctx,
+                    request,
+                    request_id,
+                    *step,
+                    caller.as_ref().map(|caller| (caller, browser)),
+                )
+            });
             match race(answered, &mut deadline).await {
                 First::Left(response) => response,
                 First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
@@ -1398,8 +1435,9 @@ async fn run_route(
         // 8, "Providers"; chunk A7b), with no idempotency key: a sign-in
         // is used once.
         (None, Run::Provider(at, step)) => {
-            let answered =
-                provider_sign_in::answer(app, executor, ctx, request, request_id, *at, *step);
+            let answered = crate::boxed(|| {
+                provider_sign_in::answer(app, executor, ctx, request, request_id, *at, *step)
+            });
             match race(answered, &mut deadline).await {
                 First::Left(response) => response,
                 First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
@@ -1409,9 +1447,10 @@ async fn run_route(
         // 11, "Connecting"; chunk K12), with no idempotency key: a consent
         // is used once, and disconnecting twice leaves none.
         (None, Run::Grant(at, step)) => {
-            let answered =
-                grants::answer(app, ctx, request, request_id, (*at, *step), caller.as_ref());
-            match race(Box::pin(answered), &mut deadline).await {
+            let answered = crate::boxed(|| {
+                grants::answer(app, ctx, request, request_id, (*at, *step), caller.as_ref())
+            });
+            match race(answered, &mut deadline).await {
                 First::Left(response) => response,
                 First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
             }
@@ -1419,7 +1458,9 @@ async fn run_route(
         // The runtime answers the magic-link routes itself (area 8, "Magic
         // links"), with no idempotency key: a link or a code is used once.
         (None, Run::MagicLink(step)) => {
-            let answered = magic_links::answer(app, executor, ctx, request, request_id, *step);
+            let answered = crate::boxed(|| {
+                magic_links::answer(app, executor, ctx, request, request_id, *step)
+            });
             match race(answered, &mut deadline).await {
                 First::Left(response) => response,
                 First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
@@ -1429,16 +1470,18 @@ async fn run_route(
         // no idempotency key: a link is used once, and asking twice gives
         // the same request.
         (None, Run::Privacy(step)) => {
-            let answered = privacy::answer(
-                app,
-                executor,
-                ctx,
-                request,
-                request_id,
-                *step,
-                caller.as_ref(),
-            );
-            match race(Box::pin(answered), &mut deadline).await {
+            let answered = crate::boxed(|| {
+                privacy::answer(
+                    app,
+                    executor,
+                    ctx,
+                    request,
+                    request_id,
+                    *step,
+                    caller.as_ref(),
+                )
+            });
+            match race(answered, &mut deadline).await {
                 First::Left(response) => response,
                 First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
             }
@@ -1446,8 +1489,9 @@ async fn run_route(
         // A bulk email's one-click unsubscribe (area 16, "Bulk mail"; chunk
         // L2e), with no idempotency key: asking twice keeps one row.
         (None, Run::Unsubscribe { store, key }) => {
-            let answered = unsubscribe::answer(ctx, request, request_id, store, *key);
-            match race(Box::pin(answered), &mut deadline).await {
+            let answered =
+                crate::boxed(|| unsubscribe::answer(ctx, request, request_id, store, *key));
+            match race(answered, &mut deadline).await {
                 First::Left(response) => response,
                 First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
             }
@@ -1458,15 +1502,17 @@ async fn run_route(
         // passkey"), with no idempotency key: each request is a new
         // challenge.
         (None, Run::Confirmation(confirmed)) => {
-            let answered = confirmation::options(
-                app,
-                executor,
-                ctx,
-                request,
-                request_id,
-                *confirmed,
-                confirmation::person(caller.as_ref()),
-            );
+            let answered = crate::boxed(|| {
+                confirmation::options(
+                    app,
+                    executor,
+                    ctx,
+                    request,
+                    request_id,
+                    *confirmed,
+                    confirmation::person(caller.as_ref()),
+                )
+            });
             match race(answered, &mut deadline).await {
                 First::Left(response) => response,
                 First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
@@ -1476,22 +1522,24 @@ async fn run_route(
         // "Flags in browsers and apps"; chunk B10).
         (None, Run::Flags { numbers, member }) => {
             ctx.set_caller(caller.clone());
-            client_flags(ctx, request, request_id, numbers, member.as_ref()).await
+            crate::boxed(|| client_flags(ctx, request, request_id, numbers, member.as_ref())).await
         }
         (None, _) => {
-            run_with_caller(
-                app,
-                executor,
-                ctx,
-                request,
-                request_id,
-                (number, route),
-                (deadline, ends_at),
-                within,
-                caller,
-                scope,
-                reissued,
-            )
+            crate::boxed(|| {
+                run_with_caller(
+                    app,
+                    executor,
+                    ctx,
+                    request,
+                    request_id,
+                    (number, route),
+                    (deadline, ends_at),
+                    within,
+                    caller,
+                    scope,
+                    reissued,
+                )
+            })
             .await
         }
     };
@@ -1702,6 +1750,58 @@ fn openapi(request: &Request, request_id: &str, document: &str) -> Response {
     }
 }
 
+/// A request whose challenge token didn't pass (area 16, "Bot
+/// protection").
+const BOT_CHECK_FAILED: (u16, &str, &str) = (
+    403,
+    jadpo_std::bot_check::FAILED,
+    "The request's bot check didn't pass.",
+);
+
+/// The answer to a request whose bot check doesn't let it run: 403
+/// `bot_check_failed` for a token that didn't pass, 503 `unavailable` for
+/// a provider that can't be reached or answered unreadably, 504 once the
+/// deadline passes; `None` when it passed.
+fn bot_checked<'f>(
+    app: &'f App<'_>,
+    executor: &'f dyn Executor,
+    ctx: &'f mut Ctx<'_>,
+    request: &'f Request,
+    request_id: &'f str,
+    deadline: &'f mut crate::LocalFuture<'_, ()>,
+) -> crate::LocalFuture<'f, Option<Response>> {
+    Box::pin(bot_check_run(
+        app, executor, ctx, request, request_id, deadline,
+    ))
+}
+
+async fn bot_check_run(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    request_id: &str,
+    deadline: &mut crate::LocalFuture<'_, ()>,
+) -> Option<Response> {
+    use crate::bot_check::Verdict;
+    // A table with no plan for a checked route can't check it: refused.
+    let Some(plan) = app.table.bot_check.as_ref() else {
+        return Some(runtime_failure(UNAVAILABLE, request_id, None));
+    };
+    let token = request
+        .header(jadpo_std::bot_check::HEADER)
+        .map(|token| token.trim().to_string());
+    let checked = crate::bot_check::check(executor, ctx, plan, token.as_deref());
+    match race(checked, deadline).await {
+        First::Left(Verdict::Passed) => None,
+        First::Left(Verdict::Failed) => Some(runtime_failure(BOT_CHECK_FAILED, request_id, None)),
+        First::Left(Verdict::Unreachable | Verdict::Refused) => {
+            Some(runtime_failure(UNAVAILABLE, request_id, None))
+        }
+        First::Right(()) => Some(runtime_failure(DEADLINE_EXCEEDED, request_id, None)),
+    }
+}
+
 /// What a route answers before or instead of running what it runs.
 enum Early {
     Respond(Box<Response>),
@@ -1747,16 +1847,18 @@ async fn run_with_caller(
     // a generated test's request answered with what it forces.
     if route.confirm && !ctx.forcing() {
         let person = confirmation::person(ctx.caller());
-        let checked = confirmation::check(
-            app,
-            executor,
-            ctx,
-            request,
-            request_id,
-            route,
-            person,
-            (&params, input.as_ref()),
-        );
+        let checked = crate::boxed(|| {
+            confirmation::check(
+                app,
+                executor,
+                ctx,
+                request,
+                request_id,
+                route,
+                person,
+                (&params, input.as_ref()),
+            )
+        });
         match race(checked, &mut deadline).await {
             First::Left(Ok(())) => {}
             First::Left(Err(refused)) => return *refused,
@@ -1850,144 +1952,164 @@ async fn run_with_caller(
         // steps the first took.
         ctx.set_steps(steps);
         let first = attempt == 1 || std::mem::take(&mut again);
-        let work = async {
-            if parked {
-                return Ok(Outcome::Failed(Box::new(crate::Failure {
-                    frames: ctx.frames(),
-                    ..crate::outcome_unknown()
-                })));
-            }
-            if first && let Some(guard) = &guard {
-                match idempotency::claim(ctx, guard, route.deadline_ms).await {
-                    Claim::Claimed => claimed.set(true),
-                    Claim::Replay(response) => return Err(Early::Respond(response)),
-                    Claim::Answer { status, args } => return Err(Early::Answer { status, args }),
-                    Claim::Reused => {
-                        return Err(Early::Respond(Box::new(runtime_failure(
-                            KEY_REUSED, request_id, None,
-                        ))));
-                    }
-                    Claim::InFlight => {
-                        return Err(Early::Respond(Box::new(runtime_failure(
-                            KEY_IN_FLIGHT,
-                            request_id,
-                            None,
-                        ))));
-                    }
-                    Claim::Unavailable => {
-                        return Err(Early::Respond(Box::new(runtime_failure(
-                            UNAVAILABLE,
-                            request_id,
-                            None,
-                        ))));
-                    }
+        // Made and boxed outside this frame ([`crate::boxed`]), as is
+        // each future it awaits.
+        let work = {
+            let ctx = &mut *ctx;
+            let (guard, claimed, args) = (&guard, &claimed, &args);
+            crate::boxed(move || async move {
+                if parked {
+                    return Ok(Outcome::Failed(Box::new(crate::Failure {
+                        frames: ctx.frames(),
+                        ..crate::outcome_unknown()
+                    })));
                 }
-            }
-            // What a `GET` runs can't write, whichever kind of thing it is
-            // (area 7, "What a route runs"; chunk G2).
-            if route.method == HttpMethod::Get {
-                ctx.read_only();
-            }
-            // A generated test's request answered with a declared failure
-            // or an output in place of what the route runs (area 13,
-            // "Tests generated for each route").
-            if let Some(forced) = ctx.take_forced() {
-                return Ok(match forced {
-                    crate::Forced::Failure(failure) => Outcome::Failed(failure),
-                    crate::Forced::Value(value) => Outcome::Value(value),
-                });
-            }
-            Ok(match &route.run {
-                Run::Action(callable) => {
-                    // Its commit waits until the deadline can't interrupt it.
-                    ctx.hold();
-                    // Under a key it claimed, its key survives a retry: an
-                    // action with several changing calls keeps a record of
-                    // its steps, held by this claim (area 12, "One runner
-                    // per record"; chunk 7.5b).
-                    ctx.set_resumable(
-                        guard
-                            .as_ref()
-                            .filter(|_| claimed.get())
-                            .map(|guard| guard.at),
-                    );
-                    let ran = executor.run(ctx, *callable, args.clone()).await;
-                    ctx.set_resumable(None);
-                    ran
-                }
-                Run::Listing { keys, browser } => {
-                    let holder = args.first().cloned().unwrap_or(Value::None);
-                    let held = identity::Held::listed(*keys, *browser);
-                    match identity::list(ctx, app.table.identity.as_ref(), held, &holder).await {
-                        Stored::Value(value) => Outcome::Value(value),
-                        Stored::Failed(failure) => Outcome::Failed(failure),
-                        Stored::Conflict { cause, .. } => Outcome::Failed(cause),
-                        Stored::Fault(fault) => Outcome::Fault(fault),
-                    }
-                }
-                // Answered once signed in, without running anything.
-                Run::Exchange
-                | Run::Passkey(_)
-                | Run::MagicLink(_)
-                | Run::Privacy(_)
-                | Run::Unsubscribe { .. }
-                | Run::Provider(..)
-                | Run::Grant(..)
-                | Run::OpenApi(_)
-                | Run::Confirmation(_)
-                | Run::Flags { .. } => Outcome::Fault(ctx.fault(
-                    crate::FaultKind::Defect("an exchange with no key to trade".into()),
-                    Frame::ENTRY,
-                )),
-                // A display read, served from its query's cache when it
-                // declares one, or from its entity's record cache when it
-                // reads one record by `id` (area 6, "Where a read comes
-                // from"; chunks Q9 and Q9b). An answer sent as raw bytes or
-                // holding a file's signed link is never kept.
-                Run::Query(plan) => match &route.cache {
-                    Some(cache) if route.sends.is_none() && !route.links => match &cache.records {
-                        // Boxed so this frame stays small: a Worker's stack
-                        // holds every route's.
-                        Some(records) => {
-                            Box::pin(crate::caches::records(
-                                ctx,
-                                app,
-                                (cache, records, plan),
-                                &args,
-                                revision,
-                            ))
-                            .await
+                if first && let Some(guard) = &guard {
+                    match idempotency::claim(ctx, guard, route.deadline_ms).await {
+                        Claim::Claimed => claimed.set(true),
+                        Claim::Replay(response) => return Err(Early::Respond(response)),
+                        Claim::Answer { status, args } => {
+                            return Err(Early::Answer { status, args });
                         }
-                        // Boxed too: what a cache keeps for `jadpo why`
-                        // (chunk E0b) stays off this frame.
-                        None => {
-                            Box::pin(crate::caches::read(
-                                ctx,
-                                app,
-                                route,
-                                (cache, plan),
-                                &args,
-                                revision,
-                            ))
-                            .await
+                        Claim::Reused => {
+                            return Err(Early::Respond(Box::new(runtime_failure(
+                                KEY_REUSED, request_id, None,
+                            ))));
                         }
-                    },
-                    _ => match crate::store(
-                        ctx,
-                        StoreOp::Read(plan),
-                        app.failures,
-                        app.json,
-                        &args,
+                        Claim::InFlight => {
+                            return Err(Early::Respond(Box::new(runtime_failure(
+                                KEY_IN_FLIGHT,
+                                request_id,
+                                None,
+                            ))));
+                        }
+                        Claim::Unavailable => {
+                            return Err(Early::Respond(Box::new(runtime_failure(
+                                UNAVAILABLE,
+                                request_id,
+                                None,
+                            ))));
+                        }
+                    }
+                }
+                // What a `GET` runs can't write, whichever kind of thing it is
+                // (area 7, "What a route runs"; chunk G2).
+                if route.method == HttpMethod::Get {
+                    ctx.read_only();
+                }
+                // A generated test's request answered with a declared failure
+                // or an output in place of what the route runs (area 13,
+                // "Tests generated for each route").
+                if let Some(forced) = ctx.take_forced() {
+                    return Ok(match forced {
+                        crate::Forced::Failure(failure) => Outcome::Failed(failure),
+                        crate::Forced::Value(value) => Outcome::Value(value),
+                    });
+                }
+                Ok(match &route.run {
+                    Run::Action(callable) => {
+                        // Its commit waits until the deadline can't interrupt it.
+                        ctx.hold();
+                        // Under a key it claimed, its key survives a retry: an
+                        // action with several changing calls keeps a record of
+                        // its steps, held by this claim (area 12, "One runner
+                        // per record"; chunk 7.5b).
+                        ctx.set_resumable(
+                            guard
+                                .as_ref()
+                                .filter(|_| claimed.get())
+                                .map(|guard| guard.at),
+                        );
+                        let ran = executor.run(ctx, *callable, args.clone()).await;
+                        ctx.set_resumable(None);
+                        ran
+                    }
+                    Run::Listing { keys, browser } => {
+                        let holder = args.first().cloned().unwrap_or(Value::None);
+                        let held = identity::Held::listed(*keys, *browser);
+                        let listed = crate::boxed(|| {
+                            identity::list(ctx, app.table.identity.as_ref(), held, &holder)
+                        });
+                        match listed.await {
+                            Stored::Value(value) => Outcome::Value(value),
+                            Stored::Failed(failure) => Outcome::Failed(failure),
+                            Stored::Conflict { cause, .. } => Outcome::Failed(cause),
+                            Stored::Fault(fault) => Outcome::Fault(fault),
+                        }
+                    }
+                    // Answered once signed in, without running anything.
+                    Run::Exchange
+                    | Run::Passkey(_)
+                    | Run::MagicLink(_)
+                    | Run::Privacy(_)
+                    | Run::Unsubscribe { .. }
+                    | Run::Provider(..)
+                    | Run::Grant(..)
+                    | Run::OpenApi(_)
+                    | Run::Confirmation(_)
+                    | Run::Flags { .. } => Outcome::Fault(ctx.fault(
+                        crate::FaultKind::Defect("an exchange with no key to trade".into()),
                         Frame::ENTRY,
-                    )
-                    .await
-                    {
-                        Stored::Value(value) => Outcome::Value(value),
-                        Stored::Failed(failure) => Outcome::Failed(failure),
-                        Stored::Conflict { cause, .. } => Outcome::Failed(cause),
-                        Stored::Fault(fault) => Outcome::Fault(fault),
+                    )),
+                    // A display read, served from its query's cache when it
+                    // declares one, or from its entity's record cache when it
+                    // reads one record by `id` (area 6, "Where a read comes
+                    // from"; chunks Q9 and Q9b). An answer sent as raw bytes or
+                    // holding a file's signed link is never kept.
+                    Run::Query(plan) => match &route.cache {
+                        Some(cache) if route.sends.is_none() && !route.links => {
+                            match &cache.records {
+                                // Boxed so this frame stays small: a Worker's stack
+                                // holds every route's.
+                                Some(records) => {
+                                    crate::boxed(|| {
+                                        crate::caches::records(
+                                            ctx,
+                                            app,
+                                            (cache, records, plan),
+                                            args,
+                                            revision,
+                                        )
+                                    })
+                                    .await
+                                }
+                                // Boxed too: what a cache keeps for `jadpo why`
+                                // (chunk E0b) stays off this frame.
+                                None => {
+                                    crate::boxed(|| {
+                                        crate::caches::read(
+                                            ctx,
+                                            app,
+                                            route,
+                                            (cache, plan),
+                                            args,
+                                            revision,
+                                        )
+                                    })
+                                    .await
+                                }
+                            }
+                        }
+                        _ => {
+                            let read = crate::boxed(|| {
+                                crate::store(
+                                    ctx,
+                                    StoreOp::Read(plan),
+                                    app.failures,
+                                    app.json,
+                                    args,
+                                    Frame::ENTRY,
+                                )
+                            });
+                            match read.await {
+                                Stored::Value(value) => Outcome::Value(value),
+                                Stored::Failed(failure) => Outcome::Failed(failure),
+                                Stored::Conflict { cause, .. } => Outcome::Failed(cause),
+                                Stored::Fault(fault) => Outcome::Fault(fault),
+                            }
+                        }
                     },
-                },
+                })
             })
         };
         let outcome = match race(work, &mut deadline).await {
@@ -2004,7 +2126,11 @@ async fn run_with_caller(
                 let Some(values) = kept_args(app, settle, &args) else {
                     return runtime_failure(INTERNAL_FAULT, request_id, None);
                 };
-                let answered = race(answer_query(app, ctx, settle, &values), &mut deadline).await;
+                let answered = race(
+                    crate::boxed(|| answer_query(app, ctx, settle, &values)),
+                    &mut deadline,
+                )
+                .await;
                 let First::Left(outcome) = answered else {
                     return runtime_failure(DEADLINE_EXCEEDED, request_id, None);
                 };
@@ -2164,13 +2290,15 @@ async fn run_with_caller(
             // is left carries on after the response.
             let work = ctx.background_mut().take_deferred_from(earlier);
             let settled = match within.as_mut() {
-                Some(within) => crate::runner::settle_within(executor, ctx, work, within).await,
+                Some(within) => {
+                    crate::boxed(|| crate::runner::settle_within(executor, ctx, work, within)).await
+                }
                 None => {
                     ctx.background_mut().defer_all(work);
                     crate::runner::Settled::Unsettled
                 }
             };
-            let answered = answer_query(app, ctx, settle, args).await;
+            let answered = crate::boxed(|| answer_query(app, ctx, settle, args)).await;
             response = answer(ctx, app, (number, route), request_id, answered);
             if response.status == route.status.code() {
                 match settled {
@@ -2292,16 +2420,17 @@ async fn answer_query(
     settle: &jadpo_std::http::SettlePlan,
     args: &[Value],
 ) -> Outcome {
-    match crate::store(
-        ctx,
-        StoreOp::Read(&settle.answer),
-        app.failures,
-        app.json,
-        args,
-        Frame::ENTRY,
-    )
-    .await
-    {
+    let read = crate::boxed(|| {
+        crate::store(
+            ctx,
+            StoreOp::Read(&settle.answer),
+            app.failures,
+            app.json,
+            args,
+            Frame::ENTRY,
+        )
+    });
+    match read.await {
         Stored::Value(value) => Outcome::Value(value),
         Stored::Failed(failure) => Outcome::Failed(failure),
         Stored::Conflict { cause, .. } => Outcome::Failed(cause),

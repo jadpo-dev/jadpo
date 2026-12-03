@@ -137,7 +137,7 @@ fn inputs(
                         Setting::Text(text) => EngineInput::Text(text.clone()),
                         Setting::Int(n) => EngineInput::Int(*n),
                         Setting::Bool(flag) => EngineInput::Bool(*flag),
-                        Setting::Other => return None,
+                        Setting::Decimal(_) | Setting::Other => return None,
                     }
                 }
             };
