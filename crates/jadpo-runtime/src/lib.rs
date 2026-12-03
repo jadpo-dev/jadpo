@@ -97,6 +97,7 @@ pub mod ai_budget;
 pub mod ai_keep;
 mod audit;
 pub mod batches;
+pub mod bot_check;
 mod boundary;
 pub mod breaker;
 pub mod budget;
