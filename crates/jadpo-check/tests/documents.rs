@@ -3,7 +3,8 @@
 //! template beside it under the email template rules, wrapped in
 //! `shared/documents/layout.html` or the layout `documents: { layout: }`
 //! names, and rendered by `documents.html(document, locale:)`.
-//! `documents.pdf` and `documents: { connection: }` come with chunk C6b.
+//! `documents.pdf` and `documents: { connection: }` are in
+//! `documents_pdf.rs` (chunk C6b).
 
 use jadpo_db::Layout;
 
@@ -218,22 +219,6 @@ fn documents_html_takes_a_document_and_a_locale() {
 }
 
 #[test]
-fn documents_as_pdfs_are_not_built_yet() {
-    let text = rendering("documents.pdf(invoice, locale: Locale.en_gb)");
-    let mut files = files(TEMPLATE, &[]);
-    files.retain(|(path, _)| *path != RENDERS);
-    files.push((RENDERS, &text));
-    let found = support::problems(Layout::Project, &files);
-    assert!(
-        found
-            .iter()
-            .any(|problem| problem.contains("toolchain.not_built_yet")
-                && problem.contains("documents.pdf")),
-        "{found:#?}"
-    );
-}
-
-#[test]
 fn the_documents_section_names_the_layout() {
     let app = |documents: &str| {
         format!(
@@ -279,12 +264,13 @@ fn the_documents_section_names_the_layout() {
         found[0].starts_with("app.jadpo documents.settings_invalid:"),
         "{found:#?}"
     );
-    // The connection that makes PDFs comes with chunk C6b.
+    // The connection that makes PDFs is one whose package provides
+    // `documents` (chunk C6b, `documents_pdf.rs`).
     let found = check("        connection: pdfs", &[]);
     assert!(
         found
             .iter()
-            .any(|problem| problem.starts_with("app.jadpo toolchain.not_built_yet:")),
+            .any(|problem| problem.starts_with("app.jadpo documents.settings_invalid:")),
         "{found:#?}"
     );
 }

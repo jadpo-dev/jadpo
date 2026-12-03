@@ -35,6 +35,7 @@ pub mod declines;
 pub mod deployables;
 pub mod disk;
 pub mod documents;
+pub mod documents_mapping;
 pub mod domain_move;
 pub mod emails;
 pub mod erasure;
@@ -44,6 +45,7 @@ pub mod fixes;
 pub mod flag_remove;
 pub mod flags;
 pub mod formatting;
+pub mod grants;
 pub mod graph;
 pub mod identity;
 pub mod imports;
@@ -507,6 +509,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .iter()
                 .cloned(),
         );
+        out.extend(grants::grants(db, project).problems.iter().cloned());
         out.extend(webhooks::webhooks(db, project).problems.iter().cloned());
         out.extend(events::system_run_problems(db, project).iter().cloned());
         out.extend(receiving::mappings(db, project).problems.iter().cloned());
@@ -519,6 +522,12 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
+        out.extend(
+            documents_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(
             search_mapping::mappings(db, project)
                 .problems

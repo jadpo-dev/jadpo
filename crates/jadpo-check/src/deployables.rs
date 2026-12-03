@@ -1055,6 +1055,9 @@ fn reach(
                 | Callee::Files {
                     connection: through,
                     ..
+                }
+                | Callee::Pdf {
+                    connection: through,
                 } => connection(&mut out, through, Via::Callable(key.clone())),
                 Callee::Generate { .. } | Callee::Stream { .. } | Callee::Embed { .. } => {
                     if let Some(ai) = &ai {

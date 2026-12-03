@@ -732,7 +732,7 @@ topics = [
 [[group.page]]
 title = "Documents"
 status = ["16-built-in-services: Documents"]
-missing = "PDFs"
+missing = "PDFs a provider answers whole, as Gotenberg does"
 topics = [
   "documents",
 ]

@@ -88,6 +88,17 @@ pub struct AuthSettings {
     /// Each sign-in provider's issuer, client ID and key cache, and its
     /// client secret, in the plan's order (chunk A7b).
     providers: Vec<Option<ProviderSettings>>,
+    /// Each connection whose credential is an OAuth grant: its client's
+    /// id and secret, in the plan's order (chunk K12).
+    grants: Vec<Option<GrantSettings>>,
+}
+
+/// An OAuth grant's client, bound at startup (chunk K12): the id the
+/// provider registered the app as, and its secret. `Debug` shows neither.
+#[derive(Clone)]
+pub(crate) struct GrantSettings {
+    pub(crate) client_id: String,
+    pub(crate) secret: String,
 }
 
 /// A sign-in provider's settings, bound at startup: its client ID and, for
@@ -124,6 +135,7 @@ impl AuthSettings {
         origin: None,
         external: None,
         providers: Vec::new(),
+        grants: Vec::new(),
     };
 
     /// What `plan`'s `signing_key:` and `origin:` settings hold in
@@ -172,12 +184,30 @@ impl AuthSettings {
                 })
             })
             .collect();
+        let grants = plan
+            .grants
+            .iter()
+            .flat_map(|grants| &grants.connections)
+            .map(|connection| {
+                Some(GrantSettings {
+                    client_id: values.text(&connection.client_id)?.to_string(),
+                    secret: values.text(&connection.client_secret)?.to_string(),
+                })
+            })
+            .collect();
         AuthSettings {
             keys,
             origin,
             external,
             providers,
+            grants,
         }
+    }
+
+    /// The client of the connection at `at` among the plan's grants, when
+    /// its settings hold (chunk K12).
+    pub(crate) fn grant(&self, at: u32) -> Option<&GrantSettings> {
+        self.grants.get(at as usize)?.as_ref()
     }
 
     /// The sign-in provider at `at` in the plan, when its settings hold.

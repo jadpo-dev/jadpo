@@ -190,6 +190,38 @@ pub fn routes(call: &Call) -> Reply {
         }
         lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
     }
+    // Each grant's routes, in the same API (area 11, "Connecting"; chunk
+    // K12).
+    if let Some(api) = jadpo_check::routes::served::grants_api(db, project) {
+        let grants = &jadpo_check::grants::grants(db, project).connections;
+        for connection in grants {
+            for step in jadpo_std::http::GrantStep::ALL {
+                let path: String = step
+                    .segments(&connection.name)
+                    .iter()
+                    .map(|text| format!("/{text}"))
+                    .collect();
+                lines.push(Line {
+                    api: api.clone(),
+                    method: step.method().word().to_string(),
+                    path,
+                    runs: format!("generated {}", step.label()),
+                    authentication: if step.authentication().needs_caller() {
+                        "required"
+                    } else {
+                        "none"
+                    },
+                    limit: limit::generated(step.authentication(), Vec::new()),
+                    file: String::new(),
+                    line: 0,
+                    place: "generated".to_string(),
+                });
+            }
+        }
+        if !grants.is_empty() {
+            lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
+        }
+    }
     if jadpo_check::identity::identity(db, project).exchanges() {
         for api in &apis.apis {
             let methods = jadpo_check::routes::apis::accepted_methods(db, project, &api.name);

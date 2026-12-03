@@ -769,6 +769,7 @@ fn provider(db: &dyn Db, project: Project, package: &Package, out: &mut Vec<Diag
             }
             "aws" => nested_keys(&path, &key, &member, &AWS_KEYS, out),
             "webhooks" => webhooks(&path, &member, out),
+            "oauth" => oauth(&path, &decl, &member, out),
             "max_concurrent" if crate::connections::whole(&member).is_none() => out.push(
                 Diagnostic::new(
                     &rule::PACKAGE_PROVIDER_INVALID,
@@ -1217,6 +1218,104 @@ fn aws_needs(path: &str, decl: &ast::SingletonDecl, out: &mut Vec<Diagnostic>) {
 /// and only for it, `event_id:` and `event_type:` given, and each place in
 /// the body a dotted path; `handshake:` one of the built-in handshakes,
 /// signed as its provider's scheme signs it (chunk 7.7b).
+/// The keys of `oauth:` (area 11, "OAuth grants"; chunk K12): where the
+/// browser asks the owner's consent, where the code is exchanged for
+/// tokens and where a token is revoked.
+pub const OAUTH_KEYS: [&str; 3] = ["authorize", "token", "revoke"];
+
+/// `oauth: { authorize: token: revoke: }` (chunk K12): a block of the
+/// provider's HTTPS addresses, the first two required, beside the bearer
+/// scheme the grant's access token is sent with (RFC 6750).
+fn oauth(path: &str, decl: &ast::SingletonDecl, member: &ast::Member, out: &mut Vec<Diagnostic>) {
+    let span = node_span(path, member.syntax());
+    let shape = "Write `oauth: { authorize: \"https://...\"  token: \"https://...\" }`, with `revoke:` where the provider takes a revocation";
+    let reason = "`oauth:` gives the provider's OAuth addresses, as its documentation names them: `authorize:`, where the browser asks the owner's consent; `token:`, where a code is exchanged for tokens; and `revoke:`, where a token is revoked, when the provider takes one. Each is an HTTPS address.";
+    if member.block().is_none() {
+        out.push(
+            Diagnostic::new(&rule::PACKAGE_PROVIDER_INVALID, "`oauth:` isn't a block")
+                .at(span, "not a block")
+                .reason(reason)
+                .next(shape),
+        );
+        return;
+    }
+    nested_keys(path, "oauth", member, &OAUTH_KEYS, out);
+    let members = tree::members(member.block());
+    for key in OAUTH_KEYS {
+        let found = members
+            .iter()
+            .find(|(name, _)| tree::name_text(name).as_deref() == Some(key));
+        let Some((_, inner)) = found else {
+            if key != "revoke" {
+                out.push(
+                    Diagnostic::new(
+                        &rule::PACKAGE_PROVIDER_INVALID,
+                        format!("`oauth:` doesn't give `{key}:`"),
+                    )
+                    .at(span.clone(), format!("no `{key}:`"))
+                    .reason(reason)
+                    .next(shape),
+                );
+            }
+            continue;
+        };
+        let value_span = inner.value().map_or_else(
+            || node_span(path, inner.syntax()),
+            |value| node_span(path, value.syntax()),
+        );
+        let address = match inner.value().as_ref().map(crate::types::Const::from_expr) {
+            Some(crate::types::Const::Str(text)) => Some(text),
+            _ => None,
+        };
+        if !address.as_deref().is_some_and(oauth_address) {
+            out.push(
+                Diagnostic::new(
+                    &rule::PACKAGE_PROVIDER_INVALID,
+                    format!("`oauth:`'s `{key}:` isn't an HTTPS address"),
+                )
+                .at(value_span, "not an HTTPS address")
+                .reason(reason)
+                .next(format!(
+                    "Write `{key}: \"https://...\"`, the address the provider's documentation gives"
+                )),
+            );
+        }
+    }
+    let bearer = tree::members(decl.member_list())
+        .iter()
+        .any(|(name, inner)| {
+            tree::name_text(name).as_deref() == Some("credential")
+                && inner
+                    .value()
+                    .is_some_and(|value| tree::written(value.syntax()) == "CredentialScheme.bearer")
+        });
+    if !bearer {
+        out.push(
+            Diagnostic::new(
+                &rule::PACKAGE_PROVIDER_INVALID,
+                "`oauth:` needs `credential: CredentialScheme.bearer`",
+            )
+            .at(span, "no bearer scheme")
+            .reason("A grant's access token is sent with each call as a bearer token, as RFC 6750 says, so a provider that connects through `oauth:` names that scheme.")
+            .next("Add `credential: CredentialScheme.bearer` to `provider { }`"),
+        );
+    }
+}
+
+/// Whether `address` is an HTTPS address with a host and nothing a
+/// browser or a client could read otherwise: no whitespace, no fragment,
+/// no credentials before the host.
+pub fn oauth_address(address: &str) -> bool {
+    let Some(rest) = address.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?']).next().unwrap_or_default();
+    !host.is_empty()
+        && !host.contains('@')
+        && !address.contains('#')
+        && address.bytes().all(|b| b.is_ascii_graphic())
+}
+
 fn webhooks(path: &str, member: &ast::Member, out: &mut Vec<Diagnostic>) {
     use jadpo_std::provider::SignatureScheme;
     let span = node_span(path, member.syntax());

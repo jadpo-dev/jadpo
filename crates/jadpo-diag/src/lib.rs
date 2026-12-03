@@ -366,8 +366,12 @@ rules! {
         "A connection leaves out a key its package or driver needs";
     CONNECTION_MEMORY_CACHE: "connection.memory_cache", area 16, Declinable, Human,
         "A cache connection keeps its cache in each server's own memory";
+    CONNECTION_ON_BEHALF_OF_MISSING: "connection.on_behalf_of_missing", area 11, Error, Agent,
+        "A call through a connection whose credential is an OAuth grant doesn't say whose grant it uses with `on_behalf_of:`";
     CONNECTION_PACKAGE_UNKNOWN: "connection.package_unknown", area 11, Error, Agent,
         "A connection names a package the app doesn't hold, or a library package, which needs no connection";
+    CONNECTION_SCOPE_NOT_REQUESTED: "connection.scope_not_requested", area 11, Error, Human,
+        "A call through a connection whose credential is an OAuth grant reaches an operation whose scope the connection's `scopes:` doesn't ask for";
     CONNECTION_VALUE_INVALID: "connection.value_invalid", area 11, Error, Agent,
         "A connection's key holds a value it can't take, such as a credential that isn't a secret setting";
     CONSTANT_CYCLE: "constant.cycle", area 3, Error, Agent,
@@ -576,8 +580,10 @@ rules! {
         "A deployable's `runs:` lists something that isn't a trigger";
     DEPLOYABLE_UNSERVED: "deployable.unserved", area 14, Error, Agent,
         "No deployable serves an API the app has, or runs background work the app has";
+    DOCUMENTS_PDF_IN_ROUTE: "documents.pdf_in_route", area 16, Error, Agent,
+        "A route's action renders a PDF, directly or through an action it calls, which only a subscriber may";
     DOCUMENTS_SETTINGS_INVALID: "documents.settings_invalid", area 16, Error, Agent,
-        "An application's `documents:` holds something it doesn't take, or a `layout:` that isn't a document layout";
+        "An application's `documents:` holds something it doesn't take, a `layout:` that isn't a document layout, or a `connection:` whose package doesn't provide `documents`";
     EFFECT_CALL_IN_LOOP: "effect.call_in_loop", area 3, Error, Agent,
         "An outside call is made for each item of a `for` loop, directly or through an action the loop calls";
     EFFECT_FUNCTION_CALLS_ACTION: "effect.function_calls_action", area 3, Error, Agent,

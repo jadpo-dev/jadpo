@@ -1,0 +1,12 @@
+/// Acme PDF's API, each request carrying the account's API key as a
+/// bearer credential. The connection gives its address in `host:` and the
+/// paper each PDF is printed on in `paper:`.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.bearer
+    error_code: "error"
+    max_concurrent: 2
+    settings: {
+        paper: Text
+    }
+}

@@ -107,6 +107,9 @@ pub struct Operation {
     /// (area 11, "Provenance and confirmation"), so a contract run needs a
     /// case for it while no recording confirms it (chunk K4c).
     pub written: bool,
+    /// `scope:`, the OAuth scope a call through a connection whose
+    /// credential is a grant needs (area 11, "OAuth grants"; chunk K12).
+    pub scope: Option<String>,
     /// Where it is declared.
     pub file: String,
 }
@@ -200,6 +203,8 @@ pub fn operations(db: &dyn Db, project: Project) -> Operations {
         let path = file.path(db).clone();
         let canonical = |written: &str| contested.canonical(written, Some(&home.code));
         let lookup = Lookup::within(db, project, &location.ownership);
+        let oauth =
+            crate::connections::reach(db, project, home).is_some_and(|reach| reach.oauth.is_some());
         for decl in source.decls() {
             let Decl::ResourceDecl(resource) = decl else {
                 continue;
@@ -218,6 +223,7 @@ pub fn operations(db: &dyn Db, project: Project) -> Operations {
                     lookup: &lookup,
                     package: &home.code,
                     operation: format!("{resource_name}.{operation}"),
+                    oauth,
                 };
                 if let Some(read) = reader.read(&member, &mut out.problems) {
                     out.list.push(Operation {
@@ -471,6 +477,9 @@ struct Reader<'a> {
     package: &'a str,
     /// `bookings.create`, as problems name it.
     operation: String,
+    /// Whether its package gives `oauth:`, so every operation names the
+    /// scope it needs (chunk K12).
+    oauth: bool,
 }
 
 impl Reader<'_> {
@@ -511,6 +520,8 @@ impl Reader<'_> {
         let mut large_output = false;
         let mut failures = Vec::new();
         let mut written = false;
+        let mut scope = None;
+        let mut scope_given = false;
         for (key, inner) in tree::members(Some(block.clone())) {
             let word = name_text(&key).unwrap_or_default();
             let key_span = self.span(key.syntax());
@@ -550,7 +561,26 @@ impl Reader<'_> {
                     written = matches!(&constant, Const::Path(parts)
                         if parts.len() == 2 && parts[0] == "PackageSource" && parts[1] == "written");
                 }
-                "docs" | "scope" => {}
+                "docs" => {}
+                // The OAuth scope a grant's call needs (chunk K12): one
+                // scope-token, as RFC 6749 §3.3 writes it.
+                "scope" => {
+                    scope_given = true;
+                    match &constant {
+                        Const::Str(text) if jadpo_std::http::scope_token(text) => {
+                            scope = Some(text.clone());
+                        }
+                        _ => out.push(
+                            self.problem(
+                                format!("`{operation}`'s `scope:` isn't a scope"),
+                                value_span,
+                                "not a scope-token",
+                            )
+                            .reason("`scope:` names the OAuth scope the operation needs, as the provider's documentation spells it: printable characters other than a space, `\"` and `\\`.")
+                            .next("Write `scope: \"<scope>\"`, such as `scope: \"calendar.events\"`"),
+                        ),
+                    }
+                }
                 other => {
                     let near = nearest(other, OPERATION_KEYS.iter().copied());
                     let mut problem = self
@@ -656,6 +686,20 @@ impl Reader<'_> {
                 );
             }
         }
+        // Every operation of a provider owners connect to through
+        // `oauth:` names the scope it needs, so a call through a grant is
+        // checked against what the grant asks for (chunk K12).
+        if self.oauth && !scope_given {
+            out.push(
+                self.problem(
+                    format!("`{operation}` doesn't give `scope:`"),
+                    name_span.clone(),
+                    "no `scope:`",
+                )
+                .reason("Its package connects through `oauth:`, acting with each owner's consent, so each operation names the scope it needs and `jadpo check` holds every call to the scopes its connection asks for.")
+                .next("Add `scope: \"<scope>\"`, the scope the provider's documentation says the operation needs"),
+            );
+        }
         let output = output.map(|(ty, _)| ty);
         let decode = self.whole_decoder(wire_output, decode, output.as_ref(), &name_span, out);
         if out.len() != before {
@@ -679,6 +723,7 @@ impl Reader<'_> {
             large_output,
             failures,
             written,
+            scope,
             file: String::new(),
         })
     }

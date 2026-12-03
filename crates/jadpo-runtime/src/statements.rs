@@ -480,6 +480,44 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::http::privacy_steps::LOCALE_OF.to_string(),
         ),
         (
+            "http::grants::SWEEP_STARTS",
+            crate::http::grants::SWEEP_STARTS.to_string(),
+        ),
+        (
+            "http::grants::PUT_START",
+            crate::http::grants::PUT_START.to_string(),
+        ),
+        (
+            "http::grants::TAKE_START",
+            crate::http::grants::TAKE_START.to_string(),
+        ),
+        (
+            "http::grants::SESSION_LIVE",
+            crate::http::grants::SESSION_LIVE.to_string(),
+        ),
+        ("http::grants::KEEP", crate::http::grants::KEEP.to_string()),
+        ("http::grants::END", crate::http::grants::END.to_string()),
+        (
+            "http::grants::END_REVOKING",
+            crate::http::grants::END_REVOKING.to_string(),
+        ),
+        (
+            "http::grants::CLAIM",
+            crate::http::grants::CLAIM.to_string(),
+        ),
+        (
+            "http::grants::CLAIM_ONE",
+            crate::http::grants::CLAIM_ONE.to_string(),
+        ),
+        (
+            "http::grants::REVOKED",
+            crate::http::grants::REVOKED.to_string(),
+        ),
+        (
+            "http::grants::RETRY",
+            crate::http::grants::RETRY.to_string(),
+        ),
+        (
             "http::provider_sign_in::PUT",
             crate::http::provider_sign_in::PUT.to_string(),
         ),

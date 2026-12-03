@@ -152,6 +152,17 @@ fn browser_api(db: &dyn Db, project: Project) -> Option<String> {
         .map(|api| api.name.clone())
 }
 
+/// The API each OAuth grant's routes belong to (area 11, "Connecting";
+/// chunk K12): the first that accepts browser sessions, at the origin the
+/// provider sends the person back to, when a connection's credential is a
+/// grant.
+pub fn grants_api(db: &dyn Db, project: Project) -> Option<String> {
+    if crate::grants::grants(db, project).connections.is_empty() {
+        return None;
+    }
+    browser_api(db, project)
+}
+
 /// The API the routes `sign_in:` generates belong to (area 8, "Passkeys"
 /// and "Magic links"): the first that accepts browser sessions, when
 /// passkeys, magic links or sign-in providers are declared.

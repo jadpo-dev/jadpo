@@ -37,6 +37,7 @@ mod config;
 mod connections;
 mod constant;
 mod deployable;
+mod documents;
 mod emails;
 mod export;
 mod flags;
@@ -2023,6 +2024,18 @@ impl Plan {
             purge.clears = caching.of_purge(purge);
         }
         routes.identity = identity;
+        // A grant's tokens are sealed with the key `grants: {
+        // encryption_key: }` reads (chunk K12).
+        if let Some(grants) = routes
+            .identity
+            .as_mut()
+            .and_then(|identity| identity.grants.as_mut())
+        {
+            grants.encryption_key = jadpo_check::grants::grants(db, project)
+                .key
+                .as_deref()
+                .and_then(setting_number);
+        }
         // A deployable keeps a method's signing key only where an API it
         // serves takes that method, and the browser session's origin only
         // where one takes browser sessions, whose cookie writes it checks
@@ -2359,6 +2372,11 @@ impl Plan {
                 )
             })
             .collect();
+        // The connection `documents:` names and its package's mapping
+        // (chunk C6b), which a deployable keeps only when it reaches it.
+        let documents = documents::plan(db, project, &numbering, &setting_number).filter(|plan| {
+            pruning.is_none_or(|pruning| pruning.keep.connections.contains(&plan.connection))
+        });
         let flags = flags::plan(db, project, &mut types);
         let runtime = RuntimePlan {
             validators,
@@ -2379,6 +2397,7 @@ impl Plan {
             connections,
             providers,
             ai,
+            documents,
             prompts,
             locales: jadpo_check::locales::locales(db, project).plan.clone(),
             translations: jadpo_check::translations::plan(db, project),
