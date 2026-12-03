@@ -235,6 +235,13 @@ pub fn document(
     let webhooks = crate::webhooks::declared_in(db, project, api);
     // A bulk email's unsubscribe (chunk L2e).
     let unsubscribe = super::served::unsubscribe_api(db, project).as_deref() == Some(api);
+    // Each grant's routes, in the same API as sign-in (chunk K12).
+    let grants: &[crate::grants::GrantConnection] =
+        if super::served::grants_api(db, project).as_deref() == Some(api) {
+            &crate::grants::grants(db, project).connections
+        } else {
+            &[]
+        };
     // Jadpo's own magic-link and data requests are checked for bots once
     // `bot_check:` names a connection (area 16; chunk C5).
     let bot_check = crate::bot_check::settings(db, project).connection.is_some();
@@ -242,6 +249,7 @@ pub fn document(
         && passkeys.is_none()
         && magic_links.is_none()
         && providers.is_empty()
+        && grants.is_empty()
         && webhooks.is_empty()
         && !unsubscribe
     {
@@ -436,6 +444,22 @@ pub fn document(
                 .collect();
             let entry = paths.entry(path).or_insert_with(Value::object);
             let mut operation = provider_operation(&provider.name, step, &mut failure_schemas);
+            operation.set(
+                "x-jadpo-rate-limit",
+                limit_extension(&generated(step.authentication())),
+            );
+            entry.set(&step.method().word().to_ascii_lowercase(), operation);
+        }
+    }
+    for grant in grants {
+        for step in jadpo_std::http::GrantStep::ALL {
+            let path: String = step
+                .segments(&grant.name)
+                .iter()
+                .map(|text| format!("/{text}"))
+                .collect();
+            let entry = paths.entry(path).or_insert_with(Value::object);
+            let mut operation = grant_operation(&grant.name, step, &mut failure_schemas);
             operation.set(
                 "x-jadpo-rate-limit",
                 limit_extension(&generated(step.authentication())),
@@ -1521,6 +1545,134 @@ fn provider_operation(
                 "303",
                 response(
                     "To the path asked for, signed in, or to it with `?error=` and `sign_in_provider_failed`, `sign_in_refused`, `user_disabled`, `authentication_unavailable` or `authentication_misconfigured`.",
+                    None,
+                ),
+            );
+        }
+    }
+    out.set("responses", responses);
+    out
+}
+
+/// One of a connection's grant routes (area 11, "Connecting"; chunk K12):
+/// the start answers with the provider's consent address, the callback
+/// redirects, and the disconnection answers with nothing.
+fn grant_operation(
+    name: &str,
+    step: jadpo_std::http::GrantStep,
+    failure_schemas: &mut BTreeMap<String, Value>,
+) -> Value {
+    use jadpo_std::http::GrantStep as S;
+    let text = |description: &str| {
+        let mut out = Value::object();
+        out.set("type", "string");
+        out.set("description", description);
+        out
+    };
+    let mut out = Value::object();
+    out.set(
+        "operationId",
+        format!(
+            "{}_{name}_{}",
+            step.method().word().to_ascii_lowercase(),
+            step.label().replace([' ', '-'], "_")
+        ),
+    );
+    out.set(
+        "description",
+        match step {
+            S::Start => "Starts connecting an owner's account at the provider: answers with the provider's consent address, which the browser goes to. The caller must be allowed to update the owner's record.",
+            S::Callback => "Where the provider sends the person back: keeps the owner's grant, once, and redirects to the connection's `return_to`, or to it with `?error=<code>`.",
+            S::Disconnect => "Deletes the owner's grant, revoking it at the provider where the provider takes a revocation. The caller must be allowed to update the owner's record.",
+        },
+    );
+    out.set("x-jadpo-generated", true);
+    out.set("x-jadpo-changes", true);
+    if !step.authentication().needs_caller() {
+        out.set("security", Vec::<Value>::new());
+    }
+    let mut responses = Value::object();
+    match step {
+        S::Start | S::Disconnect => {
+            let mut properties = Value::object();
+            let mut owner = text("The `id` of the record whose grant it is.");
+            owner.set("format", "uuid");
+            properties.set("owner", owner);
+            let mut schema = Value::object();
+            schema.set("type", "object");
+            schema.set("properties", properties);
+            schema.set("required", vec![Value::from("owner")]);
+            schema.set("additionalProperties", false);
+            let mut json = Value::object();
+            json.set("schema", schema);
+            let mut content = Value::object();
+            content.set("application/json", json);
+            let mut request = Value::object();
+            request.set("required", true);
+            request.set("content", content);
+            out.set("requestBody", request);
+            if step == S::Start {
+                let mut properties = Value::object();
+                let mut address = text("The provider's consent address, to send the browser to.");
+                address.set("format", "uri");
+                properties.set("address", address);
+                let mut answer = Value::object();
+                answer.set("type", "object");
+                answer.set("properties", properties);
+                answer.set("required", vec![Value::from("address")]);
+                answer.set("additionalProperties", false);
+                responses.set(
+                    "200",
+                    response("The provider's consent address.", Some(answer)),
+                );
+            } else {
+                responses.set(
+                    "204",
+                    response("The grant is deleted, or there was none.", None),
+                );
+            }
+            failure_schemas.insert(
+                "NotPermitted".to_string(),
+                envelope(
+                    "not_permitted",
+                    "The caller may not update the owner's record, or there is no such record.",
+                    None,
+                ),
+            );
+            responses.set(
+                "403",
+                response(
+                    "Fails with `not_permitted`.",
+                    Some(reference("NotPermitted")),
+                ),
+            );
+            responses.set("400", shared_response("InvalidRequest"));
+            responses.set("413", shared_response("RequestTooLarge"));
+            responses.set("422", shared_response("InvalidInput"));
+            responses.set("429", shared_response("RateLimited"));
+            responses.set("500", shared_response("InternalFault"));
+            responses.set("503", shared_response("Unavailable"));
+            responses.set("504", shared_response("DeadlineExceeded"));
+        }
+        S::Callback => {
+            let mut parameters = Vec::new();
+            for (query, description) in [
+                ("code", "The authorization code the provider gives."),
+                ("state", "The connection's `state`, which works once."),
+                ("error", "The provider's refusal, when it refused."),
+            ] {
+                let mut parameter = Value::object();
+                parameter.set("name", query);
+                parameter.set("in", "query");
+                parameter.set("required", false);
+                parameter.set("schema", text(description));
+                parameters.push(parameter);
+            }
+            out.set("parameters", parameters);
+            responses.set(
+                "303",
+                response(
+                    "To the connection's `return_to`, connected, or to it with `?error=` and `grant_declined` or `grant_failed`.",
                     None,
                 ),
             );

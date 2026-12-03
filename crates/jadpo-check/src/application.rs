@@ -16,15 +16,17 @@ use crate::tree::{self, node_span};
 
 /// The sections `application { }` holds and this compiler builds, in the
 /// order the error lists them, each read by its area's check.
-pub const SECTIONS: [&str; 23] = [
+pub const SECTIONS: [&str; 24] = [
     // Area 1: the Jadpo release line.
     "jadpo",
     // Area 8: the app's name, and how long a revoked caller may act.
     "display_name",
     "revocation_delay",
-    // Area 11: every connection, and your own company's repositories.
+    // Area 11: every connection, your own company's repositories, and the
+    // key OAuth grants' tokens are sealed with.
     "connections",
     "packages",
+    "grants",
     // Area 14: the deployables.
     "deployables",
     // Area 7: the APIs and their versions.
@@ -60,16 +62,10 @@ pub const SECTIONS: [&str; 23] = [
 
 /// The sections an area page decides that this compiler doesn't build,
 /// each with why accepting it would mislead.
-pub const NOT_BUILT: [(&str, &str); 2] = [
-    (
-        "grants",
-        "Encrypting the tokens of OAuth grants isn't built yet, nor the grants themselves: accepted, the key would guard nothing.",
-    ),
-    (
-        "scanning",
-        "Scanning every upload through a `scanning` connection isn't built yet: accepted, files would be kept unscanned.",
-    ),
-];
+pub const NOT_BUILT: [(&str, &str); 1] = [(
+    "scanning",
+    "Scanning every upload through a `scanning` connection isn't built yet: accepted, files would be kept unscanned.",
+)];
 
 /// The problems with the sections of each `application { }`.
 #[salsa::tracked(returns(ref))]

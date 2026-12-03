@@ -888,6 +888,38 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             );
             continue;
         }
+        // The runtime answers each grant's routes (area 11, "Connecting";
+        // chunk K12).
+        let grant = crate::grants::grants(db, project)
+            .connections
+            .iter()
+            .find_map(|connection| {
+                jadpo_std::http::GrantStep::ALL
+                    .into_iter()
+                    .find(|step| {
+                        let segments: Vec<Segment> = step
+                            .segments(&connection.name)
+                            .into_iter()
+                            .map(Segment::Fixed)
+                            .collect();
+                        route.method == step.method() && overlaps(&route.segments, &segments)
+                    })
+                    .map(|step| (connection.name.clone(), step))
+            });
+        if let Some((name, step)) = grant {
+            out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_PATH_OVERLAP,
+                    format!("`{}` is the runtime's {}", route.label(), step.label()),
+                )
+                .at(span.clone(), "answered by the runtime")
+                .reason(format!(
+                    "`{name}`'s credential is an OAuth grant, so the runtime answers `/connections/{name}/start`, `/callback` and `/disconnect` itself, and this route would never run."
+                ))
+                .next(format!("Give `{}` in `{group}` another path", route.label())),
+            );
+            continue;
+        }
         // The runtime answers its health checks before any route (area 7,
         // "Health").
         let fixed: Vec<&str> = route

@@ -1320,13 +1320,19 @@ pub fn serve_unwatched_to(
         let searching: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
             jadpo_runtime::search::PostgresSearch::new(Rc::clone(&fakes)),
         );
+        // The connection `documents:` names answers every render with the
+        // placeholder PDF, its own operations faked as any provider's
+        // (area 16, "Documents"; chunk C6b).
+        let rendering: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
+            jadpo_runtime::documents::PlaceholderDocuments::new(Rc::clone(&fakes)),
+        );
         // Every bot check passes through the local driver (area 16, "Bot
         // protection"; chunk C5); the package's own operations stay faked.
         let bots: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
             jadpo_runtime::bot_check::LocalBotChecks::new(Some(Rc::clone(&fakes))),
         );
         let host = jadpo_runtime::capability::Faked::new(native).choosing(
-            vec![catcher, fakes, publish, searching, bots],
+            vec![catcher, fakes, publish, searching, rendering, bots],
             move |connection| {
                 let current = lock_current(&chosen);
                 let plan = current.plan();
@@ -1336,7 +1342,7 @@ pub fn serve_unwatched_to(
                     .as_ref()
                     .is_some_and(|checking| checking.connection == connection)
                 {
-                    return Some(4);
+                    return Some(5);
                 }
                 // Every kind of mail is caught, bulk mail's with the rest
                 // (chunk L2e).
@@ -1365,6 +1371,14 @@ pub fn serve_unwatched_to(
                     .any(|engine| engine.connection == connection)
                 {
                     return Some(3);
+                }
+                if plan
+                    .runtime()
+                    .documents
+                    .as_ref()
+                    .is_some_and(|documents| documents.connection == connection)
+                {
+                    return Some(4);
                 }
                 plan.package_connection(connection).is_some().then_some(1)
             },

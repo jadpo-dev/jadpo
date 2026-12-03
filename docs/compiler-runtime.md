@@ -540,7 +540,15 @@ shape match on the recorded fields. It decides the field as a backfill in
 Jadpo whose code digest is the conversion's, so the SQL is an ordinary
 one, and the plan carries the `Swap` in place of a callable; the runner
 reads each part from its member by the part's text reader and writes it
-as any backfill's value. Each standard type's data entry carries the
+as any backfill's value. The `Swap`'s `held` says where the old column
+holds it (chunk Q19): the object itself; text, read whole by the
+standard type's reader; or inside a structured value kept as JSON, at
+the places a `Within` names, found by walking the old and new recorded
+shapes together. That last is decided as the rewrite a `backfill:` gives
+a structured field, and the plan numbers the standard type's codec in
+the JSON table, so the runner converts each object where it is, writes
+it by that codec, and reads the whole value by the field's codec before
+it is kept. Each standard type's data entry carries the
 `release` that added it, which the clash names.
 
 **Renaming.** `jadpo_check::rename` is `jadpo rename`'s code and the
@@ -3349,6 +3357,25 @@ duration a threshold names is a histogram bucket (`RuntimePlan::
 buckets`). A start with nowhere to send fails
 (`deployable::start`).
 
+**Background work in telemetry** (area 16, "What is sent"; area 12,
+"Watching schedules"; chunk O7). A schedule's run and a delivery's
+attempt are `telemetry::What::Schedule` and `What::Delivery`, encoded
+by the same `otlp::traces` and `otlp::metrics` as a request: a run's
+root span is `INTERNAL` in its own trace, a delivery's `CONSUMER` under
+the span its event carried. `schedules::run_claimed` and the runner's
+`drive` hand each to `Telemetry::ran` from the fresh `Ctx` it ran in,
+the delivery's span the one `run_job` (or a publish) made, kept on
+`Background::delivery_span`; `ran` keeps the payloads as pending rather
+than deferring them, since a native host's deferred work is taken only
+after a response. `Serving::tick` waits for `Telemetry::ticked`, which
+logs each alert the tick raised, adds `otlp::ticked` (skipped ticks,
+`Ticked::waiting` from `schedules::WAITING` across the stores, measured
+only when the program has telemetry, and the unfinished-record gauges)
+and sends it with what is pending and the logs; the runner's
+`invocation` waits for `Telemetry::left` before it ends. A native
+deployable's `tick` command builds its host's `Telemetry` as a server's
+workers do.
+
 **When the collector can't be reached** (area 16, "When the collector
 can't be reached"; chunk O6). `Telemetry::answered` and `flush` hand
 one `Sender` to the host's deferred work: it sends what is new while
@@ -3692,6 +3719,45 @@ through `LocalIssuer::authorize`; the workers redeem it from the same
 nothing gives get stand-ins. The module is in the `testing` feature, which
 `tools/checks/deployable.py` holds out of a deployable.
 
+**OAuth grants** (area 11, "OAuth grants" to "Disconnecting"; chunk K12).
+`jadpo_check::connections` reads a provider's `oauth:` into `Reach::oauth`
+and a connection's `credential: OAuthGrant { }` into `WrittenGrant`
+(`packages::oauth` checks the addresses and the bearer scheme,
+`providers` each operation's `scope:`); `jadpo_check::grants` holds each
+to the app (an owner in a database, `grants: { encryption_key: }`, the
+browser session's `origin:`) as `Grants`, which the routes
+(`Generating::Grant`, in `served::grants_api`, the first API taking browser
+sessions), the API record, OpenAPI, `jadpo routes`, the schema
+(`jadpo_grants`, `jadpo_grant_starts` and `jadpo_grant_revocations` beside
+the owner's records), the network report (the token and revocation
+origins) and the personal-data report (`personal_held::oauth_grants`, the
+review's `grants <connection>` headings) read. A call through a grant
+connection is `body::provider::grant_call`: the operation's scope against
+`scopes:`, then `on_behalf_of:`, which is `toolchain.not_built_yet` until
+chunk K12b. The plan's `IdentityPlan::grants` (`GrantsPlan`) holds each
+connection's addresses, scopes, client settings by name and `may_update`,
+`SELECT 1 WHERE $1::uuid IN (...)` with the owner entity's `update` policy
+(`Planner::gated`), and the key's setting number, given once
+`routes.identity` is set; `Run::Grant(at, GrantStep)` routes reach
+`http::grants`, which both executors share. The start runs `may_update`
+as the caller and keeps the start (the `state`'s digest, the owner, the
+caller's session and the PKCE verifier sealed under a key derived from
+the setting); the callback takes it once, checks its time and session,
+exchanges the code through `Outbound::post_form_with` (native `Outward`
+and Workers' fetch, HTTP Basic for the client, never repeated), and keeps
+the grant with `KEEP`; the disconnection moves it to
+`jadpo_grant_revocations` with `END_REVOKING` and sends the revocation at
+once. `grants::revoke_due` sends the rest on the tick
+(`schedules::tick`, `Ticked::revoked`), claiming each for five minutes and
+waiting longer after each refusal. An erasure's statement deletes the
+grants of each record it deletes and moves the revocable ones
+(`jadpo_sql::statement::Granted`, from `writes::grant_owners`, only in a
+store whose latest migration holds the tables). Tokens are sealed bound to
+their connection, owner and column, never logged, and held unsealed only
+while sent. `crates/jadpo-cli/tests/oauth_grants.rs` connects, lists and
+disconnects a grant against a fake provider on the interpreter and on
+compiled code from the plan's bytes, and erases an owner.
+
 **Roles that need a way in** (area 9, "Roles that need a way in"; area
 8, "How a session started" and "Company accounts"; chunk A10). The
 checker reads a membership's `requires:` in `policy::requires` into
@@ -3908,6 +3974,32 @@ is `Body::document_html`, `Reach::Document`, lowered to a plain
 `Callee::Function` call of that callable, so both executors run it as
 any function and deployables reach it through `reachable_bodies`;
 nothing in the runtime is new.
+
+**Documents as PDFs** (area 16, "Documents"; area 11, "How a package
+provides a capability"; chunk C6b). `documents_mapping::mappings` reads
+each package's `provide documents { pdf: { call: input: pdf: } }` against
+its operations and settings, and `documents::connection` is the one
+`documents: { connection: }` names once its package's mapping reads
+(`documents.settings_invalid` otherwise, the connection needing no
+`domains:`). `documents.pdf(document, locale:)` is `Body::document_pdf`,
+`Reach::Pdf`, an effect typed `Bytes` whose one condition is
+`timed_out`, mapped as an `ai` call's are; lowering makes its one
+argument a `Callee::Function` call of the document's template, so each
+executor renders the HTML as `documents.html` does, and the site is
+`Callee::Pdf { connection }`. `documents::route_problems` follows each
+route's `Runs` and `Calls` edges and reports every `documents.pdf` it
+reaches (`documents.pdf_in_route`); personal data leaves through
+`Through::Document`. The plan's `DocumentsPlan` holds the connection,
+the mapped operation's number, its input mapping (`PdfInput`) and where
+the PDF is in the answer; `calls::documents_pdf`, which the interpreter's
+`Target::Pdf` and compiled code's `rt::documents_pdf` call, builds the
+input and calls the operation through `provider::call`, so the call is
+logged, retried, timed and held to `max_concurrent:`, its answer's
+`Bytes` read where `pdf:` says. A test's host and `jadpo dev` give the
+connection `PlaceholderDocuments`, whose `renders_placeholder_documents` sends the
+render through `effects::call` as the capability's own `pdf` operation
+and answers `jadpo_std::documents::placeholder()`. `jadpo package
+conform <package> documents` runs *render* and *unavailable*.
 
 **Bulk mail** (area 16, "Bulk mail"; chunk L2e). `BulkEmailMessage` is
 read as `Base::EmailMessage` everywhere but the graph, whose
@@ -4482,7 +4574,8 @@ the tenant's id), which actions emit through what they call
 (`emitting`, from a `Fact::Emits` in each body's facts) and where each
 keeps its outbox (`outbox_store`: the store it writes, else
 `events: { store: }`, else `event.store_required`; nothing defaults to a
-store called `main`, §2.10); a subscriber whose
+store called `main`, §2.10; the schema gives that store its outbox
+tables even when it holds no entity); a subscriber whose
 action reaches a list that doesn't name `Access.system` is
 `policy.system_grant_missing` (`policy::reach::system_refused`). The
 plan holds the subscriber table (`jadpo_std::subscriber::EventsPlan`,

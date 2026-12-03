@@ -533,6 +533,9 @@ const BODY: &[&str] = &[
     "call files put",
     "call files read",
     "call provider operation",
+    // A document rendered to a PDF through its connection (area 16;
+    // chunk C6b).
+    "render a document to a PDF",
     "call package action",
     "script a provider's fake",
     // A test's store of files told to fail, and its fixture files (area
@@ -932,6 +935,7 @@ fn body_features(
                             jadpo_std::files::FilesOp::Read => "call files read",
                         },
                         Callee::Provider { .. } => "call provider operation",
+                        Callee::Pdf { .. } => "render a document to a PDF",
                         Callee::PackageAction { .. } => "call package action",
                         Callee::Fake { operation, .. }
                             if operation == jadpo_std::files::WHOLE_STORE =>

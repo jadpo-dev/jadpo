@@ -1542,6 +1542,48 @@ fn a_deployable_sends_spans_metrics_and_logs_to_the_collector() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// Background work in telemetry on a native deployable (area 16, "What is
+/// sent"; area 12, "Watching schedules"; chunk O7): compiled, the household
+/// of `background_telemetry.rs`, ticked by its `tick` command as another
+/// scheduler would, sends the collector double on this machine its
+/// schedules' runs, its delivery, the tick's metrics and its alert before
+/// each tick ends, carrying no value from its data.
+#[test]
+fn a_deployable_s_tick_sends_its_background_work_to_the_collector() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/background-telemetry");
+    super::background_telemetry::project_at(&root, super::background_telemetry::NATIVE);
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let binary = root.join("build/target/app/app");
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("background").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let collector = super::telemetry::Collector::start();
+    let buffer = target.join(format!("background-unsent-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&buffer);
+    let settings = [
+        ("DATABASE_URL", url.as_str()),
+        ("COLLECTOR", collector.address.as_str()),
+        ("JADPO_TELEMETRY_BUFFER", &buffer.to_string_lossy()),
+    ];
+    super::background_telemetry::reaches_the_collector(&collector, &database, &url, || {
+        let (mut child, lines) = start_with(&binary, &["tick"], &settings);
+        let line = ticked(&lines, 60, |_| true);
+        assert_eq!(line["problems"], serde_json::json!([]), "{line}");
+        assert_eq!(ended(&mut child, 30), Some(0));
+    });
+    let _ = std::fs::remove_dir_all(&buffer);
+}
+
 /// Path IDs on a native deployable (area 16, "Path IDs"; chunk E1):
 /// compiled, the lobby of `path_ids.rs` sends each request's path and
 /// key on its root span, and `jadpo path` draws each against the
@@ -3206,4 +3248,95 @@ fn a_deployable_keeps_a_sealed_field_sealed() {
     assert_eq!(started["event"], "runtime.started", "{started}");
     child.kill().expect("stopped");
     let _ = child.wait();
+}
+
+/// Work that only emits, writing no record (area 12, "Events"), run by a
+/// native deployable as the interpreter runs it: the tick runs a schedule
+/// whose action only emits, its event kept in the outbox and its
+/// subscriber's delivery, which only emits too, made; and a route whose
+/// action only emits answers, its event kept.
+#[test]
+fn a_deployable_keeps_what_work_that_writes_nothing_emits() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/emit-only");
+    let _ = fs::remove_dir_all(&root);
+    for (path, text) in crate::compiled::EMIT_ONLY {
+        let text = match *path {
+            "app.jadpo" => {
+                "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n            url: config.database_url\n        }\n    }\n    events: {\n        store: main\n    }\n}\n"
+            }
+            _ => text,
+        };
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("parent")).expect("folders");
+        fs::write(path, text).expect("source");
+    }
+    fs::write(
+        root.join("config.jadpo"),
+        "config {\n    database_url: PostgresUrl\n}\n",
+    )
+    .expect("config");
+    for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
+        jadpo(&root, args);
+    }
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("server");
+    let main = server.create_database("emit_only").expect("main");
+    apply(&main, &migrations(&root));
+    let url = as_url(&main);
+    let binary = root.join("build/target/app/app");
+    let tick = || {
+        let (mut child, lines) = start_with(&binary, &["tick"], &[("DATABASE_URL", url.as_str())]);
+        let line = ticked(&lines, 60, |_| true);
+        assert_eq!(line["problems"], serde_json::json!([]), "{line}");
+        assert_eq!(ended(&mut child, 30), Some(0));
+        line
+    };
+    // The first tick sees the schedule; made due, the next runs it.
+    tick();
+    rows(
+        &main,
+        "UPDATE jadpo_schedules SET next_run_at = now() - interval '3 minutes' RETURNING 1",
+    );
+    let line = tick();
+    assert_eq!(line["ran"][0]["schedule"], "round", "{line}");
+    assert_eq!(line["ran"][0]["outcome"], "succeeded", "{line}");
+    assert_eq!(
+        rows(&main, "SELECT outcome FROM jadpo_schedule_runs"),
+        vec![vec!["succeeded".to_string()]]
+    );
+    let kept = |event: &str| {
+        rows(
+            &main,
+            &format!(
+                "SELECT payload->>'chore' FROM jadpo_outbox WHERE event LIKE '%{event}' ORDER BY emitted_at"
+            ),
+        )
+    };
+    assert_eq!(kept("ChoreDue"), vec![vec!["sweep".to_string()]]);
+    assert_eq!(kept("ReminderSent"), vec![vec!["sweep".to_string()]]);
+    assert_eq!(
+        rows(&main, "SELECT status FROM jadpo_deliveries"),
+        vec![vec!["succeeded".to_string()]],
+        "the reminder, which only emits, was delivered"
+    );
+    // A route whose action only emits answers, its event kept.
+    let (mut child, lines) = start(&binary, &[("PORT", "0"), ("DATABASE_URL", url.as_str())]);
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("an address").to_string();
+    let (status, body) = exchange(&address, "POST", "/rounds", "");
+    assert_eq!(status, 200, "{body}");
+    terminate(&child);
+    assert_eq!(ended(&mut child, 30), Some(0));
+    assert_eq!(
+        kept("ChoreDue"),
+        vec![vec!["sweep".to_string()], vec!["dust".to_string()]]
+    );
 }

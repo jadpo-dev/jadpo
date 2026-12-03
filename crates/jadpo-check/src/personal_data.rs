@@ -164,6 +164,7 @@ fn through_words(through: &Through) -> String {
         Through::File => "a file in the store".to_string(),
         Through::Prompt(name) => format!("prompt `{name}`"),
         Through::Embedding => "a text sent for an embedding".to_string(),
+        Through::Document => "a document's HTML sent to be made a PDF".to_string(),
         Through::Email(name) => format!("email `{name}`"),
         Through::Reply(name) => format!("the reply of `{name}`"),
         Through::Published(name) => format!("published event `{name}`"),
@@ -333,7 +334,8 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
     if let Some((section, _)) = &kept {
         markdown.push_str(section);
     }
-    markdown.push_str(crate::personal_held::OAUTH);
+    let (grants, grants_json) = crate::personal_held::oauth_grants(db, project);
+    markdown.push_str(&grants);
     let (coverage, coverage_json) = crate::personal_held::coverage();
     markdown.push_str(&coverage);
     let mut json = Value::object();
@@ -378,7 +380,7 @@ pub fn report(db: &dyn Db, project: Project) -> Report {
     if let Some((_, kept_json)) = kept {
         json.set("kept_prompts", kept_json);
     }
-    json.set("oauth_grants", Vec::<Value>::new());
+    json.set("oauth_grants", grants_json);
     json.set("coverage", coverage_json);
     Report { markdown, json }
 }
@@ -551,6 +553,14 @@ pub fn entries(json: &Value) -> BTreeMap<String, Vec<String>> {
             crate::personal_held::person_lines(person),
         );
     }
+    // Each connection holding OAuth grants, whose grants they are (chunk
+    // K12).
+    for grant in list("oauth_grants") {
+        out.insert(
+            format!("grants {}", text(grant, "connection")),
+            crate::personal_held::grant_lines(grant),
+        );
+    }
     for store in list("stores") {
         let where_set = match store.get("setting").and_then(Value::as_str) {
             Some(setting) => format!("set by `config.{setting}`"),
@@ -624,7 +634,7 @@ fn through_name(through: &Through) -> Option<&str> {
         | Through::Reply(name)
         | Through::Published(name)
         | Through::Failure(name) => Some(name),
-        Through::File | Through::Embedding => None,
+        Through::File | Through::Embedding | Through::Document => None,
     }
 }
 

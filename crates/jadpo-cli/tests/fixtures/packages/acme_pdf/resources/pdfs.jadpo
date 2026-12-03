@@ -1,0 +1,11 @@
+public resource pdfs {
+    render: {
+        method: HttpMethod.post
+        path: "/v1/pdfs"
+        input: RenderRequest
+        output: RenderedPdf
+        changes: false
+        failures: []
+        source: PackageSource.written
+    }
+}

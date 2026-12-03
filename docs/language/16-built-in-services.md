@@ -53,9 +53,8 @@ development, one fake for tests
 and a conformance suite that a package filling it must pass.
 
 The table gives each capability's whole job, and not all of it works yet.
-`documents` and `scanning` aren't built, and `publishing` has
-only `Driver.webhook`, posting to one address
-([What is built](#what-is-built)).
+`scanning` isn't built, and `documents` reads a PDF only
+from a JSON answer ([What is built](#what-is-built)).
 
 ## Feature flags
 <!-- topic: feature-flags -->
@@ -2844,8 +2843,14 @@ naming the variable to set.
   ran. A request's trace is its own, and continues a caller's
   `traceparent` only for a trusted caller
   ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)).
-  A delivery carries the trace of the action that emitted its event, but
-  schedule runs and deliveries don't send spans of their own yet.
+  A schedule's run is a trace of its own, its root span named after the
+  schedule (`schedule census`); a delivery is a span of the trace of
+  the action that emitted its event, under that action's span, named
+  after its subscriber (`subscriber remind`) and carrying the
+  event's type, the delivery's id and the state its record was left in.
+  Under each are the spans of the work it did, as under a request. Their
+  whole traces are sent as a request's are, by `detail:`, a schedule or a
+  subscriber counting as a path.
 - **Metrics.** Each request's duration by route, status, failure and
   path (`http.server.request.duration`), each action's
   (`jadpo.run.duration`), each query's, read's and write's
@@ -2855,8 +2860,23 @@ naming the variable to set.
   histogram with a bucket at every threshold's duration, and the
   payloads dropped while the collector couldn't be reached
   (`jadpo.telemetry.dropped`, [below](#when-the-collector-cant-be-reached)).
-  They are sent with delta temporality, one request's worth at a time,
-  which a collector adds up.
+  Each schedule run's and delivery's duration is `jadpo.run.duration`
+  with `jadpo.kind` `schedule` or `subscriber`, and its failure
+  `jadpo.failures`, by `jadpo.name` as a threshold names it
+  (`home.census`); a due run's
+  lateness, its start less its due time, is `jadpo.schedule.delay`.
+  Each tick adds its own: each schedule's skipped ticks
+  (`jadpo.schedule.skipped`, by `jadpo.reason`), the deliveries waiting
+  for each subscriber and how long the oldest has waited since its event
+  (`jadpo.delivery.waiting` and `jadpo.delivery.oldest_waiting`, which a
+  threshold's `oldest_waiting:` reads), and the unfinished records of
+  actions with several changing calls (`jadpo.steps.unfinished` and
+  `jadpo.steps.oldest_unfinished`, by `jadpo.store`).
+  They are sent with delta temporality, one request's, run's or tick's
+  worth at a time, which a collector adds up.
+- **Logs.** The runtime's own events at the levels `send:` gives, an
+  alert a tick raises among them
+  ([Watching schedules](12-jobs-and-events.md#watching-schedules)).
 - **No values from your app's data,** unless you add them deliberately.
   Spans carry names, identifiers and failure codes, never field values,
   and a log event's fields follow the log's rules
@@ -2871,7 +2891,10 @@ naming the variable to set.
   manifest protocol](#the-manifest-protocol).
 
 Health checks send nothing. A payload the collector refuses is counted
-in the host's log as `telemetry.send_failed` and never sent again.
+in the host's log as `telemetry.send_failed` and never sent again. What
+a tick did goes once it has ended, and the tick waits for it, so a tick
+run as a command of its own sends before it ends; what a delivery after
+a response did goes once its invocation's work has ended.
 
 ### When the collector can't be reached
 
@@ -5423,18 +5446,35 @@ test "an invoice is rendered to HTML, its values escaped" {
   `documents:` that holds anything else, or names a layout that isn't
   there, is `documents.settings_invalid`.
 
-Not built yet: PDFs. `documents.pdf` and `documents: { connection: }` are
-`toolchain.not_built_yet` where they are written, so this is the design.
-Here an invoice is rendered to a PDF by a subscriber, through Gotenberg,
-and kept as a file:
+### PDFs
 
-```jadpo fragment
-// app.jadpo
+`documents.pdf(document, locale:)` renders the same HTML and gives the
+PDF the connection `documents: { connection: }` names makes of it, as
+`Bytes`. That connection is a package that provides `documents`
+([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
+here a hosted API's, Acme PDF. Rendering is heavy work, so a subscriber
+does it: issuing an invoice emits an event, and its subscriber renders
+the invoice and keeps the PDF with `put`.
+
+`app.jadpo` names the connection that makes PDFs:
+
+```jadpo check project=documents-pdf file=app.jadpo
 application {
+    display_name: "Acme"
     connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.database_url
+        }
+        invoices: {
+            driver: Driver.disk
+            path: "/var/lib/acme/invoices"
+        }
         pdfs: {
-            package: Gotenberg.v8
-            domains: [billing]
+            package: AcmePdf.v1
+            credential: config.pdf_key
+            host: config.pdf_host
+            paper: "a4"
         }
     }
     documents: {
@@ -5442,31 +5482,295 @@ application {
     }
 }
 
-// domains/billing/actions/render_invoice.jadpo
-var pdf: Bytes = attempt documents.pdf(InvoiceDocument { ... }, locale: customer.locale)
-var file: File = attempt invoices.put(pdf, FileType.pdf)
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
 ```
 
-- `documents.pdf(document, locale:)` returns the PDF's `Bytes`, made
-  from the HTML `documents.html` gives.
-- The connection turns HTML into a PDF. It is Gotenberg as a container
-  package, which `jadpo dev` starts in development
-  ([Services](11-integrations.md#services)), or a hosted API's package,
-  such as DocRaptor or PDFShift. `documents: { connection: }` naming a
-  connection that doesn't provide `documents` is a compile error.
+```jadpo check project=documents-pdf file=config.jadpo hidden
+config {
+    database_url: PostgresUrl
+    pdf_host: Url {
+        default: "https://pdf.invalid"
+    }
+    pdf_key: Text {
+        secret: true
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/package.jadpo hidden
+/// Acme PDF: a hosted API that turns HTML into a PDF, as the `documents`
+/// capability.
+package AcmePdf.v1 {
+    licence: Licence.apache_2_0
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/provider.jadpo hidden
+/// Acme PDF's API, each request carrying the account's API key as a
+/// bearer credential. The connection gives its address in `host:` and the
+/// paper each PDF is printed on in `paper:`.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.bearer
+    error_code: "error"
+    max_concurrent: 2
+    settings: {
+        paper: Text
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/resources/pdfs.jadpo hidden
+public resource pdfs {
+    render: {
+        method: HttpMethod.post
+        path: "/v1/pdfs"
+        input: RenderRequest
+        output: RenderedPdf
+        changes: false
+        failures: []
+        source: PackageSource.written
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/types/render_request.jadpo hidden
+/// HTML to print, and the paper to print it on.
+public type RenderRequest = Object {
+    html: Text {
+        personal: PersonalData.identifying
+    }
+    paper: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/types/rendered_pdf.jadpo hidden
+/// The PDF printed, its bytes in Base64.
+public type RenderedPdf = Object {
+    pdf: Bytes
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/provides/documents.jadpo hidden
+/// Prints each document's HTML as one PDF on the connection's paper, the
+/// PDF's bytes read from the answer.
+provide documents {
+    pdf: {
+        call: pdfs.render
+        input: {
+            html: document.html
+            paper: settings.paper
+        }
+        pdf: response.pdf
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/documents/invoice_document.jadpo hidden
+use billing/types { InvoiceText }
+
+/// An invoice as the customer receives it.
+type InvoiceDocument = Document {
+    number: InvoiceText
+    customer_name: InvoiceText
+    total: InvoiceText
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/documents/invoice_document.html hidden
+<h1>Invoice {{ number }}</h1>
+<p>{{ customer_name }}</p>
+<p>{{ total }}</p>
+```
+
+```jadpo check project=documents-pdf file=domains/billing/types/invoice_text.jadpo hidden
+/// A line of an invoice.
+type InvoiceText = Text {
+    min_length: 1
+    max_length: 200
+}
+```
+
+The invoice keeps its PDF in a `File` field,
+`domains/billing/entities/invoice.jadpo`:
+
+```jadpo check project=documents-pdf file=domains/billing/entities/invoice.jadpo
+use billing/types { InvoiceText }
+
+/// An invoice issued to a customer, and its PDF once rendered.
+entity Invoice {
+    id: Uuid
+    number: InvoiceText
+    customer_name: InvoiceText
+    total: InvoiceText
+    pdf: File? {
+        store: invoices
+        max_size: 5mb
+        types: [FileType.pdf]
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public, Access.system]
+        update: [Access.system]
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/events/invoice_issued.jadpo hidden
+use billing/entities { Invoice }
+
+/// An invoice was issued.
+type InvoiceIssued = Event {
+    invoice_id: Invoice.id
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/failures/invoice_not_rendered.jadpo hidden
+/// The PDF service didn't render an invoice in time.
+type InvoiceNotRendered = Failure {
+    kind: FailureKind.unavailable
+    message: "The invoice couldn't be rendered yet."
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/failures/invoice_not_kept.jadpo hidden
+/// The invoices store had no room for an invoice's PDF.
+type InvoiceNotKept = Failure {
+    kind: FailureKind.unavailable
+    message: "There was no room to keep the invoice."
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/actions/issue_invoice.jadpo hidden
+use billing/entities { Invoice }
+use billing/types { InvoiceText }
+use billing/events { InvoiceIssued }
+
+/// Issues an invoice; its PDF follows in a subscriber.
+action issue_invoice(
+    number: InvoiceText,
+    customer_name: InvoiceText,
+    total: InvoiceText
+) -> Invoice {
+    var invoice: Invoice = Invoice.create {
+        set: {
+            number: number
+            customer_name: customer_name
+            total: total
+            pdf: none
+        }
+    }
+    emit InvoiceIssued {
+        invoice_id: invoice.id
+    }
+    return invoice
+}
+```
+
+The action the subscriber runs renders the invoice and keeps its PDF,
+`domains/billing/actions/render_invoice.jadpo`:
+
+```jadpo check project=documents-pdf file=domains/billing/actions/render_invoice.jadpo
+use app { invoices }
+use billing/entities { Invoice, InvoiceNotFound }
+use billing/failures { InvoiceNotKept, InvoiceNotRendered }
+use billing/documents { InvoiceDocument }
+
+/// Renders an invoice to a PDF and keeps it on the invoice.
+action render_invoice(
+    invoice_id: Invoice.id
+) fails InvoiceNotFound, InvoiceNotRendered, InvoiceNotKept -> Unit {
+    var invoice: Invoice = attempt Invoice.get(invoice_id)
+    var pdf: Bytes = attempt documents.pdf(
+        InvoiceDocument {
+            number: invoice.number
+            customer_name: invoice.customer_name
+            total: invoice.total
+        },
+        locale: Locale.en_gb
+    ) {
+        timed_out: InvoiceNotRendered
+    }
+    var file: File = attempt invoices.put(pdf, FileType.pdf) {
+        storage_full: InvoiceNotKept
+    }
+    Invoice.update(invoice) {
+        set: {
+            pdf: file
+        }
+    }
+}
+```
+
+`domains/billing/subscribers/render_issued.jadpo`:
+
+```jadpo check project=documents-pdf file=domains/billing/subscribers/render_issued.jadpo migrate=initial
+use billing/actions { render_invoice }
+use billing/events { InvoiceIssued }
+
+/// Renders each invoice issued.
+subscriber render_issued {
+    on: InvoiceIssued
+    run: render_invoice(event.invoice_id)
+}
+```
+
+A test issues an invoice and finds its PDF kept on the next line,
+`domains/billing/actions/issue_invoice.test.jadpo`:
+
+```jadpo check project=documents-pdf file=domains/billing/actions/issue_invoice.test.jadpo
+use billing/entities { Invoice }
+
+test "an issued invoice is rendered to a PDF and kept" {
+    var invoice: Invoice = issue_invoice("INV-7", "Ada", "£12.50")
+    assert invoice.pdf == none
+    var kept: Invoice = attempt Invoice.get(invoice.id)
+    assert kept.pdf != none
+}
+```
+
+- `documents.pdf(document, locale:)` gives the PDF's `Bytes`, made from
+  the HTML `documents.html` gives. It is an outside call, so it is made
+  outside a transaction, as `put` is
+  ([Outside calls hold no transaction](06-reads-and-writes.md#outside-calls-hold-no-transaction)).
+- The connection turns HTML into a PDF: a package that provides
+  `documents`, mapping the capability onto one of its operations that
+  changes nothing at the provider. The connection `documents:` names
+  needs no `domains:`, since only `documents.pdf` calls it. A
+  `documents.pdf` with no `documents: { connection: }`, and a
+  `connection:` naming one that doesn't provide `documents`, are
+  `documents.settings_invalid`.
+- A render that takes longer than the connection's `timeout:` on every
+  attempt ends in `timed_out`, which its `attempt` maps to one of your
+  `unavailable` failures, so the subscriber's delivery tries again. A
+  provider that can't be reached is the runtime's `unavailable`, tried
+  again the same way.
 - Rendering is heavy work, so it runs in subscribers, never in a route,
   and no more renders run at once than the provider's `max_concurrent:`
   allows ([How polls and `max_concurrent:` run](11-integrations.md#how-polls-and-max_concurrent-run)).
-  A `documents.pdf` call reached from a route is a compile error naming
-  the subscriber shape.
-- In tests the fake returns a placeholder PDF, and a test can read the
-  rendered HTML
+  A `documents.pdf` call a route's action reaches, itself or through
+  what it calls, is
+  [`documents.pdf_in_route`](../errors/documents.pdf_in_route.md), which
+  names the subscriber shape.
+- In tests and `jadpo dev` the capability's fake answers every render
+  with a placeholder PDF, the same bytes each time, and the provider is
+  asked nothing. A test renders through an action, never calling
+  `documents.pdf` itself, and reads the HTML with `documents.html`
   ([Provider calls and capabilities in tests](13-testing.md#provider-calls-and-capabilities-in-tests)).
+- `jadpo package conform <package> documents` proves a package renders
+  ([Proving a package works](11-integrations.md#proving-a-package-works)).
 
-An app that must make a PDF today describes a rendering service as a package
-([Call an outside API](../guides/06-call-an-outside-api.md)), calls it from an
-action with the HTML `documents.html` gives, and keeps the bytes it answers
-with `put` ([Files](#files)).
+Not built yet: a provider whose answer is the PDF itself rather than
+JSON holding its bytes, as Gotenberg's is, run as a container package
+that `jadpo dev` starts ([Services](11-integrations.md#services)). Until
+then, a package reads the PDF from a `Bytes` field of a JSON answer.
 
 ## Search
 <!-- topic: search -->
@@ -8381,10 +8685,10 @@ The errors this page describes are built with the feature they belong to.
 | Flags | Built: `flags { }` of `Bool` and enum flags with their `default:`, `owner:` and `expires:`; `flags.<name>` in actions, tests and a route's `run:` arguments, worked out for the caller from `jadpo_flags` in `flags: { store: }`, held in each server's memory and fixed for the operation; a test's `flags:`; `flag.unknown`, `flag.read_context` and `flag.expired` ([Flag rules: declaring, reading, testing](#flag-rules-declaring-reading-testing)). `jadpo flags list`, `set`, `reset` and `remove`, each change logged in `jadpo_flag_changes`; `flag.value_untested`; and `client: true` with each API's `GET /flags` ([Flag rules: changing, listing, removing](#flag-rules-changing-listing-removing)). A person's erasure takes their `id` out of `jadpo_flags` and `jadpo_flag_changes`, and `jadpo migrate new --drop jadpo_flags` drops both once the last flag has gone ([The log](#the-log), [Removing](#removing)). Flags decided by tenant, `by: FlagKey.tenant`: each read naming the tenant (`flag.tenant_read`), named tenants and a share of tenants, `jadpo flags set --tenants`, and `GET /flags?tenant=` for a member ([A flag for each tenant](#a-flag-for-each-tenant)). |
 | Audit | Built, interpreted and compiled: an entity's `audit:`, an entry in the same transaction as each change, a change a delete's cascade makes included, linked to the delete by `cause_entity` and `cause_id` ([Changes a delete's cascade makes](#changes-a-deletes-cascade-makes)); `history` with the record's `read` grant and the fields the caller can read; retention by the purge schedule, and a field's own retention blanking the history's copies of it ([A field with its own retention](#a-field-with-its-own-retention)); a `File` kept as its id, name, size and digest ([Files in a history](#files-in-a-history)); a marked field as a keyed hash, and a sealed field and a `PasswordHash` as changed with no value ([Personal data in a history](#personal-data-in-a-history)); a person's records deleted in code ([Deleting a person's records](#deleting-a-persons-records)); entries deleted with their record by erasure, and `<erased>` in place of the person's values in the history of each record it keeps ([Erasure and the records it keeps](#erasure-and-the-records-it-keeps)); `AuditEntryRecorded` to subscribers and through `publishing` ([Sending audit entries elsewhere](#sending-audit-entries-elsewhere)); and the permissions report's line ([Audit trail](#audit-trail)). |
 | Search | Partly built: on PostgreSQL, `search: { fields: language: }` with its generated column, GIN index and migrations, `matches` with a `SearchText`, the best matches first in keyset pages, and policy over every search ([Search](#search)); in an engine, `store:` naming a connection whose package provides `search`, only equality filters reaching it, its ranked ids read back through the query under policy, a page at a time, every committed change and every erasure reaching it through the outbox, and PostgreSQL's search in its place in `jadpo dev` and tests ([An engine instead of PostgreSQL](#an-engine-instead-of-postgresql)), interpreted and compiled. Not built yet: `jadpo search reindex`. |
-| Documents | Partly built: `type X = Document` in a domain's `documents/` with its `.html` template under the email template rules, the layout in `shared/documents/layout.html` or the one `documents: { layout: }` names, and `documents.html(document, locale:)`, rendering the same HTML interpreted and compiled ([Documents](#documents)). Not built yet: `documents.pdf` and `documents: { connection: }`, each `toolchain.not_built_yet` where it is written. |
+| Documents | Partly built: `type X = Document` in a domain's `documents/` with its `.html` template under the email template rules, the layout in `shared/documents/layout.html` or the one `documents: { layout: }` names, and `documents.html(document, locale:)`, rendering the same HTML interpreted and compiled ([Documents](#documents)); `documents.pdf(document, locale:)` through the connection `documents: { connection: }` names, a package mapping the `documents` capability onto an operation that changes nothing, `timed_out` for its `attempt` to map, a render a route reaches refused (`documents.pdf_in_route`), the provider's `max_concurrent:` held to, the placeholder PDF in tests and `jadpo dev`, and `jadpo package conform <package> documents`, interpreted and compiled ([PDFs](#pdfs)). Not built yet: a provider whose answer is the PDF itself rather than JSON holding its bytes, as Gotenberg's is. |
 | Bot protection | Built: the `bot_check` capability through a package's `provides/bot_check.jadpo`, its score against the connection's threshold included; `application { bot_check: }`, a route's `bot_check: true`, and Jadpo's own magic-link and data requests, checked from `X-Bot-Check` before anything runs, within the deadline; `bot_check_failed`; failing closed, or letting requests through with `pass_when_unreachable: true` and its acceptance, listed in the approval report; the local driver in `jadpo dev` and tests, with `fakes: { bot_check: }`, interpreted and compiled ([Bot protection](#bot-protection)). |
 | Outgoing webhooks | Built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on each entity whose `webhooks:` lists them, the records of any number of entities each receiving only their own events, each address with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). |
-| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, which no test has yet run under workerd; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: spans of schedule runs and deliveries of their own, the queue's size and its oldest delivery's age, which come with a tick's metrics, a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
+| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, and from a Worker's cron, which tests run under workerd; schedule runs and deliveries as spans of their own, with their durations, failures and lateness, the tick's metrics of skipped ticks, the queue of deliveries waiting and unfinished records, and the alerts' log events, natively and from a Worker; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
 | Path IDs | Built: each request a route or a webhook answers carries its `path` and `path_key`, on its root span, its duration's metric, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)); path coverage and production path counts in `jadpo test`, and production counts and query cost in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |
 | Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through MCP. |
 
@@ -8403,6 +8707,7 @@ The errors this page describes are built with the feature they belong to.
 - [`email.attachment_limit`](../errors/email.attachment_limit.md)
 - [`email.connection_required`](../errors/email.connection_required.md)
 - [`email.sent_context`](../errors/email.sent_context.md)
+- [`documents.pdf_in_route`](../errors/documents.pdf_in_route.md)
 - [`documents.settings_invalid`](../errors/documents.settings_invalid.md)
 - [`search.settings_invalid`](../errors/search.settings_invalid.md)
 - [`search.undeclared`](../errors/search.undeclared.md)

@@ -289,6 +289,10 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
                 .collect()
         })
         .unwrap_or_default();
+    // The connection `documents:` names answers every render with the
+    // placeholder PDF (area 13, "Documents"; chunk C6b), its own
+    // operations still answered by the package's fake.
+    let documents = plan.documents_connection();
     let faked = plan
         .provider_connections()
         .into_iter()
@@ -302,6 +306,11 @@ pub async fn once(executor: &dyn Executor, host: &dyn Host, once: Once<'_>) -> R
                 let searching: Rc<dyn Capability> =
                     Rc::new(crate::search::PostgresSearch::new(Rc::clone(&answering)));
                 faked.with(connection, searching)
+            } else if documents == Some(connection) {
+                let rendering: Rc<dyn Capability> = Rc::new(
+                    crate::documents::PlaceholderDocuments::new(Rc::clone(&answering)),
+                );
+                faked.with(connection, rendering)
             } else {
                 faked.with(connection, Rc::clone(&answering))
             }

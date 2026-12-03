@@ -184,7 +184,12 @@ impl Body<'_> {
             );
             return failed(self);
         }
-        if !self.may_reach(connection, span, written) {
+        if !self.may_reach(connection, span.clone(), written) {
+            return failed(self);
+        }
+        if connection.grant.is_some()
+            && !self.grant_call(connection, Some(&operation), call, span, written)
+        {
             return failed(self);
         }
         if !self.operation_input(&operation, call, written) {
@@ -416,7 +421,10 @@ impl Body<'_> {
             );
             return failed(self);
         }
-        if !self.may_reach(connection, span, written) {
+        if !self.may_reach(connection, span.clone(), written) {
+            return failed(self);
+        }
+        if connection.grant.is_some() && !self.grant_call(connection, None, call, span, written) {
             return failed(self);
         }
         let Some(sig) = self.calls.signature(&action.canonical).cloned() else {
@@ -545,6 +553,96 @@ impl Body<'_> {
                 "Call `{written}` in the app's action that calls the package"
             )),
         );
+    }
+
+    /// A call through a connection whose credential is an OAuth grant
+    /// (area 11, "Calling with a grant"; chunk K12): the operation's
+    /// `scope:` one the connection's `scopes:` asks for, and `on_behalf_of:`
+    /// naming whose grant it uses. Calling with a grant comes in chunk K12b,
+    /// so a call that names its owner is `toolchain.not_built_yet` for now,
+    /// and no call through a grant is checked further.
+    pub(super) fn grant_call(
+        &mut self,
+        connection: &crate::connections::PackageConnection,
+        operation: Option<&crate::providers::Operation>,
+        call: &ast::CallExpr,
+        span: Span,
+        written: &str,
+    ) -> bool {
+        let Some(grant) = &connection.grant else {
+            return true;
+        };
+        if let Some(operation) = operation
+            && let Some(scope) = &operation.scope
+            && !grant.scopes.iter().any(|asked| asked == scope)
+        {
+            let asked = crate::and_list(
+                &grant
+                    .scopes
+                    .iter()
+                    .map(|scope| format!("`{scope}`"))
+                    .collect::<Vec<_>>(),
+            );
+            self.out.push(
+                Diagnostic::new(
+                    &rule::CONNECTION_SCOPE_NOT_REQUESTED,
+                    format!(
+                        "`{written}` needs the scope `{scope}`, which `{}` doesn't ask for",
+                        connection.name
+                    ),
+                )
+                .at(span.clone(), format!("needs `{scope}`"))
+                .reason(format!(
+                    "An owner's grant allows only the scopes they consented to, which are the connection's `scopes:`, {asked}; the provider would refuse this call with every grant `{}` holds.",
+                    connection.name
+                ))
+                .next(format!(
+                    "Add `\"{scope}\"` to `{}`'s `scopes:` in `app.jadpo`, which asks every owner for it when they next connect, or call an operation those scopes allow",
+                    connection.name
+                )),
+            );
+            // Whose grant it uses matters once the call can be made.
+            return false;
+        }
+        let behalf = Self::arguments(call).into_iter().find(|arg| {
+            arg.name()
+                .and_then(|name| name.ident_token())
+                .is_some_and(|token| token.text() == "on_behalf_of")
+        });
+        match behalf {
+            None => {
+                let owner = grant.owner.as_deref().unwrap_or("Owner");
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::CONNECTION_ON_BEHALF_OF_MISSING,
+                        format!("`{written}` doesn't say whose grant it uses"),
+                    )
+                    .at(span, "no `on_behalf_of:`")
+                    .reason(format!(
+                        "`{}` acts at the provider with one owner's grant at a time, and nothing else says which: not the caller, since a schedule or a subscriber has none, and an action may act for someone other than who called it.",
+                        connection.name
+                    ))
+                    .next(format!(
+                        "Name the `{owner}` whose grant the call uses: `{written}(..., on_behalf_of: <{owner}.id>)`"
+                    )),
+                );
+            }
+            Some(arg) => {
+                let at = self.span(&arg);
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::TOOLCHAIN_NOT_BUILT_YET,
+                        format!("Calling `{}` with a grant isn't built yet", connection.name),
+                    )
+                    .at(at, "decided, not built")
+                    .reason("Connecting and disconnecting a grant are built; a call that uses one, its tokens refreshed for it, comes next.")
+                    .next("Leave the call out for now"),
+                );
+            }
+        }
+        // Every call through a grant ends in a problem until calling with
+        // one is built.
+        false
     }
 
     /// Whether this action may call through `connection`: it is in a

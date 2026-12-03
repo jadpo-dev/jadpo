@@ -2799,7 +2799,10 @@ its own, and continues a valid W3C `traceparent` it brings, in a span of
 its own, only when its caller is trusted
 ([Trace context and request IDs from outside](16-built-in-services.md#trace-context-and-request-ids-from-outside)).
 An event keeps the trace context of the action that emitted it, so what a
-delivery emits keeps it too.
+delivery emits keeps it too. Each attempt is a span of that trace, under
+the span that emitted the event, which the `telemetry:` section sends with
+the attempt's duration and failure
+([What is sent](16-built-in-services.md#what-is-sent)).
 
 A delivery to a subscriber the build no longer has fails as a defect. An
 event 16 deep in a chain of events fails with `event_chain_limit`.
@@ -4211,8 +4214,11 @@ records and checks every part of a schedule's life, so you find out.
   duration, measured on the monotonic clock from the run's own time, are
   carried by the tick's result and `jadpo dev`'s `--json` lines, and by
   `history` for each schedule. So are skipped ticks and failures for each
-  schedule ([Telemetry](16-built-in-services.md)). Items per run wait
-  for a schedule run that counts them, as a purge does.
+  schedule. The `telemetry:` section sends them, each run as a trace of
+  its own, with the queue's size and its oldest delivery's age for each
+  subscriber, once the tick has ended
+  ([What is sent](16-built-in-services.md#what-is-sent)). Items per run
+  wait for a schedule run that counts them, as a purge does.
 - **Alerts with no setup.** Each alert is a condition worked out from the
   rows at a given time:
   - ticks stopped, when the last tick any schedule received is older
@@ -4225,7 +4231,8 @@ records and checks every part of a schedule's life, so you find out.
     `last_succeeded_at`, so a monthly schedule isn't lost with its
     30-day records) or else from its first due time.
 
-  Each is a log event, `{"event": "schedule.alert", "alert": …}`.
+  Each is a log event, `{"event": "schedule.alert", "alert": …}`, which
+  the `telemetry:` section sends as a warning.
 - **The tick raises the alerts.** Once a tick's schedules have run, it
   works out the alerts that hold for each schedule, as any reader does.
   It records them on the schedule's state row (`alerts`: each alert's id
@@ -4300,9 +4307,8 @@ database:
 
 ### Not built yet
 
-Two things aren't built yet: sending the metrics and alerts to a
-monitoring tool, and the console's timeline of each schedule's runs and
-ticks ([Debugging](17-debugging-and-review.md)).
+The console's timeline of each schedule's runs and ticks isn't built
+yet ([Debugging](17-debugging-and-review.md)).
 
 ## Limits and runtime faults
 <!-- topic: limits-and-runtime-faults -->
@@ -4327,7 +4333,7 @@ These limits may change once they have been measured on real runs.
 | Publishing chosen public events outward | Built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried; through `Driver.cloudflare_queues` to a queue from a Worker; and through a package that provides `publishing`, such as SQS's, on every target ([Publishing events outward](#publishing-events-outward)). |
 | `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Partly built: both walk the list a page at a time. Not built yet: a `batches.each` whose `each:` action makes outside calls, which is `toolchain.not_built_yet` ([How a run is kept](#how-a-run-is-kept)). |
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
-| Sending the metrics and the alerts' log events to a monitoring tool | Not built yet: waits for [telemetry](16-built-in-services.md). |
+| Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |
 
 ## Errors

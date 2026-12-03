@@ -312,6 +312,13 @@ pub trait Capability {
         false
     }
 
+    /// Whether it answers every render of a document with the placeholder
+    /// PDF, as `jadpo dev` and tests do (area 13, "Documents"; chunk C6b):
+    /// the provider is asked nothing.
+    fn renders_placeholder_documents(&self) -> bool {
+        false
+    }
+
     /// Whether it is the local driver of bot checks, which passes every
     /// check in development and tests, in place of the package that makes
     /// them (area 16, "Bot protection"; chunk C5).

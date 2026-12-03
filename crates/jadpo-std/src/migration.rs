@@ -31,8 +31,51 @@ pub struct Swap {
     pub standard: String,
     /// Each of the standard type's parts, in its entry's order, with the
     /// member of the stored object it is read from: `None` for an
-    /// optional part the application's type didn't have.
+    /// optional part the application's type didn't have. Empty for a
+    /// value held as text ([`Held::Text`]).
     pub parts: Vec<(String, Option<String>)>,
+    /// Where the old column holds it.
+    pub held: Held,
+}
+
+/// Where a swapped type's stored values are in the field's old column
+/// (chunks Q7 and Q19).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Held {
+    /// The field's value is the object, kept as its JSON (chunk Q7): the
+    /// field moves to the standard type's columns.
+    Object,
+    /// The field's value is text in a column of its own (chunk Q19), as a
+    /// `type.standard_clash` on a `Text` holds it: each is read whole by
+    /// the standard type's own text reader, and the field moves to the
+    /// standard type's columns.
+    Text,
+    /// The objects sit inside a value kept as JSON, at `within` (chunk
+    /// Q19), as in a `List<Slot>`: each is converted where it is, and the
+    /// whole value is read by the field's type now and written back in
+    /// place. `number` is the standard type's codec in the plan's JSON
+    /// table, which writes each converted object; the plan sets it.
+    Inside { within: Within, number: u32 },
+}
+
+/// The places inside a value kept as JSON where a swapped object sits
+/// (chunk Q19), from the shape the snapshot before the migration records:
+/// only the branches that reach one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Within {
+    /// The value here is the swapped object.
+    Here,
+    /// JSON's `null`, or the value within.
+    Optional(Box<Within>),
+    /// Each item of a list or a set.
+    Items(Box<Within>),
+    /// Each value of a map.
+    Values(Box<Within>),
+    /// These members of an object, each by the name it is stored under.
+    Members(Vec<(String, Within)>),
+    /// These variants of an enum with data, each by the name it is stored
+    /// under (its `tag`), with the members of it that reach one.
+    Variants(Vec<(String, Vec<(String, Within)>)>),
 }
 
 /// A rule across an entity's fields that a backfill worked out in Jadpo

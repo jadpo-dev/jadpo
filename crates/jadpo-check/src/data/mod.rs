@@ -3799,6 +3799,25 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
                 .insert(system.table.to_string(), columns::system_table(system));
         }
     }
+    // The store an action keeps its events in when it writes none, the
+    // one `events: { store: }` names, which may hold no entity (area 12,
+    // "Where the event is kept"): its outbox is there.
+    let databases = connections(db, project);
+    let emitting = crate::events::emitting(db, project);
+    let cancelling = crate::types::cancelling(db, project);
+    for action in emitting.keys().chain(cancelling.iter()) {
+        if let Some(store) = crate::events::outbox_store(db, project, action)
+            && databases.kind(&store) == Some(ConnectionKind::Postgres)
+        {
+            schema
+                .stores
+                .entry(store)
+                .or_insert_with(|| physical::Store {
+                    driver: Driver::Postgres.name().to_string(),
+                    tables: BTreeMap::new(),
+                });
+        }
+    }
     for store in schema.stores.values_mut() {
         for system in SYSTEM_TABLES {
             store
@@ -3949,6 +3968,22 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             PROVIDER_SIGN_INS.to_string(),
             columns::system_table(&system::PROVIDER_SIGN_INS),
         );
+    }
+    // OAuth grants, the connections under way and those waiting to be
+    // revoked live beside the records that own them (area 11, "Where
+    // grants are kept"; chunk K12).
+    for store in crate::grants::grants(db, project).stores() {
+        if let Some(found) = schema.stores.get_mut(&store) {
+            for table in [
+                &system::GRANTS,
+                &system::GRANT_STARTS,
+                &system::GRANT_REVOCATIONS,
+            ] {
+                found
+                    .tables
+                    .insert(table.table.to_string(), columns::system_table(table));
+            }
+        }
     }
     if crate::privacy::privacy(db, project).takes_requests()
         && let Some(user) =

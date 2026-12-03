@@ -138,7 +138,7 @@ No action makes several changing calls.
 
 ## OAuth grants
 
-No connection holds an OAuth grant: grants aren't built yet.
+No connection holds an OAuth grant.
 
 ## What this report covers
 
