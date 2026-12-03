@@ -183,7 +183,7 @@ fn problems(files: &[(&str, &str)]) -> Vec<String> {
 }
 
 #[test]
-fn a_grant_connection_checks_and_generates_its_three_routes() {
+fn a_grant_connection_checks_and_generates_its_four_routes() {
     let app = app(GRANT, KEY);
     let files = files(&app, PROVIDER, EVENTS, &[]);
     assert_eq!(problems(&files), Vec::<String>::new());
@@ -229,6 +229,7 @@ fn a_grant_connection_checks_and_generates_its_three_routes() {
             "POST /connections/calendar/start user",
             "GET /connections/calendar/callback none",
             "POST /connections/calendar/disconnect user",
+            "GET /connections/calendar/status user",
         ]
     );
     // Its tables live beside the owner's records.
@@ -513,6 +514,71 @@ fn a_revoked_grant_is_an_event_the_app_listens_for() {
         problems(&files(&app, PROVIDER, EVENTS, &more)),
         Vec::<String>::new()
     );
+}
+
+/// Whether an owner is connected is a `GET` for a signed-in caller, the
+/// owner from the query string, answering with the grant's scopes and when
+/// it connected and nothing a token gives (area 11, "Whether an owner is
+/// connected"; chunk K12c).
+#[test]
+fn a_grant_connections_status_is_a_read_that_names_no_token() {
+    let app = app(GRANT, KEY);
+    let files = files(&app, PROVIDER, EVENTS, &[]);
+    let db = Database::default();
+    let project = support::project(&db, Layout::Project, &files);
+    let document = jadpo_check::routes::openapi::document(&db, project, "main", "app", "1")
+        .expect("a document");
+    let status = document
+        .get("paths")
+        .and_then(|paths| paths.get("/connections/calendar/status"))
+        .and_then(|path| path.get("get"))
+        .expect("the status route");
+    let text = status.to_text();
+    assert_eq!(
+        status.get("x-jadpo-generated").map(|value| value.to_text()),
+        Some("true".to_string()),
+        "{text}"
+    );
+    assert!(status.get("x-jadpo-changes").is_none(), "{text}");
+    let owner = &status
+        .get("parameters")
+        .and_then(|parameters| parameters.as_array())
+        .expect("parameters")[0];
+    assert_eq!(
+        ["name", "in", "required"].map(|key| owner.get(key).map(|value| value.to_text())),
+        [
+            Some("\"owner\"".to_string()),
+            Some("\"query\"".to_string()),
+            Some("true".to_string())
+        ]
+    );
+    let answer = status
+        .get("responses")
+        .and_then(|responses| responses.get("200"))
+        .and_then(|ok| ok.get("content"))
+        .and_then(|content| content.get("application/json"))
+        .and_then(|json| json.get("schema"))
+        .expect("the answer");
+    let properties = answer.get("properties").expect("properties");
+    for field in ["connected", "scopes", "connected_at"] {
+        assert!(properties.get(field).is_some(), "{field}: {text}");
+    }
+    assert_eq!(
+        answer
+            .get("additionalProperties")
+            .map(|value| value.to_text()),
+        Some("false".to_string())
+    );
+    assert!(
+        status
+            .get("responses")
+            .and_then(|responses| responses.get("403"))
+            .is_some(),
+        "{text}"
+    );
+    for word in ["token", "expires"] {
+        assert!(!text.to_ascii_lowercase().contains(word), "{text}");
+    }
 }
 
 #[test]

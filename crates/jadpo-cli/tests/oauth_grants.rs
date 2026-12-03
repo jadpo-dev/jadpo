@@ -30,19 +30,19 @@ use serde_json::{Value, json};
 
 use super::provider_sign_in::{form, header};
 
-const AUTHORIZE: &str = "https://accounts.google.example/o/oauth2/v2/auth";
-const TOKEN: &str = "https://oauth2.google.example/token";
-const REVOKE: &str = "https://oauth2.google.example/revoke";
-const CLIENT: &str = "1077-app.apps.example";
-const SECRET: &str = "the-google-client-secret";
-const SITE: &str = "https://bookings.example";
-const GRANT_KEY: &str = "a-grant-encryption-key-of-forty-characters";
-const SESSION_KEY: &str = "a-session-signing-key-of-forty-characters";
+pub(super) const AUTHORIZE: &str = "https://accounts.google.example/o/oauth2/v2/auth";
+pub(super) const TOKEN: &str = "https://oauth2.google.example/token";
+pub(super) const REVOKE: &str = "https://oauth2.google.example/revoke";
+pub(super) const CLIENT: &str = "1077-app.apps.example";
+pub(super) const SECRET: &str = "the-google-client-secret";
+pub(super) const SITE: &str = "https://bookings.example";
+pub(super) const GRANT_KEY: &str = "a-grant-encryption-key-of-forty-characters";
+pub(super) const SESSION_KEY: &str = "a-session-signing-key-of-forty-characters";
 const CALLBACK: &str = "https://bookings.example/connections/calendar/callback";
 
 /// 2026-10-19T09:00:00Z.
-const T0: i64 = 1_792_400_400_000;
-const MINUTE: i64 = 60_000;
+pub(super) const T0: i64 = 1_792_400_400_000;
+pub(super) const MINUTE: i64 = 60_000;
 
 const ANN: &str = "00000000-0000-4000-8000-0000000000a1";
 const BO: &str = "00000000-0000-4000-8000-0000000000b2";
@@ -298,18 +298,18 @@ struct Consent {
 /// The provider as the runtime reaches it: its token and revocation
 /// addresses, each checking what it is sent as a provider does.
 #[derive(Default)]
-struct Provider {
+pub(super) struct Provider {
     consents: RefCell<BTreeMap<String, Consent>>,
     /// Every form the token address was sent, and its headers.
-    exchanged: RefCell<Vec<Exchanged>>,
+    pub(super) exchanged: RefCell<Vec<Exchanged>>,
     /// Every token given out, access and refresh.
-    given: RefCell<Vec<String>>,
+    pub(super) given: RefCell<Vec<String>>,
     /// Each revocation the provider took: the token and its hint.
-    revoked: RefCell<Vec<(String, String)>>,
+    pub(super) revoked: RefCell<Vec<(String, String)>>,
     /// What the revocation address answers with instead of `200`.
-    revoke_status: Cell<Option<u16>>,
+    pub(super) revoke_status: Cell<Option<u16>>,
     /// Every address any request went to.
-    reached: RefCell<Vec<String>>,
+    pub(super) reached: RefCell<Vec<String>>,
 }
 
 impl Provider {
@@ -329,7 +329,7 @@ impl Provider {
 
     /// The person consents at the address the start gave: a code for its
     /// challenge.
-    fn consent(&self, code: &str, asked: &BTreeMap<String, String>, refresh: bool) {
+    pub(super) fn consent(&self, code: &str, asked: &BTreeMap<String, String>, refresh: bool) {
         self.consents.borrow_mut().insert(
             code.to_string(),
             Consent {
@@ -438,11 +438,11 @@ impl Outbound for Provider {
 
 /// The native host, its clock set by the test, its outbound the fake
 /// provider, and every event it logs kept.
-struct Native {
-    inner: NativeHost,
-    provider: Provider,
-    now: Cell<i64>,
-    logged: RefCell<Vec<String>>,
+pub(super) struct Native {
+    pub(super) inner: NativeHost,
+    pub(super) provider: Provider,
+    pub(super) now: Cell<i64>,
+    pub(super) logged: RefCell<Vec<String>>,
 }
 
 impl Host for Native {
@@ -472,7 +472,7 @@ impl Host for Native {
 }
 
 /// The settings a deployment gives.
-fn variables() -> BTreeMap<String, String> {
+pub(super) fn variables() -> BTreeMap<String, String> {
     let mut variables = BTreeMap::new();
     for (name, value) in [
         ("DATABASE_URL", "postgresql://fixture@127.0.0.1:5432/local"),
@@ -490,7 +490,7 @@ fn variables() -> BTreeMap<String, String> {
 
 /// The compiled executor on `program`'s plan, as generated code holds it:
 /// the grant routes are the runtime's own, so no callable is given.
-fn compiled(
+pub(super) fn compiled(
     program: &Program,
     values: &jadpo_runtime::config::ConfigValues,
 ) -> jadpo_runtime::compiled::Program {

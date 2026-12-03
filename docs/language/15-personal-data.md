@@ -1506,7 +1506,8 @@ A subscriber to it in an app with no person is
   it is what stops an erased person who said no from being mailed again
   ([Bulk mail and personal data](16-built-in-services.md#bulk-mail-and-personal-data)).
 - **OAuth grants**, the permissions a person gave your app to act for them
-  at a provider, are deleted with the person or record that owns them
+  at a provider, are deleted with the person or record that owns them, by
+  an erasure as by any other deletion
   ([OAuth grants](11-integrations.md#oauth-grants)).
   They are revoked at the provider where its package declares how.
 - **Other companies.** Data already sent to a provider, such as an email

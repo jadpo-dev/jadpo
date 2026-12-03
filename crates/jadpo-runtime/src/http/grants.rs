@@ -1,8 +1,8 @@
 //! OAuth grants (area 11, "Connecting", "Where grants are kept", "Who may
-//! connect" and "Disconnecting"; chunk K12): the three routes each
-//! connection whose credential is an OAuth grant generates, which the
-//! runtime answers itself, and the revocations it sends once a grant is
-//! deleted.
+//! connect", "Disconnecting" and "Whether an owner is connected"; chunks
+//! K12 and K12c): the four routes each connection whose credential is an
+//! OAuth grant generates, which the runtime answers itself, and the
+//! revocations it sends once a grant is deleted.
 //!
 //! - **`POST /connections/<name>/start`** takes `{ "owner": "<id>" }` from a
 //!   signed-in user who may `update` that record (the plan's
@@ -30,7 +30,14 @@
 //!   declares `revoke:`, moves it to `jadpo_grant_revocations` in the same
 //!   transaction, then revokes it at once (RFC 7009); it answers `204`
 //!   whether or not there was one. An erasure moves the grants of what it
-//!   deletes the same way ([`jadpo_sql::statement::erase`]).
+//!   deletes the same way ([`jadpo_sql::statement::erase`]), and so does
+//!   any other deletion of an owner's record, in its own statement
+//!   ([`jadpo_sql::statement::with_removed_granted`]; chunk K12c).
+//! - **`GET /connections/<name>/status?owner=<id>`** answers a signed-in
+//!   user who may `read` that record (the plan's [`GrantPlan::may_read`])
+//!   with whether the owner is connected, the scopes granted and when it
+//!   last connected, read from columns that hold no token, so nothing a
+//!   token gives reaches the answer; not connected is `connected: false`.
 //! - **Revocations** ([`revoke_due`]) are sent by the tick until the
 //!   provider takes them: the refresh token where there is one, else the
 //!   access token, a revoked or unknown token being the provider's `200`
@@ -112,6 +119,11 @@ pub(crate) const CLAIM_ONE: &str = "UPDATE \"jadpo_grant_revocations\" SET \"nex
 /// A revocation the provider took, `$1`, deleted with its tokens.
 pub(crate) const REVOKED: &str = "DELETE FROM \"jadpo_grant_revocations\" WHERE \"id\" = $1";
 
+/// The grant of `$1` the connection and `$2` the owner, as its status
+/// gives it: the scopes granted and when it connected, never a token
+/// column (chunk K12c).
+pub(crate) const STATUS: &str = "SELECT \"scopes\", \"connected_at\" FROM \"jadpo_grants\" WHERE \"connection\" = $1 AND \"owner\" = $2";
+
 /// A revocation, `$1`, sent `$2` times, sent again at `$3`.
 pub(crate) const RETRY: &str =
     "UPDATE \"jadpo_grant_revocations\" SET \"attempts\" = $2, \"next_at\" = $3 WHERE \"id\" = $1";
@@ -130,6 +142,7 @@ pub(crate) async fn answer(
             GrantStep::Start => site.start(ctx, request, caller).await,
             GrantStep::Callback => Ok(site.callback(ctx, request).await),
             GrantStep::Disconnect => site.disconnect(ctx, request, caller).await,
+            GrantStep::Status => site.status(ctx, request, caller).await,
         },
         None => Err(AUTHENTICATION_MISCONFIGURED),
     }
@@ -188,7 +201,8 @@ impl<'a> Site<'a> {
         caller: Option<&Caller>,
     ) -> Result<Response, (u16, &'static str, &'static str)> {
         let owner = owner(request)?;
-        self.permitted(ctx, caller, owner).await?;
+        self.permitted(ctx, caller, owner, self.connection.may_update.as_ref())
+            .await?;
         let ring = self.ring(ctx).ok_or(AUTHENTICATION_MISCONFIGURED)?;
         let now = ctx.now();
         // A `state` and a PKCE verifier of 32 random bytes each, which no
@@ -285,11 +299,14 @@ impl<'a> Site<'a> {
     /// connection's owner entity, which connecting and disconnecting need
     /// (area 11, "Who may connect"): `not_permitted` when it may not, or
     /// when there is no such record.
+    /// Whether `caller` may do what `gate` asks of the owner's record:
+    /// `403 not_permitted` when it may not, or there is no such record.
     async fn permitted(
         &self,
         ctx: &mut Ctx<'_>,
         caller: Option<&Caller>,
         owner: [u8; 16],
+        gate: Option<&jadpo_std::policy::Gated>,
     ) -> Result<(), (u16, &'static str, &'static str)> {
         let Some(caller) = caller else {
             return Err(NOT_PERMITTED);
@@ -298,7 +315,7 @@ impl<'a> Site<'a> {
         let Some((sql, params)) = super::identity::policed(
             ctx,
             "SELECT 1 WHERE FALSE",
-            self.connection.may_update.as_ref(),
+            gate,
             vec![SqlValue::Uuid(owner)],
         ) else {
             return Err(NOT_PERMITTED);
@@ -505,7 +522,8 @@ impl<'a> Site<'a> {
         caller: Option<&Caller>,
     ) -> Result<Response, (u16, &'static str, &'static str)> {
         let owner = owner(request)?;
-        self.permitted(ctx, caller, owner).await?;
+        self.permitted(ctx, caller, owner, self.connection.may_update.as_ref())
+            .await?;
         let now = ctx.now();
         let database = ctx
             .host()
@@ -569,6 +587,52 @@ impl<'a> Site<'a> {
     /// The callback's redirect to `return_to`, with `?error=<code>` when it
     /// failed. The person's browser goes on without the callback's address,
     /// which holds the code, in its `Referer`.
+    /// Whether the owner the query names is connected, for a caller who
+    /// may read its record (chunk K12c). Only the scopes and when it
+    /// connected are read, so no token is unsealed or even selected.
+    async fn status(
+        &self,
+        ctx: &mut Ctx<'_>,
+        request: &Request,
+        caller: Option<&Caller>,
+    ) -> Result<Response, (u16, &'static str, &'static str)> {
+        let owner = queried_owner(request)?;
+        self.permitted(ctx, caller, owner, self.connection.may_read.as_ref())
+            .await?;
+        let database = ctx
+            .host()
+            .database(&self.connection.store)
+            .ok_or(AUTHENTICATION_UNAVAILABLE)?;
+        let rows = database
+            .query_once(
+                STATUS,
+                &[
+                    SqlValue::Text(self.connection.name.clone()),
+                    SqlValue::Uuid(owner),
+                ],
+            )
+            .await
+            .map_err(|_| AUTHENTICATION_UNAVAILABLE)?;
+        let answer = match rows.first().map(Vec::as_slice) {
+            Some([SqlValue::Text(scopes), SqlValue::Timestamp(at)]) => serde_json::json!({
+                "connected": true,
+                "scopes": scopes.split(' ').filter(|scope| !scope.is_empty()).collect::<Vec<_>>(),
+                "connected_at": jadpo_std::format_instant(at.div_euclid(1000)),
+            }),
+            _ => serde_json::json!({
+                "connected": false,
+                "scopes": [],
+                "connected_at": null,
+            }),
+        };
+        Ok(Response {
+            status: 200,
+            headers: vec![("content-type".to_string(), "application/json".to_string())],
+            body: answer.to_string().into_bytes(),
+            ..Response::default()
+        })
+    }
+
     fn going(&self, failure: Option<&str>) -> Response {
         let to = &self.connection.return_to;
         let location = match failure {
@@ -684,6 +748,23 @@ fn owner(request: &Request) -> Result<[u8; 16], (u16, &'static str, &'static str
 
 /// The keys every token is sealed with, derived from the setting `grants:
 /// { encryption_key: }` reads and its `_PREVIOUS`.
+/// The owner `GET .../status?owner=<id>` names: its one query value, an
+/// `id`, and nothing else, no body included.
+fn queried_owner(request: &Request) -> Result<[u8; 16], (u16, &'static str, &'static str)> {
+    if !request.body.is_empty() {
+        return Err(super::INVALID_REQUEST);
+    }
+    let values = super::query_values(request.query.as_deref().unwrap_or(""))
+        .ok_or(super::INVALID_REQUEST)?;
+    if values.keys().any(|key| key != "owner") {
+        return Err(super::INVALID_REQUEST);
+    }
+    match values.get("owner").map(Vec::as_slice) {
+        Some([one]) => super::magic_links::parse_uuid(one).ok_or(super::INVALID_REQUEST),
+        _ => Err(super::INVALID_REQUEST),
+    }
+}
+
 pub(crate) fn ring(
     started: &crate::Started,
     grants: &GrantsPlan,

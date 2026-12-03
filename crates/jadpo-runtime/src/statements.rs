@@ -498,6 +498,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         ("http::grants::KEEP", crate::http::grants::KEEP.to_string()),
         ("http::grants::END", crate::http::grants::END.to_string()),
         (
+            "http::grants::STATUS",
+            crate::http::grants::STATUS.to_string(),
+        ),
+        (
             "http::grants::END_REVOKING",
             crate::http::grants::END_REVOKING.to_string(),
         ),

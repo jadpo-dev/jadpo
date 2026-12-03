@@ -3729,7 +3729,7 @@ through `LocalIssuer::authorize`; the workers redeem it from the same
 nothing gives get stand-ins. The module is in the `testing` feature, which
 `tools/checks/deployable.py` holds out of a deployable.
 
-**OAuth grants** (area 11, "OAuth grants" to "Disconnecting"; chunk K12).
+**OAuth grants** (area 11, "OAuth grants" to "Whether an owner is connected"; chunks K12 and K12c).
 `jadpo_check::connections` reads a provider's `oauth:` into `Reach::oauth`
 and a connection's `credential: OAuthGrant { }` into `WrittenGrant`
 (`packages::oauth` checks the addresses and the bearer scheme,
@@ -3761,11 +3761,24 @@ once. `grants::revoke_due` sends the rest on the tick
 waiting longer after each refusal. An erasure's statement deletes the
 grants of each record it deletes and moves the revocable ones
 (`jadpo_sql::statement::Granted`, from `writes::grant_owners`, only in a
-store whose latest migration holds the tables). Tokens are sealed bound to
+store whose latest migration holds the tables). Any other deletion of an
+owner's record does the same in its own statement (chunk K12c):
+`purge::signing_out` wraps an action's `delete`, a retention's and a
+lifecycle `purge:`'s statement in `jadpo_sql::statement::with_removed_granted`,
+which follows the cascades from the deleted records to every one owning
+grants (`purge::grants_reached`, from `writes::granting_entities`) and
+deletes and moves their grants with a `Now` parameter, so the tick revokes
+them. `GrantStep::Status` is `GET /connections/<name>/status`: the plan's
+`may_read`, the owner entity's `read` policy as `may_update` is its
+`update`, then `http::grants::STATUS`, which selects only `scopes` and
+`connected_at`, answered as `GrantStatus`. Tokens are sealed bound to
 their connection, owner and column, never logged, and held unsealed only
 while sent. `crates/jadpo-cli/tests/oauth_grants.rs` connects, lists and
 disconnects a grant against a fake provider on the interpreter and on
-compiled code from the plan's bytes, and erases an owner.
+compiled code from the plan's bytes, and erases an owner;
+`crates/jadpo-cli/tests/grant_owners.rs` reads an organisation's status
+on both, as its owner, a caller who may only read it and one who may
+not, and deletes an organisation whose team cascades with it.
 
 **Calling with a grant** (area 11, "Calling with a grant",
 "Disconnecting" and "In development and tests"; area 13, "OAuth grants";

@@ -1877,9 +1877,10 @@ Some features generate their routes for you:
   Confirmation.passkey`, asked with the route's method, with the options
   for confirming its request
   ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey));
-- connecting and disconnecting an OAuth grant:
-  `POST /connections/<name>/start`, `GET /connections/<name>/callback` and
-  `POST /connections/<name>/disconnect`
+- connecting and disconnecting an OAuth grant, and whether an owner is
+  connected: `POST /connections/<name>/start`,
+  `GET /connections/<name>/callback`, `POST /connections/<name>/disconnect`
+  and `GET /connections/<name>/status`
   ([OAuth grants](11-integrations.md#oauth-grants));
 - each store of files' upload and download addresses,
   `PUT /files/<store>/uploads/<token>` and its parts, and

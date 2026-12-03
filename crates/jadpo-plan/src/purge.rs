@@ -26,6 +26,7 @@ use jadpo_std::read::SqlType;
 use jadpo_std::write::{PURGE_BATCH, PurgeKind, PurgeParam, PurgePlan, PurgeSource};
 
 use crate::queries::{column_type, field};
+use crate::writes::GrantOwner;
 
 /// A purge statement's parameters.
 #[derive(Default)]
@@ -113,20 +114,22 @@ pub(crate) fn sign_in_state(
 /// applies them: its `retention:`, which deletes whole records first, then
 /// its lifecycle's `purge:`, then each field's `retention:` in field
 /// order. `sign_in` are, for each entity someone signs in as, the tables
-/// of [`SIGN_IN_STATE`] its store holds.
+/// of [`SIGN_IN_STATE`] its store holds, and `granting` the entities that
+/// own OAuth grants, whose grants go with each record either deletes
+/// (chunk K12c).
 pub(crate) fn plans(
     model: &DataModel,
     entity: &EntityModel,
     setting: &dyn Fn(&str) -> Option<u32>,
-    sign_in: &SignInState,
+    (sign_in, granting): (&SignInState, &[GrantOwner]),
 ) -> Vec<PurgePlan> {
     let mut out = Vec::new();
     if let Some(retention) = &entity.retention
-        && let Some(found) = expired(model, entity, retention, setting, sign_in)
+        && let Some(found) = expired(model, entity, retention, setting, (sign_in, granting))
     {
         out.push(found);
     }
-    out.extend(plan(model, entity, setting));
+    out.extend(plan(model, entity, setting, granting));
     for field in &entity.fields {
         if let Some(retention) = &field.retention
             && let Some(found) = cleared(entity, field, retention, setting)
@@ -215,7 +218,7 @@ fn expired(
     entity: &EntityModel,
     retention: &RetentionModel,
     setting: &dyn Fn(&str) -> Option<u32>,
-    sign_in: &SignInState,
+    (sign_in, granting): (&SignInState, &[GrantOwner]),
 ) -> Option<PurgePlan> {
     let store = entity.store.clone()?;
     let since = field(entity, &retention.since)?;
@@ -223,20 +226,17 @@ fn expired(
     let cutoff = purging.param(PurgeSource::Cutoff, column_type(since)?.param());
     let conditions = vec![text::less_than(&since.column, &cutoff)];
     let sql = text::purge(&entity.table, &conditions, &since.column, PURGE_BATCH);
-    let (reached, cascades) = cascades_from(model, entity)?;
-    let mut removed = Vec::new();
-    for (at, name) in reached.iter().enumerate() {
-        for (table, column) in sign_in.get(name).into_iter().flatten() {
-            removed.push((at, *table, *column));
-        }
-    }
-    // Only the cascades that lead to someone who signs in are followed.
-    let leading = leading_to(&cascades, &removed);
-    let sql = if removed.is_empty() {
-        sql
-    } else {
-        text::with_removed(&sql, &leading, &removed)
-    };
+    let now = grants_reached(model, entity, granting)
+        .then(|| purging.param(PurgeSource::Now, SqlType::Timestamp));
+    let sql = signing_out(
+        model,
+        entity,
+        &sql,
+        sign_in,
+        &[],
+        (granting, now.as_deref()),
+    )
+    .unwrap_or(sql);
     Some(PurgePlan {
         clears: Vec::new(),
         entity: entity.name.clone(),
@@ -256,12 +256,19 @@ fn expired(
 /// 10.13b), as retention and erasure delete it, giving back `giving`
 /// after each `id` as `delete` does (chunk Q15). `None` when it deletes no
 /// one who signs in, so the statement stays as it is.
+///
+/// With `now`, the placeholder of the time it runs, it takes the OAuth
+/// grants of each record it deletes or reaches that `granting` says owns
+/// some too, moving those a provider revokes to be revoked from `now`
+/// (area 11, "A grant follows its owner's record"; chunk K12c); give `now`
+/// whenever [`grants_reached`] says so.
 pub(crate) fn signing_out(
     model: &DataModel,
     entity: &EntityModel,
     delete: &str,
     sign_in: &SignInState,
     giving: &[String],
+    (granting, now): (&[GrantOwner], Option<&str>),
 ) -> Option<String> {
     let (reached, cascades) = cascades_from(model, entity)?;
     let mut removed = Vec::new();
@@ -270,13 +277,64 @@ pub(crate) fn signing_out(
             removed.push((at, *table, *column));
         }
     }
-    if removed.is_empty() {
+    let granted = match now {
+        Some(now) => granted(&reached, entity, granting, now),
+        None => Vec::new(),
+    };
+    if removed.is_empty() && granted.is_empty() {
         return None;
     }
-    let leading = leading_to(&cascades, &removed);
-    Some(text::with_removed_giving(
-        delete, &leading, &removed, giving,
+    // Only the cascades that lead to someone who signs in, or to a record
+    // owning grants, are followed.
+    let ends: Vec<usize> = removed
+        .iter()
+        .map(|(entity, ..)| *entity)
+        .chain(granted.iter().map(|granted| granted.entity))
+        .collect();
+    let leading = leading_to(&cascades, &ends);
+    Some(text::with_removed_granted(
+        delete, &leading, &removed, giving, &granted,
     ))
+}
+
+/// Whether deleting a record of `entity` deletes one, its own or one a
+/// cascade reaches, that owns OAuth grants in its store (chunk K12c): its
+/// statement then needs the time it runs.
+pub(crate) fn grants_reached(
+    model: &DataModel,
+    entity: &EntityModel,
+    granting: &[GrantOwner],
+) -> bool {
+    cascades_from(model, entity)
+        .is_some_and(|(reached, _)| !granted(&reached, entity, granting, "").is_empty())
+}
+
+/// The grants each of `reached`, numbered by place, owns in `entity`'s
+/// store, revoked from `now`.
+fn granted<'m>(
+    reached: &[String],
+    entity: &EntityModel,
+    granting: &'m [GrantOwner],
+    now: &'m str,
+) -> Vec<text::Granted<'m>> {
+    let Some(store) = entity.store.as_deref() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (at, name) in reached.iter().enumerate() {
+        for owner in granting
+            .iter()
+            .filter(|owner| owner.entity == *name && owner.store == store)
+        {
+            out.push(text::Granted {
+                entity: at,
+                connections: owner.connections.as_slice(),
+                revocable: owner.revocable.as_slice(),
+                now,
+            });
+        }
+    }
+    out
 }
 
 /// The entities deleting a record of `entity` cascades to, its own first,
@@ -314,11 +372,10 @@ pub(crate) fn cascades_from<'m>(
     Some((reached, cascades))
 }
 
-/// The cascades of `cascades` on a way to one of the entities `removed`
+/// The cascades of `cascades` on a way to one of the entities `ends`
 /// numbers: each one whose end leads, through cascades, to one of them.
-fn leading_to<'m>(cascades: &[Cascade<'m>], removed: &[(usize, &str, &str)]) -> Vec<Cascade<'m>> {
-    let mut wanted: std::collections::BTreeSet<usize> =
-        removed.iter().map(|(entity, ..)| *entity).collect();
+fn leading_to<'m>(cascades: &[Cascade<'m>], ends: &[usize]) -> Vec<Cascade<'m>> {
+    let mut wanted: std::collections::BTreeSet<usize> = ends.iter().copied().collect();
     loop {
         let before = wanted.len();
         for cascade in cascades {
@@ -404,6 +461,7 @@ pub(crate) fn plan(
     model: &DataModel,
     entity: &EntityModel,
     setting: &dyn Fn(&str) -> Option<u32>,
+    granting: &[GrantOwner],
 ) -> Option<PurgePlan> {
     let lifecycle = entity.lifecycle.as_ref()?;
     let purge = lifecycle.purge.as_ref()?;
@@ -426,6 +484,23 @@ pub(crate) fn plan(
         None => conditions.push(not_held_anywhere(model, entity)?),
     }
     let sql = text::purge(&entity.table, &conditions, &since.column, PURGE_BATCH);
+    // The grants of every record it purges go with it, as any other
+    // deletion's do (chunk K12c).
+    let sql = match grants_reached(model, entity, granting) {
+        true => {
+            let now = purging.param(PurgeSource::Now, SqlType::Timestamp);
+            signing_out(
+                model,
+                entity,
+                &sql,
+                &SignInState::new(),
+                &[],
+                (granting, Some(&now)),
+            )
+            .unwrap_or(sql)
+        }
+        false => sql,
+    };
     Some(PurgePlan {
         clears: Vec::new(),
         entity: entity.name.clone(),

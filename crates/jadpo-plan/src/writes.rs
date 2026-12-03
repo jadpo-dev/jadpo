@@ -1688,10 +1688,15 @@ impl Planner<'_> {
         // A delete that removes a record for good takes the sign-in state
         // of everyone it deletes who signs in, in the same statement, as
         // retention and erasure do (area 8, "Deleting someone who signs
-        // in"; chunk 10.13b). A lifecycle's `delete` transition keeps the
-        // record, and with it whatever its `active:` still decides.
+        // in"; chunk 10.13b), and the OAuth grants of every record it
+        // deletes or a cascade reaches, moving them to be revoked from the
+        // time it runs (area 11, "A grant follows its owner's record";
+        // chunk K12c). A lifecycle's `delete` transition keeps the record,
+        // and with it whatever its `active:` still decides.
         let mut signs_out = false;
         let (sql, unpoliced) = if *op == WriteOp::Delete && transition.is_none() {
+            let now = crate::purge::grants_reached(model, entity_model, &self.granting_entities)
+                .then(|| writing.param(WriteSource::Now, SqlType::Timestamp));
             // What it removed of the fields a cache keeps entries apart by,
             // after each `id` it gives back (chunk Q15).
             let wrap = |sql: &str| {
@@ -1705,6 +1710,7 @@ impl Planner<'_> {
                     &returning_ids,
                     &self.sign_in,
                     &apart,
+                    (&self.granting_entities, now.as_deref()),
                 )
             };
             match wrap(&sql) {

@@ -436,16 +436,7 @@ work below (Richard, 2026-11-08).
      Rows: area 11, "Services (`runs:`)".
    - [x] **K12 OAuth grants: the credential and connecting**: [OAuth grants](language/11-integrations.md#oauth-grants), its decisions in [the notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "OAuth grants".
    - [x] **K12b Calling with a grant**: [Calling with a grant](language/11-integrations.md#calling-with-a-grant), [Disconnecting](language/11-integrations.md#disconnecting) and [In development and tests](language/11-integrations.md#in-development-and-tests), area 13's [OAuth grants](language/13-testing.md#oauth-grants), area 17's [Fake OAuth grants](language/17-debugging-and-review.md#fake-oauth-grants), their decisions in [area 11's notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "Calling with a grant".
-   - [ ] **K12c A grant's status, and a grant that follows its owner**
-     `opus · high` after K12b: area 11, "OAuth grants", and its notes,
-     "Whether an owner is connected" and "A grant follows its owner's
-     record" (decided by Richard, 2026-12-03). A generated read of one
-     owner's grant, its scopes and when it connected and never its tokens,
-     under the owner's grants; and deleting an owner's record deletes its
-     grants and queues their revocation, as a disconnection does. Done when
-     an app shows "Connected" from the read, and deleting an organisation
-     leaves no row in `jadpo_grants` and revokes at the provider.
-     Rows: area 11, "OAuth grants".
+   - [x] **K12c A grant's status, and a grant that follows its owner**: [Disconnecting](language/11-integrations.md#disconnecting) and [Whether an owner is connected](language/11-integrations.md#whether-an-owner-is-connected), their decisions in [area 11's notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "OAuth grants".
    - [ ] **C5b A credential sent in the request body** `opus · high`: area
      11, "Credentials", and its notes, "A credential sent in the request
      body" (decided by Richard, 2026-12-03). `CredentialScheme.form_field`

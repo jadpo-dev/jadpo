@@ -170,9 +170,10 @@ pub struct WritePlan {
     pub erased: Vec<(i32, String)>,
     /// A delete that takes the sign-in state of someone who signs in with
     /// their record (area 8, "Deleting someone who signs in"; chunk
-    /// 10.13b): its statement deletes the record inside a `WITH` and gives
-    /// back a row for each record it deleted, so its rows are read rather
-    /// than counted.
+    /// 10.13b), or the OAuth grants of a record that owns some (area 11;
+    /// chunk K12c): its statement deletes the record inside a `WITH` and
+    /// gives back a row for each record it deleted, so its rows are read
+    /// rather than counted.
     #[serde(default)]
     pub signs_out: bool,
     /// The cached entries it may change, cleared once it commits (area 5,

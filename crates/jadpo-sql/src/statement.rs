@@ -837,12 +837,31 @@ pub fn with_removed_giving(
     removed: &[(usize, &str, &str)],
     giving: &[String],
 ) -> String {
+    with_removed_granted(delete, cascades, removed, giving, &[])
+}
+
+/// [`with_removed_giving`] that also takes the OAuth grants of each record
+/// of `granted` it deletes or reaches through `cascades` (area 11, "A
+/// grant follows its owner's record"; chunk K12c): deleted from
+/// `jadpo_grants` in the same statement, and those of a connection whose
+/// provider takes a revocation moved, still sealed, to
+/// `jadpo_grant_revocations` for the tick, as an erasure's are
+/// ([`erase`]), so no sealed token outlives its owner's record.
+pub fn with_removed_granted(
+    delete: &str,
+    cascades: &[Cascade<'_>],
+    removed: &[(usize, &str, &str)],
+    giving: &[String],
+    granted: &[Granted<'_>],
+) -> String {
     let mut parts = vec![format!(
         "{} AS (\n{}\n)",
         ident("expired"),
         indented(delete, "  ")
     )];
-    let reaching = removed.iter().any(|(entity, ..)| *entity > 0) && !cascades.is_empty();
+    let reaching = (removed.iter().any(|(entity, ..)| *entity > 0)
+        || granted.iter().any(|granted| granted.entity > 0))
+        && !cascades.is_empty();
     if reaching {
         let edges: Vec<String> = cascades
             .iter()
@@ -869,8 +888,8 @@ pub fn with_removed_giving(
             edges.join("\n    UNION ALL\n    ")
         ));
     }
-    for (i, (entity, table, column)) in removed.iter().enumerate() {
-        let whose = if reaching {
+    let whose = |entity: usize| {
+        if reaching {
             format!(
                 "SELECT {} FROM {} WHERE {} = {entity}",
                 ident("id"),
@@ -879,13 +898,19 @@ pub fn with_removed_giving(
             )
         } else {
             format!("SELECT {} FROM {}", ident("id"), ident("expired"))
-        };
+        }
+    };
+    for (i, (entity, table, column)) in removed.iter().enumerate() {
         parts.push(format!(
-            "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({whose})\n)",
+            "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({})\n)",
             ident(&format!("removed{}", i + 1)),
             ident(table),
             ident(column),
+            whose(*entity),
         ));
+    }
+    for (i, granted) in granted.iter().enumerate() {
+        parts.extend(grants_ended(i, granted, &whose(granted.entity)));
     }
     let mut given = vec![ident("id")];
     given.extend(giving.iter().map(|column| ident(column)));
@@ -1556,6 +1581,54 @@ pub struct Granted<'a> {
     pub now: &'a str,
 }
 
+/// The parts of a statement that end the OAuth grants of the records
+/// `whose` selects, the `i`th such: each grant of `granted`'s connections
+/// deleted, and those of its revocable ones moved, as they were sealed, to
+/// `jadpo_grant_revocations` from `now` (chunks K12 and K12c).
+fn grants_ended(i: usize, granted: &Granted<'_>, whose: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let ended = format!("grants_ended{}", i + 1);
+    parts.push(format!(
+        "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({}) AND {} IN ({})\n  RETURNING {}, {}, {}, {}, {}\n)",
+        ident(&ended),
+        ident(jadpo_std::system::GRANTS.table),
+        ident("owner"),
+        whose,
+        ident("connection"),
+        text_list(granted.connections),
+        ident("id"),
+        ident("connection"),
+        ident("owner"),
+        ident("access_token"),
+        ident("refresh_token"),
+    ));
+    if !granted.revocable.is_empty() {
+        let now = granted.now;
+        parts.push(format!(
+            "{} AS (\n  INSERT INTO {} ({}, {}, {}, {}, {}, {}, {}, {})\n  SELECT {}, {}, {}, {}, {}, {now}, 0, {now} FROM {}\n  WHERE {} IN ({})\n)",
+            ident(&format!("grants_revoking{}", i + 1)),
+            ident(jadpo_std::system::GRANT_REVOCATIONS.table),
+            ident("id"),
+            ident("connection"),
+            ident("owner"),
+            ident("access_token"),
+            ident("refresh_token"),
+            ident("since"),
+            ident("attempts"),
+            ident("next_at"),
+            ident("id"),
+            ident("connection"),
+            ident("owner"),
+            ident("access_token"),
+            ident("refresh_token"),
+            ident(&ended),
+            ident("connection"),
+            text_list(granted.revocable),
+        ));
+    }
+    parts
+}
+
 /// `values` as a list of SQL text literals, each escaped: `'a', 'b'`.
 fn text_list(values: &[String]) -> String {
     values
@@ -1748,45 +1821,7 @@ pub fn erase(erasure: Erase<'_>) -> String {
     // kept to be revoked once it commits (area 15, "What erasure reaches";
     // chunk K12).
     for (i, granted) in grants.iter().enumerate() {
-        let ended = format!("grants_ended{}", i + 1);
-        parts.push(format!(
-            "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({}) AND {} IN ({})\n  RETURNING {}, {}, {}, {}, {}\n)",
-            ident(&ended),
-            ident(jadpo_std::system::GRANTS.table),
-            ident("owner"),
-            erased(granted.entity),
-            ident("connection"),
-            text_list(granted.connections),
-            ident("id"),
-            ident("connection"),
-            ident("owner"),
-            ident("access_token"),
-            ident("refresh_token"),
-        ));
-        if !granted.revocable.is_empty() {
-            let now = granted.now;
-            parts.push(format!(
-                "{} AS (\n  INSERT INTO {} ({}, {}, {}, {}, {}, {}, {}, {})\n  SELECT {}, {}, {}, {}, {}, {now}, 0, {now} FROM {}\n  WHERE {} IN ({})\n)",
-                ident(&format!("grants_revoking{}", i + 1)),
-                ident(jadpo_std::system::GRANT_REVOCATIONS.table),
-                ident("id"),
-                ident("connection"),
-                ident("owner"),
-                ident("access_token"),
-                ident("refresh_token"),
-                ident("since"),
-                ident("attempts"),
-                ident("next_at"),
-                ident("id"),
-                ident("connection"),
-                ident("owner"),
-                ident("access_token"),
-                ident("refresh_token"),
-                ident(&ended),
-                ident("connection"),
-                text_list(granted.revocable),
-            ));
-        }
+        parts.extend(grants_ended(i, granted, &erased(granted.entity)));
     }
     // An audited record's history goes with it (area 16, "Audit trail";
     // chunk B11): each of `audited`, the number of an entity and its born

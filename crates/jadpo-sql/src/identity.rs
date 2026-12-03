@@ -25,6 +25,12 @@ pub fn may_update(held: &str) -> String {
     format!("SELECT 1 WHERE {held}")
 }
 
+/// A row when the caller may `read` the owner `held` names, none when it
+/// may not or there is no such record (chunk K12c).
+pub fn may_read(held: &str) -> String {
+    format!("SELECT 1 WHERE {held}")
+}
+
 /// A user's API tokens that haven't ended, oldest first, whose user the
 /// caller may read: `$1` the user, `$2` the time now.
 pub fn tokens(held: &str) -> String {
