@@ -671,14 +671,7 @@ work below (Richard, 2026-11-08).
     - [x] **W2b The generated erasure test**: area 13, "Tests generated for each route" and its notes; area 15, "Export"; compiler-runtime §2.5, "The generated erasure test", and §2.6, "Route tests on workerd".
     - [x] **W3 What a failed test reports**: area 13, "What a failed test reports" and its notes; compiler-runtime §2.5, "What a failed test reports".
     - [x] **J5 Publishing to Cloudflare Queues**: area 12, "Publishing events outward", and its notes; area 11, "The Cloudflare Queues driver"; area 14, "The Wrangler file"; compiler-runtime, "Publishing to Cloudflare Queues".
-    - [ ] **J5b Publishing through a package** `opus · high`: area 12,
-      "Publishing events outward"; area 11, "Capabilities" and "How a
-      package provides a capability". A package filling `publishing`, as
-      SQS's, Pub/Sub's and Cloudflare Queues' HTTP API from a native server
-      would, with its mapping, conformance suite and the local log in
-      development and tests. Done when an event reaches a package's fake
-      after commit on both executors.
-      Rows: area 12, "Publishing chosen public events outward".
+    - [x] **J5b Publishing through a package**: area 12, "Publishing events outward", and its notes, "Publishing through a package: the connection" and "How a package's send ends a delivery"; area 11, "How a package provides a capability" and "Proving a package works", and its notes, "`provide publishing`"; compiler-runtime, "Publishing through a package".
     - [ ] **J6 A provider's list walked by an action that calls out**
       `opus · xhigh` **needs a maintainer** to decide how one item at a time
       is read from a list that comes a page at a time: area 12, "Items that

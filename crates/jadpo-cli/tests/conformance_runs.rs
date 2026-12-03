@@ -127,11 +127,18 @@ fn verify_runs_the_suites_and_its_no_run_pass_leaves_them_to_the_run() {
     );
     assert_eq!(
         runs(&out),
-        vec![(
-            "receiving".to_string(),
-            true,
-            passed(&["messages", "empty_queue", "acknowledge"])
-        )]
+        vec![
+            (
+                "publishing".to_string(),
+                true,
+                passed(&["message", "unavailable", "refusal"])
+            ),
+            (
+                "receiving".to_string(),
+                true,
+                passed(&["messages", "empty_queue", "acknowledge"])
+            ),
+        ]
     );
     let source = jadpo(
         &sqs,
@@ -159,9 +166,11 @@ fn a_suite_that_fails_is_shown_and_leaves_the_bar_as_it_was() {
     let before = jadpo(&sqs, &["package", "check", "--json"]);
     fs::remove_file(sqs.join("recordings/messages.receive_message.json")).expect("removed");
     let out = jadpo(&sqs, &["package", "check", "--json"]);
-    let runs = runs(&out);
+    let runs: Vec<_> = runs(&out)
+        .into_iter()
+        .filter(|run| run.0 == "receiving")
+        .collect();
     assert_eq!(runs.len(), 1, "{}", out.stdout);
-    assert_eq!(runs[0].0, "receiving");
     assert!(!runs[0].1, "{}", out.stdout);
     assert!(
         runs[0].2.iter().any(|(_, state)| state == "failed"),
@@ -188,7 +197,7 @@ fn a_suite_that_fails_is_shown_and_leaves_the_bar_as_it_was() {
     assert!(
         screen
             .stdout
-            .contains("  conformance: receiving: doesn't conform, "),
+            .contains("  conformance: publishing: conforms, 3 passed\n               receiving: doesn't conform, "),
         "{}",
         screen.stdout
     );

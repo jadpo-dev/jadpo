@@ -73,6 +73,7 @@ pub mod prompts;
 pub mod provider_erasure;
 pub mod providers;
 pub mod provides;
+pub mod publish_mapping;
 pub mod published;
 pub mod publishing;
 pub mod rate_limits;
@@ -510,6 +511,12 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(events::system_run_problems(db, project).iter().cloned());
         out.extend(receiving::mappings(db, project).problems.iter().cloned());
         out.extend(mail::mappings(db, project).problems.iter().cloned());
+        out.extend(
+            publish_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
         out.extend(
