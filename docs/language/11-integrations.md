@@ -6771,7 +6771,7 @@ Calls are faked by default. `jadpo dev grants add <connection> --owner <id>`
 makes a fake grant in the database `jadpo dev` serves
 ([Fake OAuth grants](17-debugging-and-review.md#fake-oauth-grants)), and a
 test gives its fixtures' records grants with `grants:`
-([OAuth grants in tests](13-testing.md#oauth-grants)). A fake grant acts
+([OAuth grants in tests](13-testing.md#oauth-grants-in-tests)). A fake grant acts
 only with faked calls.
 
 ### Later
