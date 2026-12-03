@@ -109,6 +109,7 @@ mod geo_layers;
 mod geo_queries;
 mod geography;
 mod github_sign_in;
+mod gotenberg;
 mod hidden_records;
 mod http;
 mod incident;

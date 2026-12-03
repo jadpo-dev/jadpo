@@ -402,17 +402,7 @@ work below (Richard, 2026-11-08).
    - [x] **K10 Breaks across apps**: [When the other app changes](language/11-integrations.md#when-the-other-app-changes), `jadpo package update` made again from another app's API, an out-of-date alert and [`install.call_broken`](errors/install.call_broken.md), with the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [x] **K11 Services run by Jadpo**: [Running a service in a container](language/11-integrations.md#running-a-service-in-a-container) and [how `jadpo dev` runs one](language/11-integrations.md#how-jadpo-dev-runs-a-service), [Acceptances](language/18-records-and-manifest.md#acceptances), [`connection.asks_not_granted`](errors/connection.asks_not_granted.md), and the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [x] **K11b `jadpo services` and services in production**: [How a native deployable runs its services](language/11-integrations.md#how-a-native-deployable-runs-its-services), [Services on Workers](language/11-integrations.md#services-on-workers), [`jadpo services`](language/14-tooling.md#jadpo-services), [A native deployable](language/14-tooling.md#a-native-deployable), and the decisions of 2026-12-03 in [area 11's notes](language/notes/11-integrations.md).
-   - [ ] **C6c PDFs answered whole, and Gotenberg** `opus · high` after
-     K11b: an operation's `output: Bytes` reads its answer's whole body, so
-     a provider that answers with the PDF itself, as Gotenberg does, can
-     fill `documents`. Decided (Richard, 2026-12-03, area 11's notes): yes: an operation whose `output:` is `Bytes` is its
-     answer's whole body, recorded and faked as Base64, and `pdf:
-     response` reads it; then Gotenberg's package, run as a service.
-     Area 11, "Decoding" and "How a package provides a capability"; area
-     16, "PDFs". Done when Gotenberg, run by `jadpo dev`, renders an
-     invoice through `documents.pdf`.
-     Rows: area 16, "Documents"; area 11, "The `documents` capability
-     through a package".
+   - [x] **C6c PDFs answered whole, and Gotenberg**: [An answer read whole](language/11-integrations.md#an-answer-read-whole), Gotenberg's package in [Running a service in a container](language/11-integrations.md#running-a-service-in-a-container) and [PDFs](language/16-built-in-services.md#pdfs), the decisions of 2026-12-03 in [area 11's notes](language/notes/11-integrations.md) and [area 16's](language/notes/16-built-in-services.md), and compiler-runtime, "PDFs answered whole".
    - [ ] **K11c A service reaching the hosts it is granted** `opus · high`
      after K11b: how a service run by Jadpo reaches the hosts its
      connection's `outbound:` grants, and nothing else, which the

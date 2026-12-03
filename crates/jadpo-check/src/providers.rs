@@ -126,6 +126,14 @@ impl Operation {
         !self.changes || self.idempotent
     }
 
+    /// Whether its answer is read whole (area 11, "Decoding"; chunk C6c):
+    /// its `output:` is `Bytes`, or a type built on it, so the answer's
+    /// whole body is its value, as a provider that answers with a file
+    /// itself sends it.
+    pub fn reads_whole(&self, types: &dyn TypeView) -> bool {
+        reads_whole(&self.output, types)
+    }
+
     /// Its path as written, placeholders in braces.
     pub fn written_path(&self) -> String {
         self.path
@@ -468,6 +476,16 @@ pub fn operation_problems(db: &dyn Db, project: Project) -> &Vec<Diagnostic> {
     &operations(db, project).problems
 }
 
+/// Whether an operation with `output:` of type `output` reads its whole
+/// answer as `Bytes` (chunk C6c).
+pub fn reads_whole(output: &Ty, types: &dyn TypeView) -> bool {
+    !matches!(output, Ty::Nullable(_)) && types.base_prim(output) == Some(crate::types::Prim::Bytes)
+}
+
+/// The keys that look into an answer as JSON, which an answer read whole
+/// isn't (chunk C6c).
+const LOOKING_IN: [&str; 4] = ["output_at", "failed_when", "wire_output", "decode"];
+
 /// Reads one operation.
 struct Reader<'a> {
     path: &'a str,
@@ -522,9 +540,14 @@ impl Reader<'_> {
         let mut written = false;
         let mut scope = None;
         let mut scope_given = false;
+        // Each key that looks into an answer as JSON, where it is written.
+        let mut looking_in: Vec<(String, Span)> = Vec::new();
         for (key, inner) in tree::members(Some(block.clone())) {
             let word = name_text(&key).unwrap_or_default();
             let key_span = self.span(key.syntax());
+            if LOOKING_IN.contains(&word.as_str()) {
+                looking_in.push((word.clone(), key_span.clone()));
+            }
             let value = inner.value();
             let value_span = value
                 .as_ref()
@@ -701,6 +724,7 @@ impl Reader<'_> {
             );
         }
         let output = output.map(|(ty, _)| ty);
+        self.whole_answer(output.as_ref(), &looking_in, &name_span, out);
         let decode = self.whole_decoder(wire_output, decode, output.as_ref(), &name_span, out);
         if out.len() != before {
             return None;
@@ -726,6 +750,50 @@ impl Reader<'_> {
             scope,
             file: String::new(),
         })
+    }
+
+    /// An answer read whole (area 11, "Decoding"; chunk C6c): an
+    /// operation whose `output:` is `Bytes` is its answer's whole body, so
+    /// nothing in it is looked into as JSON, and it is never `none`.
+    fn whole_answer(
+        &self,
+        output: Option<&Ty>,
+        looking_in: &[(String, Span)],
+        name_span: &Span,
+        out: &mut Vec<Diagnostic>,
+    ) {
+        let operation = &self.operation;
+        let Some(output) = output else {
+            return;
+        };
+        if matches!(output, Ty::Nullable(_))
+            && self.table.base_prim(output.strip_nullable()) == Some(crate::types::Prim::Bytes)
+        {
+            out.push(
+                self.problem(
+                    format!("`{operation}`'s `output:` is `Bytes` that may be `none`"),
+                    name_span.clone(),
+                    "an answer read whole that may be none",
+                )
+                .reason("An operation whose `output:` is `Bytes` reads its answer's whole body, which is always there, if empty.")
+                .next(format!("Write `output: {}`", output.strip_nullable())),
+            );
+            return;
+        }
+        if !reads_whole(output, self.table) {
+            return;
+        }
+        for (word, span) in looking_in {
+            out.push(
+                self.problem(
+                    format!("`{operation}` reads its whole answer as `Bytes`, so it can't give `{word}:`"),
+                    span.clone(),
+                    "an answer read whole",
+                )
+                .reason("An operation whose `output:` is `Bytes` reads its answer's whole body, as a provider that answers with a file itself sends it, so there is no JSON to look into.")
+                .next(format!("Remove `{word}:`, or give `output:` an object type with a `Bytes` field if the provider answers JSON holding the bytes")),
+            );
+        }
     }
 
     /// `wire_output:` with `decode:` (chunk 7.2c2): the answer read as

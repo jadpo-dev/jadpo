@@ -441,18 +441,36 @@ The connection gives no address: `jadpo dev` starts the image and hands
 it one, and `jadpo test` answers its calls with the package's fake.
 
 Here is Gotenberg's package and a connection to it, which fills the
-`documents` capability. It doesn't compile today, since the `documents`
-capability isn't built:
+`documents` capability ([PDFs](16-built-in-services.md#pdfs)). Gotenberg
+answers with the PDF itself, which its operation reads whole
+([An answer read whole](#an-answer-read-whole)):
 
 ```jadpo fragment
-// packages/gotenberg/v8/provider.jadpo
+// packages/gotenberg/v9/provider.jadpo
 /// Gotenberg's HTTP API, run by Jadpo as a container beside the app.
 provider {
     protocol: Protocol.multipart_http
     runs: {
-        image: "gotenberg/gotenberg:8@sha256:…"
+        image: "gotenberg/gotenberg:9.12.0-chromium@sha256:ba65b2fee2749b6e55e3bdb60d4ea5f55f970a0182cd06dd37e54527f0550a49"
         port: 3000
-        asks: ["fonts.googleapis.com"]
+    }
+    max_concurrent: 6
+    settings: {
+        paper: Text
+    }
+}
+
+// packages/gotenberg/v9/provides/documents.jadpo
+/// Prints each document's HTML with Chromium; the answer is the PDF.
+provide documents {
+    pdf: {
+        call: chromium.convert_html
+        input: {
+            index_html: document.html
+            paper_size: settings.paper
+            print_background: true
+        }
+        pdf: response
     }
 }
 
@@ -460,9 +478,9 @@ provider {
 application {
     connections: {
         pdfs: {
-            package: Gotenberg.v8
-            domains: [billing]
-            outbound: ["fonts.googleapis.com"]
+            package: Gotenberg.v9
+            paper: "A4"
+            timeout: 30s
         }
     }
     documents: {
@@ -471,12 +489,16 @@ application {
 }
 ```
 
+`index_html` is a `Bytes` field spelt `index.html` on the wire, so the
+body of parts sends the HTML as the file Gotenberg looks for, and
+`pdf: response` reads the whole answer.
+
 | `jadpo dev` | `jadpo test` | Native deployable | Workers deployable |
 |---|---|---|---|
 | Started as a container by `jadpo dev` | Never started: the package's fake answers | A container beside the app: `jadpo build` writes the configuration that runs it (Compose first), and the deployable starts and supervises it itself | None: Workers runs no containers, so the connection gives `host:` where the service is hosted elsewhere |
 
-No built-in service starts a container, but one could use a service run by
-Jadpo through its capability, as documents would use Gotenberg.
+No built-in service starts a container, but one uses a service run by
+Jadpo through its capability, as documents uses Gotenberg.
 
 ### Services
 
@@ -3050,7 +3072,7 @@ package Jadpo runs (`runs:`) is listed as the service it runs from its
 image.
 
 Each host a connection's `outbound:` grants its service is a row of its
-own, for the package's service, `` `Gotenberg.v8`'s service ``.
+own, for the package's service, `` `Gotenberg.v9`'s service ``.
 
 ## Calling
 <!-- topic: calling -->
@@ -3809,6 +3831,7 @@ public resource tracking {
 | `wire: Wire.x` | A field | One of the built-in encodings: Unix seconds and milliseconds, ISO dates, numbers as text, joined lists, base64, JSON inside a string, money in minor units. A fixed list extended by Jadpo releases |
 | `decode:` and `encode:` | A field | A pure function pair from the package's own `libraries/`, for anything else; checked to round-trip at publish |
 | `wire_output:` and `decode:` | An operation | The response as sent, and a pure function turning it into `output:`; run over every recorded response at publish |
+| `output: Bytes` | An operation | The answer's whole body is the value, whatever it holds, as a provider that answers with a file sends it: a PDF, an image ([An answer read whole](#an-answer-read-whole)) |
 | `output_at:` | An operation | The path of the real object inside an envelope |
 | `failed_when:` | An operation | A `200` answer that is really a failure, by a path and the value that marks it (`ok` is `false`); the failure is then read from `error_code:` as a refusal's is ([A provider's failures](#a-providers-failures)) |
 
@@ -3838,6 +3861,45 @@ public resource tracking {
 - **The compiler can't police the line between decoding and
   translation.** The surface shows both the wire type and the output type,
   so the published documentation and the review make it visible.
+
+### An answer read whole
+
+An operation whose `output:` is `Bytes`, or a type built on it, reads its
+answer's whole body as its value. That is how a provider that answers with
+a file itself is read, as Gotenberg answers with a PDF:
+
+```jadpo fragment
+// packages/gotenberg/v9/resources/chromium.jadpo
+public resource chromium {
+    convert_html: {
+        method: HttpMethod.post
+        path: "/forms/chromium/convert/html"
+        input: ConvertHtml
+        output: Bytes
+        changes: false
+        failures: []
+        source: PackageSource.written
+    }
+}
+```
+
+- **Every byte as sent.** A success's body is the value whatever its
+  `Content-Type`, and the request asks for any type (`Accept: */*`). A
+  refusal is read as any refusal is ([A provider's failures](#a-providers-failures)).
+- **Nothing in it is looked into.** Such an operation gives no
+  `output_at:`, `failed_when:`, `wire_output:` or `decode:`, and its
+  output is never `Bytes?`: the body is always there, if empty
+  ([`package.operation_invalid`](../errors/package.operation_invalid.md)).
+  A provider that answers JSON holding the bytes gives `output:` an object
+  type with a `Bytes` field instead.
+- **Carried as Base64.** Wherever an answer is kept as text, a step's
+  record, the development call log, a recording and a fake's answer, it is
+  the JSON text of its Base64, as Jadpo's contract writes `Bytes`.
+  `jadpo package record` keeps it as sent, since no generated value stands
+  in for a file's bytes; an app's test scripts the `Bytes` value itself.
+- **At most 10 MB**, as `store.read` reads a file whole. A longer answer
+  is a fault naming the operation, and isn't sent again, since it would
+  only be as long again.
 
 ### Spellings: `wire_name:`
 
@@ -7359,11 +7421,14 @@ provide documents {
 }
 ```
 
+A provider whose answer is the PDF itself, as Gotenberg's is, maps an
+operation whose `output:` is `Bytes`, read whole
+([An answer read whole](#an-answer-read-whole)), with `pdf: response`;
+`document.html` given to a `Bytes` field is its UTF-8, which a body of
+parts sends as a file ([Gotenberg's package](#running-a-service-in-a-container)).
 `documents: { connection: }` names the connection, which then needs no
 `domains:`, and `documents.pdf` renders through it
-([PDFs](16-built-in-services.md#pdfs)). A provider whose answer is the
-PDF itself rather than JSON holding it, as Gotenberg's is, isn't built
-yet.
+([PDFs](16-built-in-services.md#pdfs)).
 
 ### Erasing a person at a provider
 
@@ -10276,7 +10341,7 @@ package's name, as its types are.
 | The contract run, `jadpo test --kind contract` ([Tests and fakes](#tests-and-fakes)) | Built: the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox with the settings `jadpo dev` reads, a live or unset connection refused; an unconfirmed written operation no case sends failing the run; each of the app's own integrations' suites taken through `--live`; and, with `report_decode_failures: true`, each answer a package from the registry can't decode sent to `POST decode-failures` by its shape. |
 | The `email` capability with SMTP and Resend | Built. |
 | The `publishing` capability through a package: `provides/publishing.jadpo`, its suite, and SQS's `SendMessage` ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built. |
-| The `documents` capability through a package: `provides/documents.jadpo` and its suite ([How a package provides a capability](#how-a-package-provides-a-capability)) | Partly built: a PDF read from a `Bytes` field of a JSON answer. Not built yet: a provider whose answer is the PDF itself, as Gotenberg's is. |
+| The `documents` capability through a package: `provides/documents.jadpo` and its suite ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built: a PDF read from a `Bytes` field of a JSON answer, or an answer that is the PDF itself, read whole as `Bytes` ([Decoding](#decoding)), as Gotenberg's package, run as a service, answers. |
 | Package actions, subscribers, recipes and polls | Built. |
 | Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
 | Services (`runs:`) | Partly built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)); `jadpo build` writing a native deployable's `compose.yaml`, the deployable starting its services before it listens, using one Compose already runs, supervising them, starting one that stops again and removing what it started, its services' output and what it did in its log and OpenTelemetry logs, `jadpo services` asking `jadpo dev` or a deployable through its control socket, and a Workers connection's `host:` for one ([How a native deployable runs its services](#how-a-native-deployable-runs-its-services), [Services on Workers](#services-on-workers)). Not built yet: a service reaching the hosts `outbound:` grants. |

@@ -91,6 +91,10 @@ pub struct Reading {
     /// The header the provider's answers carry a request ID in, as its
     /// package's `request_id_header:` names it, in lowercase (chunk O2).
     pub request_id: Option<String>,
+    /// Whether a success is read whole as `Bytes` (area 11, "Decoding";
+    /// chunk C6c): its body, whatever it holds, carried as the JSON text
+    /// of its Base64, as Jadpo's contract writes `Bytes`.
+    pub whole: bool,
 }
 
 /// What a provider rejecting a call's credential, a `401` or `403`, means
@@ -259,7 +263,16 @@ impl fmt::Debug for Response {
 /// driver classifies it.
 pub fn classify(request: &Request, response: &Response) -> Answer {
     if response.body.len() > MOST_ANSWER {
-        return Answer::Unknown;
+        return if request.reading.whole {
+            Answer::TooLong
+        } else {
+            Answer::Unknown
+        };
+    }
+    // An answer read whole (chunk C6c): a success's body is the value,
+    // whatever it holds, carried as its Base64's JSON text.
+    if request.reading.whole && (200..=299).contains(&response.status) {
+        return Answer::Wire(Rc::from(whole_answer(&response.body)));
     }
     let text = String::from_utf8_lossy(&response.body);
     let json = if text.trim().is_empty() {
@@ -334,6 +347,22 @@ pub fn classify(request: &Request, response: &Response) -> Answer {
         // A server's error may come after it acted.
         _ => Answer::Unknown,
     }
+}
+
+/// `body`, an answer read whole, as the JSON text it is carried, recorded
+/// and faked as (chunk C6c): its Base64 in a string, as Jadpo's contract
+/// writes `Bytes`.
+pub fn whole_answer(body: &[u8]) -> String {
+    format!("\"{}\"", jadpo_value::encoding::to_base64(body))
+}
+
+/// What a fault says of `name`, a call whose answer read whole was longer
+/// than [`MOST_ANSWER`] (chunk C6c).
+pub fn too_long(name: &str) -> String {
+    format!(
+        "{name} answered more than the {} MB an answer read whole may hold, so it wasn't read",
+        MOST_ANSWER >> 20
+    )
 }
 
 /// The wait a refusal's `Retry-After` asks for, in milliseconds: a whole
@@ -1139,6 +1168,10 @@ async fn made(
     let done = if answer == Answer::TimedOut && site.call.timed_out && op.repeat != Repeat::Unkeyed
     {
         Done::Failed(Box::new(timed_out()))
+    } else if answer == Answer::TooLong {
+        // An answer read whole past the limit (chunk C6c): reading it
+        // again gives the same, so it is never tried again.
+        Done::Fault(FaultKind::Provider(too_long(&format!("`{name}`"))))
     } else {
         match crate::effects::answered(op.repeat, answer) {
             Ok(Given::Value(value)) => Done::Value(value),
@@ -1546,8 +1579,10 @@ fn request(
         ),
     };
     let aws_json = plan.protocol == Protocol::AwsJson;
+    // An answer read whole may be any type, a PDF or an image (chunk C6c).
+    let accept = if op.whole { "*/*" } else { "application/json" };
     let mut headers = vec![
-        ("Accept".to_string(), "application/json".to_string()),
+        ("Accept".to_string(), accept.to_string()),
         ("user-agent".to_string(), "jadpo".to_string()),
     ];
     // The package's own fixed headers (chunk 5.5v7), as its API's version.
@@ -1654,6 +1689,7 @@ fn request(
         aws: aws_json,
         rejected: credential.map_or_else(Rejected::default, |credential| credential.rejected),
         request_id: plan.request_id_header.clone(),
+        whole: op.whole,
     };
     let mut keying = None;
     if let Some(idempotency) = &plan.idempotency {
@@ -2291,6 +2327,51 @@ mod tests {
         }
     }
 
+    /// An answer read whole (chunk C6c): a success's body, whatever bytes
+    /// it holds, is carried as its Base64's JSON text; a refusal is read
+    /// as any is; and one longer than the most an answer may be is
+    /// `TooLong`, where an answer read as JSON is one that may have acted.
+    #[test]
+    fn an_answer_read_whole_is_its_base64() {
+        let whole = request(Reading {
+            whole: true,
+            error_code: Some("error.code".into()),
+            ..Reading::default()
+        });
+        let pdf = Response {
+            status: 200,
+            headers: vec![("content-type".into(), "application/pdf".into())],
+            body: b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec(),
+        };
+        assert_eq!(
+            classify(&whole, &pdf),
+            Answer::Wire(Rc::from("\"JVBERi0xLjcKJeLjz9MK\""))
+        );
+        assert_eq!(
+            classify(&whole, &answer(200, "")),
+            Answer::Wire(Rc::from("\"\""))
+        );
+        assert_eq!(
+            classify(&whole, &answer(400, r#"{"error": {"code": "bad_page"}}"#)),
+            Answer::Failed("bad_page".into())
+        );
+        assert_eq!(classify(&whole, &answer(503, "busy")), Answer::Unknown);
+        let long = Response {
+            status: 200,
+            headers: Vec::new(),
+            body: vec![b'%'; MOST_ANSWER + 1],
+        };
+        assert_eq!(classify(&whole, &long), Answer::TooLong);
+        assert_eq!(
+            classify(&request(Reading::default()), &long),
+            Answer::Unknown
+        );
+        assert_eq!(
+            too_long("`pdfs.chromium.convert_html`"),
+            "`pdfs.chromium.convert_html` answered more than the 10 MB an answer read whole may hold, so it wasn't read"
+        );
+    }
+
     /// The driver reads a provider's answer: a success as sent, unless
     /// `failed_when:` marks it a failure, whose code `error_code:` gives; a
     /// refusal's code; a rejected credential; a refusal that did nothing;
@@ -2306,6 +2387,7 @@ mod tests {
             aws: false,
             rejected: Rejected::Misconfigured,
             request_id: None,
+            whole: false,
         };
         let sent = request(reading);
         assert_eq!(

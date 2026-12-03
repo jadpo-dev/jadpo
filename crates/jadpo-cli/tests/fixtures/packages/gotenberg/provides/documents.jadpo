@@ -1,0 +1,13 @@
+/// Prints each document's HTML with Chromium on the connection's paper,
+/// backgrounds included; the answer is the PDF itself, read whole.
+provide documents {
+    pdf: {
+        call: chromium.convert_html
+        input: {
+            index_html: document.html
+            paper_size: settings.paper
+            print_background: true
+        }
+        pdf: response
+    }
+}

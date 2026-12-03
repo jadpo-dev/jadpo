@@ -982,8 +982,8 @@ connection main
     host config.database_url
 
 connection pdfs
-    for Gotenberg.v8
-    service gotenberg/gotenberg:8@sha256:…
+    for Gotenberg.v9
+    service gotenberg/gotenberg:9.12.0-chromium@sha256:…
     host fonts.googleapis.com
 ```
 

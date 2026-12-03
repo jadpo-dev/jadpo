@@ -14,6 +14,12 @@ use jadpo_runtime::capability::{Answer, Call, Capability};
 use jadpo_runtime::provider::{Request, Response, classify};
 use jadpo_runtime::stream::{Chunk, Coming, Read, Streamed};
 
+/// What a host says of an answer whose body was longer than the most it
+/// reads, [`jadpo_runtime::provider::MOST_ANSWER`]: one read whole is
+/// `TooLong`, never tried again (chunk C6c), where one read as JSON may
+/// have acted.
+pub const TOO_LONG: &str = "an answer too long";
+
 /// Why an exchange gave no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchError {
@@ -109,6 +115,9 @@ impl<F: Fetch> Capability for JsonHttp<F> {
                     classify(request, &response)
                 }
                 Err(FetchError::NotSent(_)) => Answer::Unavailable,
+                Err(FetchError::NoAnswer(why)) if request.reading.whole && why == TOO_LONG => {
+                    Answer::TooLong
+                }
                 Err(FetchError::NoAnswer(_)) => Answer::Unknown,
                 Err(FetchError::TimedOut) => Answer::TimedOut,
                 Err(FetchError::Refused(_)) => Answer::Misconfigured,

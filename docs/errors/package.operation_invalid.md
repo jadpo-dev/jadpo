@@ -8,9 +8,11 @@ Each operation a provider package declares in `resources/` is read and
 checked, since calling it is compiled from what it says: its keys,
 `method:` and `path:`, its `input:` one of the package's object types, its
 `failures:` the package's own, no two read from a refusal the same way, and
-`output_at:` and `failed_when:` places in the answer. An operation that
-holds something it can't, or lacks something it needs, couldn't be called
-correctly.
+`output_at:` and `failed_when:` places in the answer, which an operation
+whose `output:` is `Bytes` doesn't have, since it reads its answer whole
+([An answer read whole](../language/11-integrations.md#an-answer-read-whole)).
+An operation that holds something it can't, or lacks something it needs,
+couldn't be called correctly.
 
 ## What it looks like
 

@@ -816,5 +816,5 @@ Read only what a task needs.
 
 A feature that isn't built is the error `toolchain.not_built_yet` where
 you use it. Not built yet, among others: sign-in with Apple or your own
-OAuth provider; OAuth grants; the developer console and MCP; and
-documents. Each area's `What is built` topic has the rest.
+OAuth provider; OAuth grants; and the developer console and MCP. Each
+area's `What is built` topic has the rest.

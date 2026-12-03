@@ -7,8 +7,9 @@
 //!   provider seam as any provider call does ([`crate::provider::call`]),
 //!   so it is logged, retried, timed and held to the connection's
 //!   `max_concurrent:`; the PDF is read from the answer's `Bytes` field
-//!   its `pdf:` names. A call that ran out of time on every attempt is
-//!   `timed_out`, which the call's `attempt` maps.
+//!   its `pdf:` names, or is the answer itself, read whole (chunk C6c).
+//!   A call that ran out of time on every attempt is `timed_out`, which
+//!   the call's `attempt` maps.
 //! - **In tests and `jadpo dev`.** The connection's place is taken by the
 //!   capability's fake ([`PlaceholderDocuments`]), which answers every render
 //!   with the placeholder PDF and leaves the package's own operations to
@@ -133,6 +134,7 @@ fn members(
             PdfInput::Int(n) => Value::Int(*n),
             PdfInput::Bool(flag) => Value::Bool(*flag),
             PdfInput::Html => Value::text(html),
+            PdfInput::HtmlBytes => Value::Bytes(Rc::from(html.as_bytes())),
             PdfInput::Setting(at) => match ctx.setting(*at) {
                 Some(value) => value.clone(),
                 // A setting nothing gives: the connection is misconfigured.

@@ -599,6 +599,8 @@ fn operation_plan(
             .as_ref()
             .map(|(ty, _)| jadpo_check::types::file_members(lookup, ty))
             .unwrap_or_default(),
+        // An answer read whole as `Bytes` (chunk C6c).
+        whole: operation.reads_whole(lookup),
     }
 }
 

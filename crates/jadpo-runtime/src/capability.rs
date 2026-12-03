@@ -181,6 +181,10 @@ pub enum Answer {
     RetryAfter(u64),
     /// The connection's credential or settings were refused.
     Misconfigured,
+    /// An answer read whole that was longer than the most an answer may
+    /// be, [`crate::provider::MOST_ANSWER`] (chunk C6c): reading it again
+    /// gives the same, so the call's site faults, naming its operation.
+    TooLong,
     /// A provider operation's generated default (area 11, "Tests and
     /// fakes"; chunk 7.2d): what a package's fake answers a call nothing
     /// scripted, made by the call's site from the operation's output type,
@@ -209,6 +213,7 @@ impl std::fmt::Debug for Answer {
             Answer::TimedOut => f.write_str("TimedOut"),
             Answer::RetryAfter(millis) => f.debug_tuple("RetryAfter").field(millis).finish(),
             Answer::Misconfigured => f.write_str("Misconfigured"),
+            Answer::TooLong => f.write_str("TooLong"),
             #[cfg(feature = "testing")]
             Answer::Generated => f.write_str("Generated"),
             #[cfg(feature = "testing")]
@@ -521,7 +526,7 @@ pub enum Ended {
 impl Ended {
     pub(crate) fn of(answer: &Answer) -> Ended {
         match answer {
-            Answer::Value(_) | Answer::Wire(_) => Ended::Answered,
+            Answer::Value(_) | Answer::Wire(_) | Answer::TooLong => Ended::Answered,
             Answer::Failed(code) => Ended::Failed(code.clone()),
             Answer::Unavailable | Answer::RetryAfter(_) => Ended::Unavailable,
             Answer::Unknown | Answer::TimedOut => Ended::Unknown,

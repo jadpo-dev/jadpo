@@ -1399,10 +1399,19 @@ impl Renders<'_> {
         ))
     }
 
-    /// The render's recording with the suite's PDF where `pdf:` reads it.
+    /// The render's recording with the suite's PDF where `pdf:` reads it;
+    /// for an answer that is the PDF itself, read whole, the PDF alone,
+    /// as the provider sends it (chunk C6c).
     fn rendered_answer(&self) -> Result<Answer, String> {
         let operation = &self.plan.operation;
         let (mut answer, at, codec) = self.run.recording(operation)?;
+        if self.plan.pdf.is_empty() {
+            return Ok(Answer {
+                status: 200,
+                content_type: "application/pdf",
+                body: String::from_utf8_lossy(DOCUMENT_PDF).into_owned(),
+            });
+        }
         let Some(steps) = self.run.wire(codec, at.as_deref(), &self.plan.pdf) else {
             return Err(format!(
                 "the recording of `{operation}` has no `{}`, where `pdf:` reads it",
@@ -1438,17 +1447,30 @@ impl Renders<'_> {
                 );
             }
         };
-        let sent = self
+        let shown = self
             .run
             .log
             .0
             .borrow()
             .last()
-            .and_then(|exchange| exchange.body.clone())
-            .and_then(|body| serde_json::from_str::<J>(&body).ok())
-            .map(|body| strings(&body))
-            .unwrap_or_default();
-        if !sent.iter().any(|text| text.contains(DOCUMENT_HTML)) {
+            .and_then(|exchange| exchange.body.clone());
+        let carried = match (shown, self.run.fake()) {
+            (Some(body), _) => serde_json::from_str::<J>(&body)
+                .ok()
+                .map(|body| strings(&body))
+                .unwrap_or_default()
+                .iter()
+                .any(|text| text.contains(DOCUMENT_HTML)),
+            // A body of parts, which the call log doesn't show: the
+            // local fake's copy of it (chunk C6c).
+            (None, Some(fake)) => {
+                String::from_utf8_lossy(&fake.last_body()).contains(DOCUMENT_HTML)
+            }
+            // A body of parts sent to the provider itself: the PDF it
+            // answered is what shows it was read.
+            (None, None) => true,
+        };
+        if !carried {
             return self.run.misread(
                 NAME,
                 "no HTML sent".into(),
@@ -1462,8 +1484,11 @@ impl Renders<'_> {
                 NAME,
                 "not a PDF".into(),
                 format!(
-                    "The bytes read where `pdf:` says, `response.{}`, aren't the PDF the provider answered.",
-                    self.plan.pdf.join(".")
+                    "The bytes read where `pdf:` says, `{}`, aren't the PDF the provider answered.",
+                    std::iter::once("response")
+                        .chain(self.plan.pdf.iter().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join(".")
                 ),
                 "documents",
             );

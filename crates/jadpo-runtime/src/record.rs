@@ -449,6 +449,7 @@ pub(crate) fn answer(answer: &Answer) -> String {
         Answer::TimedOut => "timed_out".into(),
         Answer::RetryAfter(millis) => format!("retry_after {millis}"),
         Answer::Misconfigured => "misconfigured".into(),
+        Answer::TooLong => "too_long".into(),
         Answer::Generated => "generated".into(),
         Answer::Recorded => "recorded".into(),
     }
