@@ -1,6 +1,6 @@
 # Jadpo roadmap
 
-**Updated:** 2026-12-02. This page is the only list of outstanding work: the
+**Updated:** 2026-12-03. This page is the only list of outstanding work: the
 delivery plan for building Jadpo from the decided language, one chunk per
 session. Record language decisions on the [area pages](language/README.md)
 and process rules in [AGENTS.md](../AGENTS.md), not here. A finished chunk
@@ -444,17 +444,15 @@ work below (Richard, 2026-11-08).
      dev` and a native deployable.
      Rows: area 11, "Services (`runs:`)".
    - [x] **K12 OAuth grants: the credential and connecting**: [OAuth grants](language/11-integrations.md#oauth-grants), its decisions in [the notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "OAuth grants".
-   - [ ] **K12b Calling with a grant** `opus · high` after K12: area 11,
-     "Calling with a grant", "Disconnecting" and "In development and tests";
-     area 17, "Fake OAuth grants"; area 13, "Fakes for integrations".
-     `on_behalf_of:`, the disconnection's operation,
-     tokens refreshed once when calls race and a rotated refresh token kept,
-     `grant_missing`, `grant_revoked` and `GrantRevoked`, `jadpo dev grants
-     add <connection> --owner <id>`, and grants as test fixtures. Done when
-     a schedule calls a provider for an organisation through its grant, and
-     a revoked grant raises its event, on both executors.
-     Rows: area 8, "OAuth grants"; area 11, "OAuth grants"; area 17, "`jadpo
-     dev grants add`"; area 13, "Integration fakes"; area 14, "Commands".
+   - [x] **K12b Calling with a grant**: [Calling with a grant](language/11-integrations.md#calling-with-a-grant), [Disconnecting](language/11-integrations.md#disconnecting) and [In development and tests](language/11-integrations.md#in-development-and-tests), area 13's [OAuth grants](language/13-testing.md#oauth-grants), area 17's [Fake OAuth grants](language/17-debugging-and-review.md#fake-oauth-grants), their decisions in [area 11's notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "Calling with a grant".
+   - [ ] **K12c Walking a list through a grant** `opus · high`, when an app
+     needs it: area 11, "Calling with a grant"; area 12, "Batches".
+     `batches.each` whose `from:` is a provider's list operation called
+     through a grant, the owner `on_behalf_of:` names saved with the run as
+     the input is, and each page asked for with that owner's grant. Done
+     when a run walks a provider's list for an organisation through its
+     grant on both executors.
+     Rows: area 11, "OAuth grants".
    - [ ] **K14 Keeping a streamed prompt's calls** `opus · high`
      **needs a maintainer** to decide when a stream's call is written, since
      the route reads the stream after its action has ended: area 21,

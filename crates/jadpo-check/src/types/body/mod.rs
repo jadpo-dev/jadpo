@@ -1389,9 +1389,16 @@ impl Body<'_> {
                         && member
                             .member_key()
                             .is_some_and(|key| tree::written(key.syntax()) == "fakes");
+                    // Its `grants:` (area 13, "OAuth grants"; chunk K12b).
+                    let grants = self.test
+                        && member
+                            .member_key()
+                            .is_some_and(|key| tree::written(key.syntax()) == "grants");
                     if fakes {
                         self.walk_fakes(&member);
                         self.fakes(&member);
+                    } else if grants {
+                        self.fake_grants(&member);
                     } else {
                         self.walk(|walk| walk.member(&member));
                     }
@@ -1627,6 +1634,7 @@ impl Body<'_> {
                     match name.as_str() {
                         jadpo_std::http::PASSKEY_ADDED => "a person adds a passkey",
                         jadpo_std::http::PASSKEY_REMOVED => "a person removes a passkey",
+                        jadpo_std::http::GRANT_REVOKED => "a grant's provider stops honouring it",
                         _ => "a person signs in",
                     }
                 ))

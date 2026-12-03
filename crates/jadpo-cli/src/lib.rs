@@ -32,6 +32,7 @@ mod derived;
 pub mod dev;
 mod dev_accounts;
 mod dev_calls;
+mod dev_grants;
 mod dev_inbox;
 mod dev_services;
 mod dev_token;

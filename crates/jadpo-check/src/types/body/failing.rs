@@ -211,7 +211,8 @@ impl Body<'_> {
                 | Reach::Translation { .. }
                 | Reach::Prompt(_)
                 | Reach::Document(_)
-                | Reach::Flag(_),
+                | Reach::Flag(_)
+                | Reach::GrantDisconnect(_),
             ) => Fallible::Never,
             // How a model answers is a condition of the call, recorded
             // where it is checked (area 21; chunk 5.5v3).
@@ -873,9 +874,13 @@ impl Body<'_> {
             self.facts.reaches.get(&node_key(call.syntax())),
             Some(Reach::Provider { own: false, .. })
         ));
+        // A call through a grant can always fail `grant_missing` or
+        // `grant_revoked` (chunk K12b).
+        let grant = self.through_grant(&inner);
         let fallible = match fallible {
             Fallible::Never
-                if provider && arms.iter().any(|arm| arm.key == super::provider::TIMED_OUT) =>
+                if provider
+                    && (grant || arms.iter().any(|arm| arm.key == super::provider::TIMED_OUT)) =>
             {
                 Fallible::Fails(Vec::new())
             }

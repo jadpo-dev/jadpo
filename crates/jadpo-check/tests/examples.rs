@@ -534,6 +534,10 @@ const BODY: &[&str] = &[
     "call files read",
     "call provider operation",
     "call package action",
+    // A grant ended from code, and a test's fake grants (area 11,
+    // "Disconnecting"; area 13, "OAuth grants"; chunk K12b).
+    "disconnect an OAuth grant",
+    "give a fixture's record a fake grant",
     "script a provider's fake",
     // A test's store of files told to fail, and its fixture files (area
     // 13, "Files").
@@ -932,6 +936,8 @@ fn body_features(
                             jadpo_std::files::FilesOp::Read => "call files read",
                         },
                         Callee::Provider { .. } => "call provider operation",
+                        Callee::GrantDisconnect { .. } => "disconnect an OAuth grant",
+                        Callee::FakeGrant { .. } => "give a fixture's record a fake grant",
                         Callee::PackageAction { .. } => "call package action",
                         Callee::Fake { operation, .. }
                             if operation == jadpo_std::files::WHOLE_STORE =>

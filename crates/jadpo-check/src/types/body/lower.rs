@@ -561,6 +561,8 @@ impl Lower<'_> {
                     | Callee::Generate { .. }
                     | Callee::Stream { .. }
                     | Callee::Embed { .. }
+                    | Callee::GrantDisconnect { .. }
+                    | Callee::FakeGrant { .. }
             ),
             // `create`, `update` and `delete` write a record, and a
             // route test's request goes through the HTTP boundary.
@@ -1632,6 +1634,9 @@ impl Lower<'_> {
                 connection: connection.clone(),
                 operation: operation.clone(),
             },
+            Reach::GrantDisconnect(connection) => Callee::GrantDisconnect {
+                connection: connection.clone(),
+            },
             Reach::AdvanceClock => Callee::AdvanceClock,
             Reach::Telemetry(recording) => Callee::Telemetry(recording.clone()),
             Reach::FixtureFile {
@@ -1833,17 +1838,95 @@ impl Lower<'_> {
                 }
                 args
             }
+            // A call through a grant: its own arguments in order, then
+            // `on_behalf_of:`'s owner last, which the runtime reads the
+            // grant by (area 11, "Calling with a grant"; chunk K12b).
+            (Reach::Provider { own: false, .. } | Reach::GrantDisconnect(_), _)
+                if self.facts.grant_calls.contains(&key) =>
+            {
+                self.grant_args(&arguments)
+            }
             _ => arguments
                 .iter()
                 .map(|arg| arg.expr().map(|value| self.expr(&value)))
                 .collect(),
         };
         let fallible = self.fallible(self.facts.fallible.get(&key));
-        typed::Expr::Call {
-            callee,
-            args,
-            fallible,
+        self.fake_granted(
+            &reach,
+            &key,
+            call,
+            typed::Expr::Call {
+                callee,
+                args,
+                fallible,
+            },
+        )
+    }
+
+    /// The arguments of a call through a grant, its own in order and then
+    /// `on_behalf_of:`'s owner. Kept out of [`Lower::call`], which every
+    /// nested call runs through, so its frame stays as it was.
+    #[inline(never)]
+    fn grant_args(&mut self, arguments: &[ast::Arg]) -> Vec<Option<SiteId>> {
+        let behalf = |arg: &ast::Arg| {
+            arg.name()
+                .and_then(|name| name.ident_token())
+                .is_some_and(|token| token.text() == jadpo_std::http::ON_BEHALF_OF)
+        };
+        let mut args: Vec<Option<SiteId>> = arguments
+            .iter()
+            .filter(|arg| !behalf(arg))
+            .map(|arg| arg.expr().map(|value| self.expr(&value)))
+            .collect();
+        args.push(
+            arguments
+                .iter()
+                .find(|arg| behalf(arg))
+                .and_then(ast::Arg::expr)
+                .map(|value| self.expr(&value)),
+        );
+        args
+    }
+
+    /// `made`, a call; for a fixture a test's `grants:` names, wrapped in
+    /// each fake grant made as the test's call of it gives its value back
+    /// (area 13, "OAuth grants"; chunk K12b).
+    #[inline(never)]
+    fn fake_granted(
+        &mut self,
+        reach: &Reach,
+        key: &NodeKey,
+        call: &ast::CallExpr,
+        made: typed::Expr,
+    ) -> typed::Expr {
+        let granted = match reach {
+            Reach::Callable {
+                kind: jadpo_db::ItemKind::Fixture,
+                name,
+                ..
+            } => self.facts.fake_grants.get(name).cloned(),
+            _ => None,
+        };
+        let Some(connections) = granted else {
+            return made;
+        };
+        let ty = self
+            .facts
+            .types
+            .get(key)
+            .map_or(TypeRef::Builtin(Prim::Unit), |ty| self.ty(ty));
+        let range = range(call.syntax());
+        let mut made = made;
+        for connection in connections {
+            let inner = self.made(range, ty.clone(), typed::Node::Expr(made));
+            made = typed::Expr::Call {
+                callee: Callee::FakeGrant { connection },
+                args: vec![Some(inner)],
+                fallible: typed::Fallible::Never,
+            };
         }
+        made
     }
 
     /// In a template, a translation's or `text.format`'s locale left out
@@ -1979,6 +2062,7 @@ impl Lower<'_> {
             | Reach::Batch(_)
             | Reach::Files(..)
             | Reach::Provider { .. }
+            | Reach::GrantDisconnect(_)
             | Reach::AdvanceClock
             | Reach::Telemetry(_)
             | Reach::FixtureFile { .. }

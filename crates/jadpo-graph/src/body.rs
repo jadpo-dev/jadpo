@@ -619,6 +619,22 @@ pub enum Callee {
         operation: String,
         answer: FakeAnswer,
     },
+    /// `connection.disconnect(on_behalf_of: id)` in an action (area 11,
+    /// "Disconnecting"; chunk K12b): the owner's grant on the connection
+    /// named ended in the action's transaction, as the generated
+    /// disconnection ends it, and revoked at the provider once it commits.
+    /// Its one argument is the owner's `id`.
+    GrantDisconnect {
+        connection: String,
+    },
+    /// A test's `grants: { connection: [fixture] }` (area 13, "OAuth
+    /// grants"; chunk K12b), made at each call of the fixture the test
+    /// makes: the owner the fixture's value names given a fake grant on
+    /// the connection named, its one argument the fixture's value, given
+    /// back as it was.
+    FakeGrant {
+        connection: String,
+    },
     /// `clock.advance(duration)` in a test (area 13, "Controlling time"):
     /// the test's clock moved on.
     AdvanceClock,
@@ -747,6 +763,8 @@ impl Callee {
             | Callee::Files { .. }
             | Callee::Provider { .. }
             | Callee::Fake { .. }
+            | Callee::GrantDisconnect { .. }
+            | Callee::FakeGrant { .. }
             | Callee::AdvanceClock
             | Callee::Translation(_)
             | Callee::Prompt(_)

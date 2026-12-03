@@ -83,8 +83,9 @@ async fn body(
                         // A package's action goes through the connection
                         // it was called through (chunk 7.6).
                         let through = machine.package_connection(at);
+                        let mut args = args;
                         if let Some(connection) = through {
-                            ctx.enter_package(connection);
+                            enter_package(program, ctx, connection, &mut args);
                         }
                         let result = invoke(program, ctx, callee, args, at.0, caught).await;
                         if through.is_some() {
@@ -142,10 +143,9 @@ async fn body(
                         // own through the connection its action was called
                         // through (chunk 8.1d2).
                         let site = machine.provider_site(at).cloned().unwrap_or_default();
-                        let input = args.into_iter().next();
-                        let plan = program.runtime_plan();
-                        called(calls::provider(ctx, plan, program, &site, input, at.0).await)
+                        provider(program, ctx, site, args, at.0).await
                     }
+                    Target::Grant => grant(program, ctx, machine.grant_call(at), args, at.0).await,
                     Target::Generate => {
                         let site = machine.generate_site(at).cloned();
                         ai(program, ctx, Asked::Generate(site.as_ref()), args, at.0).await
@@ -181,6 +181,59 @@ async fn body(
             }
         }
     }
+}
+
+/// A package action called through `connection` starts: through a grant,
+/// with the owner given last, taken off `args` (chunk K12b).
+fn enter_package(program: &Program, ctx: &mut Ctx<'_>, connection: &str, args: &mut Vec<Value>) {
+    let owner = if calls::granted(program.runtime_plan(), connection) {
+        calls::owner_taken(args)
+    } else {
+        None
+    };
+    ctx.enter_package_for(connection, owner);
+}
+
+/// A provider operation's call at site `at` with `args` (area 11, chunk
+/// 7.2c), its future on the heap so the frame driving the body stays
+/// small.
+fn provider<'a, 'p: 'a>(
+    program: &'a Program,
+    ctx: &'a mut Ctx<'p>,
+    site: jadpo_std::provider::CallSite,
+    args: Vec<Value>,
+    at: u32,
+) -> LocalFuture<'a, Result<Value, Stop>> {
+    Box::pin(async move {
+        let plan = program.runtime_plan();
+        called(calls::provider(ctx, plan, program, &site, args, at).await)
+    })
+}
+
+/// A grant ended from code, or a test's fake grant, on the connection
+/// `call` names (area 11, area 13; chunk K12b).
+fn grant<'a, 'p: 'a>(
+    program: &'a Program,
+    ctx: &'a mut Ctx<'p>,
+    call: Option<(&'a str, bool)>,
+    args: Vec<Value>,
+    at: u32,
+) -> LocalFuture<'a, Result<Value, Stop>> {
+    Box::pin(async move {
+        let plan = program.runtime_plan();
+        match call {
+            Some((connection, true)) => {
+                called(calls::fake_grant(ctx, plan, connection, &args, at).await)
+            }
+            Some((connection, false)) => {
+                called(calls::disconnect(ctx, plan, connection, &args, at).await)
+            }
+            None => Err(Stop::Fault(ctx.fault(
+                FaultKind::Defect("a grant's call the plan doesn't have".into()),
+                at,
+            ))),
+        }
+    })
 }
 
 /// Calls callable `callee` with `args` from site `at`: an action or a
@@ -298,6 +351,7 @@ fn store<'a, 'p: 'a>(
             | Target::Batch(..)
             | Target::Files(..)
             | Target::Provider
+            | Target::Grant
             | Target::Generate
             | Target::Stream
             | Target::Embed
@@ -321,6 +375,7 @@ fn store<'a, 'p: 'a>(
                 | Target::Batch(..)
                 | Target::Files(..)
                 | Target::Provider
+                | Target::Grant
                 | Target::Generate
                 | Target::Stream
                 | Target::Embed

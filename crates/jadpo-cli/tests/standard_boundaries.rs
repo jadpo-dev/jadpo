@@ -861,6 +861,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "shows a data request's date in a list, for an operator to read, never for a program to take back",
     ),
     (
+        "crates/jadpo-runtime/src/grant_calls.rs",
+        "reads the owner a call through a grant names from the value code gave, an `id` or a record holding one, in memory; nothing is sent",
+    ),
+    (
         "crates/jadpo-runtime/src/http/sign_in_events.rs",
         "makes the sign-in events a subscriber's action is given, values in memory; their payload keeps ids and times as the runtime's own text and numbers",
     ),

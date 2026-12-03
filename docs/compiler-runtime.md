@@ -3733,8 +3733,7 @@ the owner's records), the network report (the token and revocation
 origins) and the personal-data report (`personal_held::oauth_grants`, the
 review's `grants <connection>` headings) read. A call through a grant
 connection is `body::provider::grant_call`: the operation's scope against
-`scopes:`, then `on_behalf_of:`, which is `toolchain.not_built_yet` until
-chunk K12b. The plan's `IdentityPlan::grants` (`GrantsPlan`) holds each
+`scopes:`, then `on_behalf_of:`, checked as the owner's `id`. The plan's `IdentityPlan::grants` (`GrantsPlan`) holds each
 connection's addresses, scopes, client settings by name and `may_update`,
 `SELECT 1 WHERE $1::uuid IN (...)` with the owner entity's `update` policy
 (`Planner::gated`), and the key's setting number, given once
@@ -3757,6 +3756,37 @@ their connection, owner and column, never logged, and held unsealed only
 while sent. `crates/jadpo-cli/tests/oauth_grants.rs` connects, lists and
 disconnects a grant against a fake provider on the interpreter and on
 compiled code from the plan's bytes, and erases an owner.
+
+**Calling with a grant** (area 11, "Calling with a grant",
+"Disconnecting" and "In development and tests"; area 13, "OAuth grants";
+area 17, "Fake OAuth grants"; chunk K12b). The checker records each call
+naming its owner in `Facts::grant_calls`, which lowering gives the owner
+as its last argument, and `provider_arms` takes `grant_missing:` and
+`grant_revoked:` (the plan's `CallSite::grant`). A grant connection's
+`CredentialPlan` has `CredentialSource::Grant { grant }`, its place among
+`GrantsPlan::connections`. `calls::provider` takes the owner off the
+arguments for such a connection (`calls::owner_taken`), a package action's
+call through one hands it to `Ctx::enter_package_for`, and
+`provider::call_for` reads the token through `grant_calls::token`: the
+grant read from `jadpo_grants` outside the action's transaction, renewed
+within a minute of expiring, or once a `401` (read as `grant_revoked` by
+`classify` under `Rejected::Grant`) refuses it, holding the row with `FOR
+UPDATE` in a transaction of its own while the token address answers, so
+racing calls renew once, the new tokens sealed and written in that
+transaction. A grant that can act no longer is ended there
+(`grant_calls::end`): deleted, moved for revocation, and `GrantRevoked`
+written by `sign_in_events::commit_with`, the call failing
+`provider::grant_revoked`, or faulting where its `attempt` maps neither
+condition. `Callee::GrantDisconnect` runs `grant_calls::disconnect` in
+the action's transaction; `Callee::FakeGrant`, which lowering wraps round
+each test call of a fixture `grants:` names, runs `grant_calls::fake`;
+`jadpo dev grants add` (`crates/jadpo-cli/src/dev_grants.rs`) writes
+`grant_calls::fake_row`. `crates/jadpo-cli/tests/grant_calls.rs` calls a
+fake API and token address over real PostgreSQL: renewal under racing
+calls, a rotated refresh token kept, a `401` renewed once, a revoked grant
+ended with its event, the token sent to the connection's own address and
+never through a redirect, and never in a log, an answer or a stored row
+but sealed.
 
 **Roles that need a way in** (area 9, "Roles that need a way in"; area
 8, "How a session started" and "Company accounts"; chunk A10). The
@@ -6136,10 +6166,10 @@ a provider rejecting it means: the request's `Reading::rejected`, which
 `provider::classify` reads for a `401` and a `403` alike, is
 `Rejected::Misconfigured` for a setting's credential and for a call that
 sends none, since the connection's configuration is what is wrong. A
-grant owned by one of the app's records is another source when it is
-built, resolved in the same caller from its owner's store and renewed
-there, with its own meaning for a rejection (`grant_revoked`); nothing
-of it is built yet.
+grant owned by one of the app's records, `CredentialSource::Grant`, is
+resolved in the same caller from its owner's store and renewed there, a
+`401` meaning `grant_revoked` (`Rejected::Grant`; "Calling with a grant"
+above).
 
 **A pooled HTTP client.** Natively
 every request that leaves the process, a provider's call

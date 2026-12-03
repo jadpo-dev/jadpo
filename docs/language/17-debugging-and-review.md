@@ -609,13 +609,36 @@ In production, only the spans are kept, with no values
 
 ### Fake OAuth grants
 
-`jadpo dev grants add <connection> --owner <id>`, not built yet, is to make
-a fake OAuth grant, the permission a person gives your app to act for them
-at a provider, for that owner
-([OAuth grants](11-integrations.md#oauth-grants)). `jadpo dev` refuses it
-today, as it does any flag it doesn't have (`cli.unknown_flag`).
+`jadpo dev grants add <connection> --owner <id>` makes a fake OAuth
+grant, the permission a person gives your app to act for them at a
+provider, for that owner
+([OAuth grants](11-integrations.md#oauth-grants)), in the database a
+running `jadpo dev` serves. The owner's code then calls the connection on
+its behalf without connecting at the provider. Its token is sealed with the
+grants' key as a real one is, which `.env.local` gives `jadpo dev` and the
+command alike. A fake grant acts only with faked calls: one let through to
+the provider is refused there, and ends the grant as a revoked one.
 
-> **Built**, except `jadpo dev grants add`. Each
+```text
+$ jadpo dev grants add calendar --owner 0192a1f4-7c1e-7d2a-9b3e-5f0c2d8e4a61
+Added a fake grant on calendar
+    owner   0192a1f4-7c1e-7d2a-9b3e-5f0c2d8e4a61, a Team
+    scopes  https://www.googleapis.com/auth/calendar.events
+    calls   faked only; one let through to the provider ends it
+
+grant added: calendar, 1 owner
+
+next: jadpo calls  lists the calls made with it
+```
+
+In a terminal the first line reads `✓ Added a fake grant on calendar` and
+the footer `✓ grant added  calendar · 1 owner`. `--json` gives the
+`connection`, the `owner`, its `entity`, the `scopes` and `fake: true`. A
+connection whose credential isn't a grant, an owner that isn't an `id`, no
+running `jadpo dev`, and a grants' key with no value are each
+`cli.dev_arguments`.
+
+> **Built**. Each
 > call also appears in its request's `jadpo trace`. `jadpo dev` logs each provider call as it ends in
 > `build/dev/calls.jsonl`, and logs an answer from a recording as
 > `recording`. `jadpo calls` reads that file. Here is the plain list after
@@ -1357,7 +1380,7 @@ personal value in a report follows the rules for
 | `jadpo call` | Built: one query or action against the database on this machine, `--input` read as a request's body, `--as <user id>` through the principal a route builds or no caller, policy always applied, a failure answered as a route's envelope, `--rollback` rolling back at the commit, a database elsewhere or with migrations pending refused, and each call kept in the timeline for `jadpo trace` and `jadpo why`, with the subscribers a committed call's events ran listed under it. |
 | Mapped `.jadpo` stacks and `jadpo incident` | Built: every fault a request logs names its `.jadpo` frames and its route's, on native and WebAssembly, the runtime's own as `runtime: <component>`, and a panic is `runtime.panicked`, never its message; `jadpo incident`, given a file, `-` or pasted text, finds the events in log text, rebuilds each commit once into `build/incident/<commit>.json`, with the release of Jadpo that made the build, fetched and checked as the launcher fetches a pinned release, checks the build id, shows the line and the lines around it, follows the declaration by its stable identity, or says it changed, was removed or was split, and draws the event's path against the build as `jadpo path` draws it. |
 | `jadpo test new --from` and `--from-event` | Built: `jadpo dev` keeps each request a route ran whole in `build/dev/requests.jsonl`, the last 500, readable by its owner alone; `jadpo test new --from <request id>` writes a route test beside the route with its clock, the caller and the records its reads gave as fixtures made through their builders, the fields a read left out filled from the local database, personal fields given generated values, its provider calls' answers as `fakes:`, and its observed status and code asserted; `--from-event <file>` writes the same from a `failure.rejected` or `operation.failed` event, without fixtures. |
-| `jadpo dev grants add` | Not built yet. |
+| `jadpo dev grants add` | Built: a fake OAuth grant for an owner in the database a running `jadpo dev` serves, sealed with the grants' key, acting only with faked calls ("Fake OAuth grants"). |
 | The developer console, MCP (`jadpo mcp`) and the review web view | Not built yet. |
 | `jadpo traces`, `metrics` and `logs` | Built: what `jadpo dev` keeps of each request's telemetry, filtered by route, action, domain, failure, slowness, request and path, and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). |
 | Path coverage in `jadpo test` | Built: the footer counts the paths the run's tests took, `--full` lists each under its route with how it was answered, the tests that took it and its key, and `--json` gives the same; with `--production`, production path counts as an input, the paths production took that no test takes and those it hasn't used for 90 days. |

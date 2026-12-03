@@ -264,6 +264,14 @@ fn provider_site(types: &Types, body: &Body, call: SiteId) -> jadpo_std::provide
         arms.iter()
             .any(|arm| arm.named.as_deref() == Some("timed_out"))
     });
+    let grant = attempt.is_some_and(|(_, arms)| {
+        arms.iter().any(|arm| {
+            matches!(
+                arm.named.as_deref(),
+                Some(jadpo_std::http::GRANT_MISSING | jadpo_std::http::GRANT_REVOKED_CONDITION)
+            )
+        })
+    });
     let held = attempt.map_or(call, |(at, _)| at);
     let local = body.sites.iter().find_map(|site| match &site.node {
         Node::Stmt(jadpo_graph::body::Stmt::Var {
@@ -298,6 +306,7 @@ fn provider_site(types: &Types, body: &Body, call: SiteId) -> jadpo_std::provide
     jadpo_std::provider::CallSite {
         reads,
         timed_out,
+        grant,
         ..Default::default()
     }
 }
@@ -1122,6 +1131,8 @@ impl Decoder<'_> {
                 | Callee::Batch(_)
                 | Callee::Files { .. }
                 | Callee::Fake { .. }
+                | Callee::GrantDisconnect { .. }
+                | Callee::FakeGrant { .. }
                 | Callee::AiFake { .. }
                 | Callee::AiRequests { .. }
                 | Callee::OperationRequests { .. }

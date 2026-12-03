@@ -193,14 +193,163 @@ action already knows or is given.
 **If the call acts for the signed-in user**, take the caller and pass
 their `id`:
 
-```diff
--action add_event(event: GoogleCalendar.NewEvent) -> GoogleCalendar.AddedEvent {
--    return calendar.events.insert(event)
-+action add_event(me: Principal.user, event: GoogleCalendar.NewEvent) -> GoogleCalendar.AddedEvent {
-+    return calendar.events.insert(event, on_behalf_of: me.id)
+```jadpo fragment
+action add_event(me: Principal.user, event: GoogleCalendar.NewEvent) -> GoogleCalendar.AddedEvent {
+    return calendar.events.insert(event, on_behalf_of: me.id)
+}
 ```
 
-Calling with a grant isn't built yet, so for now this call is `toolchain.not_built_yet`.
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=domains/accounts/actions/add_event.jadpo hidden
+use app { calendar }
+use shared/providers/google_calendar
+
+/// Adds an event to the signed-in user's calendar.
+action add_event(me: Principal.user, event: GoogleCalendar.NewEvent) -> GoogleCalendar.AddedEvent {
+    return calendar.events.insert(event, on_behalf_of: me.id)
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=config.jadpo hidden
+config {
+    calendar_environment: ProviderEnvironment {
+        default: ProviderEnvironment.sandbox
+    }
+    google_client_id: Text {
+        test: "1077-bookings.apps.googleusercontent.com"
+    }
+    google_client_secret: Text {
+        secret: true
+    }
+    grant_encryption_key: SigningKey
+    site: Url {
+        test: "https://bookings.example"
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "bookings_session"
+        origin: config.site
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=domains/accounts/entities/user.jadpo hidden
+entity User {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+        update: [id]
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=shared/providers/google_calendar/v3/package.jadpo hidden
+/// Google Calendar's API, written from its documentation.
+package GoogleCalendar.v3 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=shared/providers/google_calendar/v3/provider.jadpo hidden
+/// Google Calendar's API, which each user connects their own calendar to.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://www.googleapis.com"
+        sandbox: "https://www.googleapis.com"
+    }
+    credential: CredentialScheme.bearer
+    oauth: {
+        authorize: "https://accounts.google.com/o/oauth2/v2/auth"
+        token: "https://oauth2.googleapis.com/token"
+        revoke: "https://oauth2.googleapis.com/revoke"
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=shared/providers/google_calendar/v3/types/new_event.jadpo hidden
+/// An event to add to the user's calendar.
+public type NewEvent = Object {
+    summary: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=shared/providers/google_calendar/v3/types/added_event.jadpo hidden
+/// The event the calendar added.
+public type AddedEvent = Object {
+    id: Text
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=shared/providers/google_calendar/v3/types/upcoming.jadpo hidden
+/// The user's next events.
+public type Upcoming = Object {
+    summary: Text
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=shared/providers/google_calendar/v3/resources/events.jadpo hidden
+public resource events {
+    insert: {
+        method: HttpMethod.post
+        path: "/calendar/v3/calendars/primary/events"
+        input: NewEvent
+        output: AddedEvent
+        changes: true
+        scope: "https://www.googleapis.com/auth/calendar.events"
+        source: PackageSource.written
+    }
+    upcoming: {
+        method: HttpMethod.get
+        path: "/calendar/v3/calendars/primary/events"
+        output: Upcoming
+        changes: false
+        scope: "https://www.googleapis.com/auth/calendar.readonly"
+        source: PackageSource.written
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-1 file=app.jadpo hidden migrate=initial
+use accounts/entities { User }
+
+application {
+    connections: {
+        calendar: {
+            package: GoogleCalendar.v3
+            domains: [accounts]
+            environment: config.calendar_environment
+            credential: OAuthGrant {
+                owner: User
+                client_id: config.google_client_id
+                client_secret: config.google_client_secret
+                scopes: ["https://www.googleapis.com/auth/calendar.events"]
+                return_to: "/settings/integrations"
+            }
+        }
+    }
+    grants: {
+        encryption_key: config.grant_encryption_key
+    }
+}
+
+principal {
+    user: {
+        subject: User.email
+    }
+}
+```
 
 The event then goes into the signed-in user's own calendar, through the
 grant they connected.
@@ -208,9 +357,177 @@ grant they connected.
 **If it acts for someone else**, such as a booking's organiser, pass that
 record's `id` instead:
 
-```diff
--    return calendar.events.insert(event)
-+    return calendar.events.insert(event, on_behalf_of: booking.organiser_id)
+```jadpo fragment
+    return calendar.events.insert(event, on_behalf_of: booking.organiser_id)
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=domains/accounts/actions/add_event.jadpo hidden
+use app { calendar }
+use accounts/entities { Booking }
+use shared/providers/google_calendar
+
+/// Adds an event to a booking organiser's calendar.
+action add_event(booking: Booking, event: GoogleCalendar.NewEvent) -> GoogleCalendar.AddedEvent {
+    return calendar.events.insert(event, on_behalf_of: booking.organiser_id)
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=config.jadpo hidden
+config {
+    calendar_environment: ProviderEnvironment {
+        default: ProviderEnvironment.sandbox
+    }
+    google_client_id: Text {
+        test: "1077-bookings.apps.googleusercontent.com"
+    }
+    google_client_secret: Text {
+        secret: true
+    }
+    grant_encryption_key: SigningKey
+    site: Url {
+        test: "https://bookings.example"
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "bookings_session"
+        origin: config.site
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=domains/accounts/entities/user.jadpo hidden
+entity User {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+        update: [id]
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=shared/providers/google_calendar/v3/package.jadpo hidden
+/// Google Calendar's API, written from its documentation.
+package GoogleCalendar.v3 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=shared/providers/google_calendar/v3/provider.jadpo hidden
+/// Google Calendar's API, which each user connects their own calendar to.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://www.googleapis.com"
+        sandbox: "https://www.googleapis.com"
+    }
+    credential: CredentialScheme.bearer
+    oauth: {
+        authorize: "https://accounts.google.com/o/oauth2/v2/auth"
+        token: "https://oauth2.googleapis.com/token"
+        revoke: "https://oauth2.googleapis.com/revoke"
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=shared/providers/google_calendar/v3/types/new_event.jadpo hidden
+/// An event to add to the user's calendar.
+public type NewEvent = Object {
+    summary: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=shared/providers/google_calendar/v3/types/added_event.jadpo hidden
+/// The event the calendar added.
+public type AddedEvent = Object {
+    id: Text
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=shared/providers/google_calendar/v3/types/upcoming.jadpo hidden
+/// The user's next events.
+public type Upcoming = Object {
+    summary: Text
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=shared/providers/google_calendar/v3/resources/events.jadpo hidden
+public resource events {
+    insert: {
+        method: HttpMethod.post
+        path: "/calendar/v3/calendars/primary/events"
+        input: NewEvent
+        output: AddedEvent
+        changes: true
+        scope: "https://www.googleapis.com/auth/calendar.events"
+        source: PackageSource.written
+    }
+    upcoming: {
+        method: HttpMethod.get
+        path: "/calendar/v3/calendars/primary/events"
+        output: Upcoming
+        changes: false
+        scope: "https://www.googleapis.com/auth/calendar.readonly"
+        source: PackageSource.written
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=domains/accounts/entities/booking.jadpo hidden
+use accounts/entities { User }
+
+entity Booking {
+    id: Uuid
+    organiser_id: User.id {
+        on_delete: OnDelete.cascade
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [organiser_id]
+    }
+}
+```
+
+```jadpo check project=e-on-behalf-of-missing-fix-2 file=app.jadpo hidden migrate=initial
+use accounts/entities { User }
+
+application {
+    connections: {
+        calendar: {
+            package: GoogleCalendar.v3
+            domains: [accounts]
+            environment: config.calendar_environment
+            credential: OAuthGrant {
+                owner: User
+                client_id: config.google_client_id
+                client_secret: config.google_client_secret
+                scopes: ["https://www.googleapis.com/auth/calendar.events"]
+                return_to: "/settings/integrations"
+            }
+        }
+    }
+    grants: {
+        encryption_key: config.grant_encryption_key
+    }
+}
+
+principal {
+    user: {
+        subject: User.email
+    }
+}
 ```
 
 The call then uses the organiser's grant, whoever called the action, which

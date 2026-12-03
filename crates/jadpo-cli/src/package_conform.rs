@@ -869,6 +869,14 @@ pub(crate) fn live_reach<'c>(
                 ));
             }
         },
+        // A grant acts for one owner at a time, and the suite names none.
+        Some(CredentialSource::Grant { .. }) => {
+            return Err(refused(
+                format!("`{name}` acts with each owner's grant"),
+                "`--live` sends the suite with the connection's own credential, and a connection whose credential is an OAuth grant has none: each call uses the grant of the owner it names.".to_string(),
+                "Run the suite without `--live`, against the package's fake (human)".to_string(),
+            ));
+        }
         None => None,
     };
     let (host, environment) = match &chosen.address {

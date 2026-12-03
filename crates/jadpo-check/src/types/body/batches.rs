@@ -767,6 +767,20 @@ impl Body<'_> {
                 _ => String::new(),
             };
             let at = self.span(from);
+            // A run asks for each page with what it saved when it started,
+            // and keeps no owner a grant's call names (chunk K12b).
+            if self.facts.grant_calls.contains(&node_key(query.syntax())) {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::TOOLCHAIN_NOT_BUILT_YET,
+                        format!("Walking `{operation}`'s list through a grant isn't built yet"),
+                    )
+                    .at(at, "decided, not built")
+                    .reason("A run asks for each page after the action that starts it commits, and doesn't keep yet whose grant it asks with.")
+                    .next(format!("Call `{operation}` in an action, a page at a time, for now")),
+                );
+                return Ty::Error;
+            }
             let input = Self::arguments(query)
                 .into_iter()
                 .filter_map(|arg| arg.expr())

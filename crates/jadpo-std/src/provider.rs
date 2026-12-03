@@ -455,9 +455,7 @@ pub struct CredentialPlan {
 
 /// Where a connection's credential comes from (chunk 10.3f). A call's
 /// asynchronous caller resolves it before the request is made, and it
-/// decides what the provider rejecting it means. A grant owned by one of
-/// the app's records (area 11, "Acting for each user: OAuth grants") will
-/// be another source, read from its owner's store and renewed there.
+/// decides what the provider rejecting it means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CredentialSource {
     /// One for the whole connection, `credential: config.<name>`: the
@@ -465,6 +463,12 @@ pub enum CredentialSource {
     /// for [`CredentialScheme::AwsSigV4`] the access key id the setting
     /// numbered `key_id` holds (`credential: { key_id: secret: }`).
     Setting { secret: u32, key_id: Option<u32> },
+    /// An OAuth grant owned by one of the app's records (area 11,
+    /// "Calling with a grant"; chunk K12b): the access token of the grant
+    /// the call's `on_behalf_of:` names, read from its owner's store and
+    /// renewed there. `grant` is the connection's place among the plan's
+    /// grant connections ([`crate::http::GrantsPlan::connections`]).
+    Grant { grant: u32 },
 }
 
 impl CredentialSource {
@@ -475,6 +479,8 @@ impl CredentialSource {
             CredentialSource::Setting { secret, key_id } => {
                 std::iter::once(*secret).chain(*key_id).collect()
             }
+            // A grant's client is read from the grants' own settings.
+            CredentialSource::Grant { .. } => Vec::new(),
         }
     }
 }
@@ -880,6 +886,11 @@ pub struct CallSite {
     /// receiver that keeps ids keeps it once (chunk J5b).
     #[serde(default)]
     pub again: bool,
+    /// Whether its `attempt` maps `grant_missing:` or `grant_revoked:`, a
+    /// call through a grant's conditions (chunk K12b): where it maps
+    /// neither, either is a fault naming the call.
+    #[serde(default)]
+    pub grant: bool,
 }
 
 /// The operation a call's site calls (chunk 8.1d2).
