@@ -3799,6 +3799,25 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
                 .insert(system.table.to_string(), columns::system_table(system));
         }
     }
+    // The store an action keeps its events in when it writes none, the
+    // one `events: { store: }` names, which may hold no entity (area 12,
+    // "Where the event is kept"): its outbox is there.
+    let databases = connections(db, project);
+    let emitting = crate::events::emitting(db, project);
+    let cancelling = crate::types::cancelling(db, project);
+    for action in emitting.keys().chain(cancelling.iter()) {
+        if let Some(store) = crate::events::outbox_store(db, project, action)
+            && databases.kind(&store) == Some(ConnectionKind::Postgres)
+        {
+            schema
+                .stores
+                .entry(store)
+                .or_insert_with(|| physical::Store {
+                    driver: Driver::Postgres.name().to_string(),
+                    tables: BTreeMap::new(),
+                });
+        }
+    }
     for store in schema.stores.values_mut() {
         for system in SYSTEM_TABLES {
             store

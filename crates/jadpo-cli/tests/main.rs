@@ -200,6 +200,7 @@ mod schedules;
 mod scopes;
 mod search;
 mod search_engines;
+mod search_reindex;
 mod secret_boundaries;
 mod seeds;
 mod sends;

@@ -132,6 +132,24 @@ pub fn read_document(table: &str, id: &str, columns: &[String]) -> String {
     )
 }
 
+/// How many records of `table` there are: what `jadpo search reindex`
+/// sends (chunk C4b).
+pub fn count_records(table: &str) -> String {
+    format!("SELECT count(*) FROM {}", ident(table))
+}
+
+/// The `id`s, as text, of at most `$2` records of `table` after `$1`, a
+/// `uuid` (or `NULL` for the first), in `id` order, by its `id` column
+/// `id`: the records `jadpo search reindex` sends, a page at a time
+/// (chunk C4b).
+pub fn ids_after(table: &str, id: &str) -> String {
+    let id = ident(id);
+    format!(
+        "SELECT {id}::text FROM {} WHERE $1::uuid IS NULL OR {id} > $1::uuid ORDER BY {id} LIMIT $2",
+        ident(table)
+    )
+}
+
 /// PostgreSQL's search of `table` in an engine's place, as `jadpo dev` and
 /// tests ask it (area 16, "Development and tests use PostgreSQL search"):
 /// the `id`s, as text, of the records whose words in `language` meet `$1`,
