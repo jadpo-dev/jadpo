@@ -91,6 +91,7 @@ mod run;
 mod runs;
 mod runtime_source;
 mod schedules;
+mod search;
 mod seed;
 mod share;
 mod spam;
