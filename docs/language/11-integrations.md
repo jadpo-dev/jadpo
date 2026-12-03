@@ -7008,8 +7008,8 @@ support can't arise.
 
 This table is the whole design. Built so far: `database` on PostgreSQL, `cache`
 on Redis and in memory, `email`, `receiving`, `schedules`, `ai`, `files` on the
-disk and S3, `search` and `publishing` through `Driver.webhook`,
-Cloudflare Queues and a package.
+disk and S3, `search`, `documents` through a hosted API's package, and
+`publishing` through `Driver.webhook`, Cloudflare Queues and a package.
 The others aren't built yet ([What is built](#what-is-built)).
 
 Some things are not capabilities:
@@ -7145,7 +7145,7 @@ provide email {
   capability, or `database`, `cache` or `schedules`, which only Jadpo's
   own drivers fill, is `package.provider_invalid`. A mapping for a
   capability whose mapping isn't read yet (`files`, `bot_check`,
-  `documents`, `scanning`) is `toolchain.not_built_yet`.
+  `scanning`) is `toolchain.not_built_yet`.
 - **Email attachments are part of the capability.** A `File` field on an
   `EmailMessage` is an attachment. It is read from its store when the
   message is sent, and checked against the mapping's
@@ -7193,6 +7193,32 @@ only.
 For `publishing`, `provides/publishing.jadpo` maps `publish:` onto one
 of the package's operations, giving its fields parts of the event
 ([How queues are received](#how-queues-are-received)).
+
+For `documents`, `provides/documents.jadpo` maps the capability's one
+operation, `pdf:`, onto an operation that changes nothing at the
+provider (`changes: false`, or `idempotent: true`). Its `input:` gives
+the document's HTML as `document.html`, and `pdf:` names the `Bytes`
+field of the answer that holds the PDF, Base64 in its JSON:
+
+```jadpo fragment
+// shared/providers/acme_pdf/v1/provides/documents.jadpo
+provide documents {
+    pdf: {
+        call: pdfs.render
+        input: {
+            html: document.html
+            paper: settings.paper
+        }
+        pdf: response.pdf
+    }
+}
+```
+
+`documents: { connection: }` names the connection, which then needs no
+`domains:`, and `documents.pdf` renders through it
+([PDFs](16-built-in-services.md#pdfs)). A provider whose answer is the
+PDF itself rather than JSON holding it, as Gotenberg's is, isn't built
+yet.
 
 ### Erasing a person at a provider
 
@@ -7342,6 +7368,13 @@ address isn't set. A case that fails is `conform.failed`.
 - **`search`** has four: *keep*, *search* (two ids read, best first),
   *no hits* and *remove*. It has no live run, which would fill the app's
   own index.
+- **`documents`** has two: *render*, a document's HTML sent where
+  `input:` maps it and the PDF read where `pdf:` says; and
+  *unavailable*, a `503` read as `unavailable`, so the subscriber's
+  delivery tries again. The live run renders one document through the
+  connection the app's `documents:` names, which keeps nothing and sends
+  no one anything; it is refused when `documents:` names another
+  connection, and skips *unavailable*.
 
 **The run a release shows.** `jadpo package check` and the
 [verifier](#the-verifier) run the suite of each capability a package fills,
@@ -7352,8 +7385,8 @@ holds each run with the release's digest, so a run speaks only for the
 files it ran against. A suite that fails refuses nothing: the release can
 be published, and the registry leaves it out of that capability's listing.
 
-> The suites of `ai`, `email`, `receiving`, `search` and `publishing` are
-> built, the capabilities whose mappings are read, and so is the run a release shows,
+> The suites of `ai`, `email`, `receiving`, `search`, `publishing` and
+> `documents` are built, the capabilities whose mappings are read, and so is the run a release shows,
 > pinned to its digest; the registry's listing reads it from the
 > verifier's answer. So is the app's own integrations' run of the suite
 > against the provider, which the contract run takes through `--live`
@@ -10097,6 +10130,7 @@ package's name, as its types are.
 | The contract run, `jadpo test --kind contract` ([Tests and fakes](#tests-and-fakes)) | Built: the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox with the settings `jadpo dev` reads, a live or unset connection refused; an unconfirmed written operation no case sends failing the run; each of the app's own integrations' suites taken through `--live`; and, with `report_decode_failures: true`, each answer a package from the registry can't decode sent to `POST decode-failures` by its shape. |
 | The `email` capability with SMTP and Resend | Built. |
 | The `publishing` capability through a package: `provides/publishing.jadpo`, its suite, and SQS's `SendMessage` ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built. |
+| The `documents` capability through a package: `provides/documents.jadpo` and its suite ([How a package provides a capability](#how-a-package-provides-a-capability)) | Partly built: a PDF read from a `Bytes` field of a JSON answer. Not built yet: a provider whose answer is the PDF itself, as Gotenberg's is. |
 | Package actions, subscribers, recipes and polls | Built. |
 | Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
 | Services (`runs:`) | Partly built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)). Not built yet: `jadpo services`, a deployable running its services, a Workers connection's `host:` for one, and a service reaching the hosts `outbound:` grants. |

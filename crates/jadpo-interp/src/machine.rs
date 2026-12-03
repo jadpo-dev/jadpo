@@ -123,6 +123,10 @@ pub(crate) enum Target {
     /// `connection.resource.operation(input)` through the connection its
     /// site names (area 11, chunk 7.2c): an outside call.
     Provider,
+    /// `documents.pdf(document, locale:)` through the connection
+    /// `documents:` names, given the HTML its template gave (area 16,
+    /// chunk C6b): an outside call.
+    Pdf,
     /// `ai.generate(prompt, as: T)` through the connection `ai:` names
     /// (area 21, chunk 5.5v3): an outside call.
     Generate,
@@ -1386,6 +1390,7 @@ impl<'p> Machine<'p> {
                     | Target::Batch(..)
                     | Target::Files(..)
                     | Target::Provider
+                    | Target::Pdf
                     | Target::Generate
                     | Target::Stream
                     | Target::Embed
@@ -2669,6 +2674,17 @@ impl<'p> Machine<'p> {
             Callee::Files { op, .. } => {
                 self.tasks.push(Task::Invoke {
                     target: Target::Files(*op),
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
+            // A PDF made from the HTML its one value is: an outside call,
+            // before the action's first write (area 16, chunk C6b).
+            Callee::Pdf { .. } => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::Pdf,
                     count: args.len(),
                     at: id,
                     then: None,

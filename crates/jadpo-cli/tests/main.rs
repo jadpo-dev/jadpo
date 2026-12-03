@@ -73,6 +73,7 @@ mod dev_provider_sign_in;
 mod dev_tokens;
 mod disk_files;
 mod documents;
+mod documents_pdf;
 mod domain;
 mod driver_factory;
 mod emails;

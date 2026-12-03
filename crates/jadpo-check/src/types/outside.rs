@@ -75,6 +75,7 @@ pub(super) fn does(node: &Node) -> Does<'_> {
         Node::Expr(Expr::Call { callee, .. }) => match callee {
             Callee::Provider { .. }
             | Callee::Files { .. }
+            | Callee::Pdf { .. }
             | Callee::Generate { .. }
             | Callee::Stream { .. }
             | Callee::Embed { .. } => Does::Calls,

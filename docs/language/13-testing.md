@@ -1567,7 +1567,14 @@ every connection that fills it.
 
 `documents.pdf` returns a placeholder PDF, and `documents.html` the real
 rendered HTML, which a test can assert on
-([Documents](16-built-in-services.md#documents)).
+([Documents](16-built-in-services.md#documents)). The placeholder is one
+page, the same bytes every time, so a test can keep it with `put` as a
+PDF and read the record that holds it. The connection `documents:` names
+is asked nothing for a render, though the document's HTML is still
+rendered and the render is still an outside call, so a template's
+fault, or a render inside an open transaction, fails the test as it
+would fail in production. The package's own operations, called from
+code, are faked as any package's.
 
 #### Bot checks
 
@@ -1880,7 +1887,8 @@ on.
 These parts of fakes aren't built yet:
 
 - The capabilities' fakes, apart from `email.sent`, the store of files'
-  ([Files](#files)) and the `ai` capability's: its fake,
+  ([Files](#files)), `search`'s ([Search](#search)), `documents`'
+  ([Documents](#documents)) and the `ai` capability's: its fake,
   `fakes: { ai.<prompt>: }`, `ai.<prompt>.requests`, `recorded("<name>")`,
   the fake's embeddings and `fakes: { ai.embed: }`
   ([Testing AI calls](21-ai.md#testing-ai-calls)).
@@ -3019,7 +3027,7 @@ cached read).
 | Batches | Built: a batch run a step starts, or a delivery or an item starts in turn, runs to its end before the test's next statement, drawn among the deliveries a batch at a time, at the test's clock, two items a batch with a fresh runner claiming each, as after a restart. An item that fails is the run's problem, and a `finished:` that fails leaves the run `failed`, which `batches.status` reads; the test goes on. A run whose batch couldn't commit, such as one whose item's call a fake answers `unavailable`, gives its runner's lease back and waits, as for the tick, until the next `clock.advance`, of any length ("Batches"). |
 | Clock | Built: a test's clock starts at its `clock:`, or at 2000-01-01T00:00:00Z without one, and `clock.advance(...)` moves it on for the calls after it; only a test moves it (`type.test_clock_context`, a fixture and a seed included), and a move backwards is the fault `clock_backward`. |
 | Configuration | Built: `test:` values on fields, defaults, generated secrets and a test's own `config:`; a request sent through a route is not followed for the compile-time check that every setting a test reads has a value, and a read with none then ends the test as a fault naming the setting. |
-| Integration fakes | Partly built: for provider packages, every provider call a test reaches answers through its package's fake, with the operation's generated default unless the test's `fakes:` scripts its answers, each checked against the package (`semantic.fake_invalid`); a script the calls run past is `test.fake_exhausted`, one with answers left `test.fake_unused` ("Fakes for integrations"). Package fakes keep keys, and a test that reaches an action with several changing calls runs again with a crash at each step boundary ("Provider calls and capabilities in tests"). `email.sent` ([Email](16-built-in-services.md#email)): every email a test sends is caught, rendered whole, a mail package's included, and read as a `List<SentEmail>`. `.requests` lists what the code sent an operation, typed as its input, with secrets redacted, as the `ai` fake's `ai.<prompt>.requests` does. In a test, `fixture_file` keeps a file from the test's domain's `fixtures/files/` in the in-memory store as a stored `File`, and `fakes: { <store>: unavailable }` or `storage_full` makes the store fail every call, or every write, for the rest of the test ("Files"). The `search` capability's fake: PostgreSQL's search in an engine's place, its ids read back through the query and its policy ("Search"). Not built yet: the capability fakes but the store of files', `ai`'s and `search`'s, grants and documents. |
+| Integration fakes | Partly built: for provider packages, every provider call a test reaches answers through its package's fake, with the operation's generated default unless the test's `fakes:` scripts its answers, each checked against the package (`semantic.fake_invalid`); a script the calls run past is `test.fake_exhausted`, one with answers left `test.fake_unused` ("Fakes for integrations"). Package fakes keep keys, and a test that reaches an action with several changing calls runs again with a crash at each step boundary ("Provider calls and capabilities in tests"). `email.sent` ([Email](16-built-in-services.md#email)): every email a test sends is caught, rendered whole, a mail package's included, and read as a `List<SentEmail>`. `.requests` lists what the code sent an operation, typed as its input, with secrets redacted, as the `ai` fake's `ai.<prompt>.requests` does. In a test, `fixture_file` keeps a file from the test's domain's `fixtures/files/` in the in-memory store as a stored `File`, and `fakes: { <store>: unavailable }` or `storage_full` makes the store fail every call, or every write, for the rest of the test ("Files"). The `search` capability's fake: PostgreSQL's search in an engine's place, its ids read back through the query and its policy ("Search"). The `documents` capability's fake: the placeholder PDF for every render, the HTML still rendered and the render still an outside call ("Documents"). Not built yet: the capability fakes but the store of files', `ai`'s, `search`'s and `documents`', and grants. |
 | Contract runs | Built: `jadpo test --kind contract` runs the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox, the connection's settings read as `jadpo dev` reads them ([Tests and fakes](11-integrations.md#tests-and-fakes)). |
 | Database | Built: `jadpo test` gives each action test in a project with tables its own copy of a template built from the migrations, on the server `JADPO_TEST_DATABASE_URL` names or a disposable one started from the machine's PostgreSQL tools; copies are prepared in the background, and a test gets its copy the first time it uses a store. `--keep-failed` keeps a failed test's database and names it in the report. Tests read and write records through actions, queries and fixtures; a concurrent change, which needs a second connection, is shown by the runtime's own tests. |
 | Caller | Built: `Principal.user(user)` and `Principal.service(service)` in tests, fixtures and seeds; a call passing a caller runs as that caller, one passing none runs without policy. |

@@ -134,6 +134,10 @@ impl Body<'_> {
             Some(Reach::Stream { .. }) => {
                 "A model may refuse, take too long, be cut off or be sent too long a prompt before its first piece, which only shows when the program runs"
             }
+            // A PDF rendered (area 16, "Documents"; chunk C6b).
+            Some(Reach::Pdf { .. }) => {
+                "The provider may take too long to render the PDF, which only shows when the program runs"
+            }
             _ => {
                 "A model may refuse, answer in a shape that doesn't decode, take too long, be cut off or be sent too long a prompt, which only shows when the program runs"
             }
@@ -215,9 +219,12 @@ impl Body<'_> {
             ) => Fallible::Never,
             // How a model answers is a condition of the call, recorded
             // where it is checked (area 21; chunk 5.5v3).
-            Some(Reach::Generate { .. } | Reach::Stream { .. } | Reach::Embed { .. }) => {
-                Fallible::Unknown
-            }
+            Some(
+                Reach::Generate { .. }
+                | Reach::Stream { .. }
+                | Reach::Embed { .. }
+                | Reach::Pdf { .. },
+            ) => Fallible::Unknown,
             Some(Reach::Entity { entity, operation }) => self.entity_fallible(entity, operation),
             Some(Reach::Construct(_) | Reach::Unknown) | None => Fallible::Unknown,
         }
@@ -405,9 +412,18 @@ impl Body<'_> {
             Fallible::Construction(breakable)
                 if matches!(
                     self.facts.reaches.get(&node_key(call.syntax())),
-                    Some(Reach::Generate { .. } | Reach::Stream { .. } | Reach::Embed { .. })
+                    Some(
+                        Reach::Generate { .. }
+                            | Reach::Stream { .. }
+                            | Reach::Embed { .. }
+                            | Reach::Pdf { .. }
+                    )
                 ) =>
             {
+                let label = match self.facts.reaches.get(&node_key(call.syntax())) {
+                    Some(Reach::Pdf { .. }) => "renders a PDF",
+                    _ => "asks a model",
+                };
                 let arms: Vec<String> = breakable
                     .iter()
                     .map(|key| format!("{key}: SomeFailure"))
@@ -416,7 +432,7 @@ impl Body<'_> {
                     &rule::FAILURE_ATTEMPT_REQUIRED,
                     format!("`{written}(...)` can fail at runtime, and nothing handles it"),
                 )
-                .at(span, "asks a model")
+                .at(span, label)
                 .reason(format!(
                     "{}, so the call can fail.",
                     self.model_conditions(call)
@@ -1046,6 +1062,11 @@ impl Body<'_> {
                 .iter()
                 .map(|condition| (condition.word(), condition.word().to_string()))
                 .collect(),
+            // A PDF rendered (area 16, "Documents"; chunk C6b).
+            Some(Reach::Pdf { .. }) => super::document::PDF_CONDITIONS
+                .iter()
+                .map(|condition| (condition.word(), condition.word().to_string()))
+                .collect(),
             Some(Reach::Std(op)) => op
                 .operation()
                 .conditions
@@ -1305,6 +1326,14 @@ impl Body<'_> {
             self.facts.reaches.get(&node_key(call.syntax())),
             Some(Reach::Generate { .. } | Reach::Stream { .. } | Reach::Embed { .. })
         ));
+        // `documents.pdf`'s `timed_out` is a provider that gave no PDF,
+        // an `unavailable` failure as a model's is (chunk C6b).
+        let renders = matches!(attempt.expr(), Some(Expr::CallExpr(call)) if matches!(
+            self.facts.reaches.get(&node_key(call.syntax())),
+            Some(Reach::Pdf { .. })
+        ));
+        self.rendering = renders;
+        let generates = generates || renders;
         let own: Vec<&str> = arms
             .iter()
             .filter(|arm| arm.key != "invalid")
@@ -1539,7 +1568,12 @@ impl Body<'_> {
         if let Some(Expr::CallExpr(call)) = attempt.expr()
             && matches!(
                 self.facts.reaches.get(&node_key(call.syntax())),
-                Some(Reach::Generate { .. } | Reach::Stream { .. } | Reach::Embed { .. })
+                Some(
+                    Reach::Generate { .. }
+                        | Reach::Stream { .. }
+                        | Reach::Embed { .. }
+                        | Reach::Pdf { .. }
+                )
             )
         {
             let conditions = self.model_conditions(&call);
@@ -1832,6 +1866,7 @@ impl Body<'_> {
             "unavailable" if condition == jadpo_std::RuleKey::StorageFull.word() => {
                 "a store with no room for what is put in it"
             }
+            "unavailable" if self.rendering => "a provider that gives no PDF",
             "unavailable" => "a model that gives no answer to use",
             _ => "a value that breaks a type's rules",
         };

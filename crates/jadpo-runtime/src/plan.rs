@@ -135,6 +135,7 @@ impl Loaded {
             connections: &plan.connections,
             providers: Some(&plan.providers),
             ai: plan.ai.as_ref(),
+            documents: plan.documents.as_ref(),
             prompts: Some(&plan.prompts),
             translations: Some(&plan.translations),
             locales: plan.locales.as_ref(),
@@ -200,6 +201,9 @@ pub struct Plan<'a> {
     pub providers: Option<&'a ProviderPlan>,
     /// The connection `ai:` names, and the prompts.
     pub ai: Option<&'a AiPlan>,
+    /// The connection `documents:` names and its package's mapping (area
+    /// 16, "Documents"; chunk C6b).
+    pub documents: Option<&'a jadpo_std::documents::DocumentsPlan>,
     pub prompts: Option<&'a PromptPlan>,
     /// Every message's wording by key, and the locales the application
     /// supports (area 10): what a `translations.<message>` call is written
@@ -267,6 +271,7 @@ impl Plan<'static> {
         connections: &[],
         providers: None,
         ai: None,
+        documents: None,
         prompts: None,
         translations: None,
         locales: None,
@@ -546,6 +551,14 @@ impl<'a> Plan<'a> {
     /// host gives the `ai` fake for, and a native host its driver for.
     pub fn ai_connection(self) -> Option<&'a str> {
         self.ai.map(|ai| ai.connection.as_str())
+    }
+
+    /// The connection `documents:` names (area 16, "Documents"; chunk
+    /// C6b): what a test's host and `jadpo dev` give the placeholder PDF
+    /// for.
+    pub fn documents_connection(self) -> Option<&'a str> {
+        self.documents
+            .map(|documents| documents.connection.as_str())
     }
 
     /// The email connection, whose mail a test's host catches whole (area
