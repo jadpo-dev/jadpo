@@ -884,7 +884,7 @@ pub(crate) fn live_reach<'c>(
             };
             (host, chosen)
         }
-        Address::Unknown => (None, None),
+        Address::Service | Address::Unknown => (None, None),
     };
     let Some(host) = host.filter(|host| !host.is_empty()) else {
         return Err(refused(
