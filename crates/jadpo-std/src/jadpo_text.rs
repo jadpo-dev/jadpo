@@ -61,6 +61,10 @@ pub enum Feature {
     /// chunk C1b): the failures of registering one, on once an entity
     /// has `webhooks:`.
     OutgoingWebhooks,
+    /// Bot protection (area 16, "Bot protection"; chunk C5): the failure
+    /// of a request whose challenge token doesn't pass, on once a route
+    /// is checked.
+    BotCheck,
 }
 
 impl Feature {
@@ -82,6 +86,7 @@ impl Feature {
             Feature::Confirmation => "Confirming a request",
             Feature::Privacy => "Data requests",
             Feature::OutgoingWebhooks => "Outgoing webhooks",
+            Feature::BotCheck => "Bot protection",
         }
     }
 
@@ -102,6 +107,7 @@ impl Feature {
             Feature::Confirmation => "confirmation",
             Feature::Privacy => "privacy",
             Feature::OutgoingWebhooks => "outgoing_webhooks",
+            Feature::BotCheck => "bot_check",
         }
     }
 
@@ -122,10 +128,11 @@ impl Feature {
             Feature::Confirmation => "a route asks for a passkey's confirmation",
             Feature::Privacy => "the application takes data requests",
             Feature::OutgoingWebhooks => "an entity's records register webhook addresses",
+            Feature::BotCheck => "a route checks a challenge token",
         }
     }
 
-    pub const ALL: [Feature; 14] = [
+    pub const ALL: [Feature; 15] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -140,6 +147,7 @@ impl Feature {
         Feature::Confirmation,
         Feature::Privacy,
         Feature::OutgoingWebhooks,
+        Feature::BotCheck,
     ];
 }
 
@@ -274,7 +282,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 68] = [
+pub static MESSAGES: [Message; 69] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -716,6 +724,12 @@ pub static MESSAGES: [Message; 68] = [
         Feature::OutgoingWebhooks,
         "A record has as many webhook addresses as it may.",
         "You have as many webhook addresses as you can. Remove one to add another.",
+    ),
+    failure(
+        "bot_check_failed",
+        Feature::BotCheck,
+        "A request that checks for bots came without a challenge token, or with one its provider didn't pass.",
+        "We couldn't check that you're not a robot. Try again.",
     ),
 ];
 

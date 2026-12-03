@@ -172,6 +172,8 @@ pub enum Given {
     Text(String),
     Int(i64),
     Bool(bool),
+    /// A decimal written out, a bot check's threshold (chunk C5).
+    Decimal(jadpo_std::Num),
     /// Another value, which nothing reads yet.
     Other,
 }
@@ -346,6 +348,8 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
     // Nor does the one `documents:` names, which only `documents.pdf`
     // calls (chunk C6b).
     let documents = crate::documents::written_connection(db, project);
+    // Only the runtime calls the bot check's connection (chunk C5).
+    let checking = crate::bot_check::written_connection(db, project);
     for found in singletons(db, project, "application") {
         for (key, member) in tree::members(found.list.clone()) {
             if name_text(&key).as_deref() != Some("connections") {
@@ -372,7 +376,8 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
                     emailed: emailed.as_deref() == Some(connection.as_str())
                         || bulk.as_deref() == Some(connection.as_str())
                         || publishing.contains(&connection)
-                        || documents.as_deref() == Some(connection.as_str()),
+                        || documents.as_deref() == Some(connection.as_str())
+                        || checking.as_deref() == Some(connection.as_str()),
                 };
                 let Some(home) = reader.package(package, &homes, &mut out.problems) else {
                     continue;
@@ -957,7 +962,7 @@ fn setting_default(
                 decimal: false,
             }),
         ) if value.scale == 0 => i64::try_from(value.mantissa).ok().map(Given::Int),
-        (Prim::Decimal, Some(Const::Number { .. })) => Some(Given::Other),
+        (Prim::Decimal, Some(Const::Number { value, .. })) => Some(Given::Decimal(value)),
         (Prim::Bool, Some(Const::Bool(flag))) => Some(Given::Bool(flag)),
         (Prim::Duration, Some(Const::Duration(_))) => Some(Given::Other),
         _ => None,
@@ -1048,9 +1053,9 @@ struct Reader<'a> {
     connection: &'a str,
     name_span: Span,
     domains: &'a [String],
-    /// Whether `email:` or `publishing:` names this connection, which then
-    /// needs no `domains:` (area 16, "The connection"; chunk 7.8d; chunk
-    /// J5b).
+    /// Whether `email:`, `publishing:`, `documents:` or `bot_check:` names this
+    /// connection, which then needs no `domains:` (area 16, "The
+    /// connection"; chunks 7.8d, J5b and C5).
     emailed: bool,
 }
 
@@ -1800,6 +1805,7 @@ impl Reader<'_> {
                 .map(Given::Int)
                 .unwrap_or(Given::Other),
             Some(Const::Bool(flag)) => Given::Bool(flag),
+            Some(Const::Number { value, .. }) => Given::Decimal(value),
             _ => Given::Other,
         }
     }

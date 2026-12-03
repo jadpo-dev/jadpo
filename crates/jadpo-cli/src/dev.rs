@@ -1326,11 +1326,24 @@ pub fn serve_unwatched_to(
         let rendering: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
             jadpo_runtime::documents::PlaceholderDocuments::new(Rc::clone(&fakes)),
         );
+        // Every bot check passes through the local driver (area 16, "Bot
+        // protection"; chunk C5); the package's own operations stay faked.
+        let bots: Rc<dyn jadpo_runtime::capability::Capability> = Rc::new(
+            jadpo_runtime::bot_check::LocalBotChecks::new(Some(Rc::clone(&fakes))),
+        );
         let host = jadpo_runtime::capability::Faked::new(native).choosing(
-            vec![catcher, fakes, publish, searching, rendering],
+            vec![catcher, fakes, publish, searching, rendering, bots],
             move |connection| {
                 let current = lock_current(&chosen);
                 let plan = current.plan();
+                if plan
+                    .routes()
+                    .bot_check
+                    .as_ref()
+                    .is_some_and(|checking| checking.connection == connection)
+                {
+                    return Some(5);
+                }
                 // Every kind of mail is caught, bulk mail's with the rest
                 // (chunk L2e).
                 if plan

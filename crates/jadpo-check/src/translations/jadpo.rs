@@ -54,6 +54,10 @@ pub fn api_features(db: &dyn Db, project: Project, api: &str) -> BTreeSet<Featur
     if routes.iter().any(|route| route.confirm) {
         out.insert(Feature::Confirmation);
     }
+    // A route that checks a challenge token (area 16; chunk C5).
+    if routes.iter().any(|route| route.bot_check) {
+        out.insert(Feature::BotCheck);
+    }
     let methods = crate::routes::apis::accepted_methods(db, project, api);
     let users = methods
         .iter()
@@ -123,6 +127,13 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
         if !magic.generate_routes {
             out.insert(Feature::MagicLinkRoutes);
         }
+    }
+    // Jadpo's own magic-link and data requests are checked once
+    // `bot_check:` names a connection (area 16; chunk C5).
+    if crate::bot_check::settings(db, project).connection.is_some()
+        && (out.contains(&Feature::MagicLink) || out.contains(&Feature::Privacy))
+    {
+        out.insert(Feature::BotCheck);
     }
     out
 }

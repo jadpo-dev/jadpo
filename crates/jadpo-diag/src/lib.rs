@@ -140,6 +140,8 @@ rules! {
         "An API in `apis:` has a setting an API doesn't take";
     BATCHES_UNAVAILABLE: "batches.unavailable", area 14, Error, Human,
         "The app's batch runs couldn't be read or cancelled in their database, because it can't be reached or has no table for them yet";
+    BOT_CHECK_SETTINGS_INVALID: "bot_check.settings_invalid", area 16, Error, Agent,
+        "An application's `bot_check:`, or a route's, is invalid, or a route asks for a check with no connection to make it";
     CALL_PRODUCTION_REFUSED: "call.production_refused", area 14, Error, Human,
         "A query or action was run with `jadpo call` against a database that isn't on this machine, which may be production";
     CALL_UNAVAILABLE: "call.unavailable", area 14, Error, Human,
