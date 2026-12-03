@@ -540,7 +540,15 @@ shape match on the recorded fields. It decides the field as a backfill in
 Jadpo whose code digest is the conversion's, so the SQL is an ordinary
 one, and the plan carries the `Swap` in place of a callable; the runner
 reads each part from its member by the part's text reader and writes it
-as any backfill's value. Each standard type's data entry carries the
+as any backfill's value. The `Swap`'s `held` says where the old column
+holds it (chunk Q19): the object itself; text, read whole by the
+standard type's reader; or inside a structured value kept as JSON, at
+the places a `Within` names, found by walking the old and new recorded
+shapes together. That last is decided as the rewrite a `backfill:` gives
+a structured field, and the plan numbers the standard type's codec in
+the JSON table, so the runner converts each object where it is, writes
+it by that codec, and reads the whole value by the field's codec before
+it is kept. Each standard type's data entry carries the
 `release` that added it, which the clash names.
 
 **Renaming.** `jadpo_check::rename` is `jadpo rename`'s code and the

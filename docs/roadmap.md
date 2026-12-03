@@ -661,15 +661,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q15 Clearing only the cache entries a change affects**: area 5, "What a change clears", and its notes, "What a change clears, as built"; area 16, "How a cache is kept"; area 14, "The `build/` folder"; compiler-runtime, "Caches" and "Record caches".
     - [x] **Q17 Totals the runtime keeps**: area 5, "Totals the runtime keeps", and its notes, "Totals the runtime keeps, as built"; area 6, "A one-step update that refuses"; area 9, "What else shows a field"; area 18, "Acceptances"; compiler-runtime §2.6, "The runtime"; `docs/errors/data.total_invalid.md` and `docs/errors/data.total_type.md`.
     - [x] **Q18 Backfills held to rules, and money backfilled**: area 5, "Rules across an entity's fields" and "How a backfill runs", and its notes, "Backfills held to rules across an entity's fields, as built"; area 19, "Storing money", and its notes, "A new required amount of money, as built".
-    - [ ] **Q19 The rest of a swap under stored data** `opus · high` after
-      Q18: area 19, "Swap to the standard type"; area 5, "Changing a
-      column's type" and "Computed backfills". A swapped type held inside a
-      value stored as JSON, such as a `List<Slot>`, converted by the
-      migration in place of the refusal, and one held in a column of its own
-      converted through the `backfill:` any column changing type takes. Done
-      when `jadpo fix`'s swap of each migrates stored records on PostgreSQL.
-      Rows: area 19, "A swapped type held inside", "Converting a swapped
-      type".
+    - [x] **Q19 The rest of a swap under stored data**: area 19, "Swap to the standard type", and its notes, "The rest of a swap under stored data"; area 5, "Changing a column's type" and "Migrating structured values".
 11. Background work and tests (areas 12 and 13), added by the audit of
     2026-11-08.
     - [x] **J3 Delivery and operator gaps**: area 12, "How long between tries", "Running background work" and "Watching schedules", and its notes; `cli.signal_handler_failed`'s page.

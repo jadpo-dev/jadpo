@@ -800,10 +800,16 @@ impl Decide<'_> {
     /// now is a standard type held by its parts, every one of which the
     /// object's recorded fields give by the shape `type.standard_exists`
     /// matches (or by the part's own name, for a standard type with no
-    /// shape, as a clash's own name gives). `None` for any other change,
-    /// which needs its decision written.
+    /// shape, as a clash's own name gives). Since chunk Q19 also a field
+    /// moving to new columns whose old one held text, and whose type now
+    /// is a standard type with a text form, each value read whole by that
+    /// type's own reader; and a structured field kept as JSON whose old
+    /// shape holds such an object where its shape now holds the standard
+    /// type, each converted in place. `None` for any other change, which
+    /// needs its decision written.
     pub fn swapped(&self, need: &Needed) -> Option<(String, jadpo_std::migration::Swap)> {
-        if need.kind != NeededKind::Backfill || !need.converts {
+        let inside = need.kind == NeededKind::Unreadable;
+        if !inside && (need.kind != NeededKind::Backfill || !need.converts) {
             return None;
         }
         let table = self
@@ -815,6 +821,26 @@ impl Decide<'_> {
         let (column, held) = table.columns.iter().find(|(_, column)| {
             !column.retired && column.field.as_deref() == Some(need.field.as_str())
         })?;
+        if inside {
+            let was = held.allows.as_ref()?.json.as_ref()?;
+            let field = field_model(self.model, &need.entity, &need.field)?;
+            let now = field.allows.json.as_ref()?;
+            return Some((column.clone(), swapped_inside(was, now)?));
+        }
+        if held.sql_type == "text" && held.allows.as_ref().is_none_or(|a| a.json.is_none()) {
+            let field = field_model(self.model, &need.entity, &need.field)?;
+            let entry = self.standard_of(&field.ty)?;
+            entry.text?;
+            return Some((
+                column.clone(),
+                jadpo_std::migration::Swap {
+                    from: "Text".to_string(),
+                    standard: entry.name.to_string(),
+                    parts: Vec::new(),
+                    held: jadpo_std::migration::Held::Text,
+                },
+            ));
+        }
         if held.sql_type != "jsonb" {
             return None;
         }
@@ -831,15 +857,7 @@ impl Decide<'_> {
             return None;
         };
         let field = field_model(self.model, &need.entity, &need.field)?;
-        let standard = match self.lookup.structure(&field.ty) {
-            Ty::Nullable(inner) => match self.lookup.structure(&inner) {
-                Ty::Named(name) | Ty::Opaque(name, _) => name,
-                _ => return None,
-            },
-            Ty::Named(name) | Ty::Opaque(name, _) => name,
-            _ => return None,
-        };
-        let entry = jadpo_std::standard_type(&standard)?;
+        let entry = self.standard_of(&field.ty)?;
         let parts = recorded_parts(entry, fields, &reads.types)?;
         Some((
             column.clone(),
@@ -847,8 +865,24 @@ impl Decide<'_> {
                 from: from.clone(),
                 standard: entry.name.to_string(),
                 parts,
+                held: jadpo_std::migration::Held::Object,
             },
         ))
+    }
+
+    /// The standard type a field's type is, `?` aside.
+    fn standard_of(&self, ty: &Ty) -> Option<&'static jadpo_std::StandardType> {
+        let name = match self.lookup.structure(ty) {
+            Ty::Nullable(inner) => match self.lookup.structure(&inner) {
+                Ty::Named(name) | Ty::Opaque(name, _) => name,
+                Ty::Prim(builtin) => builtin.name().to_string(),
+                _ => return None,
+            },
+            Ty::Named(name) | Ty::Opaque(name, _) => name,
+            Ty::Prim(builtin) => builtin.name().to_string(),
+            _ => return None,
+        };
+        jadpo_std::standard_type(&name)
     }
 
     /// How `jadpo migrate apply` converts a swapped field (chunk Q7), as a
@@ -1302,7 +1336,144 @@ pub fn swap_digest(swap: &jadpo_std::migration::Swap) -> String {
             member.as_deref().unwrap_or("none")
         ));
     }
+    // Where the old column holds it (chunk Q19); a swap held as the object
+    // itself keeps the digest chunk Q7 gave it.
+    match &swap.held {
+        jadpo_std::migration::Held::Object => {}
+        jadpo_std::migration::Held::Text => text.push_str("\nheld as text"),
+        jadpo_std::migration::Held::Inside { within, .. } => {
+            text.push_str(&format!("\nheld inside {within:?}"));
+        }
+    }
     jadpo_graph::migration::section_digest(&text)
+}
+
+/// The swap inside a structured value kept as JSON (chunk Q19): where the
+/// shape the snapshot before records (`was`) holds an application's object
+/// and the shape now (`now`) holds, at the same place, a standard object
+/// whose parts its recorded fields give (as [`recorded_parts`] matches
+/// them). Walked through options, lists, sets, maps' values, objects'
+/// members and enums' variants by the names they are stored under. `None`
+/// when there is no such place, when two places hold different swaps, or
+/// when the walk meets a type that holds itself, whose depth no walk of
+/// the shapes can follow: such a value is checked and refused while one
+/// doesn't read, as before.
+fn swapped_inside(
+    was: &jadpo_graph::stored_json::Reads,
+    now: &jadpo_graph::stored_json::Reads,
+) -> Option<jadpo_std::migration::Swap> {
+    use jadpo_graph::stored_json::{Named, Shape};
+    use jadpo_std::migration::{Held, Within};
+
+    type Found = Option<(String, &'static str, Vec<(String, Option<String>)>)>;
+    struct Walk<'r> {
+        was: &'r jadpo_graph::stored_json::Reads,
+        now: &'r jadpo_graph::stored_json::Reads,
+        found: Found,
+        mixed: bool,
+        seen: Vec<(String, String)>,
+        recursive: bool,
+    }
+    impl Walk<'_> {
+        fn members(
+            &mut self,
+            was: &BTreeMap<String, Shape>,
+            now: &BTreeMap<String, Shape>,
+        ) -> Vec<(String, Within)> {
+            let mut out = Vec::new();
+            for (member, shape) in was {
+                if let Some(then) = now.get(member)
+                    && let Some(within) = self.shape(shape, then)
+                {
+                    out.push((member.clone(), within));
+                }
+            }
+            out
+        }
+
+        fn shape(&mut self, was: &Shape, now: &Shape) -> Option<Within> {
+            match (was, now) {
+                (Shape::Optional(was), Shape::Optional(now)) => {
+                    self.shape(was, now).map(|w| Within::Optional(Box::new(w)))
+                }
+                (Shape::List { item: was, .. }, Shape::List { item: now, .. }) => {
+                    self.shape(was, now).map(|w| Within::Items(Box::new(w)))
+                }
+                (Shape::Map { value: was, .. }, Shape::Map { value: now, .. }) => {
+                    self.shape(was, now).map(|w| Within::Values(Box::new(w)))
+                }
+                (Shape::Named(from), Shape::Value(scalar)) => {
+                    let Some(Named::Object { fields, .. }) = self.was.types.get(from) else {
+                        return None;
+                    };
+                    let entry = jadpo_std::standard_type(&scalar.ty)?;
+                    let parts = recorded_parts(entry, fields, &self.was.types)?;
+                    let swap = (from.clone(), entry.name, parts);
+                    match &self.found {
+                        Some(found) if *found != swap => self.mixed = true,
+                        _ => self.found = Some(swap),
+                    }
+                    Some(Within::Here)
+                }
+                (Shape::Named(was), Shape::Named(now)) => {
+                    let pair = (was.clone(), now.clone());
+                    if self.seen.contains(&pair) {
+                        self.recursive = true;
+                        return None;
+                    }
+                    self.seen.push(pair);
+                    let within = match (self.was.types.get(was), self.now.types.get(now)) {
+                        (
+                            Some(Named::Object { fields: was, .. }),
+                            Some(Named::Object { fields: now, .. }),
+                        ) => {
+                            let members = self.members(was, now);
+                            (!members.is_empty()).then_some(Within::Members(members))
+                        }
+                        (
+                            Some(Named::Enum { variants: was }),
+                            Some(Named::Enum { variants: now }),
+                        ) => {
+                            let mut out = Vec::new();
+                            for (variant, fields) in was {
+                                if let (Some(was), Some(Some(now))) = (fields, now.get(variant)) {
+                                    let members = self.members(was, now);
+                                    if !members.is_empty() {
+                                        out.push((variant.clone(), members));
+                                    }
+                                }
+                            }
+                            (!out.is_empty()).then_some(Within::Variants(out))
+                        }
+                        _ => None,
+                    };
+                    self.seen.pop();
+                    within
+                }
+                _ => None,
+            }
+        }
+    }
+
+    let mut walk = Walk {
+        was,
+        now,
+        found: None,
+        mixed: false,
+        seen: Vec::new(),
+        recursive: false,
+    };
+    let within = walk.shape(&was.shape, &now.shape)?;
+    let (from, standard, parts) = walk.found.take()?;
+    if walk.mixed || walk.recursive {
+        return None;
+    }
+    Some(jadpo_std::migration::Swap {
+        from,
+        standard: standard.to_string(),
+        parts,
+        held: Held::Inside { within, number: 0 },
+    })
 }
 
 /// Each part of the standard type `entry` with the member of a recorded
