@@ -711,14 +711,13 @@ pub(crate) fn logged_fault(event: &Value, target: &str, commit: &str) {
 /// E0e): built from the shop's first commit, it answers the overflowing
 /// order 500 and logs the fault with its `.jadpo` frames; after the code
 /// has changed and been renamed, `jadpo incident` explains that line of
-/// its log as area 17 shows.
+/// its log as area 17 shows. The project is in a folder of its own, so
+/// nothing an earlier run kept in its `build/` is read; its build shares
+/// the cache, whose compiled runtime doesn't depend on where it is.
 #[test]
 fn a_native_deployables_fault_is_explained_after_the_code_has_changed() {
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let root = target
-        .parent()
-        .unwrap_or(target)
-        .join("jadpo-compiled/deployable/incident");
+    let dir = tempdir::Dir::new("incident-native");
+    let root = dir.path().to_path_buf();
     project_at(&root, "native");
     let commit = head(&root);
     let args: Vec<String> = ["build", "--json"]
@@ -758,4 +757,33 @@ fn a_native_deployables_fault_is_explained_after_the_code_has_changed() {
     let request = fault["request_id"].as_str().expect("its request");
     let path = fault["path"].as_str().expect("its path");
     assert_eq!(output.stdout, expected(build, &commit, request, path));
+}
+
+/// A build another `jadpo` of this same version kept, as a compiler
+/// rebuilt during development does, isn't taken for this one's: its
+/// build ids can differ, so the commit is rebuilt, and kept again as
+/// this compiler's.
+#[test]
+fn a_build_kept_by_another_compiler_of_this_version_is_rebuilt() {
+    let (dir, commit, build) = shop();
+    let root = dir.path();
+    changed_since(root);
+    let text = format!("{}\n", event(&build, &commit, "native"));
+    let first = explained(root, &text);
+    assert_eq!(first.code, 0, "{}{}", first.stdout, first.stderr);
+    let file = root.join(format!("build/incident/{commit}.json"));
+    let read = || -> Value {
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("kept")).expect("JSON")
+    };
+    let mine = read();
+    assert_eq!(mine["compiler"], VERSION);
+    // What another binary of this version kept: its own build id.
+    let mut other = mine.clone();
+    other["builds"] = serde_json::json!([["shop", "b_000000000000"]]);
+    other["rebuiltBy"] = serde_json::json!(format!("{VERSION}-another"));
+    std::fs::write(&file, format!("{other}\n")).expect("written");
+    let output = explained(root, &text);
+    assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+    assert_eq!(output.stdout, expected(&build, &commit, "req_0b1e5c", PATH));
+    assert_eq!(read(), mine);
 }
