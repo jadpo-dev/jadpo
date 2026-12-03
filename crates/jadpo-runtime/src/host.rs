@@ -472,6 +472,15 @@ pub trait Host {
         None
     }
 
+    /// The address of the service Jadpo runs for connection `connection`
+    /// (area 11, "Services"; chunk K11), as the host that started it hands
+    /// it over: `http://127.0.0.1:<port>` the engine published. `None`
+    /// when this host started none for it.
+    fn service_address(&self, connection: &str) -> Option<String> {
+        let _ = connection;
+        None
+    }
+
     /// Whether every invocation keeps its timeline (area 17, "The request
     /// timeline in `jadpo dev`"; chunk E0): only `jadpo dev`'s host does.
     fn keeps_timelines(&self) -> bool {
@@ -732,6 +741,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn call_log(&self) -> Option<&dyn crate::call_log::CallLog> {
         (**self).call_log()
+    }
+
+    fn service_address(&self, connection: &str) -> Option<String> {
+        (**self).service_address(connection)
     }
 
     fn keeps_timelines(&self) -> bool {

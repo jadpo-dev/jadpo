@@ -403,6 +403,10 @@ pub(crate) fn connection_plan(
             },
             None => Address::Unknown,
         }
+    } else if reach.runs_written && connection.host.is_none() {
+        // A service Jadpo runs, at the address the host hands over (chunk
+        // K11); with `host:` it is already running there.
+        Address::Service
     } else {
         connection
             .host
@@ -505,6 +509,16 @@ pub(crate) fn connection_plan(
         max_concurrent: match (reach.max_concurrent, connection.max_concurrent) {
             (Some(package), Some(own)) => Some(package.min(own)),
             (package, own) => package.or(own),
+        },
+        service: match (&reach.runs, reach.port) {
+            (Some(image), Some(port)) if reach.runs_written && connection.host.is_none() => {
+                Some(jadpo_std::services::ServicePlan {
+                    image: image.clone(),
+                    port,
+                    outbound: connection.outbound.clone(),
+                })
+            }
+            _ => None,
         },
     }
 }

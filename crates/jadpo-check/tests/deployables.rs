@@ -385,7 +385,7 @@ const PDF: &[(&str, &str)] = &[
     ),
     (
         "shared/providers/acme_pdf/v1/provider.jadpo",
-        "/// Acme's PDF service, run beside the app.\nprovider {\n    protocol: Protocol.json_http\n    runs: {\n        image: \"acme/pdf:1\"\n        port: 3000\n    }\n}\n",
+        "/// Acme's PDF service, run beside the app.\nprovider {\n    protocol: Protocol.json_http\n    runs: {\n        image: \"acme/pdf:1@sha256:4a2b7c1e9d0f3a5b6c8d7e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b\"\n        port: 3000\n    }\n}\n",
     ),
     (
         "shared/providers/acme_pdf/v1/types/page_text.jadpo",

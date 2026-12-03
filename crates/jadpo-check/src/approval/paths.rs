@@ -187,11 +187,11 @@ fn target(view: &View<'_>, need: &Need) -> Option<Target> {
             })
         }
         change if change.ends_with("_declined") => callable_named(subject),
-        "NetworkChange.host_added" | crate::provider_erasure::DATA_STAYS => {
-            Some(Target::Connection {
-                name: subject.to_string(),
-            })
-        }
+        "NetworkChange.host_added"
+        | "PackageChange.service_image"
+        | crate::provider_erasure::DATA_STAYS => Some(Target::Connection {
+            name: subject.to_string(),
+        }),
         "PackageChange.git_source" => Some(Target::Package {
             name: subject.to_string(),
         }),

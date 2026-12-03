@@ -408,10 +408,15 @@ that ran more than one query, or a query no index serves, is flagged on
 its line ([The request timeline in
 `jadpo dev`](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)).
 
-Not built yet:
-
-- `jadpo dev` starting the services the app's connections declare
-  ([External services](11-integrations.md)).
+**Services.** Each connection to a package Jadpo runs as a container
+(`runs:`) gets its service, started through the container engine the
+machine has once its image is accepted, and its calls go to it rather than
+a fake; `--fake <connection>` keeps them faked and starts nothing. The
+ready screen's `services` row gives each one's address on this machine, or
+why it isn't running, with an alert saying what to do: accept its image,
+or install and start Docker Desktop or Podman. Saves keep the services in
+step, and stopping removes them ([How `jadpo dev` runs a
+service](11-integrations.md#how-jadpo-dev-runs-a-service)).
 
 ### `jadpo ci`
 
@@ -2187,7 +2192,7 @@ Shows the provider calls `jadpo dev` made, faked or real. It takes
 
 - `jadpo calls` is a table of the last 500 calls, oldest first, each with
   its id, operation, source (`generated`, `scripted`, `sandbox`,
-  `recording`), how it ended, its time and its request, then a footer and
+  `recording`, `service`), how it ended, its time and its request, then a footer and
   one hint.
 - `calls show <id>` prints one call in full, laid out: what was sent,
   never its headers, and what came back.
@@ -4192,7 +4197,7 @@ one that does. Every deployable's tick deletes what has expired, which
 any instance may.
 
 A package's `provider.jadpo` has a `runs:` of its own, for a container, which
-isn't built yet and [is a different thing](11-integrations.md#two-words-that-mean-two-things).
+[is a different thing](11-integrations.md#two-words-that-mean-two-things).
 
 ### `target:`, what it is built for
 
