@@ -1,0 +1,4 @@
+/// One field's exact text.
+public type TermFilter = Object {
+    term: Map<Text, Text>
+}

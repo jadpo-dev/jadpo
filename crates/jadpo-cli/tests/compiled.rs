@@ -873,6 +873,11 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
                 .expect("it checks"),
         ),
         (
+            "a search in an engine".into(),
+            corpus_project(&crate::search_engines::files(), "compiled-search-engines")
+                .expect("it checks"),
+        ),
+        (
             "ai calls kept".into(),
             corpus_project(&crate::kept_ai_calls::files(), "compiled-kept-ai-calls")
                 .expect("it checks"),

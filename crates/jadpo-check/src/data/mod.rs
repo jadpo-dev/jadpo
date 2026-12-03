@@ -701,6 +701,9 @@ pub struct EntitySpans {
     /// Q9b): where its `cache` node is placed and the problems of its
     /// policy are reported.
     pub caches: Option<Span>,
+    /// Its search's `store:` value, when it names an engine's connection
+    /// (area 16, "An engine instead of PostgreSQL"; chunk C4).
+    pub search_store: Option<Span>,
 }
 
 /// Where an entity kept in Redis declares what only a database keeps
@@ -808,6 +811,7 @@ pub fn entity_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> O
             audit: None,
             audit_retention: None,
             caches: None,
+            search_store: None,
         },
         retentions: Vec::new(),
         out: Vec::new(),
@@ -1426,6 +1430,7 @@ impl Reader<'_> {
                 &member,
                 &key_span,
                 &mut self.out,
+                &mut self.spans.search_store,
             );
         }
         // Names the database keeps (area 5, "Storage types").
@@ -3735,10 +3740,45 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             })
             .tables;
         let within = crate::policy::unique_within(db, project, &entity.name);
-        tables.insert(
-            entity.table.clone(),
-            table_of(entity, &by_name, within.as_deref(), totals),
-        );
+        let mut table = table_of(entity, &by_name, within.as_deref(), totals);
+        // What an engine keeps of its records, whose changes a trigger
+        // notes for it, and the table it notes them in (area 16, "An
+        // engine instead of PostgreSQL"; chunk C4).
+        if let Some(search) = entity
+            .search
+            .as_ref()
+            .filter(|search| search.store.is_some())
+        {
+            let tenancy = crate::policy::entity_policy(
+                db,
+                project,
+                crate::lookups::Name::new(db, entity.name.clone()),
+            )
+            .as_ref()
+            .and_then(|policy| policy.tenancy.as_ref().map(|tenancy| tenancy.via.clone()))
+            .filter(|via| via != "id");
+            let borns: Vec<String> = search
+                .fields
+                .iter()
+                .chain(tenancy.iter())
+                .filter_map(|name| entity.fields.iter().find(|field| &field.name == name))
+                .map(|field| field.born.clone())
+                .collect();
+            for column in table.columns.values_mut() {
+                if column
+                    .field
+                    .as_ref()
+                    .is_some_and(|born| borns.contains(born))
+                {
+                    column.searched = true;
+                }
+            }
+            tables.insert(
+                system::SEARCH_PENDING.table.to_string(),
+                columns::system_table(&system::SEARCH_PENDING),
+            );
+        }
+        tables.insert(entity.table.clone(), table);
     }
     derived_indexes(db, project, model, &mut schema);
     // Batch runs live in the store each run's query reads, beside the
@@ -4651,6 +4691,7 @@ fn table_of(
                     retired: false,
                     sealed: field.sealed.is_some(),
                     version: field.version(),
+                    searched: false,
                     allows: Some(allows),
                     comment: match entry {
                         Some(entry) => entry.part_comment(at),
@@ -4841,6 +4882,7 @@ fn table_of(
                 retired: false,
                 sealed: false,
                 version: false,
+                searched: false,
                 allows: None,
                 comment: None,
                 generated: Some(jadpo_sql::search::document(search.language, &columns)),
@@ -4890,6 +4932,7 @@ fn table_of(
                 generated: None,
                 sealed: false,
                 version: false,
+                searched: false,
                 total: None,
                 default: None,
             },
