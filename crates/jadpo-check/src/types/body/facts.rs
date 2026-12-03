@@ -125,6 +125,9 @@ pub(crate) enum Reach {
     },
     /// `prompts.render(prompt)` (area 21): the prompt's name.
     Prompt(String),
+    /// `documents.html(document, locale:)` (area 16, "Documents"; chunk
+    /// C6): the key of the document's template's callable.
+    Document(jadpo_graph::Key),
     /// `flags.<name>(<tenant id>)`, a flag decided by tenant read for the
     /// tenant named (area 16, "A flag for each tenant"; chunk B17): the
     /// flag's name.

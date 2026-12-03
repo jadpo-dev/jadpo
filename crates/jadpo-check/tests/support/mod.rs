@@ -11,9 +11,9 @@ use jadpo_db::{Database, File, Layout, Project, Record};
 /// project its access and network records, as `jadpo records update` would
 /// write them.
 pub fn project(db: &Database, layout: Layout, files: &[(&str, &str)]) -> Project {
-    // An email's templates are read as records, as the loader reads them
-    // (area 16).
-    let template = |path: &str| layout == Layout::Project && jadpo_db::is_email_template(path);
+    // An email's and a document's templates are read as records, as the
+    // loader reads them (area 16).
+    let template = |path: &str| layout == Layout::Project && jadpo_db::is_template(path);
     let templates: Vec<Record> = files
         .iter()
         .filter(|(path, _)| template(path))
@@ -150,19 +150,24 @@ pub fn project_with_migrated_records(
 /// order, as `jadpo_db::load` lists them: only the order the inputs were
 /// made in differs.
 pub fn project_in_path_order(db: &Database, layout: Layout, files: &[(&str, &str)]) -> Project {
+    // An email's and a document's templates are read as records, as the
+    // loader reads them (area 16).
+    let template = |path: &str| layout == Layout::Project && jadpo_db::is_template(path);
     let mut inputs: Vec<File> = files
         .iter()
+        .filter(|(path, _)| !template(path))
         .map(|(path, text)| File::new(db, path.to_string(), text.to_string()))
         .collect();
     inputs.sort_by(|a, b| a.path(db).cmp(b.path(db)));
-    Project::new(
-        db,
-        inputs,
-        Vec::new(),
-        layout,
-        Default::default(),
-        Vec::new(),
-    )
+    let records: Vec<Record> = files
+        .iter()
+        .filter(|(path, _)| template(path))
+        .map(|(path, text)| Record {
+            path: path.to_string(),
+            text: Ok(text.to_string()),
+        })
+        .collect();
+    Project::new(db, inputs, Vec::new(), layout, Default::default(), records)
 }
 
 /// Each problem as `path rule: message`, but `data.personal_unread`: these

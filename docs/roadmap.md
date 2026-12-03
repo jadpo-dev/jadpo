@@ -401,15 +401,7 @@ work below (Richard, 2026-11-08).
      a good one through a package's fake on both executors.
      Rows: area 16, "Bot protection"; area 1, "`application { }`'s
      sections"; area 13, "Integration fakes"; area 17, "`jadpo approval`".
-   - [ ] **C6 Documents rendered to HTML** `opus · high`: area 16,
-     "Documents"; area 1, "The layout in detail"; area 2, "Other built-in
-     types". The `Document` base, a domain's `documents/` folder with each
-     document's `.html` template under the email template rules,
-     `shared/documents/layout.html` or `documents: { layout: }`, wording in
-     the locale given, and `documents.html(document, locale:)`. Done when an
-     invoice document renders to the same HTML interpreted and compiled.
-     Rows: area 16, "Documents"; area 2, "`OAuthGrant` and the `Document`
-     base"; area 1, "Root, domains and their folders".
+   - [x] **C6 Documents rendered to HTML**: area 16, "Documents", and its notes, "Documents rendered to HTML, as built"; area 1, "Domains"; area 2, "Other built-in types"; compiler-runtime, "Documents rendered to HTML".
    - [ ] **C6b Documents as PDFs** `opus · high` after C6: area 16,
      "Documents"; area 11, "How a package provides a capability" and
      "Proving a package works"; area 13, "Provider calls and capabilities in

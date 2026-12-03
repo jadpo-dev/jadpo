@@ -489,13 +489,15 @@ the page that covers each:
 | `privacy:` | Where the erasure log is kept, and the data requests people make, with their routes and emails | [Data requests](15-personal-data.md#data-requests) |
 | `telemetry:` | Where traces, metrics and logs are sent | [Telemetry](16-built-in-services.md#telemetry) |
 
-Four more aren't built yet: `bot_check:`
-([Bot protection](16-built-in-services.md#bot-protection)), `documents:`
-([Documents](16-built-in-services.md#documents)), `grants:`
+Three more aren't built yet: `bot_check:`
+([Bot protection](16-built-in-services.md#bot-protection)), `grants:`
 ([OAuth grants](11-integrations.md#oauth-grants)) and
 `scanning:` ([Image variants and scanning](16-built-in-services.md#image-variants-and-scanning)). Each is
 `toolchain.not_built_yet` where it is written, since accepting it would
-read as a protection or a service the app doesn't have.
+read as a protection or a service the app doesn't have. `documents:`
+([Documents](16-built-in-services.md#documents)) names the document
+layout; its `connection:`, which makes PDFs, isn't built yet and is
+`toolchain.not_built_yet` the same way.
 
 Any other section is `semantic.application_section_unknown`, so a
 misspelt setting meant to protect the app is never dropped without a word.
@@ -558,9 +560,6 @@ a person's [acceptance](18-records-and-manifest.md#acceptances),
 A domain renamed with `jadpo domain rename` keeps its identity, so it
 needs `billing: DomainChange.renamed`; one renamed by hand, by moving its
 folder, shows as one created.
-
-Not built yet: the `documents` capability, so until it is, a file in
-`documents/` is `layout.unknown_location`.
 
 ## Files and names
 <!-- topic: files-and-names -->
@@ -1197,7 +1196,7 @@ The compiler builds this layout, with each rule's real output under
 
 | Feature | Status |
 |---|---|
-| Root, domains and their folders | Partly built: a file where the layout has no place for it is `layout.unknown_location`, and a declaration in the wrong folder `layout.wrong_folder`; a folder or file with no `app.jadpo` above it is checked as loose files. A domain created or renamed needs an [acceptance](18-records-and-manifest.md#acceptances), and [`jadpo domain rename`, `split` and `merge`](14-tooling.md#jadpo-domain) move one. Not built yet: the `documents` capability, so a file in `documents/` is `layout.unknown_location` until it is. |
+| Root, domains and their folders | Built: a file where the layout has no place for it is `layout.unknown_location`, and a declaration in the wrong folder `layout.wrong_folder`; a folder or file with no `app.jadpo` above it is checked as loose files. A domain created or renamed needs an [acceptance](18-records-and-manifest.md#acceptances), and [`jadpo domain rename`, `split` and `merge`](14-tooling.md#jadpo-domain) move one. A domain's `documents/` holds its documents and their templates, and `shared/documents/` the document layout ([Documents](16-built-in-services.md#documents)). |
 | Files and names | Built: one primary declaration per file, named after it; names unique project-wide; the round-trip and folded-collision rules, with the exception for a type folding to its callable's name. |
 | Names per domain | Built: private functions and types unique only within their domain, each domain's code reading its own; their identity keys carrying the domain, with promotion to `shared/` writing a registry line; `semantic.duplicate_declaration` saying copy or clash and listing the names in use with the same words; `jadpo rename` refusing a name in use ([`jadpo rename`](14-tooling.md#jadpo-rename)). |
 | Order independence | Built: declaration and file order never matter. |
@@ -1210,9 +1209,9 @@ The compiler builds this layout, with each rule's real output under
 | Imports | Built: `use <folder> { Names }` and `use <domain>`, with `import.missing`, `import.unknown`, `import.unused`, `import.unneeded` and `import.duplicate`; `jadpo fmt` adds, removes and sorts imports, `jadpo fmt --layout` makes promotion moves, and go to definition works from every use of a name, a `use` line's included. |
 | A file holds only what its primary declaration uses | Built: `layout.unused_declaration` for a supporting declaration the primary declaration doesn't use, directly or through one another. |
 | Definition before use | Built: `jadpo fmt` writes each file's declarations before the first one that uses them, and `jadpo fmt --check` fails on a file out of that order. |
-| Referenced assets | Built: `layout.asset_unreferenced` for a file in `domains/` or `shared/` that isn't Jadpo and that no declaration refers to, with the ways [Built-in services](16-built-in-services.md#email) and [AI](21-ai.md) refer to one ([Tests and other files](#tests-and-other-files)). Each way still to be built, such as documents' templates and search mappings, refers to its files when it is. |
+| Referenced assets | Built: `layout.asset_unreferenced` for a file in `domains/` or `shared/` that isn't Jadpo and that no declaration refers to, with the ways [Built-in services](16-built-in-services.md#email) and [AI](21-ai.md) refer to one ([Tests and other files](#tests-and-other-files)). A document's template and the document layout are read as templates are ([Documents](16-built-in-services.md#documents)). Each way still to be built, such as search mappings, refers to its files when it is. |
 | Jadpo version | Built: `application { jadpo: "X.Y" }`, with `toolchain.version_newer` refusing a project on a later line, `toolchain.version_older` one on an earlier line, each naming the release to install, and `toolchain.version_invalid`; the installed `jadpo` runs the release the line or `jadpo.lock`'s pin names ([Which jadpo runs](14-tooling.md#which-jadpo-runs)). `jadpo new` writes the line of the `jadpo` that ran it. |
-| `application { }`'s sections | Partly built: the one list of sections ([What `application { }` holds](#what-application---holds)), `semantic.application_section_unknown` for any other, with the edit to the section a near miss meant. Not built yet: the four more it names, each `toolchain.not_built_yet` where it is written. |
+| `application { }`'s sections | Partly built: the one list of sections ([What `application { }` holds](#what-application---holds)), `semantic.application_section_unknown` for any other, with the edit to the section a near miss meant. Not built yet: the three more it names, and `documents:`'s `connection:`, each `toolchain.not_built_yet` where it is written. |
 | Packages | Built: the root `packages/` and `jadpo.lock`, `shared/providers/`, packages checked as `shared/` is, `use packages/<name>`, and the reachable-from-public rule (`visibility.public_reaches_private`) in domains and packages; [External services](11-integrations.md) records the choices. |
 
 ## Errors
