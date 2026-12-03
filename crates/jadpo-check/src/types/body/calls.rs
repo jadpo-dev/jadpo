@@ -611,6 +611,9 @@ impl Body<'_> {
             if head == crate::documents::NAMESPACE && member == "html" {
                 return self.document_html(call, &written);
             }
+            if head == crate::documents::NAMESPACE && member == "pdf" {
+                return self.document_pdf(call, callee, &written);
+            }
             // Nothing else a generated namespace holds is called: `clock.now`
             // is a value, and the rest wait for their areas.
             let span = self.span(callee);

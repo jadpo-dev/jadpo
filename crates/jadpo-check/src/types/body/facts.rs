@@ -128,6 +128,13 @@ pub(crate) enum Reach {
     /// `documents.html(document, locale:)` (area 16, "Documents"; chunk
     /// C6): the key of the document's template's callable.
     Document(jadpo_graph::Key),
+    /// `documents.pdf(document, locale:)` (area 16, "Documents"; chunk
+    /// C6b): the key of the document's template's callable and the
+    /// connection `documents:` names.
+    Pdf {
+        key: jadpo_graph::Key,
+        connection: String,
+    },
     /// `flags.<name>(<tenant id>)`, a flag decided by tenant read for the
     /// tenant named (area 16, "A flag for each tenant"; chunk B17): the
     /// flag's name.

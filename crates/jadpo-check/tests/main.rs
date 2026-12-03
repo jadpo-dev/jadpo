@@ -42,6 +42,7 @@ mod decode_problems;
 mod deployables;
 mod determinism;
 mod documents;
+mod documents_pdf;
 mod domain_names;
 mod email_partials;
 mod encrypted_fields;

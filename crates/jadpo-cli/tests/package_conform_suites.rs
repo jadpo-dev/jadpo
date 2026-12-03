@@ -538,3 +538,110 @@ fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
         "{found:?}"
     );
 }
+
+/// An app rendering its documents to PDFs through the Acme PDF test
+/// package, its own integration (chunk C6b).
+fn pdf_app(test: &str) -> PathBuf {
+    let root = folder(test);
+    let source = package("acme_pdf");
+    for entry in walk(&source) {
+        let relative = entry.strip_prefix(&source).expect("inside");
+        let text = fs::read_to_string(&entry).expect("text");
+        write(
+            &root,
+            &format!("shared/providers/acme_pdf/v1/{}", relative.display()),
+            &text,
+        );
+    }
+    write(
+        &root,
+        "app.jadpo",
+        "application {\n    connections: {\n        pdfs: {\n            package: AcmePdf.v1\n            credential: config.pdf_key\n            host: config.pdf_host\n            paper: \"a4\"\n        }\n    }\n    documents: {\n        connection: pdfs\n    }\n}\n",
+    );
+    write(
+        &root,
+        "config.jadpo",
+        "config {\n    pdf_host: Url\n    pdf_key: Text {\n        secret: true\n    }\n}\n",
+    );
+    checked(&root);
+    root
+}
+
+/// Every file under `from`, in name order.
+fn walk(from: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut entries: Vec<PathBuf> = fs::read_dir(from)
+        .expect("a folder")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
+
+#[test]
+fn acme_pdf_conforms_to_documents_against_its_recordings_and_a_local_fake() {
+    let root = pdf_app("documents");
+    let out = jadpo(&root, &["package", "conform", "acme_pdf", "documents"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "Conformance suite\n  \
+         render        passed                        its HTML sent, the PDF read\n  \
+         unavailable   passed                        a 503 tried again\n\
+         \n\
+         documents conforms: AcmePdf.v1, 2 passed, its recordings and a local fake\n\
+         \n\
+         next: jadpo package conform acme_pdf documents --live  renders one document through the provider's API\n",
+    );
+}
+
+/// The live run renders one document through the connection `documents:`
+/// names: here a provider on this machine. A provider can't be made to
+/// fail on request, so the second case is skipped.
+#[test]
+fn the_live_documents_run_renders_one_document_through_its_connection() {
+    let api = FakeProvider::start();
+    api.answer(200, "{\"pdf\":\"JVBERi0xLjQKJSVFT0YK\"}");
+    let root = pdf_app("documents-live");
+    write(
+        &root,
+        ".env.local",
+        &format!("PDF_KEY=test_key_c6b\nPDF_HOST={}\n", api.url),
+    );
+    let out = jadpo(
+        &root,
+        &[
+            "package",
+            "conform",
+            "acme_pdf",
+            "documents",
+            "--live",
+            "--json",
+        ],
+    );
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        cases(&out),
+        states(&[("render", "passed"), ("unavailable", "skipped")])
+    );
+    let requests = api.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].json()["paper"], "a4");
+    assert!(
+        requests[0].json()["html"]
+            .as_str()
+            .is_some_and(|html| html.contains("Jadpo conformance check")),
+        "{requests:?}"
+    );
+    assert_eq!(
+        requests[0].header("authorization"),
+        Some("Bearer test_key_c6b")
+    );
+}

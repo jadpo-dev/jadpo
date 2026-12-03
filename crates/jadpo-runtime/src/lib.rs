@@ -112,6 +112,7 @@ pub mod crashes;
 mod ctx;
 pub mod deliveries;
 pub mod deployable;
+pub mod documents;
 pub mod effects;
 pub mod email;
 pub mod embed;
