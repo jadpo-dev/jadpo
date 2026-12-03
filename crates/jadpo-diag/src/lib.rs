@@ -254,6 +254,8 @@ rules! {
         "A `jadpo search` command names no action or one it doesn't have, or an entity the project doesn't declare or doesn't search in an engine";
     CLI_SEED_ARGUMENTS: "cli.seed_arguments", area 14, Error, Agent,
         "A `jadpo seed` command names no seed, one the project doesn't have, or more than one";
+    CLI_SERVICES_ARGUMENTS: "cli.services_arguments", area 14, Error, Agent,
+        "A `jadpo services` command names an action it doesn't have, a service the app doesn't run, or an option its action doesn't take";
     CLI_SIGNAL_HANDLER_FAILED: "cli.signal_handler_failed", area 14, Error, Human,
         "SIGTERM and ctrl-c couldn't be watched, so `jadpo dev` runs without them, and a signal ends it at once";
     CLI_SQL_ARGUMENTS: "cli.sql_arguments", area 14, Error, Agent,
@@ -1238,6 +1240,8 @@ rules! {
         "A variable is given a value that nothing ever reads";
     SEMANTIC_WRONG_NAME_KIND: "semantic.wrong_name_kind", area 1, Error, Agent,
         "A name is used as a type or a failure, and it is something else";
+    SERVICES_UNAVAILABLE: "services.unavailable", area 14, Error, Human,
+        "The running app couldn't be asked about its services, because it isn't running on this machine, or couldn't do what was asked of one";
     STEP_CONTEXT: "step.context", area 12, Error, Human,
         "An action makes several changing calls from somewhere a retry can't carry on where it stopped, such as a route whose API doesn't require `Idempotency-Key`";
     STEP_ENCRYPTION_KEY_REQUIRED: "step.encryption_key_required", area 12, Error, Human,

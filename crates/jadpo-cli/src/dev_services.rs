@@ -10,14 +10,20 @@
 //! With no before side to compare with, nothing is judged, as `jadpo check`
 //! judges nothing, and it starts.
 //!
-//! The services are kept in step with the program on every reload, and
-//! everything started is removed when the session ends: a service holds no
-//! data, so nothing is lost.
+//! The services are kept in step with the program on every reload,
+//! supervised while the session runs ([`jadpo_host_native::supervisor`]),
+//! started again when one stops, and everything started is removed when
+//! the session ends: a service holds no data, so nothing is lost. `jadpo
+//! services` asks the session through its control socket (chunk K11b).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use jadpo_host_native::services::{Addresses, Engine, NoEngine, ServiceSpec};
+use jadpo_host_native::control::{Control, Controlled};
+use jadpo_host_native::services::{Addresses, Line, ServiceSpec};
+use jadpo_host_native::supervisor::{Options, Refusal, Status, Supervisor, Wanted};
 use jadpo_interp::Prepared;
 use jadpo_std::services::ServicePlan;
 use jadpo_term::Environment;
@@ -62,16 +68,15 @@ pub(crate) struct Shown {
 pub(crate) struct DevServices {
     root: PathBuf,
     env: Environment,
-    /// The engine, once one is needed and looked for.
-    engine: Option<Result<Engine, NoEngine>>,
     /// The network record on the before side, when there is one.
     before: Option<String>,
     network: String,
     addresses: Addresses,
-    /// Each service started, by connection: what it runs and its
-    /// container's name.
-    running: BTreeMap<String, (ServicePlan, String)>,
-    shown: Vec<Shown>,
+    /// The services started, once one is.
+    supervisor: Option<Arc<Supervisor>>,
+    /// Its control socket, which `jadpo services` asks.
+    control: Option<Control>,
+    shown: Arc<Mutex<Vec<Shown>>>,
 }
 
 impl DevServices {
@@ -87,12 +92,12 @@ impl DevServices {
         DevServices {
             root: root.to_path_buf(),
             env: env.clone(),
-            engine: None,
             before,
             network: network_name(root),
             addresses: Addresses::default(),
-            running: BTreeMap::new(),
-            shown: Vec::new(),
+            supervisor: None,
+            control: None,
+            shown: Arc::default(),
         }
     }
 
@@ -102,43 +107,44 @@ impl DevServices {
     }
 
     /// How each service stands, in order of connection.
-    pub(crate) fn shown(&self) -> &[Shown] {
-        &self.shown
+    pub(crate) fn shown(&self) -> Vec<Shown> {
+        lock(&self.shown).clone()
     }
 
     /// Starts, replaces and removes services so that each connection of
     /// `prepared` to a package Jadpo runs has its own, but those `fake`
     /// names; says whether how they stand changed.
     pub(crate) fn sync(&mut self, prepared: &Prepared, fake: &[String]) -> bool {
-        let wanted: Vec<(String, ServicePlan)> = prepared
+        let wanted: Vec<(String, String, ServicePlan)> = prepared
             .plan()
             .package_connections()
-            .filter_map(|(_, name, plan)| Some((name.to_string(), plan.service.clone()?)))
-            .collect();
-        // Gone, or running something else: removed first.
-        let keep: Vec<String> = self
-            .running
-            .iter()
-            .filter(|(connection, (plan, _))| {
-                !fake.contains(connection)
-                    && wanted.iter().any(|(name, want)| {
-                        name == *connection && want.image == plan.image && want.port == plan.port
-                    })
+            .filter_map(|(_, name, plan)| {
+                Some((
+                    name.to_string(),
+                    plan.package.clone(),
+                    plan.service.clone()?,
+                ))
             })
-            .map(|(connection, _)| connection.clone())
             .collect();
-        let stale: Vec<String> = self
-            .running
-            .keys()
-            .filter(|connection| !keep.contains(connection))
-            .cloned()
-            .collect();
-        for connection in stale {
-            self.stop(&connection);
-        }
         let accepted = self.accepted();
+        // Gone, faked, waiting, or running something else: removed first.
+        if let Some(supervisor) = &self.supervisor {
+            for connection in supervisor.connections() {
+                let keep = !fake.contains(&connection)
+                    && wanted.iter().any(|(name, _, want)| {
+                        *name == connection
+                            && self.accepted_now(name, &want.image, &accepted)
+                            && supervisor.wanted(name).is_some_and(|held| {
+                                held.spec.image == want.image && held.spec.port == want.port
+                            })
+                    });
+                if !keep {
+                    supervisor.forget(&connection);
+                }
+            }
+        }
         let mut shown = Vec::new();
-        for (connection, plan) in wanted {
+        for (connection, package, plan) in wanted {
             let mut entry = Shown {
                 connection: connection.clone(),
                 image: plan.image.clone(),
@@ -154,15 +160,48 @@ impl DevServices {
                     "`{connection}`'s service waits for a person to accept its image, `{}`: once they agree, `jadpo acceptance new <purpose>` writes the acceptance, and a save starts it",
                     plan.image
                 ));
-            } else if let Some((_, container)) = self.running.get(&connection) {
-                let _ = container;
-                entry.address = self.addresses.get(&connection);
             } else {
-                match self.start(&connection, &plan) {
+                let supervisor = self.supervisor();
+                let held = supervisor.wanted(&connection).is_some();
+                let started = if held {
+                    supervisor
+                        .brief(&connection)
+                        .map_err(|refusal| (refusal.code, refusal.message))
+                        .and_then(|status| match status.alert {
+                            // Failed to start, and tried again meanwhile.
+                            Some(alert) if status.state == "failed" => {
+                                Err(("engine".to_string(), alert))
+                            }
+                            _ => Ok(status.address.unwrap_or_default()),
+                        })
+                } else {
+                    supervisor
+                        .want(Wanted {
+                            connection: connection.clone(),
+                            package,
+                            spec: ServiceSpec {
+                                name: format!("{}-{connection}", self.network),
+                                image: plan.image.clone(),
+                                port: plan.port,
+                                network: self.network.clone(),
+                                alias: connection.clone(),
+                                labels: self.labels(Some(&connection)),
+                            },
+                        })
+                        .map_err(|refusal| (refusal.code, refusal.message))
+                };
+                match started {
                     Ok(address) => entry.address = Some(address),
-                    Err((state, alert)) => {
-                        entry.state = state;
-                        entry.alert = Some(alert);
+                    Err((code, message)) if code == "no_engine" => {
+                        entry.state = State::NoEngine;
+                        entry.alert = Some(format!(
+                            "`{connection}`'s service isn't running: {}. Install and start Docker Desktop or Podman, then save a file to start it",
+                            message.trim_end_matches(": install and start Docker or Podman")
+                        ));
+                    }
+                    Err((_, message)) => {
+                        entry.state = State::Failed;
+                        entry.alert = Some(message);
                     }
                 }
             }
@@ -181,87 +220,49 @@ impl DevServices {
             }
             shown.push(entry);
         }
-        let changed = shown != self.shown;
-        self.shown = shown;
-        if self.running.is_empty() {
-            self.drop_network();
-        }
+        let mut held = lock(&self.shown);
+        let changed = shown != *held;
+        *held = shown;
         changed
     }
 
     /// Removes every service started, and the network.
     pub(crate) fn stop_all(&mut self) {
-        let started: Vec<String> = self.running.keys().cloned().collect();
-        for connection in started {
-            self.stop(&connection);
-        }
-        self.drop_network();
-    }
-
-    fn engine(&mut self) -> Result<Engine, NoEngine> {
-        if !matches!(self.engine, Some(Ok(_))) {
-            let env = self.env.clone();
-            self.engine = Some(jadpo_host_native::services::find(&|name| {
-                env.var(name).map(str::to_string)
-            }));
-        }
-        self.engine.clone().unwrap_or_else(|| {
-            Err(NoEngine {
-                looked: String::new(),
-            })
-        })
-    }
-
-    fn start(&mut self, connection: &str, plan: &ServicePlan) -> Result<String, (State, String)> {
-        let engine = self.engine().map_err(|missing| {
-            (
-                State::NoEngine,
-                format!(
-                    "`{connection}`'s service isn't running: no container engine answers at {}. Install and start Docker Desktop or Podman, then save a file to start it",
-                    missing.looked
-                ),
-            )
-        })?;
-        let failed = |error: jadpo_host_native::services::EngineError| {
-            (
-                State::Failed,
-                format!("`{connection}`'s service didn't start: {error}"),
-            )
-        };
-        let labels = self.labels(Some(connection));
-        engine
-            .ensure_network(&self.network, &self.labels(None))
-            .map_err(failed)?;
-        engine.ensure_image(&plan.image).map_err(failed)?;
-        let name = format!("{}-{connection}", self.network);
-        let spec = ServiceSpec {
-            name: name.clone(),
-            image: plan.image.clone(),
-            port: plan.port,
-            network: self.network.clone(),
-            alias: connection.to_string(),
-            labels,
-        };
-        let address = engine.run(&spec).map_err(failed)?;
-        self.addresses.set(connection, &address);
-        self.running
-            .insert(connection.to_string(), (plan.clone(), name));
-        Ok(address)
-    }
-
-    fn stop(&mut self, connection: &str) {
-        self.addresses.remove(connection);
-        if let Some((_, name)) = self.running.remove(connection)
-            && let Some(Ok(engine)) = &self.engine
-        {
-            let _ = engine.remove(&name);
+        self.control.take();
+        if let Some(supervisor) = self.supervisor.take() {
+            supervisor.shutdown();
         }
     }
 
-    fn drop_network(&mut self) {
-        if let Some(Ok(engine)) = &self.engine {
-            let _ = engine.remove_network(&self.network);
+    /// The supervisor, and the control socket `jadpo services` asks, made
+    /// once a service is wanted.
+    fn supervisor(&mut self) -> Arc<Supervisor> {
+        if let Some(supervisor) = &self.supervisor {
+            return Arc::clone(supervisor);
         }
+        let env = self.env.clone();
+        let supervisor = Arc::new(Supervisor::new(
+            move || jadpo_host_native::services::find(&|name| env.var(name).map(str::to_string)),
+            &self.network,
+            self.labels(None),
+            self.addresses.clone(),
+            Options {
+                poll: POLL,
+                relay: false,
+            },
+            |_| {},
+        ));
+        let folder =
+            jadpo_host_native::control::folder(&|name| self.env.var(name).map(str::to_string));
+        let socket = jadpo_host_native::control::socket(&folder, &self.network);
+        let controlled: Arc<dyn Controlled> = Arc::new(Development {
+            supervisor: Arc::clone(&supervisor),
+            shown: Arc::clone(&self.shown),
+        });
+        // Another `jadpo dev` of this project answering there keeps it.
+        self.control = Control::open(&socket, controlled).ok();
+        self.supervisor = Some(Arc::clone(&supervisor));
+        supervisor
     }
 
     fn labels(&self, connection: Option<&str>) -> BTreeMap<String, String> {
@@ -328,9 +329,129 @@ impl Drop for DevServices {
     }
 }
 
+/// How often `jadpo dev` checks each service.
+const POLL: Duration = Duration::from_secs(1);
+
+/// `jadpo dev`'s services as its control socket answers for them: those
+/// it runs from the supervisor, and those waiting for a person or faked
+/// as the last reload left them.
+struct Development {
+    supervisor: Arc<Supervisor>,
+    shown: Arc<Mutex<Vec<Shown>>>,
+}
+
+impl Development {
+    /// Why `service` isn't one `jadpo dev` runs, when it isn't.
+    fn not_run(&self, service: &str) -> Option<Refusal> {
+        if self.supervisor.wanted(service).is_some() {
+            return None;
+        }
+        let shown = lock(&self.shown);
+        Some(
+            match shown.iter().find(|entry| entry.connection == service) {
+                Some(entry) if entry.state == State::Faked => Refusal::new(
+                    "not_started",
+                    format!(
+                        "`{service}`'s service is faked: `jadpo dev --fake {service}` starts nothing for it"
+                    ),
+                ),
+                Some(entry) => Refusal::new(
+                    "not_started",
+                    entry
+                        .alert
+                        .clone()
+                        .unwrap_or_else(|| format!("`{service}`'s service isn't running")),
+                ),
+                None => {
+                    let known: Vec<String> = shown
+                        .iter()
+                        .map(|entry| format!("`{}`", entry.connection))
+                        .collect();
+                    Refusal::new(
+                        "unknown_service",
+                        if known.is_empty() {
+                            format!("There is no service `{service}`: the app runs none")
+                        } else {
+                            format!(
+                                "There is no service `{service}`: the app runs {}",
+                                known.join(", ")
+                            )
+                        },
+                    )
+                }
+            },
+        )
+    }
+}
+
+impl Controlled for Development {
+    fn list(&self) -> Vec<Status> {
+        let shown = lock(&self.shown).clone();
+        shown
+            .into_iter()
+            .map(|entry| {
+                if self.supervisor.wanted(&entry.connection).is_some()
+                    && let Ok(mut status) = self.supervisor.status(&entry.connection)
+                {
+                    if entry.state == State::NoEngine && status.state != "running" {
+                        status.state = State::NoEngine.word().to_string();
+                        status.alert = entry.alert;
+                    }
+                    return status;
+                }
+                Status {
+                    connection: entry.connection,
+                    image: entry.image,
+                    state: entry.state.word().to_string(),
+                    address: entry.address,
+                    alert: entry.alert,
+                    ..Status::default()
+                }
+            })
+            .collect()
+    }
+
+    fn act(&self, act: &str, service: &str) -> Result<Status, Refusal> {
+        if let Some(refusal) = self.not_run(service) {
+            return Err(refusal);
+        }
+        match act {
+            "start" => self.supervisor.start(service),
+            "stop" => self.supervisor.stop(service),
+            _ => self.supervisor.restart(service),
+        }
+    }
+
+    fn logs(
+        &self,
+        service: &str,
+        since: Option<f64>,
+        follow: bool,
+        line: &mut dyn FnMut(Option<Line<'_>>) -> bool,
+    ) -> Result<(), Refusal> {
+        if let Some(refusal) = self.not_run(service) {
+            return Err(refusal);
+        }
+        self.supervisor.logs(service, since, follow, line)
+    }
+
+    fn shell(&self, service: &str) -> Result<(String, String), Refusal> {
+        if let Some(refusal) = self.not_run(service) {
+            return Err(refusal);
+        }
+        self.supervisor.container(service)
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The app's private network: `jadpo-<folder>-<8 hex digits of its path>`,
 /// so two apps on one machine, or two checkouts of one, never share one.
-fn network_name(root: &Path) -> String {
+pub(crate) fn network_name(root: &Path) -> String {
     use sha2::Digest as _;
     let folder: String = root
         .file_name()

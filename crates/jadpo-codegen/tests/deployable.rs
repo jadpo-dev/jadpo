@@ -43,6 +43,7 @@ fn plan() -> Plan {
 fn deployable(stores: &BTreeMap<String, Vec<(String, String)>>) -> Deployable<'_> {
     Deployable {
         name: "kiosk",
+        app: "Repair Café",
         host: Host::Native,
         stamp: Stamp {
             build: "b_3c41d07a9e12",
@@ -170,6 +171,9 @@ fn a_build_with_no_commit_says_so() {
     assert!(main.contains("commit: None"), "{main}");
     assert!(main.contains("modified: true"), "{main}");
     assert!(main.contains("stores: &[]"), "{main}");
+    // Its services are named from the app's name and its own (chunk
+    // K11b).
+    assert!(main.contains("qualified: \"repair-caf-kiosk\""), "{main}");
 }
 
 #[test]
