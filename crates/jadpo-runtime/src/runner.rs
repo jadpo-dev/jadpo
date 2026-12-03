@@ -2362,9 +2362,19 @@ impl crate::Backfills for InJadpo<'_> {
             columns(backfill, value, json).map_err(stopped)
         };
         // A swapped field's stored values, converted by their shape (chunk
-        // Q7): no code of its own runs.
+        // Q7): no code of its own runs. One inside a value kept as JSON is
+        // converted where it is and read whole by the field's type now
+        // (chunk Q19).
         if let Some(swap) = &backfill.swap {
-            let values = swapped(swap, rows)?;
+            let values = match (&swap.held, json) {
+                (jadpo_std::migration::Held::Inside { within, number }, Some((codecs, field))) => {
+                    swapped_inside(swap, within, (codecs, *number, field), rows)?
+                }
+                (jadpo_std::migration::Held::Inside { .. }, None) => {
+                    return Err(Unworked::Unavailable);
+                }
+                _ => swapped(swap, rows)?,
+            };
             return values
                 .into_iter()
                 .enumerate()
@@ -2447,20 +2457,96 @@ impl crate::Backfills for InJadpo<'_> {
 
 /// Each of `rows`' values of a field `jadpo fix` swapped for a standard
 /// type (area 19, "Swap to the standard type"; chunk Q7), from its old
-/// column's JSON: each of the standard type's parts read from the member
-/// the swap renamed, by the part's own reader, then kept, checked and
-/// written as any backfill's value is. `NULL` is `none`. Why a value
-/// doesn't convert names the type, the member and the rule, never the
-/// value.
+/// column: from its JSON, each of the standard type's parts read from the
+/// member the swap renamed, by the part's own reader; or, held as text
+/// (chunk Q19), the whole text read by the standard type's own reader;
+/// then kept, checked and written as any backfill's value is. `NULL` is
+/// `none`. Why a value doesn't convert names the type, the member and the
+/// rule, never the value.
 fn swapped(
     swap: &jadpo_std::migration::Swap,
     rows: &[&[SqlValue]],
 ) -> Result<Vec<Value>, crate::Unworked> {
     use crate::Unworked;
     let entry = jadpo_std::standard_type(&swap.standard).ok_or(Unworked::Unavailable)?;
+    let from = &swap.from;
+    let mut out = Vec::with_capacity(rows.len());
+    for (at, row) in rows.iter().enumerate() {
+        let stopped = |reason: String| Unworked::Stopped { at, reason };
+        let value = match (row.first(), &swap.held) {
+            (Some(SqlValue::Null(_)), _) => Value::None,
+            (Some(SqlValue::Text(text)), jadpo_std::migration::Held::Text) => {
+                jadpo_value::standard::parse(text, entry.name).map_err(|_| {
+                    stopped(format!(
+                        "its stored text doesn't read as {} `{}`",
+                        article(entry.name),
+                        entry.name
+                    ))
+                })?
+            }
+            (Some(SqlValue::Json(text)), jadpo_std::migration::Held::Object) => {
+                let json: serde_json::Value = serde_json::from_str(text)
+                    .map_err(|_| stopped(format!("its stored `{from}` isn't JSON")))?;
+                swapped_object(swap, entry, &json).map_err(stopped)?
+            }
+            _ => return Err(stopped(format!("its old column held no stored `{from}`"))),
+        };
+        out.push(value);
+    }
+    Ok(out)
+}
+
+/// One stored object of a swapped type, `json`, as the standard type
+/// `entry` (chunk Q7): each part read from the member the swap renamed;
+/// why not, never the value.
+fn swapped_object(
+    swap: &jadpo_std::migration::Swap,
+    entry: &'static jadpo_std::StandardType,
+    json: &serde_json::Value,
+) -> Result<Value, String> {
+    let from = &swap.from;
     let jadpo_std::standard::Holds::Object(parts) = entry.holds else {
-        return Err(Unworked::Unavailable);
+        return Err(format!("`{}` isn't held by its parts", entry.name));
     };
+    let object = json
+        .as_object()
+        .ok_or_else(|| format!("its stored `{from}` isn't an object"))?;
+    let mut fields = Vec::with_capacity(parts.len());
+    for ((part, member), (_, kind)) in swap.parts.iter().zip(parts) {
+        let held = member.as_ref().and_then(|member| object.get(member));
+        let value = swapped_part(kind, held).map_err(|why| {
+            format!(
+                "its stored `{from}`'s `{}` {why}, so it isn't {} `{}`'s `{part}`",
+                member.as_deref().unwrap_or(part),
+                article(entry.name),
+                entry.name
+            )
+        })?;
+        fields.push((Rc::from(part.as_str()), value));
+    }
+    Ok(Value::Record(Rc::new(jadpo_value::Record {
+        ty: Rc::from(entry.name),
+        fields,
+        omitted: None,
+    })))
+}
+
+/// Each of `rows`' values of a structured field kept as JSON that holds a
+/// swapped type inside (chunk Q19): each object `within` names converted
+/// where it is, as [`swapped_object`] converts one, and written by the
+/// standard type's codec (`standard`); then the whole value read by the
+/// field's type now (`field`), as a request's body is, which holds every
+/// rule inside it. `NULL` is `none`. Why a value doesn't convert names the
+/// type and the rule, and where, never the value.
+fn swapped_inside(
+    swap: &jadpo_std::migration::Swap,
+    within: &jadpo_std::migration::Within,
+    (codecs, standard, field): (crate::JsonCodecs<'_>, u32, u32),
+    rows: &[&[SqlValue]],
+) -> Result<Vec<Value>, crate::Unworked> {
+    use crate::Unworked;
+    let entry = jadpo_std::standard_type(&swap.standard).ok_or(Unworked::Unavailable)?;
+    let codec = codecs.codec_of(standard).ok_or(Unworked::Unavailable)?;
     let from = &swap.from;
     let mut out = Vec::with_capacity(rows.len());
     for (at, row) in rows.iter().enumerate() {
@@ -2468,39 +2554,82 @@ fn swapped(
         let value = match row.first() {
             Some(SqlValue::Null(_)) => Value::None,
             Some(SqlValue::Json(text)) => {
-                let json: serde_json::Value = serde_json::from_str(text)
-                    .map_err(|_| stopped(format!("its stored `{from}` isn't JSON")))?;
-                let object = json
-                    .as_object()
-                    .ok_or_else(|| stopped(format!("its stored `{from}` isn't an object")))?;
-                let mut fields = Vec::with_capacity(parts.len());
-                for ((part, member), (_, kind)) in swap.parts.iter().zip(parts) {
-                    let held = member.as_ref().and_then(|member| object.get(member));
-                    let value = swapped_part(kind, held).map_err(|why| {
-                        stopped(format!(
-                            "its stored `{from}`'s `{}` {why}, so it isn't {} `{}`'s `{part}`",
-                            member.as_deref().unwrap_or(part),
-                            if entry.name.starts_with(['A', 'E', 'I', 'O', 'U']) {
-                                "an"
-                            } else {
-                                "a"
-                            },
-                            entry.name
-                        ))
-                    })?;
-                    fields.push((Rc::from(part.as_str()), value));
+                let mut json: serde_json::Value = serde_json::from_str(text)
+                    .map_err(|_| stopped("its stored value isn't JSON".to_string()))?;
+                let convert = |object: &serde_json::Value| -> Result<serde_json::Value, String> {
+                    let value = swapped_object(swap, entry, object)?;
+                    serde_json::from_str(&codecs.codecs.write_value(codec, &value))
+                        .map_err(|_| format!("its `{}` couldn't be written as JSON", entry.name))
+                };
+                converted_within(within, &mut json, &convert).map_err(stopped)?;
+                let text = json.to_string();
+                if let Some(why) = codecs.unread(field, &text) {
+                    return Err(stopped(format!(
+                        "its stored value, each `{from}` in it converted to {} `{}`, breaks {why}",
+                        article(entry.name),
+                        entry.name
+                    )));
                 }
-                Value::Record(Rc::new(jadpo_value::Record {
-                    ty: Rc::from(entry.name),
-                    fields,
-                    omitted: None,
-                }))
+                codecs.read(field, &text).map_err(stopped)?
             }
             _ => return Err(stopped(format!("its old column held no stored `{from}`"))),
         };
         out.push(value);
     }
     Ok(out)
+}
+
+/// Converts, with `convert`, each object of `json` that `within` names
+/// (chunk Q19). A place the value doesn't have, JSON's `null` where `none`
+/// may be, or a variant it isn't, has nothing to convert; anything else
+/// the field's type then refuses as it reads the whole.
+fn converted_within(
+    within: &jadpo_std::migration::Within,
+    json: &mut serde_json::Value,
+    convert: &dyn Fn(&serde_json::Value) -> Result<serde_json::Value, String>,
+) -> Result<(), String> {
+    use jadpo_std::migration::Within;
+    use serde_json::Value as Json;
+    let members = |members: &[(String, Within)],
+                   object: &mut serde_json::Map<String, Json>|
+     -> Result<(), String> {
+        for (member, within) in members {
+            if let Some(json) = object.get_mut(member) {
+                converted_within(within, json, convert)?;
+            }
+        }
+        Ok(())
+    };
+    match (within, json) {
+        (Within::Here, json) => {
+            let converted = convert(json)?;
+            *json = converted;
+        }
+        (_, Json::Null) => {}
+        (Within::Optional(within), json) => converted_within(within, json, convert)?,
+        (Within::Items(within), Json::Array(items)) => {
+            for item in items {
+                converted_within(within, item, convert)?;
+            }
+        }
+        (Within::Values(within), Json::Object(entries)) => {
+            for value in entries.values_mut() {
+                converted_within(within, value, convert)?;
+            }
+        }
+        (Within::Members(list), Json::Object(object)) => members(list, object)?,
+        (Within::Variants(variants), Json::Object(object)) => {
+            let tag = object.get("tag").and_then(Json::as_str).map(str::to_string);
+            if let Some((_, list)) = variants
+                .iter()
+                .find(|(variant, _)| Some(variant.as_str()) == tag.as_deref())
+            {
+                members(list, object)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// A standard type's part read from the JSON member `held` (chunk Q7):

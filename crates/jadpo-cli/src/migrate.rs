@@ -314,7 +314,7 @@ fn new(call: &Call) -> Reply {
         .collect();
     // Each field `jadpo fix` swapped for a standard type, which the
     // migration converts by its shape with nothing to decide (chunk Q7).
-    let swapped: BTreeMap<String, (String, String)> = needed
+    let swapped: BTreeMap<String, jadpo_std::migration::Swap> = needed
         .iter()
         .filter(|need| {
             !decisions_of
@@ -325,7 +325,7 @@ fn new(call: &Call) -> Reply {
         .filter_map(|need| {
             decisions_of
                 .swapped(need)
-                .map(|(_, swap)| (need.key(), (swap.from, swap.standard)))
+                .map(|(_, swap)| (need.key(), swap))
         })
         .collect();
     let written = match write(
@@ -367,7 +367,7 @@ pub(crate) struct Planned {
     sql: Sql,
     needed: Vec<Needed>,
     pending: usize,
-    swapped: BTreeMap<String, (String, String)>,
+    swapped: BTreeMap<String, jadpo_std::migration::Swap>,
 }
 
 impl Planned {
@@ -406,11 +406,7 @@ pub(crate) fn plan_swap(loaded: &Loaded, purpose: &str) -> Result<Planned, Box<D
         .count();
     let swapped = needed
         .iter()
-        .filter_map(|need| {
-            decide
-                .swapped(need)
-                .map(|(_, swap)| (need.key(), (swap.from, swap.standard)))
-        })
+        .filter_map(|need| decide.swapped(need).map(|(_, swap)| (need.key(), swap)))
         .collect();
     Ok(Planned {
         name: folder_name(set, purpose),
@@ -884,7 +880,7 @@ fn write(
     sql: &Sql,
     needed: &[Needed],
     open: usize,
-    swapped: &BTreeMap<String, (String, String)>,
+    swapped: &BTreeMap<String, jadpo_std::migration::Swap>,
     model: &DataModel,
     lookup: &dyn jadpo_check::types::TypeView,
 ) -> std::io::Result<Written> {
@@ -940,7 +936,7 @@ fn write(
             match open {
                 // Only fields swapped for a standard type, which the
                 // migration converts by their shape (chunk Q7).
-                0 if converted && !optional => {
+                0 if converted && !swapped.is_empty() => {
                     "no decision needed: each stored value is converted to its standard type"
                         .to_string()
                 }
@@ -964,7 +960,7 @@ fn write(
 fn changes_file(
     existing: Option<&str>,
     needed: &[Needed],
-    swapped: &BTreeMap<String, (String, String)>,
+    swapped: &BTreeMap<String, jadpo_std::migration::Swap>,
     model: &DataModel,
     lookup: &dyn jadpo_check::types::TypeView,
 ) -> (String, usize) {
@@ -978,6 +974,28 @@ fn changes_file(
             continue;
         }
         seen.push(key.clone());
+        // A field swapped for a standard type is converted by its shape,
+        // which is said in a comment, once, and never open (chunk Q7): one
+        // held as text by the standard type's reader, and one inside a
+        // value kept as JSON where it is (chunk Q19).
+        if let Some(swap) = swapped.get(&key) {
+            if existing.is_some_and(|text| text.contains(&format!("`{key}"))) {
+                continue;
+            }
+            let (from, standard) = (&swap.from, &swap.standard);
+            added.push_str(&match swap.held {
+                jadpo_std::migration::Held::Object => format!(
+                    "    // `{key}` was a `{from}`, swapped for the standard `{standard}`:\n    // `jadpo migrate apply` converts each value stored before by its\n    // shape, and stops at a record whose value doesn't convert. To give\n    // them another value instead, write\n    // `{key}: {{ backfill: <value> }}` and run `jadpo migrate new`.\n"
+                ),
+                jadpo_std::migration::Held::Text => format!(
+                    "    // `{key}` was held as text, now the standard `{standard}`:\n    // `jadpo migrate apply` reads each value stored before as a\n    // `{standard}` reads text, and stops at a record whose value doesn't\n    // read. To give them another value instead, write\n    // `{key}: {{ backfill: <value> }}` and run `jadpo migrate new`.\n"
+                ),
+                jadpo_std::migration::Held::Inside { .. } => format!(
+                    "    // `{key}` holds `{from}`s, swapped for the standard `{standard}`:\n    // `jadpo migrate apply` converts each one inside the values stored\n    // before by its shape, where it is, and stops at a record whose value\n    // doesn't convert. To give them another value instead, write\n    // `{key}: {{ backfill: <value> }}` and run `jadpo migrate new`.\n"
+                ),
+            });
+            continue;
+        }
         // A decision that may be left out (chunk 5.9c) is said in a
         // comment, once, and never open.
         if need.kind.optional() {
@@ -986,17 +1004,6 @@ fn changes_file(
             }
             added.push_str(&format!(
                 "    // `{key}`'s type may not read every value stored before, so\n    // `jadpo migrate apply` checks each one and refuses the migration\n    // while one doesn't read. To rewrite those instead, write\n    // `{key}: {{ backfill: <value> }}` and run `jadpo migrate new`.\n"
-            ));
-            continue;
-        }
-        // A field swapped for a standard type is converted by its shape,
-        // which is said in a comment, once, and never open (chunk Q7).
-        if let Some((from, standard)) = swapped.get(&key) {
-            if existing.is_some_and(|text| text.contains(&format!("`{key}"))) {
-                continue;
-            }
-            added.push_str(&format!(
-                "    // `{key}` was a `{from}`, swapped for the standard `{standard}`:\n    // `jadpo migrate apply` converts each value stored before by its\n    // shape, and stops at a record whose value doesn't convert. To give\n    // them another value instead, write\n    // `{key}: {{ backfill: <value> }}` and run `jadpo migrate new`.\n"
             ));
             continue;
         }

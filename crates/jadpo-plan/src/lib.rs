@@ -1883,6 +1883,26 @@ impl Plan {
                     number: u32::try_from(number).unwrap_or(u32::MAX),
                 });
             }
+            // A swapped type inside a value kept as JSON is written, once
+            // converted, by the standard type's own codec (chunk Q19).
+            for backfill in backfills.iter_mut() {
+                if let Some(jadpo_std::migration::Swap {
+                    standard,
+                    held: jadpo_std::migration::Held::Inside { number, .. },
+                    ..
+                }) = &mut backfill.swap
+                {
+                    let ty = TypeRef::Std(standard.clone(), Vec::new());
+                    let at = match json_types.iter().position(|known| *known == ty) {
+                        Some(at) => at,
+                        None => {
+                            json_types.push(ty);
+                            json_types.len() - 1
+                        }
+                    };
+                    *number = u32::try_from(at).unwrap_or(u32::MAX);
+                }
+            }
             // A field kept as JSON that a backfill in Jadpo reads, by its
             // field's type, as a query reads it (chunk Q3b).
             let model = jadpo_check::data::data_model(db, project);
