@@ -208,14 +208,34 @@ from its lines: sorted, with the header in the newest format.
   package locked twice, are `record.edited` naming both lines, and are
   left for a person to settle.
 
-Checking that each line added since the base is one its command could
-write needs the base commit's build.
+**Each line added since the base is one its command could write.** A
+line written by hand reads like any other, so the base commit tells them
+apart. Only lines the base doesn't hold are judged:
+
+- **The identity registry**, against the base commit's build, as
+  `jadpo approval` builds the before side. A rename keeps what it renames
+  born as it was, so a new line's born name is something the base held by
+  that key, or something born since. A line naming a thing by a name the
+  base knew it by while it was born another (a second rename changes the
+  first one's line), giving something the base held another born name, or
+  naming nothing the base had or the project has now is `record.edited`.
+- **The lock.** A release never changes once it is installed, so a line
+  for a registry or git release the base locked, at the same version from
+  the same source, with another digest is `record.edited`: an installed
+  package's file changed and its new digest copied into the lock. A
+  package installed from a folder is installed again from what the folder
+  holds now, so its digest may move.
+
+Each names the line to remove or the files to restore. The translation
+sources and the suggestion records hold hashes and people's reasons, which
+no build can tell from a command's, so they are judged by their shape, as
+every ledger is in `jadpo lsp`.
 
 **`jadpo records update` brings every record up to date at once.** It
 writes each view from the source, rewrites each ledger, and moves a
 record under its old name. It is the command an error's `next:` line
-names for a ledger, because a ledger's own commands (`jadpo rename`, not
-built yet, `jadpo translations update`, `jadpo suggest ignore`) need
+names for a ledger, because a ledger's own commands (`jadpo rename`,
+`jadpo translations update`, `jadpo suggest ignore`) need
 arguments.
 
 **Old names are moved, not read forever.** `api/<api>.api` and
@@ -1249,7 +1269,7 @@ output says that the id can't be checked, and why.
 | Migrations | Built: `jadpo migrate new` writes each folder, and `jadpo check` fails while the entities and the latest snapshot disagree. Each folder is a `migration_snapshot` node in the manifest. |
 | Stable identity | Built: a key is the kind and the born name, a function or type declared in a domain carries its domain, and a test's key is the file it sits beside and its sentence. `jadpo check` reads the registry, and `jadpo rename`, the `jadpo domain` commands and promotion with `jadpo fmt --layout` write it ([Tools](14-tooling.md#jadpo-rename)); a domain's line carries the keys named after it. |
 | API record | Built: `jadpo api update` writes `api/<api>.jadpo_record` for each API with routes; `jadpo check` writes one that disagrees with the routes itself, and with `CI` set fails with `record.out_of_date`, naming what changed; a breaking change needs an [acceptance](#acceptances). |
-| `.jadpo_record` files | Partly built: `jadpo check` writing each view that is missing, out of date or under its old name, and the next migration that needs no decision, outside CI; every record in the record format, the API record without `version:`, the registry as `database/identities.jadpo_record`, the header check, `record.out_of_date`, `record.edited` and `record.format_newer`, a view Jadpo could have written judged out of date rather than edited, `jadpo records` and `jadpo records update`, the `.gitattributes` lines `jadpo new` writes, the record grammar in the VS Code extension, and `jadpo lsp` serving a record's errors, outline, folding and file links. Not built yet: checking that each ledger line added since the base is one its command could write. |
+| `.jadpo_record` files | Built: `jadpo check` writing each view that is missing, out of date or under its old name, and the next migration that needs no decision, outside CI; every record in the record format, the API record without `version:`, the registry as `database/identities.jadpo_record`, the header check, `record.out_of_date`, `record.edited` and `record.format_newer`, a view Jadpo could have written judged out of date rather than edited, `jadpo records` and `jadpo records update`, the `.gitattributes` lines `jadpo new` writes, the record grammar in the VS Code extension, `jadpo lsp` serving a record's errors, outline, folding and file links, and each ledger line added since the base checked to be one its command could write: a registry line against the base commit's build, a lock line against the release the base locked ([Checking a record](#checking-a-record)). |
 | Event records | Built: one view per domain with events, `domains/<domain>/events/events.jadpo_record`, written by `jadpo records update` and checked as the API record is; what [The event record](12-jobs-and-events.md#the-event-record) records, and its breaking changes need an [acceptance](#acceptances). |
 | Access and network records | Built: `access.jadpo_record` and `network.jadpo_record` at the root, written by `jadpo records update` and checked as the API record is ([Acceptances](#acceptances)). |
 | Acceptances | Built: `jadpo acceptance new <purpose>`, the before side read from git (`--before` on `jadpo check`), matching, the `///` reason and history, for `ApiChange` (the API and event records), `PolicyChange` (widenings, routes made public, security declines, sign-in settings past their limit), `PolicyChange.field_copied` (a field copy approved), `DomainChange.created` and `.renamed`, `NetworkChange.host_added`, `PackageChange.git_source`, an upgrade's `PackageChange`s ([Package upgrades](#package-upgrades)), `ThresholdChange` (each domain's `monitoring.jadpo` and `app.jadpo`'s disk floors read from git) and `DataChange` (read from the migrations a change adds, [Removing data](05-data.md#removing-data)). And `ErasureNotPossible`, which says how things stand rather than what changed, read from [where personal data goes](15-personal-data.md#where-personal-data-goes). The before side's records are read in today's names, so a domain renamed, split or merged keeps its events, grants and thresholds. A service's image new or changed is `PackageChange.service_image`, read from `network.jadpo_record`'s `service` lines. |

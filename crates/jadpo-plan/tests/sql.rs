@@ -57,6 +57,7 @@ fn source(source: &Source) -> String {
         Source::StoredVariant(value) => format!("variant {value:?}"),
         Source::Fetch => "rows to fetch".to_string(),
         Source::Kept => "the ids the code kept".to_string(),
+        Source::SearchIds => "the ids the engine found".to_string(),
         Source::Envelope { index, path, part } => format!(
             "{part:?} of {}",
             self::source(&Source::Arg {
