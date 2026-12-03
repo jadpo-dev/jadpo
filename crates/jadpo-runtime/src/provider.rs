@@ -1035,7 +1035,7 @@ async fn made(
     };
     let mut held = None;
     if let Some(grant) = grant {
-        match Box::pin(crate::grant_calls::token(ctx, grant, None)).await {
+        match crate::boxed(|| crate::grant_calls::token(ctx, grant, None)).await {
             Ok(token) => held = Some(token),
             Err(unready) => {
                 let now = ctx.now();
@@ -1206,7 +1206,7 @@ async fn made(
     if let (Some(grant), Some(refused)) = (grant, held.as_ref())
         && matches!(&answer, Answer::Failed(code) if code == jadpo_std::http::GRANT_REVOKED_CONDITION)
     {
-        let newer = Box::pin(crate::grant_calls::token(ctx, grant, Some(refused))).await;
+        let newer = crate::boxed(|| crate::grant_calls::token(ctx, grant, Some(refused))).await;
         let newer = match newer {
             Ok(newer) => newer,
             Err(unready) => return ungranted(unready, site, &name),
@@ -1221,7 +1221,7 @@ async fn made(
             ));
         }
         let sending = crate::outside::Sending::provider(plan, ctx.host());
-        answer = match Box::pin(crate::outside::send(ctx, &made, sending)).await {
+        answer = match crate::boxed(|| crate::outside::send(ctx, &made, sending)).await {
             Ok(sent) => sent.whole(),
             Err(Unanswered::Failed(code)) => return failed(providers, op, &name, &code),
             Err(Unanswered::Failure(failure)) => return Done::Failed(failure),
@@ -1229,7 +1229,7 @@ async fn made(
         };
         if matches!(&answer, Answer::Failed(code) if code == jadpo_std::http::GRANT_REVOKED_CONDITION)
         {
-            let ended = Box::pin(crate::grant_calls::end_refused(ctx, grant, &newer)).await;
+            let ended = crate::boxed(|| crate::grant_calls::end_refused(ctx, grant, &newer)).await;
             return ungranted(ended, site, &name);
         }
     }

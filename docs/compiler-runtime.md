@@ -5564,6 +5564,24 @@ the native harness, whose builds would then wait on each other's lock;
 and a test Worker's run of its own beside `jadpo test`'s, which would be
 a second copy of what a test runs under.
 
+*A route's stack, natively.* Unoptimised, each future an async function
+makes takes room of its own in that function's frame for as long as
+anything below it runs, so a function with many awaits, such as a
+delivery's attempt with a branch per kind of work, would have a frame of
+a third of a megabyte. The route path, from `serve_request` through
+`run_route` and `settle:`'s deliveries to the interpreter's body and the
+store, makes each large future it awaits in a frame of its own and boxes
+it (`jadpo_runtime::boxed`, and `runner::cut_short` for work raced
+against a delivery's limit); `Box::pin(f(..))` in an async function
+doesn't do it, as `f(..)`'s future is made in the caller's frame first.
+`crates/jadpo-cli/tests/settle.rs` serves its shop, a route waiting for
+two deliveries, on a thread with 1 MiB of stack, half of a test
+thread's, so growth on that path fails a test; it takes about 0.41 MB of
+it in the dev profile. A native deployable's HTTP workers
+have `STACK_BYTES` (64 MiB) each; its `tick` runs on the process's main
+thread, with the stack the system gives it (`ulimit -s`, commonly 8 MiB
+on Linux and macOS).
+
 **The cron on Workers** (area 12, "The tick"; area 14, "A
 Workers deployable"). `jadpo check` refuses, for a Workers deployable
 that runs `Trigger.schedules`, each schedule whose `every:` is under a

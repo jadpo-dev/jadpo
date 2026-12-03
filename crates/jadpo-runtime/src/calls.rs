@@ -213,7 +213,7 @@ pub async fn provider(
             at,
         },
     };
-    match Box::pin(provider::call_for(ctx, calling, input, owner)).await {
+    match crate::boxed(|| provider::call_for(ctx, calling, input, owner)).await {
         Done::Value(value) => Called::Value(value),
         Done::Failed(failure) => Called::Failed(failure),
         Done::Fault(kind) => Called::fault(ctx, kind, at),
