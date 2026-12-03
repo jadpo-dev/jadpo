@@ -150,6 +150,7 @@ fn bash_completes_commands_and_values() {
             "batches",
             "privacy",
             "manifest",
+            "search",
             "runs",
             "new",
             "config",
