@@ -2178,6 +2178,12 @@ pub struct RoutePlan {
     /// Confirmation.passkey`, area 8).
     #[serde(default)]
     pub confirm: bool,
+    /// Whether the widget's token in `X-Bot-Check` is checked before it
+    /// runs (area 16, "Bot protection"; chunk C5): `bot_check: true`, or
+    /// Jadpo's own magic-link and data requests once `bot_check:` names a
+    /// connection.
+    #[serde(default)]
+    pub bot_check: bool,
     /// The limit it, or its API, writes with `rate_limit:` (area 16, "Rate
     /// limits"), which it counts in place of the default limits, or none
     /// at all (`rate_limit: none`); `None` for the defaults.
@@ -2434,6 +2440,10 @@ pub struct RouteTable {
     /// "Replaying a production request"; chunk E1b).
     #[serde(default)]
     pub personal: Personal,
+    /// How a route's bot check is made, once `application { bot_check: }`
+    /// names a connection (area 16, "Bot protection"; chunk C5).
+    #[serde(default)]
+    pub bot_check: Option<crate::bot_check::BotCheckPlan>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash

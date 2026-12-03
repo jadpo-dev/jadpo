@@ -95,6 +95,22 @@ impl Body<'_> {
                 self.store_fake(&entry, store, span);
                 continue;
             }
+            // The bot check's answers (area 13, "Bot checks"; chunk C5).
+            if let [capability] = names.as_slice()
+                && capability == jadpo_std::bot_check::CAPABILITY
+            {
+                if seen.contains(&written) {
+                    self.out.push(
+                        invalid(format!("`{written}` is scripted twice"), span, "scripted again")
+                            .reason("A test lists the bot check's answers once, in the order its requests are checked.")
+                            .next(format!("Put every answer of `{written}` in one list")),
+                    );
+                    continue;
+                }
+                seen.push(written.clone());
+                self.bot_check_fakes(&entry, span);
+                continue;
+            }
             let [connection, resource, name] = names.as_slice() else {
                 self.out.push(
                     invalid(
@@ -323,6 +339,99 @@ impl Body<'_> {
                 answer,
             },
         );
+    }
+
+    /// `fakes: { bot_check: [answers] }` (area 13, "Bot checks"; chunk
+    /// C5): each answer one request's check takes, in order: `passed`,
+    /// `bot_check_failed`, or `unavailable`, a provider that can't be
+    /// reached. Each travels as the word it is, a failure's code where it
+    /// is one; the local driver reads it.
+    fn bot_check_fakes(&mut self, entry: &ast::Member, span: jadpo_diag::Span) {
+        let words = jadpo_std::bot_check::ANSWERS;
+        let reason = "A test scripts the bot check's answers in order, one for each request it checks: `passed`, `bot_check_failed`, a token its provider refuses, or `unavailable`, a provider that can't be reached. A test that scripts none passes every check; one that scripts the check gives every check it makes an answer.";
+        let Some(connection) = crate::bot_check::settings(self.db, self.project)
+            .connection
+            .clone()
+        else {
+            self.out.push(
+                invalid(
+                    "`bot_check` is scripted, and the application checks no tokens".to_string(),
+                    span,
+                    "no bot check",
+                )
+                .reason("`fakes: { bot_check: }` scripts the answers of the check `application { bot_check: }` makes, which this application doesn't name a connection for.")
+                .next("Add `bot_check: { connection: <name> }` to `application { }`, or remove `bot_check:` from `fakes:`"),
+            );
+            return;
+        };
+        let Some(Expr::ListExpr(answers)) = entry.value() else {
+            let at = entry
+                .value()
+                .map_or_else(|| span.clone(), |value| self.span(&value));
+            self.out.push(
+                invalid(
+                    "`bot_check`'s answers aren't a list".to_string(),
+                    at,
+                    "not a list",
+                )
+                .reason(reason)
+                .next("Write `bot_check: [bot_check_failed]`"),
+            );
+            return;
+        };
+        let items: Vec<Expr> = answers.exprs().collect();
+        if items.is_empty() {
+            self.out.push(
+                invalid(
+                    "`bot_check` is scripted with no answers".to_string(),
+                    self.span(&answers),
+                    "no answers",
+                )
+                .reason(reason)
+                .next("Remove `bot_check:`, or list the answers its checks take"),
+            );
+            return;
+        }
+        for answer in items {
+            let word = match &answer {
+                Expr::NameRef(named) => super::text(named),
+                _ => String::new(),
+            };
+            let given = match word.as_str() {
+                jadpo_std::bot_check::UNAVAILABLE => {
+                    Some(FakeAnswer::Condition(FakeCondition::Unavailable))
+                }
+                known if words.contains(&known) => Some(FakeAnswer::Failed(known.to_string())),
+                _ => None,
+            };
+            let Some(given) = given else {
+                let mut problem = invalid(
+                    format!(
+                        "`{}` isn't an answer the bot check gives",
+                        crate::tree::written(answer.syntax())
+                    ),
+                    self.span(&answer),
+                    "not `passed`, `bot_check_failed` or `unavailable`",
+                )
+                .reason(reason);
+                problem = match nearest(&word, words.iter().copied()).filter(|_| !word.is_empty()) {
+                    Some(near) => problem
+                        .next(format!("Use `{near}` instead of `{word}`"))
+                        .edit(self.span(&answer), near),
+                    None => problem.next("Write `passed`, `bot_check_failed` or `unavailable`"),
+                };
+                self.out.push(problem);
+                continue;
+            };
+            self.facts.fakes.insert(
+                node_key(answer.syntax()),
+                FakeFact {
+                    connection: connection.clone(),
+                    operation: jadpo_std::bot_check::CHECK.to_string(),
+                    answer: given,
+                },
+            );
+        }
     }
 
     /// `connection.resource.operation.requests` in a test: what the code

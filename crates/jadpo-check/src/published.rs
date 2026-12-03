@@ -334,7 +334,7 @@ fn publish_input(
                     Given::Text(text) => PublishInput::Text(text.clone()),
                     Given::Int(n) => PublishInput::Int(*n),
                     Given::Bool(flag) => PublishInput::Bool(*flag),
-                    Given::Other => return None,
+                    Given::Decimal(_) | Given::Other => return None,
                 },
                 Mapped::Text(text) => PublishInput::Text(text.clone()),
                 Mapped::Int(n) => PublishInput::Int(*n),

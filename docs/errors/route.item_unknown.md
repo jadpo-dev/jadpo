@@ -58,7 +58,7 @@ error: `success` isn't something a route holds
    |
 33 |         success: SuccessStatus.created
    |         ^^^^^^^ unknown item
-  reason: `success:` is now `status:`, which takes a `SuccessStatus`. A route holds `authentication`, `confirm`, `rate_limit`, `input`, `output`, `sends`, `status`, `cache`, `deadline`, `run` and `settle`.
+  reason: `success:` is now `status:`, which takes a `SuccessStatus`. A route holds `authentication`, `confirm`, `rate_limit`, `input`, `output`, `sends`, `status`, `cache`, `deadline`, `run`, `settle` and `bot_check`.
   next: Use `status` instead of `success` (agent)
   fix:
     33 - success: SuccessStatus.created

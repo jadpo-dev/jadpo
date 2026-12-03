@@ -16,7 +16,7 @@ use crate::tree::{self, node_span};
 
 /// The sections `application { }` holds and this compiler builds, in the
 /// order the error lists them, each read by its area's check.
-pub const SECTIONS: [&str; 23] = [
+pub const SECTIONS: [&str; 24] = [
     // Area 1: the Jadpo release line.
     "jadpo",
     // Area 8: the app's name, and how long a revoked caller may act.
@@ -56,20 +56,16 @@ pub const SECTIONS: [&str; 23] = [
     // written (`crate::privacy`).
     "field_encryption_key",
     "privacy",
+    // Area 16: the connection bot checks are made through.
+    "bot_check",
 ];
 
 /// The sections an area page decides that this compiler doesn't build,
 /// each with why accepting it would mislead.
-pub const NOT_BUILT: [(&str, &str); 2] = [
-    (
-        "bot_check",
-        "Checking a challenge token before a route or Jadpo's own public endpoints run is bot protection, which isn't built yet: accepted, every request would get through.",
-    ),
-    (
-        "scanning",
-        "Scanning every upload through a `scanning` connection isn't built yet: accepted, files would be kept unscanned.",
-    ),
-];
+pub const NOT_BUILT: [(&str, &str); 1] = [(
+    "scanning",
+    "Scanning every upload through a `scanning` connection isn't built yet: accepted, files would be kept unscanned.",
+)];
 
 /// The problems with the sections of each `application { }`.
 #[salsa::tracked(returns(ref))]

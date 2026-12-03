@@ -382,20 +382,7 @@ work below (Richard, 2026-11-08).
    - [x] **C1c Webhook addresses on a second entity**: area 16, "Outgoing webhooks" and "Addresses customers register", and its notes, "Addresses on more than one entity"; compiler-runtime, "Addresses customers register".
    - [x] **C4 Search in an engine**: area 16, "An engine instead of PostgreSQL" and its notes, "What an engine holds and is asked" to "`provide search`, as built"; area 11, "How a package provides a capability" and "Proving a package works"; area 13, "Search"; compiler-runtime, "Search in an engine".
    - [x] **C4b `jadpo search reindex`**: area 16, "An engine instead of PostgreSQL" and its notes, "`jadpo search reindex`, as built"; area 14, "`jadpo search reindex`"; compiler-runtime, "Search in an engine".
-   - [ ] **C5 Bot protection** `opus · high`: area 16, "Bot protection";
-     area 1, "What `application { }` holds"; area 13, "Fakes for
-     integrations"; area 17, "Packages and services that need a person". The
-     `bot_check` capability and `application { bot_check: }`, a route's and
-     a generated feature's `bot_check: true`, the token in `X-Bot-Check`
-     checked before the action within the deadline, `bot_check_failed`,
-     Jadpo's own magic-link and privacy requests checked too, a provider
-     that can't be reached failing closed unless an acceptance lets requests
-     through, listed in the approval report, the local driver passing every
-     check in `jadpo dev` and tests, and a test scripting
-     `bot_check_failed`. Done when a route refuses a failed token and passes
-     a good one through a package's fake on both executors.
-     Rows: area 16, "Bot protection"; area 1, "`application { }`'s
-     sections"; area 13, "Integration fakes"; area 17, "`jadpo approval`".
+   - [x] **C5 Bot protection**: area 16, "Bot protection" and "How a package checks a token", and its notes, "Bot protection, as built"; area 13, "Bot checks"; area 18, "Acceptances"; compiler-runtime, "Bot checks".
    - [x] **C6 Documents rendered to HTML**: area 16, "Documents", and its notes, "Documents rendered to HTML, as built"; area 1, "Domains"; area 2, "Other built-in types"; compiler-runtime, "Documents rendered to HTML".
    - [x] **C6b Documents as PDFs**: area 16, "PDFs", and its notes, "Documents as PDFs, as built"; area 11, "How a package provides a capability" and "Proving a package works"; area 13, "Documents"; compiler-runtime, "Documents as PDFs".
    - [x] **K9 Another Jadpo app's package in one step**: area 11, "Packages from other Jadpo apps" and "How the OpenAPI importer reads a document", and its notes' decisions of 2026-12-02; area 7, "The `x-jadpo` fields"; area 14, "`jadpo package add`"; area 18, "Checking a record".
@@ -435,7 +422,7 @@ work below (Richard, 2026-11-08).
      dev` and a native deployable.
      Rows: area 11, "Services (`runs:`)".
    - [x] **K12 OAuth grants: the credential and connecting**: [OAuth grants](language/11-integrations.md#oauth-grants), its decisions in [the notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "OAuth grants".
-   - [x] **K12b Calling with a grant**: [Calling with a grant](language/11-integrations.md#calling-with-a-grant), [Disconnecting](language/11-integrations.md#disconnecting) and [In development and tests](language/11-integrations.md#in-development-and-tests), area 13's [OAuth grants](language/13-testing.md#oauth-grants), area 17's [Fake OAuth grants](language/17-debugging-and-review.md#fake-oauth-grants), their decisions in [area 11's notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "Calling with a grant".
+   - [x] **K12b Calling with a grant**: [Calling with a grant](language/11-integrations.md#calling-with-a-grant), [Disconnecting](language/11-integrations.md#disconnecting) and [In development and tests](language/11-integrations.md#in-development-and-tests), area 13's [OAuth grants in tests](language/13-testing.md#oauth-grants-in-tests), area 17's [Fake OAuth grants](language/17-debugging-and-review.md#fake-oauth-grants), their decisions in [area 11's notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "Calling with a grant".
    - [x] **K12c A grant's status, and a grant that follows its owner**: [Disconnecting](language/11-integrations.md#disconnecting) and [Whether an owner is connected](language/11-integrations.md#whether-an-owner-is-connected), their decisions in [area 11's notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "OAuth grants".
    - [ ] **C5b A credential sent in the request body** `opus · high`: area
      11, "Credentials", and its notes, "A credential sent in the request

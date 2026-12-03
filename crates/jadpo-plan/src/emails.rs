@@ -333,7 +333,7 @@ fn mail_inputs(
                         Given::Text(text) => MailInput::Text(text.clone()),
                         Given::Int(n) => MailInput::Int(*n),
                         Given::Bool(flag) => MailInput::Bool(*flag),
-                        Given::Other => return None,
+                        Given::Decimal(_) | Given::Other => return None,
                     }
                 }
             };
