@@ -1,6 +1,6 @@
 # Jadpo roadmap
 
-**Updated:** 2026-12-02. This page is the only list of outstanding work: the
+**Updated:** 2026-12-03. This page is the only list of outstanding work: the
 delivery plan for building Jadpo from the decided language, one chunk per
 session. Record language decisions on the [area pages](language/README.md)
 and process rules in [AGENTS.md](../AGENTS.md), not here. A finished chunk
@@ -381,21 +381,12 @@ work below (Richard, 2026-11-08).
    - [x] **K8 Personal-data labels on what a package sends**: area 15, "What a package sends" and "What the compiler checks", and its notes, "Personal-data labels on what a package sends, as built"; area 11, "How a release's facts, change record and fingerprints are worked out".
    - [x] **C1c Webhook addresses on a second entity**: area 16, "Outgoing webhooks" and "Addresses customers register", and its notes, "Addresses on more than one entity"; compiler-runtime, "Addresses customers register".
    - [x] **C4 Search in an engine**: area 16, "An engine instead of PostgreSQL" and its notes, "What an engine holds and is asked" to "`provide search`, as built"; area 11, "How a package provides a capability" and "Proving a package works"; area 13, "Search"; compiler-runtime, "Search in an engine".
-   - [ ] **C4b `jadpo search reindex`** `opus · high` after C4: area 16, "An
-     engine instead of PostgreSQL"; area 14, "Commands for services, calls,
-     email and stored data". Rebuilding an entity's index in its engine from
-     its records. Done when a reindex after the index is emptied answers
-     every search as before.
-     Rows: area 16, "Search"; area 14, "Commands".
+   - [x] **C4b `jadpo search reindex`**: area 16, "An engine instead of PostgreSQL" and its notes, "`jadpo search reindex`, as built"; area 14, "`jadpo search reindex`"; compiler-runtime, "Search in an engine".
    - [x] **C5 Bot protection**: area 16, "Bot protection" and "How a package checks a token", and its notes, "Bot protection, as built"; area 13, "Bot checks"; area 18, "Acceptances"; compiler-runtime, "Bot checks".
    - [x] **C6 Documents rendered to HTML**: area 16, "Documents", and its notes, "Documents rendered to HTML, as built"; area 1, "Domains"; area 2, "Other built-in types"; compiler-runtime, "Documents rendered to HTML".
    - [x] **C6b Documents as PDFs**: area 16, "PDFs", and its notes, "Documents as PDFs, as built"; area 11, "How a package provides a capability" and "Proving a package works"; area 13, "Documents"; compiler-runtime, "Documents as PDFs".
    - [x] **K9 Another Jadpo app's package in one step**: area 11, "Packages from other Jadpo apps" and "How the OpenAPI importer reads a document", and its notes' decisions of 2026-12-02; area 7, "The `x-jadpo` fields"; area 14, "`jadpo package add`"; area 18, "Checking a record".
-   - [ ] **K10 Breaks across apps** `opus · high` after K9: area 11, "When
-     the other app changes". In one repository, `jadpo check` in the called
-     app reads the other apps' locks and reports which of their calls a
-     change breaks, before it merges. Done when a breaking change to one
-     app's API names the other app's call.
+   - [x] **K10 Breaks across apps**: [When the other app changes](language/11-integrations.md#when-the-other-app-changes), `jadpo package update` made again from another app's API, an out-of-date alert and [`install.call_broken`](errors/install.call_broken.md), with the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [x] **K11 Services run by Jadpo**: [Running a service in a container](language/11-integrations.md#running-a-service-in-a-container) and [how `jadpo dev` runs one](language/11-integrations.md#how-jadpo-dev-runs-a-service), [Acceptances](language/18-records-and-manifest.md#acceptances), [`connection.asks_not_granted`](errors/connection.asks_not_granted.md), and the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [ ] **K11b `jadpo services` and services in production** `opus · high`
      after K11: area 11, "Services"; area 14, "Commands for services, calls,
@@ -407,11 +398,10 @@ work below (Richard, 2026-11-08).
      call to it in the request's trace; and a Workers connection giving
      `host:`. Done when a native deployable runs and restarts its service.
      Rows: area 11, "Services (`runs:`)"; area 14, "Commands".
-   - [ ] **C6c PDFs answered whole, and Gotenberg** `opus · high`
-     **needs a maintainer** after K11b: whether an operation's `output:
-     Bytes` reads its answer's whole body, so a provider that answers with
-     the PDF itself, as Gotenberg does, can fill `documents`.
-     Recommended: yes: an operation whose `output:` is `Bytes` is its
+   - [ ] **C6c PDFs answered whole, and Gotenberg** `opus · high` after
+     K11b: an operation's `output: Bytes` reads its answer's whole body, so
+     a provider that answers with the PDF itself, as Gotenberg does, can
+     fill `documents`. Decided (Richard, 2026-12-03, area 11's notes): yes: an operation whose `output:` is `Bytes` is its
      answer's whole body, recorded and faked as Base64, and `pdf:
      response` reads it; then Gotenberg's package, run as a service.
      Area 11, "Decoding" and "How a package provides a capability"; area
@@ -420,10 +410,10 @@ work below (Richard, 2026-11-08).
      Rows: area 16, "Documents"; area 11, "The `documents` capability
      through a package".
    - [ ] **K11c A service reaching the hosts it is granted** `opus · high`
-     **needs a maintainer** after K11b: how a service run by Jadpo reaches
-     the hosts its connection's `outbound:` grants, and nothing else, which
-     the Docker-compatible API can't say on its own.
-     Recommended: an egress gateway image Jadpo builds and pins in each
+     after K11b: how a service run by Jadpo reaches the hosts its
+     connection's `outbound:` grants, and nothing else, which the
+     Docker-compatible API can't say on its own. Decided (Richard,
+     2026-12-03, area 11's notes): an egress gateway image Jadpo builds and pins in each
      release, as it does the verifier's, on the app's network and on one
      with a way out, answering DNS for the granted names only and passing
      their TCP 80 and 443 through by name, so a service needs no proxy
@@ -443,6 +433,24 @@ work below (Richard, 2026-11-08).
      a revoked grant raises its event, on both executors.
      Rows: area 8, "OAuth grants"; area 11, "OAuth grants"; area 17, "`jadpo
      dev grants add`"; area 13, "Integration fakes"; area 14, "Commands".
+   - [ ] **K12c A grant's status, and a grant that follows its owner**
+     `opus · high` after K12b: area 11, "OAuth grants", and its notes,
+     "Whether an owner is connected" and "A grant follows its owner's
+     record" (decided by Richard, 2026-12-03). A generated read of one
+     owner's grant, its scopes and when it connected and never its tokens,
+     under the owner's grants; and deleting an owner's record deletes its
+     grants and queues their revocation, as a disconnection does. Done when
+     an app shows "Connected" from the read, and deleting an organisation
+     leaves no row in `jadpo_grants` and revokes at the provider.
+     Rows: area 11, "OAuth grants".
+   - [ ] **C5b A credential sent in the request body** `opus · high`: area
+     11, "Credentials", and its notes, "A credential sent in the request
+     body" (decided by Richard, 2026-12-03). `CredentialScheme.form_field`
+     with `credential_field:` in `provider.jadpo`, never logged, traced or
+     recorded; then packages for Cloudflare Turnstile, hCaptcha and Google
+     reCAPTCHA filling `bot_check`. Done when each package passes `jadpo
+     package conform <pkg> bot_check` against a local fake of its API.
+     Rows: area 16, "Bot protection".
    - [ ] **K14 Keeping a streamed prompt's calls** `opus · high`
      **needs a maintainer** to decide when a stream's call is written, since
      the route reads the stream after its action has ended: area 21,

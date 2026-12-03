@@ -2713,13 +2713,23 @@ fake), runs `on_postgres` instead. The schema marks each kept column
 system table `jadpo_search_pending`; `boundary::seal` takes the rows of a
 store that wrote (`TAKE_PENDING`) into `jadpo.SearchChanged` events in the
 same commit, and `search::sweep`, on the tick beside the files' sweep,
-takes those a statement outside an action left. `search::deliver` reads
-the record by `id` and sends the upsert, or the remove once it is gone, a
-`gone:` failure counting as done. `jadpo package conform <package> search`
+takes those a statement outside an action left. `search::deliver` hands
+the record to `search::keep`, which reads it by `id` and sends the upsert,
+or the remove once it is gone, a `gone:` failure counting as done, then
+reads it again and sends again while it changed meanwhile, at most
+`KEEP_ROUNDS` (3) sends (chunk C4b), so an erasure committed while a
+document was out is never left in the engine. `jadpo search reindex
+<Entity>` (`jadpo-cli`'s `search`) builds the app's host with only the
+entity's connection and store, reads the store's records' ids 100 at a
+time (`jadpo_sql::search::ids_after`, counted first by
+`count_records`), and calls `keep` for each, stopping at the first
+failure as `search.reindex_failed`. `jadpo package conform <package> search`
 runs `upsert`, `query` and `remove` against the recordings and a local
 fake. `crates/jadpo-cli/tests/search_engines.rs` runs area 16's search
 under policy through `jadpo test`, compiled too in the gate's compiled
-step, and OpenSearch's package against a provider on this machine.
+step, and OpenSearch's package against a provider on this machine;
+`search_reindex.rs` rebuilds an emptied index against an OpenSearch
+stand-in that keeps what it is sent.
 
 **Writes.** The runtime runs a write plan
 (`jadpo_std::write`, one per write site, planned in `jadpo-plan`'s
@@ -5523,6 +5533,24 @@ seconds unoptimised; one target folder with
 the native harness, whose builds would then wait on each other's lock;
 and a test Worker's run of its own beside `jadpo test`'s, which would be
 a second copy of what a test runs under.
+
+*A route's stack, natively.* Unoptimised, each future an async function
+makes takes room of its own in that function's frame for as long as
+anything below it runs, so a function with many awaits, such as a
+delivery's attempt with a branch per kind of work, would have a frame of
+a third of a megabyte. The route path, from `serve_request` through
+`run_route` and `settle:`'s deliveries to the interpreter's body and the
+store, makes each large future it awaits in a frame of its own and boxes
+it (`jadpo_runtime::boxed`, and `runner::cut_short` for work raced
+against a delivery's limit); `Box::pin(f(..))` in an async function
+doesn't do it, as `f(..)`'s future is made in the caller's frame first.
+`crates/jadpo-cli/tests/settle.rs` serves its shop, a route waiting for
+two deliveries, on a thread with 1 MiB of stack, half of a test
+thread's, so growth on that path fails a test; it takes about 0.41 MB of
+it in the dev profile. A native deployable's HTTP workers
+have `STACK_BYTES` (64 MiB) each; its `tick` runs on the process's main
+thread, with the stack the system gives it (`ulimit -s`, commonly 8 MiB
+on Linux and macOS).
 
 **The cron on Workers** (area 12, "The tick"; area 14, "A
 Workers deployable"). `jadpo check` refuses, for a Workers deployable

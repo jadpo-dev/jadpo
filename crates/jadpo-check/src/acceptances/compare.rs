@@ -385,6 +385,56 @@ fn compare_fields(
     }
 }
 
+/// What changed between two entries' fields that can break whoever reads
+/// them, as [`api`] compares an output: what another app's package
+/// receives with no route reaching it, an event's payload (chunk K10).
+/// Each need's subject starts `was` for a field removed and `now`
+/// otherwise.
+pub fn read_fields(
+    was: &str,
+    now: &str,
+    path: &str,
+    before: Option<&Entry>,
+    after: Option<&Entry>,
+    out: &mut Vec<Need>,
+) {
+    let pair = Pair {
+        family: Family::Api,
+        path,
+        was: was.to_string(),
+        now: now.to_string(),
+        heading: None,
+        sent: false,
+        read: true,
+    };
+    compare_fields(&pair, before, after, out);
+}
+
+/// The types of `entries` clients send to route `route` and read from it,
+/// each named type and every type those name in turn (chunk K10).
+pub fn route_reach(entries: &[Entry], route: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let only: Vec<Entry> = entries
+        .iter()
+        .filter(|entry| entry.heading == route || type_name(&entry.heading).is_some())
+        .cloned()
+        .collect();
+    let (_, sent, read) = directions(&only);
+    (
+        sent.into_iter().map(str::to_string).collect(),
+        read.into_iter().map(str::to_string).collect(),
+    )
+}
+
+/// The types of `entries` no route or failure reaches (chunk K10).
+pub fn unreached(entries: &[Entry]) -> BTreeSet<String> {
+    let (types, sent, read) = directions(entries);
+    types
+        .keys()
+        .filter(|name| !sent.contains(*name) && !read.contains(*name))
+        .map(|name| name.to_string())
+        .collect()
+}
+
 // --- API records ------------------------------------------------------------
 
 const TYPE_WORDS: [&str; 5] = ["input", "output", "object", "entity", "enum"];
@@ -529,10 +579,18 @@ pub fn api(api: &str, path: &str, before: &str, after: Option<&str>, out: &mut V
     let after = after
         .map(|text| entries(text, &format::API))
         .unwrap_or_default();
-    let (old_types, old_sent, old_read) = directions(&before);
-    let (new_types, new_sent, new_read) = directions(&after);
-    let new = by_heading(&after);
-    for entry in &before {
+    api_entries(api, path, &before, &after, out);
+}
+
+/// What [`api`] finds breaking between two API records' entries, read
+/// elsewhere than from a record's text: from the surfaces of two packages
+/// made from another app's API (area 11, "When the other app changes";
+/// chunk K10). Rate limits aren't compared, since a package has none.
+pub fn api_entries(api: &str, path: &str, before: &[Entry], after: &[Entry], out: &mut Vec<Need>) {
+    let (old_types, old_sent, old_read) = directions(before);
+    let (new_types, new_sent, new_read) = directions(after);
+    let new = by_heading(after);
+    for entry in before {
         let heading = entry.heading.as_str();
         if is_route(heading) {
             let Some(now) = new.get(heading) else {
