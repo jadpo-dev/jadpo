@@ -793,6 +793,11 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             corpus_project(&crate::documents::files(), "compiled-documents").expect("it checks"),
         ),
         (
+            "documents as PDFs".into(),
+            corpus_project(&crate::documents_pdf::files(), "compiled-documents-pdf")
+                .expect("it checks"),
+        ),
+        (
             "an erasure".into(),
             corpus_project(&crate::erasure::files(), "compiled-erasure").expect("it checks"),
         ),
@@ -1244,6 +1249,10 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
         // and its `Html` sanitised (chunk C6).
         "docs/language/16-built-in-services.md documents-invoice",
         "documents rendered to HTML",
+        // An invoice rendered to a PDF by a subscriber through a package's
+        // fake and kept with `put` (chunk C6b).
+        "docs/language/16-built-in-services.md documents-pdf",
+        "documents as PDFs",
         "docs/language/21-ai.md ai-embed",
         "a key kept without key_ops",
         "an erasure",

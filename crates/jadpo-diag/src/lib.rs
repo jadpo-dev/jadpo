@@ -574,8 +574,10 @@ rules! {
         "A deployable's `runs:` lists something that isn't a trigger";
     DEPLOYABLE_UNSERVED: "deployable.unserved", area 14, Error, Agent,
         "No deployable serves an API the app has, or runs background work the app has";
+    DOCUMENTS_PDF_IN_ROUTE: "documents.pdf_in_route", area 16, Error, Agent,
+        "A route's action renders a PDF, directly or through an action it calls, which only a subscriber may";
     DOCUMENTS_SETTINGS_INVALID: "documents.settings_invalid", area 16, Error, Agent,
-        "An application's `documents:` holds something it doesn't take, or a `layout:` that isn't a document layout";
+        "An application's `documents:` holds something it doesn't take, a `layout:` that isn't a document layout, or a `connection:` whose package doesn't provide `documents`";
     EFFECT_CALL_IN_LOOP: "effect.call_in_loop", area 3, Error, Agent,
         "An outside call is made for each item of a `for` loop, directly or through an action the loop calls";
     EFFECT_FUNCTION_CALLS_ACTION: "effect.function_calls_action", area 3, Error, Agent,

@@ -3909,6 +3909,32 @@ is `Body::document_html`, `Reach::Document`, lowered to a plain
 any function and deployables reach it through `reachable_bodies`;
 nothing in the runtime is new.
 
+**Documents as PDFs** (area 16, "Documents"; area 11, "How a package
+provides a capability"; chunk C6b). `documents_mapping::mappings` reads
+each package's `provide documents { pdf: { call: input: pdf: } }` against
+its operations and settings, and `documents::connection` is the one
+`documents: { connection: }` names once its package's mapping reads
+(`documents.settings_invalid` otherwise, the connection needing no
+`domains:`). `documents.pdf(document, locale:)` is `Body::document_pdf`,
+`Reach::Pdf`, an effect typed `Bytes` whose one condition is
+`timed_out`, mapped as an `ai` call's are; lowering makes its one
+argument a `Callee::Function` call of the document's template, so each
+executor renders the HTML as `documents.html` does, and the site is
+`Callee::Pdf { connection }`. `documents::route_problems` follows each
+route's `Runs` and `Calls` edges and reports every `documents.pdf` it
+reaches (`documents.pdf_in_route`); personal data leaves through
+`Through::Document`. The plan's `DocumentsPlan` holds the connection,
+the mapped operation's number, its input mapping (`PdfInput`) and where
+the PDF is in the answer; `calls::documents_pdf`, which the interpreter's
+`Target::Pdf` and compiled code's `rt::documents_pdf` call, builds the
+input and calls the operation through `provider::call`, so the call is
+logged, retried, timed and held to `max_concurrent:`, its answer's
+`Bytes` read where `pdf:` says. A test's host and `jadpo dev` give the
+connection `PlaceholderDocuments`, whose `renders_placeholder_documents` sends the
+render through `effects::call` as the capability's own `pdf` operation
+and answers `jadpo_std::documents::placeholder()`. `jadpo package
+conform <package> documents` runs *render* and *unavailable*.
+
 **Bulk mail** (area 16, "Bulk mail"; chunk L2e). `BulkEmailMessage` is
 read as `Base::EmailMessage` everywhere but the graph, whose
 `Base::BulkEmailMessage` keeps the kind in a type's identity;

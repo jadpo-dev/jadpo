@@ -40,6 +40,14 @@
 //! would write into the app's own index, where its users' searches would
 //! find it.
 //!
+//! `documents`' two (chunk C6b): a document rendered, its HTML found in
+//! the request where `input:` maps it and the PDF read where `pdf:` says;
+//! and an answer of `503` read as unavailable, so the subscriber's
+//! delivery tries again. `--live` renders one document through the
+//! connection the app's `documents:` names, which keeps nothing and sends
+//! no one anything, and skips the second, since a provider can't be made
+//! to fail on request.
+//!
 //! `publishing`'s three cases (chunk J5b): an event published, its message
 //! found in the request where `input:` maps it; an answer of `503` read as
 //! unavailable, so the delivery is tried again; and each failure the
@@ -1234,6 +1242,278 @@ fn undone(done: &jadpo_runtime::provider::Done) -> Option<String> {
     }
 }
 
+// --- documents ---------------------------------------------------------------
+
+/// The HTML the documents cases render, and the bytes the local fake
+/// answers as the PDF.
+const DOCUMENT_HTML: &str = "<h1>Jadpo conformance check</h1>";
+const DOCUMENT_PDF: &[u8] = b"%PDF-1.4\n% Jadpo conformance check\n%%EOF\n";
+
+pub(crate) fn documents(found: &Found<'_>) -> Reply {
+    const CAPABILITY: &str = jadpo_std::documents::CAPABILITY;
+    if !jadpo_check::documents_mapping::mappings(found.db, found.project)
+        .of
+        .contains_key(&found.home.folder)
+    {
+        return unread(found.package, CAPABILITY);
+    }
+    if found.call.flag("--live") {
+        return documents_live(found);
+    }
+    let fake = match LocalFake::start() {
+        Ok(fake) => fake,
+        Err(error) => return fake_failed(&error),
+    };
+    let scratch = match scratch_app(found, CAPABILITY) {
+        Ok(scratch) => scratch,
+        Err(reply) => return *reply,
+    };
+    let env = scratch_env(found, &fake);
+    let ready = match crate::dev::prepare(&scratch.0, &env, true) {
+        Ok(ready) => ready,
+        Err((diagnostics, sources)) => return not_run(diagnostics, sources),
+    };
+    let against = Against::Fake(fake);
+    let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
+    let recordings = scratch
+        .0
+        .join(mount(found.home))
+        .join(jadpo_runtime::recorded::FOLDER);
+    run_documents(found, &program, CONNECTION, &against, Some(&recordings))
+}
+
+/// `--live`: one document rendered through the connection the app's
+/// `documents:` names, its PDF read back; nothing is kept or sent anyone.
+fn documents_live(found: &Found<'_>) -> Reply {
+    let ready = match crate::dev::prepare(found.root, &found.call.environment, true) {
+        Ok(ready) => ready,
+        Err((diagnostics, sources)) => return not_run(diagnostics, sources),
+    };
+    let plan = ready.prepared.plan();
+    let connection = plan
+        .package_connections()
+        .find(|(_, _, known)| known.package == found.package)
+        .map(|(_, name, known)| (name, known));
+    let (
+        name,
+        Live {
+            host,
+            key,
+            environment,
+        },
+    ) = match live_reach(&ready, connection, found.package, found.fixed) {
+        Ok(reached) => reached,
+        Err(refusal) => return Reply::failed(*refusal),
+    };
+    let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
+    let through = program
+        .runtime_plan()
+        .documents
+        .is_some_and(|documents| documents.connection == name);
+    if !through {
+        return Reply::failed(*refused(
+            format!("`documents:` doesn't render through `{name}`"),
+            "`--live` renders one document through the connection the app's `documents:` names, so it proves what the app will render, and `documents:` names another connection or none.".to_string(),
+            format!("Name `{name}` in `documents: {{ connection: }}`, then run it again (agent)"),
+        ));
+    }
+    let against = Against::Live {
+        host,
+        key,
+        environment,
+    };
+    run_documents(found, &program, name, &against, None)
+}
+
+fn run_documents(
+    found: &Found<'_>,
+    program: &Program,
+    connection: &str,
+    against: &Against,
+    recordings: Option<&Path>,
+) -> Reply {
+    const CAPABILITY: &str = jadpo_std::documents::CAPABILITY;
+    let Some(plan) = program.runtime_plan().documents.cloned() else {
+        return defect("The suite's app renders no documents through the package");
+    };
+    let log = Rc::new(crate::package_conform::Log::default());
+    let host = jadpo_host_native::NativeHost::new()
+        .with_drivers(
+            jadpo_host_native::Drivers::build(
+                program.runtime_plan().connections,
+                program.started(),
+                &supplies(against),
+            )
+            .keeping(|asked| asked == connection),
+        )
+        .with_call_log(Rc::clone(&log) as Rc<dyn jadpo_runtime::call_log::CallLog>);
+    let runtime = match jadpo_host_native::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return runtime_failed(&error.to_string()),
+    };
+    let run = Run {
+        program,
+        host: &host,
+        runtime: &runtime,
+        log: &log,
+        package: found.package,
+        capability: CAPABILITY,
+        recordings,
+        against,
+    };
+    let rendered = Renders {
+        run: &run,
+        plan: &plan,
+    };
+    let cases = vec![rendered.render(), rendered.unavailable()];
+    report(
+        &Ran {
+            capability: CAPABILITY,
+            package: found.package,
+            name: found.wanted,
+            against,
+            live_words: Some("renders one document through the provider's API"),
+        },
+        cases,
+    )
+}
+
+/// The documents cases.
+struct Renders<'r> {
+    run: &'r Run<'r>,
+    plan: &'r jadpo_std::documents::DocumentsPlan,
+}
+
+impl Renders<'_> {
+    /// Renders the suite's HTML: what it ended in.
+    fn send(&self) -> jadpo_runtime::documents::Rendered {
+        self.run.log.0.borrow_mut().clear();
+        let mut ctx = self.run.ctx();
+        let plan = self.run.program.runtime_plan();
+        self.run.runtime.block_on(jadpo_runtime::documents::pdf(
+            &mut ctx,
+            plan,
+            self.run.program,
+            &Value::text(DOCUMENT_HTML),
+            0,
+        ))
+    }
+
+    /// The render's recording with the suite's PDF where `pdf:` reads it.
+    fn rendered_answer(&self) -> Result<Answer, String> {
+        let operation = &self.plan.operation;
+        let (mut answer, at, codec) = self.run.recording(operation)?;
+        let Some(steps) = self.run.wire(codec, at.as_deref(), &self.plan.pdf) else {
+            return Err(format!(
+                "the recording of `{operation}` has no `{}`, where `pdf:` reads it",
+                self.plan.pdf.join(".")
+            ));
+        };
+        let encoded = jadpo_value::encoding::to_base64(DOCUMENT_PDF);
+        if !conform_fake::put(&mut answer, &steps, &J::from(encoded)) {
+            return Err(format!(
+                "the recording of `{operation}` has no `{}`, where `pdf:` reads it",
+                self.plan.pdf.join(".")
+            ));
+        }
+        Ok(Answer::json(answer.to_string()))
+    }
+
+    fn render(&self) -> Case {
+        const NAME: &str = "render";
+        if self.run.fake().is_some() {
+            match self.rendered_answer() {
+                Ok(answer) => self.run.answer(answer),
+                Err(why) => return self.run.unrecorded(NAME, why),
+            }
+        }
+        let bytes = match self.send() {
+            jadpo_runtime::documents::Rendered::Pdf(Value::Bytes(bytes)) => bytes,
+            other => {
+                return self.run.misread(
+                    NAME,
+                    "no PDF".into(),
+                    format!("Rendering a document ended in {}.", rendered_words(&other)),
+                    "documents",
+                );
+            }
+        };
+        let sent = self
+            .run
+            .log
+            .0
+            .borrow()
+            .last()
+            .and_then(|exchange| exchange.body.clone())
+            .and_then(|body| serde_json::from_str::<J>(&body).ok())
+            .map(|body| strings(&body))
+            .unwrap_or_default();
+        if !sent.iter().any(|text| text.contains(DOCUMENT_HTML)) {
+            return self.run.misread(
+                NAME,
+                "no HTML sent".into(),
+                "The request didn't carry the document's HTML, which `input:` maps as `document.html`.".into(),
+                "documents",
+            );
+        }
+        let expected = self.run.fake().is_none() || &*bytes == DOCUMENT_PDF;
+        if !expected || !bytes.starts_with(b"%PDF-") {
+            return self.run.misread(
+                NAME,
+                "not a PDF".into(),
+                format!(
+                    "The bytes read where `pdf:` says, `response.{}`, aren't the PDF the provider answered.",
+                    self.plan.pdf.join(".")
+                ),
+                "documents",
+            );
+        }
+        Case::passed(NAME, "its HTML sent, the PDF read")
+    }
+
+    fn unavailable(&self) -> Case {
+        const NAME: &str = "unavailable";
+        if self.run.fake().is_none() {
+            return Case::skipped(NAME, "a provider can't be made to fail on request");
+        }
+        self.run.answer(Answer {
+            status: 503,
+            content_type: "application/json",
+            body: "{}".to_string(),
+        });
+        match self.send() {
+            jadpo_runtime::documents::Rendered::Failed(failure)
+                if failure.kind.as_deref() == Some("unavailable") =>
+            {
+                Case::passed(NAME, "a 503 tried again")
+            }
+            other => self.run.misread(
+                NAME,
+                "not unavailable".into(),
+                format!(
+                    "The provider answered 503, and rendering ended in {}, which a delivery doesn't try again.",
+                    rendered_words(&other)
+                ),
+                "documents",
+            ),
+        }
+    }
+}
+
+/// What a render ended in, in a few words.
+fn rendered_words(rendered: &jadpo_runtime::documents::Rendered) -> String {
+    match rendered {
+        jadpo_runtime::documents::Rendered::Pdf(_) => "a PDF".to_string(),
+        jadpo_runtime::documents::Rendered::TimedOut => "`timed_out`".to_string(),
+        jadpo_runtime::documents::Rendered::Failed(failure) => {
+            format!("the failure `{}`", failure.code)
+        }
+        jadpo_runtime::documents::Rendered::Fault(kind) => {
+            format!("a fault, {}", kind.classification())
+        }
+    }
+}
+
 // --- publishing --------------------------------------------------------------
 
 /// The event the publishing cases publish.
@@ -1692,7 +1972,10 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
     let connection = format!(
         "        {CONNECTION}: {{\n            package: {}\n{}{credential}            {}\n{settings}        }}\n",
         found.package,
-        if capability == jadpo_std::email::NAMESPACE || capability == "publishing" {
+        if capability == jadpo_std::email::NAMESPACE
+            || capability == "publishing"
+            || capability == jadpo_std::documents::CAPABILITY
+        {
             ""
         } else {
             "            domains: [conformance]\n"
@@ -1733,6 +2016,20 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
             "config.jadpo".to_string(),
             format!(
                 "config {{\n    conformance_sender: Email {{\n        default: \"{SENDER}\"\n    }}\n{}{credential_settings}}}\n",
+                reach_setting(found.fixed)
+            ),
+        ));
+    } else if capability == jadpo_std::documents::CAPABILITY {
+        files.push((
+            "app.jadpo".to_string(),
+            format!(
+                "application {{\n    connections: {{\n{connection}    }}\n    documents: {{\n        connection: {CONNECTION}\n    }}\n}}\n"
+            ),
+        ));
+        files.push((
+            "config.jadpo".to_string(),
+            format!(
+                "config {{\n{}{credential_settings}}}\n",
                 reach_setting(found.fixed)
             ),
         ));

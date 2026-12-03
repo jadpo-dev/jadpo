@@ -3,8 +3,10 @@
 //! `<name>.html` beside it under the email template rules, wrapped in the
 //! document layout, and rendered by `documents.html(document, locale:)`.
 //!
-//! - [`settings`]: `application { documents: { layout: } }`, the layout
-//!   named; its `connection:`, which makes PDFs, comes with chunk C6b.
+//! - [`settings`]: `application { documents: { layout: connection: } }`,
+//!   the layout named and the connection that makes PDFs, which
+//!   [`connection`] gives once its package provides `documents` (chunk
+//!   C6b).
 //! - [`analysis`]: every document with its template, the layout in use
 //!   (`layout:`'s, or `shared/documents/layout.html`), and a template
 //!   with no document.
@@ -86,6 +88,10 @@ pub struct Settings {
     /// Whether `layout:` is written, so `shared/documents/layout.html`
     /// isn't the layout even when it names one that isn't there.
     pub names_layout: bool,
+    /// The connection `connection:` names, as written, and where (chunk
+    /// C6b); [`connection`] says whether its package provides
+    /// `documents`.
+    pub connection: Option<(String, Span)>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -137,9 +143,9 @@ fn settings_invalid(title: impl Into<String>, span: Span, label: &str) -> Diagno
     Diagnostic::new(&rule::DOCUMENTS_SETTINGS_INVALID, title).at(span, label.to_string())
 }
 
-/// `application { documents: { layout: } }`: the layout named, a `.html`
-/// file in `shared/documents/` that is there. `connection:`, the
-/// connection that makes PDFs, isn't built yet (chunk C6b).
+/// `application { documents: { layout: connection: } }`: the layout
+/// named, a `.html` file in `shared/documents/` that is there, and the
+/// connection that makes PDFs (chunk C6b), as written.
 #[salsa::tracked(returns(ref))]
 pub fn settings(db: &dyn Db, project: Project) -> Settings {
     let mut out = Settings::default();
@@ -179,7 +185,9 @@ pub fn settings(db: &dyn Db, project: Project) -> Settings {
                         continue;
                     };
                     let file = named.strip_prefix(SHARED_FOLDER).unwrap_or_default();
-                    if file.is_empty() || file.contains('/') || !jadpo_db::is_document_template(&named)
+                    if file.is_empty()
+                        || file.contains('/')
+                        || !jadpo_db::is_document_template(&named)
                     {
                         out.problems.push(
                             settings_invalid(
@@ -211,16 +219,23 @@ pub fn settings(db: &dyn Db, project: Project) -> Settings {
                     }
                     out.layout = Some(named);
                 }
-                // The connection that makes PDFs (chunk C6b).
-                "connection" => out.problems.push(
-                    Diagnostic::new(
-                        &rule::TOOLCHAIN_NOT_BUILT_YET,
-                        "`documents: { connection: }` isn't built yet",
-                    )
-                    .at(span, "decided, not built")
-                    .reason("Turning documents into PDFs through a connection that provides `documents` isn't built yet: accepted, no PDF would be made. `documents.html` renders a document's HTML without one.")
-                    .next("Leave `connection:` out for now"),
-                ),
+                // The connection that makes PDFs (chunk C6b): checked
+                // against its package's mapping in [`connection_problems`].
+                "connection" => {
+                    let at = value
+                        .value()
+                        .map_or_else(|| span.clone(), |v| node_span(&path, v.syntax()));
+                    match value.value() {
+                        Some(jadpo_syntax::ast::Expr::NameRef(name)) => {
+                            out.connection = tree::name_ref_text(&name).map(|name| (name, at));
+                        }
+                        _ => out.problems.push(
+                            settings_invalid("`connection:` isn't a connection's name", at, "not a connection")
+                                .reason("`connection:` names the connection in `app.jadpo` that turns each document's HTML into a PDF, one whose package provides `documents`.")
+                                .next("Write `connection: <name>`, a connection whose package has `provides/documents.jadpo`"),
+                        ),
+                    }
+                }
                 _ => {
                     let near = nearest(&written, KEYS);
                     let problem = settings_invalid(
@@ -471,6 +486,8 @@ pub fn document_key(db: &dyn Db, project: Project, ty: &Ty) -> Option<Key> {
 pub fn problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     out.extend(settings(db, project).problems.iter().cloned());
+    out.extend(connection_problems(db, project));
+    out.extend(route_problems(db, project));
     out.extend(analysis(db, project).problems.iter().cloned());
     for path in template_paths(db, project) {
         out.extend(
@@ -481,6 +498,156 @@ pub fn problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
     }
     out.extend(unused_fields(db, project));
+    out
+}
+
+/// The connection `documents: { connection: }` names, as written, read
+/// from the syntax alone, so the connections' own reading can tell it
+/// needs no `domains:` without reading this section's settings.
+pub fn written_connection(db: &dyn Db, project: Project) -> Option<String> {
+    crate::emails::application(db, project)
+        .into_iter()
+        .filter(|(_, key, _)| name_text(key).as_deref() == Some(NAMESPACE))
+        .flat_map(|(_, _, member)| tree::members(member.block()))
+        .find(|(key, _)| name_text(key).as_deref() == Some("connection"))
+        .and_then(|(_, member)| member.value())
+        .map(|value| tree::written(value.syntax()))
+}
+
+/// The connection PDFs are made through (chunk C6b): the one `documents:
+/// { connection: }` names, when its package provides `documents` with a
+/// mapping that reads.
+pub fn connection(db: &dyn Db, project: Project) -> Option<String> {
+    let (name, _) = settings(db, project).connection.as_ref()?;
+    crate::documents_mapping::mapping_of(db, project, name)?;
+    Some(name.clone())
+}
+
+/// `documents.settings_invalid` where `documents: { connection: }` names
+/// a connection whose package doesn't provide `documents` (area 11,
+/// "One `connections:` block").
+fn connection_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let Some((name, span)) = settings(db, project).connection.clone() else {
+        return Vec::new();
+    };
+    let packages = &crate::connections::package_connections(db, project).connections;
+    let mappings = crate::documents_mapping::mappings(db, project);
+    let found = packages.iter().find(|known| known.name == name);
+    match found {
+        // Its mapping's own problems are reported where it is written.
+        Some(known)
+            if mappings.of.contains_key(&known.folder)
+                || mappings.broken.contains(&known.folder) =>
+        {
+            Vec::new()
+        }
+        Some(known) => vec![
+            settings_invalid(
+                format!("`{name}`'s package doesn't provide `documents`"),
+                span,
+                "no `provides/documents.jadpo`",
+            )
+            .reason(format!(
+                "`connection:` names the connection that turns each document's HTML into a PDF, so its package maps the `documents` capability onto one of its operations in `provides/documents.jadpo`; `{}` has no such mapping.",
+                known.folder
+            ))
+            .next("Name a connection whose package provides `documents`, or add the mapping to the package"),
+        ],
+        None => {
+            let names: Vec<&str> = packages.iter().map(|known| known.name.as_str()).collect();
+            let problem = settings_invalid(
+                format!("`connection:` names `{name}`, which isn't a package's connection"),
+                span.clone(),
+                "no such package connection",
+            )
+            .reason("`connection:` names the connection in `app.jadpo` that turns each document's HTML into a PDF, a connection to a package that provides `documents`; no built-in driver makes PDFs.");
+            vec![match nearest(&name, names.iter().copied()) {
+                Some(near) => problem
+                    .next(format!("Use `{near}` instead of `{name}`"))
+                    .edit(span, near),
+                None => problem.next(format!(
+                    "Add a connection `{name}` to `app.jadpo`, to a package that provides `documents`"
+                )),
+            }]
+        }
+    }
+}
+
+/// `documents.pdf_in_route`: a `documents.pdf` call a route's action
+/// reaches, itself or through the actions, functions and queries it calls
+/// (area 16, "Documents"; chunk C6b). Rendering is heavy work, so it runs
+/// in a subscriber; each call is reported once, naming the first route
+/// found, in the order the graph holds them.
+fn route_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    use jadpo_graph::EdgeKind;
+    use jadpo_graph::body::{Callee, Expr, Node};
+    let graph = crate::graph::graph(db, project);
+    let bodies = crate::deployables::bodies(db, project);
+    let rendering: BTreeSet<&Key> = bodies
+        .iter()
+        .filter(|(_, body)| {
+            body.calls()
+                .any(|(_, callee)| matches!(callee, Callee::Pdf { .. }))
+        })
+        .map(|(key, _)| key)
+        .collect();
+    if rendering.is_empty() {
+        return Vec::new();
+    }
+    let mut reported: BTreeSet<Key> = BTreeSet::new();
+    let mut out = Vec::new();
+    for id in graph.ids() {
+        let route = graph.node(id);
+        if route.kind != Kind::Route {
+            continue;
+        }
+        for run in graph.outgoing(id, EdgeKind::Runs) {
+            let action = graph.node(run).name.clone();
+            let mut pending = vec![run];
+            let mut seen = BTreeSet::new();
+            while let Some(at) = pending.pop() {
+                if !seen.insert(at) {
+                    continue;
+                }
+                pending.extend(graph.outgoing(at, EdgeKind::Calls));
+                let node = graph.node(at);
+                if !rendering.contains(&node.key) || !reported.insert(node.key.clone()) {
+                    continue;
+                }
+                let (Some(body), Some(place)) = (bodies.get(&node.key), &node.place) else {
+                    continue;
+                };
+                for site in &body.sites {
+                    let Node::Expr(Expr::Call {
+                        callee: Callee::Pdf { .. },
+                        ..
+                    }) = &site.node
+                    else {
+                        continue;
+                    };
+                    let span = Span::new(&place.file, site.start, site.end);
+                    let mut problem = Diagnostic::new(
+                        &rule::DOCUMENTS_PDF_IN_ROUTE,
+                        format!("`documents.pdf` is reached from route `{}`", route.name),
+                    )
+                    .at(span, "renders a PDF while a client waits");
+                    if let Some(at) = &route.place {
+                        problem = problem.also(
+                            Span::new(&at.file, at.start, at.end),
+                            format!("runs `{action}`"),
+                        );
+                    }
+                    out.push(
+                        problem
+                            .reason("Rendering a PDF is slow work through an outside service, so it runs in a subscriber, never while a route's client waits: a slow render would hold the request past its deadline, and a provider's cap on renders at once would make clients queue.")
+                            .next(format!(
+                                "Have `{action}` emit an event, and render the PDF in a subscriber of it, keeping the bytes with `put`; the route answers `202`"
+                            )),
+                    );
+                }
+            }
+        }
+    }
     out
 }
 

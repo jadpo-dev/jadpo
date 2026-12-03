@@ -558,6 +558,7 @@ impl Lower<'_> {
                     | Callee::Files { .. }
                     | Callee::Provider { .. }
                     | Callee::PackageAction { .. }
+                    | Callee::Pdf { .. }
                     | Callee::Generate { .. }
                     | Callee::Stream { .. }
                     | Callee::Embed { .. }
@@ -596,6 +597,23 @@ impl Lower<'_> {
             .locals
             .get(local.0 as usize)
             .map_or(TypeRef::Builtin(Prim::Unit), |fact| self.ty(&fact.ty))
+    }
+
+    /// A document and its `locale:`, lowered in the order its template's
+    /// callable takes them (area 16, "Documents").
+    fn document_args(&mut self, arguments: &[ast::Arg]) -> Vec<Option<SiteId>> {
+        let mut value = None;
+        let mut locale = None;
+        for arg in arguments {
+            let Some(given) = arg.expr() else { continue };
+            let lowered = Some(self.expr(&given));
+            match arg.name().as_ref().and_then(tree::name_text).as_deref() {
+                None => value = value.or(lowered),
+                Some("locale") => locale = locale.or(lowered),
+                Some(_) => {}
+            }
+        }
+        vec![value, locale]
     }
 
     /// A site made by lowering rather than written: at `range`, of `ty`.
@@ -1659,6 +1677,11 @@ impl Lower<'_> {
             // A document rendered by its template's callable, which takes
             // the document and the locale (area 16, "Documents").
             Reach::Document(key) => Callee::Function(key.clone()),
+            // A PDF made from the HTML the template's call gives (chunk
+            // C6b): that call is its one argument.
+            Reach::Pdf { connection, .. } => Callee::Pdf {
+                connection: connection.clone(),
+            },
             Reach::Generate {
                 prompt,
                 model,
@@ -1767,19 +1790,23 @@ impl Lower<'_> {
             }
             // `documents.html`'s document, then its `locale:` (area 16,
             // "Documents"): the two its template's callable takes.
-            (Reach::Document(_), _) => {
-                let mut value = None;
-                let mut locale = None;
-                for arg in &arguments {
-                    let Some(given) = arg.expr() else { continue };
-                    let lowered = Some(self.expr(&given));
-                    match arg.name().as_ref().and_then(tree::name_text).as_deref() {
-                        None => value = value.or(lowered),
-                        Some("locale") => locale = locale.or(lowered),
-                        Some(_) => {}
-                    }
-                }
-                vec![value, locale]
+            (Reach::Document(_), _) => self.document_args(&arguments),
+            // `documents.pdf`'s one value is the HTML its template's call
+            // gives, made here from the document and its `locale:` (chunk
+            // C6b), so each executor renders it as `documents.html` does.
+            (Reach::Pdf { key: document, .. }, _) => {
+                let args = self.document_args(&arguments);
+                let html = typed::Expr::Call {
+                    callee: Callee::Function(document.clone()),
+                    args,
+                    fallible: typed::Fallible::Never,
+                };
+                let text = TypeRef::Builtin(Prim::Text);
+                vec![Some(self.made(
+                    range(call.syntax()),
+                    text,
+                    typed::Node::Expr(html),
+                ))]
             }
             // `ai.generate`'s prompt, its one value; its options and `as:`
             // are written out, so they are part of the call (chunk 5.5v3).
@@ -1985,6 +2012,7 @@ impl Lower<'_> {
             | Reach::Translation { .. }
             | Reach::Prompt(_)
             | Reach::Document(_)
+            | Reach::Pdf { .. }
             | Reach::Flag(_)
             | Reach::Generate { .. }
             | Reach::Stream { .. }

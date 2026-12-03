@@ -164,6 +164,7 @@ fn through_words(through: &Through) -> String {
         Through::File => "a file in the store".to_string(),
         Through::Prompt(name) => format!("prompt `{name}`"),
         Through::Embedding => "a text sent for an embedding".to_string(),
+        Through::Document => "a document's HTML sent to be made a PDF".to_string(),
         Through::Email(name) => format!("email `{name}`"),
         Through::Reply(name) => format!("the reply of `{name}`"),
         Through::Published(name) => format!("published event `{name}`"),
@@ -624,7 +625,7 @@ fn through_name(through: &Through) -> Option<&str> {
         | Through::Reply(name)
         | Through::Published(name)
         | Through::Failure(name) => Some(name),
-        Through::File | Through::Embedding => None,
+        Through::File | Through::Embedding | Through::Document => None,
     }
 }
 

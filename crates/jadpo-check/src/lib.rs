@@ -35,6 +35,7 @@ pub mod declines;
 pub mod deployables;
 pub mod disk;
 pub mod documents;
+pub mod documents_mapping;
 pub mod domain_move;
 pub mod emails;
 pub mod erasure;
@@ -519,6 +520,12 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
+        out.extend(
+            documents_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(
             search_mapping::mappings(db, project)
                 .problems
