@@ -414,6 +414,7 @@ mod tests {
             address,
             credential: None,
             credential_header: None,
+            credential_field: None,
             request_id_header: None,
             headers: Vec::new(),
             protocol: crate::provider::Protocol::JsonHttp,

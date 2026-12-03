@@ -496,6 +496,11 @@ pub enum CredentialScheme {
     /// [`ConnectionPlan::credential_header`] names (chunk 5.5v7), as
     /// Anthropic's `x-api-key`.
     Header,
+    /// The secret alone, as the field of a form-encoded body the
+    /// connection's [`ConnectionPlan::credential_field`] names (chunk C5b),
+    /// as Cloudflare Turnstile's, hCaptcha's and reCAPTCHA's `secret`:
+    /// added to the body that goes out and to nothing shown of it.
+    FormField,
 }
 
 /// How a provider's bodies are sent (area 11, `protocol:`).
@@ -703,6 +708,10 @@ pub struct ConnectionPlan {
     pub credential: Option<CredentialPlan>,
     /// The header [`CredentialScheme::Header`] sends the credential in.
     pub credential_header: Option<String>,
+    /// The form field [`CredentialScheme::FormField`] sends the credential
+    /// in (chunk C5b).
+    #[serde(default)]
+    pub credential_field: Option<String>,
     /// The header the provider's answers carry a request ID in, as its
     /// package's `request_id_header:` names it (chunk O2): kept on each
     /// call's span.

@@ -146,6 +146,7 @@ fn bash_completes_commands_and_values() {
             "schedules",
             "files",
             "flags",
+            "services",
             "deliveries",
             "batches",
             "privacy",
