@@ -3274,6 +3274,28 @@ reload and removes what it started when it stops; its call log names
 the source `service`. Its tests run against an engine double on a Unix
 socket (`jadpo-cli`'s `services`).
 
+**Services in production** (area 11, "How a native deployable runs its
+services"; area 14, "`jadpo services`"; chunk K11b).
+`jadpo_host_native::supervisor` supervises one process's services:
+`want` starts one (or uses one already running its image under its
+name), a thread checks each every second and starts afresh one that
+stopped or turned unhealthy, waiting a second doubling to a minute,
+`start`, `stop` and `restart` act for `jadpo services`, and `shutdown`
+removes what it started; with `relay`, a thread per service follows its
+output through the engine (`Engine::logs`, which reads the engine's
+framed stream as it comes). `jadpo_host_native::control` is the control
+socket `jadpo services` asks, a `Controlled` behind a Unix socket of one
+JSON line a request. A native deployable's
+`deployable_services` names its services from `Deployable::qualified`,
+the app's and the deployable's names the generated crate carries, starts
+them before it listens, hands every worker's host their addresses, logs
+each event and sends it with its OpenTelemetry logs from a thread with
+its own program, and drops them after serving stops. `jadpo dev`'s
+`dev_services` keeps its acceptance rules and asks the same supervisor.
+`jadpo build` writes `compose.yaml` (`jadpo-cli`'s `compose`). The
+deployable's test runs a built binary against the engine double
+(`deployable::a_deployable_runs_restarts_and_removes_its_service`).
+
 **Request timelines** (area 17, "The request timeline in `jadpo dev`";
 chunk E0). `jadpo_runtime::timeline` keeps what a span leaves out, for a
 host that asks (`Host::keeps_timelines`, `jadpo dev`'s native host) or a

@@ -1910,6 +1910,7 @@ dependencies = [
  "rcgen",
  "rustix",
  "rustls",
+ "serde",
  "serde_json",
  "tokio",
  "tokio-rustls",

@@ -53,6 +53,11 @@ pub enum Session {
     Follow(Box<crate::telemetry::FollowArgs>),
     /// `jadpo watch`, until it has what it waits for or is stopped.
     WatchCode(Box<crate::watching::WatchCodeArgs>),
+    /// `jadpo services logs --follow`, until the service stops or it is
+    /// stopped.
+    ServiceLogs(Box<crate::services::LogsArgs>),
+    /// `jadpo services shell`, until the shell ends.
+    ServiceShell(Box<crate::services::ShellArgs>),
 }
 
 /// Everything a command's `run` function receives.
@@ -367,6 +372,44 @@ pub(crate) fn finish(
                 stderr: String::new(),
                 code: 0,
                 session: Some(Session::Follow(args)),
+            };
+        }
+        Reply::Session(Session::ServiceLogs(mut args)) => {
+            args.json = json;
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::ServiceLogs(args)),
+            };
+        }
+        Reply::Session(Session::ServiceShell(args)) => {
+            // A shell has no JSON form.
+            if json {
+                return finish(
+                    name,
+                    Reply::failed(
+                        Diagnostic::new(
+                            &jadpo_diag::rule::CLI_SERVICES_ARGUMENTS,
+                            "`jadpo services shell` opens a terminal, which has no `--json`",
+                        )
+                        .reason("A shell inside a service is typed into, and `--json` gives one document an agent reads.")
+                        .next_for(
+                            "Run `jadpo services shell` without `--json`, or `jadpo services logs --json` to read what it wrote",
+                            jadpo_diag::Decider::Agent,
+                        ),
+                    ),
+                    env,
+                    json,
+                    choice,
+                    asked,
+                );
+            }
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::ServiceShell(args)),
             };
         }
         Reply::Session(Session::WatchCode(mut args)) => {

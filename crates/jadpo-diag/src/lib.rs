@@ -250,6 +250,8 @@ rules! {
         "A `jadpo schedules` command names an action it doesn't have, or a schedule the project doesn't declare";
     CLI_SEED_ARGUMENTS: "cli.seed_arguments", area 14, Error, Agent,
         "A `jadpo seed` command names no seed, one the project doesn't have, or more than one";
+    CLI_SERVICES_ARGUMENTS: "cli.services_arguments", area 14, Error, Agent,
+        "A `jadpo services` command names an action it doesn't have, a service the app doesn't run, or an option its action doesn't take";
     CLI_SIGNAL_HANDLER_FAILED: "cli.signal_handler_failed", area 14, Error, Human,
         "SIGTERM and ctrl-c couldn't be watched, so `jadpo dev` runs without them, and a signal ends it at once";
     CLI_SQL_ARGUMENTS: "cli.sql_arguments", area 14, Error, Agent,
@@ -1134,6 +1136,8 @@ rules! {
         "An entity's `search:` holds something it doesn't take, or leaves out what it needs";
     SEARCH_UNDECLARED: "search.undeclared", area 16, Error, Agent,
         "A query searches an entity by words that has no `search:` section";
+    SERVICES_UNAVAILABLE: "services.unavailable", area 14, Error, Human,
+        "The running app couldn't be asked about its services, because it isn't running on this machine, or couldn't do what was asked of one";
     SEED_FAILED: "seed.failed", area 14, Error, Agent,
         "A seed `jadpo seed` ran stopped at a call that failed or faulted, and the calls before it stay in the database";
     SEED_PRODUCTION_REFUSED: "seed.production_refused", area 14, Error, Human,

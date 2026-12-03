@@ -1989,6 +1989,73 @@ pub static COMMANDS: &[Command] = &[
         run: commands::flags,
     },
     Command {
+        name: "services",
+        synonyms: &["service"],
+        group: "Production",
+        summary: "Show and manage the app's services",
+        description: "Shows each container a package runs beside the app (area 11): its package, \
+                      image, state, health, CPU and memory, restarts and uptime. `start`, `stop` \
+                      and `restart` manage one, `logs` prints what it wrote (`--since`, \
+                      `--follow`) and `shell` opens a shell inside one, in development only. It \
+                      asks the running app, never the container engine: the project's running \
+                      `jadpo dev`, or with `--deployable` a native deployable running on this \
+                      machine, which supervises its services itself.",
+        arguments: &[
+            Argument {
+                name: "action",
+                description: "What to do: list, start, stop, restart, logs or shell",
+                required: false,
+                values: Values::Fixed(crate::services::ACTIONS),
+            },
+            Argument {
+                name: "service",
+                description: "The service, by its connection's name",
+                required: false,
+                values: Values::Id,
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--deployable",
+                value: Some("name"),
+                description: "Ask this deployable, running on this machine, not jadpo dev",
+                values: &[],
+            },
+            Flag {
+                name: "--follow",
+                value: None,
+                description: "Keep printing what the service writes, for logs",
+                values: &[],
+            },
+            Flag {
+                name: "--since",
+                value: Some("time"),
+                description: "Only what it wrote since then: 10m, 2h, 1d or a UTC time",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "See how each service stands",
+                command: "jadpo services",
+            },
+            Example {
+                description: "Start a service afresh",
+                command: "jadpo services restart pdfs",
+            },
+            Example {
+                description: "Follow what a production service writes",
+                command: "jadpo services logs pdfs --follow --deployable app",
+            },
+        ],
+        arguments_rule: &rule::CLI_SERVICES_ARGUMENTS,
+        raises: &[
+            &rule::SERVICES_UNAVAILABLE,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::services,
+    },
+    Command {
         name: "deliveries",
         synonyms: &["delivery"],
         group: "Production",
