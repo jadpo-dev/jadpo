@@ -10,6 +10,7 @@
 //! position so the same source always gives the same output.
 
 pub mod acceptances;
+pub mod added_lines;
 pub mod ai;
 pub mod ai_keep;
 pub mod ai_limits;
@@ -541,6 +542,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(polls::polls(db, project).problems.iter().cloned());
         out.extend(rate_limits::rate_limits_problems(db, project));
         out.extend(caches::memory_problems(db, project).iter().cloned());
+        out.extend(connections::asks_problems(db, project).iter().cloned());
         out.extend(
             receiving::cloudflare_queues(db, project)
                 .problems

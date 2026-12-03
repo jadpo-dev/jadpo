@@ -166,7 +166,7 @@ fn upper(kind: Kind) -> bool {
 }
 
 /// The kinds whose name is their owner's and their own (`Todo.priority`).
-fn member(kind: Kind) -> bool {
+pub(crate) fn member(kind: Kind) -> bool {
     matches!(kind, Kind::Field | Kind::Variant | Kind::Rule)
 }
 
@@ -291,7 +291,7 @@ fn symbol_of(db: &dyn Db, project: Project, node: &Node) -> Option<Symbol> {
 /// The name a node goes by in the registry's lines now: its name, with
 /// the domain for a function or type declared in one, under its owner's
 /// for a member or a library's function.
-fn identity_now(graph: &Graph, registry: &Registry, node: &Node) -> String {
+pub(crate) fn identity_now(graph: &Graph, registry: &Registry, node: &Node) -> String {
     let parent = node.parent.as_ref().and_then(|key| graph.get(key));
     match parent {
         Some(owner) if member(node.kind) || owner.kind == Kind::Library => {

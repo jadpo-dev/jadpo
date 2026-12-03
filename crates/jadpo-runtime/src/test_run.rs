@@ -1202,6 +1202,10 @@ impl<H: Host> Host for AtClock<H> {
         self.host.call_log()
     }
 
+    fn service_address(&self, connection: &str) -> Option<String> {
+        self.host.service_address(connection)
+    }
+
     fn keeps_timelines(&self) -> bool {
         self.host.keeps_timelines()
     }

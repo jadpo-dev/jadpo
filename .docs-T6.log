@@ -1,0 +1,70 @@
+01-project-layout-and-modules.md: 4 examples, 19 topics
+02-values-and-types.md: 77 examples, 15 topics
+03-logic.md: 31 examples, 13 topics
+04-failures.md: 15 examples, 14 topics
+05-data.md: 178 examples, 19 topics
+06-reads-and-writes.md: 208 examples, 23 topics
+07-http.md: 67 examples, 20 topics
+08-identity.md: 177 examples, 20 topics
+09-policy.md: 160 examples, 17 topics
+10-configuration-and-time.md: 158 examples, 25 topics
+11-integrations.md: 256 examples, 50 topics
+12-jobs-and-events.md: 71 examples, 23 topics
+13-testing.md: 111 examples, 15 topics
+14-tooling.md: 27 examples, 35 topics
+15-personal-data.md: 62 examples, 17 topics
+16-built-in-services.md: 222 examples, 38 topics
+17-debugging-and-review.md: 6 examples, 16 topics
+18-records-and-manifest.md: 2 examples, 11 topics
+19-standard-library.md: 267 examples, 54 topics
+20-geospatial.md: 41 examples, 10 topics
+21-ai.md: 74 examples, 23 topics
+docs/learn/README.md: 0 project(s) checked
+docs/learn/01-setting-up.md: 0 project(s) checked
+docs/learn/02-first-route.md: 1 project(s) checked
+docs/learn/03-types.md: 1 project(s) checked
+docs/learn/04-storing.md: 1 project(s) checked
+docs/learn/05-failures.md: 1 project(s) checked
+docs/learn/06-reading.md: 1 project(s) checked
+docs/learn/07-changing.md: 1 project(s) checked
+docs/learn/08-tests.md: 1 project(s) checked
+docs/learn/09-settings.md: 1 project(s) checked
+docs/learn/10-users.md: 1 project(s) checked
+docs/learn/11-sign-in.md: 1 project(s) checked
+docs/learn/12-policy.md: 1 project(s) checked
+docs/learn/13-server.md: 1 project(s) checked
+docs/learn/14-workers.md: 1 project(s) checked
+docs/guides/README.md: 0 project(s) checked
+docs/guides/01-build-an-api.md: 1 project(s) checked
+docs/guides/02-store-and-change-a-record.md: 1 project(s) checked
+docs/guides/03-query-records.md: 1 project(s) checked
+docs/guides/04-handle-failures.md: 1 project(s) checked
+docs/guides/05-add-sign-in.md: 1 project(s) checked
+docs/guides/07-run-background-work.md: 1 project(s) checked
+docs/guides/21-keep-customers-data-apart.md: 1 project(s) checked
+docs/guides/19-translate-your-apps-text.md: 1 project(s) checked
+docs/guides/12-send-an-email.md: 1 project(s) checked
+docs/guides/13-ship-a-change-behind-a-flag.md: 1 project(s) checked
+docs/guides/14-limit-how-often-a-route-is-called.md: 1 project(s) checked
+docs/guides/15-add-search-to-a-list.md: 1 project(s) checked
+docs/guides/16-keep-a-record-of-who-changed-what.md: 1 project(s) checked
+docs/guides/18-export-records-to-a-file.md: 1 project(s) checked
+docs/guides/20-ask-a-model-for-a-typed-answer.md: 1 project(s) checked
+docs/guides/06-call-an-outside-api.md: 1 project(s) checked
+docs/guides/17-receive-a-webhook.md: 1 project(s) checked
+docs/guides/22-use-a-package-from-the-registry.md: 0 project(s) checked
+docs/guides/23-publish-a-package.md: 1 project(s) checked
+docs/guides/08-write-tests.md: 1 project(s) checked
+docs/guides/09-get-a-sign-off.md: 1 project(s) checked
+docs/guides/10-deploy-natively.md: 1 project(s) checked
+docs/guides/11-deploy-to-workers.md: 1 project(s) checked
+824 error page(s) for 824 rules; 788 with a checked example
+259 standard type page(s); every example compiled and run
+docs/primer.md: 23 examples, about 4,991 tokens
+README.md: 1 checked file(s)
+docs/shop-example.md: 19 checked file(s)
+163 spec project(s) with tests ran under jadpo test
+skipped: jadpo test for 97 project(s) with migrations, which need PostgreSQL (JADPO_SKIP_POSTGRES is set): 02-values-and-types.md reserved-names, 05-data.md entity-rules, 05-data.md totals, 05-data.md totals-limit, 05-data.md unique-empty-part, 05-data.md unique-structured, 05-data.md caches, 05-data.md change-clears, 05-data.md change-clears-tenants, 05-data.md record-caches, 06-reads-and-writes.md held-conditions, 06-reads-and-writes.md operation-conditions, 06-reads-and-writes.md text-search, 06-reads-and-writes.md related-filter, 06-reads-and-writes.md every-record, 06-reads-and-writes.md aggregates, 06-reads-and-writes.md open-count, 06-reads-and-writes.md enquiry-report, 06-reads-and-writes.md layers, 06-reads-and-writes.md old-copy, 06-reads-and-writes.md old-copy-rules, 06-reads-and-writes.md skipping-duplicates, 06-reads-and-writes.md refusing, 06-reads-and-writes.md second-store-read, 07-http.md raw-bytes, 07-http.md get-action, 07-http.md get-emits, 07-http.md ai-stream, 07-http.md todos, 08-identity.md staff-tokens, 08-identity.md github-accounts, 08-identity.md google-staff, 08-identity.md passkeys, 08-identity.md first-token, 08-identity.md magic-link-tests, 08-identity.md caller-kinds, 08-identity.md confirmation, 08-identity.md sign-in, 08-identity.md tokens-and-keys, 09-policy.md restore-by-role, 09-policy.md tenant-references, 09-policy.md tenant-keys, 09-policy.md listed-query, 09-policy.md copy-own-todo, 09-policy.md roles-in-practice, 09-policy.md policy-end-to-end, 10-configuration-and-time.md deliveries, 11-integrations.md l2d-twiml, 12-jobs-and-events.md batches-provider-list, 12-jobs-and-events.md several-steps, 13-testing.md route-idempotency, 13-testing.md overdue-reminders, 13-testing.md fixture-files, 13-testing.md lending, 13-testing.md failed-test-report, 13-testing.md events-in-tests, 14-tooling.md shop, 15-personal-data.md erasure, 15-personal-data.md kept-record, 15-personal-data.md other-stores, 15-personal-data.md encrypted-notes, 16-built-in-services.md feature-flags, 16-built-in-services.md feature-flags-enum, 16-built-in-services.md feature-flags-tenant, 16-built-in-services.md files-put, 16-built-in-services.md audit-first, 16-built-in-services.md audit, 16-built-in-services.md audit-people, 16-built-in-services.md email-first, 16-built-in-services.md email-welcome, 16-built-in-services.md email-bulk, 16-built-in-services.md search, 16-built-in-services.md search-policy, 16-built-in-services.md outgoing-webhooks, 16-built-in-services.md files-held, 19-standard-library.md percentage-vouchers, 19-standard-library.md money-orders, 19-standard-library.md loan-rates, 19-standard-library.md quantity-shelves, 19-standard-library.md diary-bookings, 19-standard-library.md keys-as-data, 19-standard-library.md csv-legacy, 19-standard-library.md json-lines-provider-export, 19-standard-library.md recipient-addresses, 20-geospatial.md geo-storage, 21-ai.md ai-overview, 21-ai.md ai-generate, 21-ai.md ai-embed, 21-ai.md ai-recorded, 21-ai.md e-prompt-recording-undecodable, email.sent_context.md e-email-sent-context-fix, semantic.fixture_file_invalid.md e-fixture-file-invalid-fix, semantic.not_callable.md e-not-callable-fix-3, test.subscriber_failed.md e-subscriber-failed, test.subscriber_failed.md e-subscriber-failed-fix, test.subscriber_failed.md e-subscriber-failed-fix-2, primer.md tool-share
+skipped: 13 command example(s) that need PostgreSQL (JADPO_SKIP_POSTGRES is set): ai.usage_unavailable.md e-ai-usage-unavailable, batches.unavailable.md e-batches-unavailable, cli.config_rotation_unavailable.md e-config-rotation, deliveries.not_found.md e-deliveries-not-found, deliveries.unavailable.md e-deliveries-unavailable, flags.unavailable.md e-flags-unavailable, migration.store_diverged.md e-store-diverged, migration.store_diverged.md e-store-diverged-unknown, privacy.unavailable.md e-privacy-unavailable, runs.unavailable.md e-runs-unavailable, schedules.no_tick.md e-schedules-no-tick, schedules.unavailable.md e-schedules-unavailable, seed.failed.md e-seed-failed
+rendered 21 page(s) and 824 error page(s)
+docs exit 0

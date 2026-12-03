@@ -920,7 +920,8 @@ async fn streamed(
     };
     // A fake answers in the built-in driver's own form, whatever the
     // connection; the package's provider as its `stream:` says.
-    let mapped = mapped.filter(|_| matches!(source, Source::Live | Source::Sandbox));
+    let mapped =
+        mapped.filter(|_| matches!(source, Source::Live | Source::Sandbox | Source::Service));
     let coming: Box<dyn Coming> = match opened {
         Streamed::Coming(body) => body,
         Streamed::Whole(answer) => match answer {
