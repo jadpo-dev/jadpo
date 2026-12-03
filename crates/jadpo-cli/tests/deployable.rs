@@ -3413,6 +3413,7 @@ fn a_deployable_runs_restarts_and_removes_its_service() {
         "    container_name: \"jadpo-print-desk-app-pdfs\"".to_string(),
         "      - \"127.0.0.1::3000\"".to_string(),
         "    privileged: false".to_string(),
+        "    cap_drop: [\"NET_RAW\"]".to_string(),
         "      com.docker.network.bridge.enable_ip_masquerade: \"false\"".to_string(),
         "  \"jadpo-gateway\":".to_string(),
         "    container_name: \"jadpo-print-desk-app--gateway\"".to_string(),
@@ -3469,6 +3470,7 @@ fn a_deployable_runs_restarts_and_removes_its_service() {
     );
     let created = engine.created(container);
     assert_eq!(created["HostConfig"]["Privileged"], false);
+    assert_eq!(created["HostConfig"]["CapDrop"], json!(["NET_RAW"]));
     assert_eq!(created["HostConfig"]["NetworkMode"], "jadpo-print-desk-app");
     assert_eq!(
         created["HostConfig"]["Dns"],

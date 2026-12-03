@@ -499,10 +499,11 @@ Jadpo through its capability, as documents would use Gotenberg.
   them. A granted host is reached through the app's egress gateway, and
   nothing else is ([How a service reaches the hosts it is
   granted](#how-a-service-reaches-the-hosts-it-is-granted)).
-- **Three settings Jadpo always applies** when it creates a container: no
-  outbound network unless granted, never privileged, and no access to the
-  host's disk. Jadpo creates the containers itself, so there is no
-  configuration to audit.
+- **Four settings Jadpo always applies** when it creates a container: no
+  outbound network unless granted, never privileged, no access to the
+  host's disk, and no raw sockets, so one service can't fake another's
+  address on the app's network and borrow its grants. Jadpo creates the
+  containers itself, so there is no configuration to audit.
 - **Reaching a service.** A package says only the port its service listens
   on inside its container, so two packages can both use 3000. Jadpo gives
   each app a private network that only it and its services are on, and
@@ -547,12 +548,14 @@ gives each service's address or why it isn't running, with `--json` a
 `services` list of each one's `connection`, `image`, `state` (`running`,
 `waiting`, `no_engine`, `faked` or `failed`), `address` and `alert`.
 
-The three settings are applied to every container it creates: the
+The four settings are applied to every container it creates: the
 network is a bridge with no address translation, so nothing beyond the
 machine answers the service, while its published port still answers on
 the machine; the container is never privileged and gains no new
-privileges; and it has no binds, mounts or volumes from elsewhere, so
-none of the machine's disk.
+privileges; it has no binds, mounts or volumes from elsewhere, so
+none of the machine's disk; and it has no `NET_RAW` capability, so it
+can't send packets with another container's address, which the egress
+gateway goes by.
 
 A service starts only once its image is accepted: an image the default
 branch's network record runs, or one an acceptance lists as
@@ -575,7 +578,7 @@ started, and the network: a service holds no data.
 deployable whose connections run services: each service as the deployable
 starts it, its image pinned by digest, on the deployable's own network,
 `jadpo-<app>-<deployable>`, as the container `jadpo-<app>-<deployable>-
-<connection>`, with the three settings and its port published on
+<connection>`, with the four settings and its port published on
 `127.0.0.1` at a port the engine picks. The names are the app's and the
 deployable's as a Worker's are ([A Workers
 deployable](14-tooling.md#a-workers-deployable)), so two apps on one server

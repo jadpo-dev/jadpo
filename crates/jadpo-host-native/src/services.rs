@@ -5,11 +5,13 @@
 //! pull an image, make a network and start a container, and leaves
 //! pulling, isolation and restart policies to it.
 //!
-//! Every container is created with the three settings Jadpo always
+//! Every container is created with the four settings Jadpo always
 //! applies: no way out of the machine (its network is a bridge with no
 //! address translation, so nothing beyond the machine answers it), never
-//! privileged (and no new privileges inside it), and none of the host's
-//! disk (no binds, mounts or volumes from elsewhere). Its port is
+//! privileged (and no new privileges inside it), none of the host's
+//! disk (no binds, mounts or volumes from elsewhere), and no raw sockets
+//! (`NET_RAW` dropped), so a service can't send as another's address,
+//! which the egress gateway trusts. Its port is
 //! published on the loopback address, at a port the engine picks, which is
 //! the address the connection is handed.
 //!
@@ -392,6 +394,7 @@ impl Engine {
             "HostConfig": {
                 "Privileged": false,
                 "SecurityOpt": ["no-new-privileges:true"],
+                "CapDrop": ["NET_RAW"],
                 "Binds": [],
                 "Mounts": [],
                 "VolumesFrom": [],

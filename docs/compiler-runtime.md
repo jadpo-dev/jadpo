@@ -3279,7 +3279,7 @@ the provider down and a test's fake answers it as any other.
 `jadpo_host_native::services` is the engine's client, std-only HTTP/1.1
 over its Unix socket: it finds the engine, makes the app's network with
 address translation off, pulls by digest and creates each container with
-the three settings. `jadpo dev` (`dev_services`) starts each accepted
+the four settings. `jadpo dev` (`dev_services`) starts each accepted
 service, keeps `NativeHost::with_services`' addresses current on every
 reload and removes what it started when it stops; its call log names
 the source `service`. Its tests run against an engine double on a Unix

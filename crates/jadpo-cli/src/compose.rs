@@ -67,6 +67,7 @@ pub fn compose(deployable: &str, qualified: &str, services: &[Service<'_>]) -> S
              \x20     - {port}\n\
              \x20   privileged: false\n\
              \x20   security_opt: [\"no-new-privileges:true\"]\n\
+             \x20   cap_drop: [\"NET_RAW\"]\n\
              \x20   restart: \"no\"\n",
             connection = quoted(service.connection),
             image = quoted(service.image),
@@ -208,6 +209,7 @@ mod tests {
                  \x20     - \"127.0.0.1::3000\"\n\
                  \x20   privileged: false\n\
                  \x20   security_opt: [\"no-new-privileges:true\"]\n\
+                 \x20   cap_drop: [\"NET_RAW\"]\n\
                  \x20   restart: \"no\"\n\
                  networks:\n\
                  \x20 app:\n\

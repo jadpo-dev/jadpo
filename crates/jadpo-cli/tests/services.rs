@@ -408,6 +408,8 @@ fn jadpo_dev_starts_the_service_and_the_app_calls_it() {
         host["SecurityOpt"],
         serde_json::json!(["no-new-privileges:true"])
     );
+    // No raw sockets, so it can't send as another container's address.
+    assert_eq!(host["CapDrop"], serde_json::json!(["NET_RAW"]));
     // Pulled, by its digest, since the engine didn't hold it.
     assert!(
         requests.iter().any(|request| request.path
