@@ -533,6 +533,9 @@ const BODY: &[&str] = &[
     "call files put",
     "call files read",
     "call provider operation",
+    // A document rendered to a PDF through its connection (area 16;
+    // chunk C6b).
+    "render a document to a PDF",
     "call package action",
     // A grant ended from code, and a test's fake grants (area 11,
     // "Disconnecting"; area 13, "OAuth grants"; chunk K12b).
@@ -938,6 +941,7 @@ fn body_features(
                         Callee::Provider { .. } => "call provider operation",
                         Callee::GrantDisconnect { .. } => "disconnect an OAuth grant",
                         Callee::FakeGrant { .. } => "give a fixture's record a fake grant",
+                        Callee::Pdf { .. } => "render a document to a PDF",
                         Callee::PackageAction { .. } => "call package action",
                         Callee::Fake { operation, .. }
                             if operation == jadpo_std::files::WHOLE_STORE =>

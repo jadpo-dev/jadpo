@@ -59,11 +59,11 @@ package added: Depot.v1 1.0.0, 1 operation, 2 types, 1 event
 next: jadpo package show depot  shows what it offers
 ";
 
-fn jadpo(cwd: &Path, args: &[&str]) -> Output {
+pub(crate) fn jadpo(cwd: &Path, args: &[&str]) -> Output {
     jadpo_with(cwd, args, &[])
 }
 
-fn jadpo_with(cwd: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
+pub(crate) fn jadpo_with(cwd: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let mut env = Environment::empty().with_var("SOURCE_DATE_EPOCH", "1792504800");
     for (name, value) in vars {
@@ -75,7 +75,7 @@ fn jadpo_with(cwd: &Path, args: &[&str], vars: &[(&str, &str)]) -> Output {
     run(&args, &env.with_cwd(cwd))
 }
 
-fn ok(cwd: &Path, args: &[&str]) {
+pub(crate) fn ok(cwd: &Path, args: &[&str]) {
     let out = jadpo(cwd, args);
     assert_eq!(out.code, 0, "{args:?}: {}{}", out.stdout, out.stderr);
 }
@@ -119,7 +119,7 @@ fn installed(path: &str) -> bool {
 
 /// The depot, area 12's publishing app, in `<dir>/depot`, migrated and
 /// with its records.
-fn depot(dir: &Path) -> PathBuf {
+pub(crate) fn depot(dir: &Path) -> PathBuf {
     let root = dir.join("depot");
     let files = page_project(AREA_12, "publishing-events");
     assert!(
@@ -136,7 +136,7 @@ fn depot(dir: &Path) -> PathBuf {
 
 /// The shop, area 11's receiving app, in `<dir>/shop`: its own files
 /// written, and the files the page shows `jadpo package add` writing.
-fn shop(dir: &Path) -> (PathBuf, BTreeMap<String, String>) {
+pub(crate) fn shop(dir: &Path) -> (PathBuf, BTreeMap<String, String>) {
     let root = dir.join("shop");
     let files = page_project(AREA_11, "app-events");
     assert!(!files.is_empty(), "area 11 has the shop");
@@ -246,14 +246,13 @@ fn another_apps_package_is_added_from_its_folder_as_the_page_shows() {
         "{}",
         again.stderr
     );
-    // Moving it to what the depot serves now comes with area 11's "When
-    // the other app changes".
+    // Made again from a depot that hasn't changed, it is up to date
+    // (area 11, "When the other app changes").
     let update = jadpo(&shop, &["package", "update", "depot"]);
-    assert_eq!(update.code, 1, "{}", update.stdout);
-    assert!(
-        update.stderr.contains("rule: toolchain.not_built_yet"),
-        "{}",
-        update.stderr
+    assert_eq!(update.code, 0, "{}{}", update.stdout, update.stderr);
+    assert_eq!(
+        update.stdout,
+        "Depot.v1 is up to date: 1.0.0, app ../depot\n"
     );
 }
 

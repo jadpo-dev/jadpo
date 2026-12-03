@@ -608,6 +608,13 @@ pub enum Callee {
         connection: String,
         action: Key,
     },
+    /// `documents.pdf(document, locale:)` (area 16, "Documents"; chunk
+    /// C6b): an outside call through the connection `documents:` names,
+    /// which turns its one argument, the HTML the document's template
+    /// gives, into a PDF's bytes.
+    Pdf {
+        connection: String,
+    },
     /// One answer a test's `fakes:` scripts for a provider operation
     /// (area 13, "Fakes for integrations"; chunk 7.2d), given to the
     /// connection's fake before the test's first statement: a value of the
@@ -762,6 +769,7 @@ impl Callee {
             | Callee::Batch(_)
             | Callee::Files { .. }
             | Callee::Provider { .. }
+            | Callee::Pdf { .. }
             | Callee::Fake { .. }
             | Callee::GrantDisconnect { .. }
             | Callee::FakeGrant { .. }

@@ -1397,7 +1397,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--api",
                 value: Some("name"),
-                description: "For add from an app's folder: which API",
+                description: "For add and update: which of an app's APIs",
                 values: &[],
             },
             Flag {
@@ -2305,6 +2305,53 @@ pub static COMMANDS: &[Command] = &[
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
         ],
         run: commands::manifest,
+    },
+    Command {
+        name: "search",
+        synonyms: &[],
+        group: "Production",
+        summary: "Rebuild a search index",
+        description: "Rebuilds the index an engine keeps an entity's words in, from the entity's \
+                      records (area 16, \"An engine instead of PostgreSQL\"): `reindex <Entity>` \
+                      sends each record's document through the connection its `search:` names, as \
+                      the app keeps it after each commit, its searched fields and tenancy \
+                      reference and nothing else, and reads it again once the engine has answered, \
+                      so a record that changed or was erased meanwhile is sent again or taken out. \
+                      A record erased before is gone, so it is never sent. The engine's address \
+                      and credential are the connection's settings, read as jadpo dev reads them; \
+                      the database is the one --url names, else the store's connection's setting, \
+                      else a running jadpo dev's. It stops at the first refusal, saying how many \
+                      were sent; sending a record again changes nothing, so it can be run again.",
+        arguments: &[
+            Argument {
+                name: "action",
+                description: "What to do: reindex",
+                required: true,
+                values: Values::Fixed(crate::search::ACTIONS),
+            },
+            Argument {
+                name: "entity",
+                description: "The entity whose index to rebuild",
+                required: false,
+                values: Values::Declaration,
+            },
+        ],
+        flags: &[Flag {
+            name: "--url",
+            value: Some("url"),
+            description: "The database the entity's records are in",
+            values: &[],
+        }],
+        examples: &[Example {
+            description: "Rebuild the products' index after emptying it",
+            command: "jadpo search reindex Product",
+        }],
+        arguments_rule: &rule::CLI_SEARCH_ARGUMENTS,
+        raises: &[
+            &rule::SEARCH_REINDEX_FAILED,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::search,
     },
     Command {
         name: "runs",

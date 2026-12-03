@@ -1207,6 +1207,22 @@ impl Emitter<'_> {
                     false,
                 )
             }
+            // A PDF made from the HTML its one value is (area 16, chunk
+            // C6b).
+            Callee::Pdf { .. } => {
+                let (lets, names) = self.arguments(args, id);
+                let Some(html) = names.first() else {
+                    let defect = self.defect("a PDF rendered from no HTML", id);
+                    return quote!({ #defect });
+                };
+                let at = number(id.0);
+                self.waited(
+                    id,
+                    lets,
+                    quote!(rt::documents_pdf(cx, p, &#html, #at).await),
+                    false,
+                )
+            }
             Callee::Provider { .. } => {
                 // Its input, and through a grant its owner last (chunk K12b).
                 let (lets, names) = self.arguments(args, id);

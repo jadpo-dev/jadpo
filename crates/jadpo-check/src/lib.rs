@@ -16,6 +16,7 @@ pub mod ai_keep;
 pub mod ai_limits;
 pub mod ai_mapping;
 pub mod ai_personal;
+pub mod app_breaks;
 pub mod application;
 pub mod approval;
 pub mod assets;
@@ -35,6 +36,7 @@ pub mod declines;
 pub mod deployables;
 pub mod disk;
 pub mod documents;
+pub mod documents_mapping;
 pub mod domain_move;
 pub mod emails;
 pub mod erasure;
@@ -521,6 +523,12 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
+        out.extend(
+            documents_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(
             search_mapping::mappings(db, project)
                 .problems

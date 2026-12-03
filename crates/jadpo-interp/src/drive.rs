@@ -146,6 +146,11 @@ async fn body(
                         provider(program, ctx, site, args, at.0).await
                     }
                     Target::Grant => grant(program, ctx, machine.grant_call(at), args, at.0).await,
+                    Target::Pdf => {
+                        let html = args.first().cloned().unwrap_or(Value::None);
+                        let plan = program.runtime_plan();
+                        called(calls::documents_pdf(ctx, plan, program, &html, at.0).await)
+                    }
                     Target::Generate => {
                         let site = machine.generate_site(at).cloned();
                         ai(program, ctx, Asked::Generate(site.as_ref()), args, at.0).await
@@ -352,6 +357,7 @@ fn store<'a, 'p: 'a>(
             | Target::Files(..)
             | Target::Provider
             | Target::Grant
+            | Target::Pdf
             | Target::Generate
             | Target::Stream
             | Target::Embed
@@ -376,6 +382,7 @@ fn store<'a, 'p: 'a>(
                 | Target::Files(..)
                 | Target::Provider
                 | Target::Grant
+                | Target::Pdf
                 | Target::Generate
                 | Target::Stream
                 | Target::Embed

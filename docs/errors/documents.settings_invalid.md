@@ -1,6 +1,6 @@
 # `documents.settings_invalid`
 
-An application's `documents:` holds something it doesn't take, or a `layout:` that isn't a document layout.
+An application's `documents:` holds something it doesn't take, a `layout:` that isn't a document layout, or a `connection:` whose package doesn't provide `documents`.
 
 ## Why Jadpo refuses it
 
@@ -9,6 +9,13 @@ file in `shared/documents/`. A layout that isn't there would leave every
 document unwrapped without a word, and a setting `documents:` doesn't
 take, a misspelt `layout:` among them, would be dropped the same way, so
 Jadpo refuses both where they are written.
+
+`connection:` names the connection that turns each document's HTML into
+a PDF, a package that maps the `documents` capability in
+`provides/documents.jadpo`. One whose package has no such mapping, or a
+name that is no package's connection, could make no PDF, and neither can
+a `documents.pdf` call in an app whose `documents:` names no connection,
+so each is refused too.
 
 ## What it looks like
 

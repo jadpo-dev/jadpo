@@ -7112,18 +7112,121 @@ tell what made the call.
 
 ### When the other app changes
 
-An additive change to the other API regenerates as a minor version
-through `jadpo package update`, and `jadpo check` says when yours is out
-of date. A breaking change, which already needs an acceptance in the
-other app ([The public API record](07-http.md#the-public-api-record)),
+An additive change to the other API makes the package again as a minor
+version through `jadpo package update`, and `jadpo check` says when yours
+is out of date. A breaking change, which already needs an acceptance in
+the other app ([The public API record](07-http.md#the-public-api-record)),
 becomes a new major version, installed side by side while callers move.
+In one repository, `jadpo check` in the called app also names each call
+of the other apps that a change breaks, before it merges.
 
-In one repository, `jadpo check` in the called app reads the other apps'
-locks and reports which of their calls a change breaks, before it merges.
+The shop calls the depot through its package, as it calls any provider:
 
-> Making a package from another app again, through `jadpo package
-> update`, and reporting breaks across apps aren't built yet: `update`
-> of a package whose source is `app` is `toolchain.not_built_yet`.
+`domains/orders/actions/send_parcel.jadpo`:
+
+```jadpo check project=app-events file=domains/orders/actions/send_parcel.jadpo
+use app { depot }
+use packages/depot
+
+/// Asks the depot to ship a parcel.
+action send_parcel(request: Depot.ShipRequest) -> Unit {
+    depot.parcels.create(request)
+}
+```
+
+`jadpo package update depot` reads the depot's API again, from the
+folder or address its lock line names, and makes the package again. How
+the API changed since the package was made decides the version, judged as
+the depot's own `jadpo check` judges it
+([Breaking changes](07-http.md#breaking-changes)):
+
+- **Nothing changed:** the package is up to date.
+- **An additive change**, such as a new route or a field callers may leave
+  out, is the next minor version, `1.1.0`, in place of the one installed.
+  A change to descriptions alone is the next patch.
+- **A breaking change**, which already needs an acceptance in the depot,
+  is a new major version, `Depot.v2` at `2.0.0`, installed beside
+  `Depot.v1` from the same source while callers move
+  ([Two versions side by side](#two-versions-side-by-side-lazy-loading-and-the-package-cache)).
+
+Here the depot's `ShipRequest` gains a field callers must send:
+
+```jadpo fragment
+// ../depot/domains/shipping/types/ship_request.jadpo
+type ShipRequest = Input {
+    tracking_code: TrackingCode
+    /// How heavy the parcel is, in grams.
+    weight_grams: Int {
+        min: 1
+    }
+}
+```
+
+The update lists each break, and each of the shop's calls it breaks:
+
+```text
+$ jadpo package update depot
+✓ Added Depot.v2 2.0.0 beside Depot.v1
+    folder  packages/depot/v2
+    source  app ../depot
+    read    exactly, from its x-jadpo fields
+
+  Breaks since Depot.v1 1.0.0
+    + ShipRequest.weight_grams  callers must send it
+
+  Calls to move to Depot.v2
+    ~ depot.parcels.create      domains/orders/actions/send_parcel.jadpo:6
+
+✓ package added  Depot.v2 2.0.0 · 1 break · 1 call to move
+
+→ jadpo check  lists what to move to Depot.v2
+```
+
+While both are held, every name through the package carries its version
+(`Depot.v2.ShipRequest`). Point the connection's `package:` at
+`Depot.v2`, move each call, then `jadpo package remove Depot.v1`. `update
+--plan` shows the same and changes nothing. An app with several APIs that
+the lock names none of is given `--api <name>`.
+
+`jadpo check` says when a package made from another app's folder is out
+of date, as an alert, since what was installed still compiles:
+
+```text
+▲ alert  `Depot.v1` 1.0.0 is out of date: `../depot`'s API has changed
+  since it was made, and `jadpo package update depot` makes it again
+```
+
+It compares the document the other app's code gives now, when that app
+checks, with the one the package was made from. A package made from an
+address isn't compared, since `jadpo check` never goes online, and an
+older major version held beside a newer one is meant to be behind.
+
+**In one repository**, `jadpo check` in the called app reads the other
+apps' locks and reports which of their calls a change breaks, before it
+merges. For each package another app in the same git repository made
+from this app's folder that is out of date, it compares that package with
+the one the API makes now, and names each call the change breaks
+([`install.call_broken`](../errors/install.call_broken.md)). The depot's
+check, beside the acceptance its breaking change needs:
+
+```text
+✗ error  This change breaks `../shop`'s call to `parcels.create`
+  --> ../shop/domains/orders/actions/send_parcel.jadpo:6:5
+   │
+ 6 │     depot.parcels.create(request)
+   │     ^^^^^^^^^^^^^^^^^^^^ through Depot.v1 1.0.0
+  reason  `../shop` calls it through the package it made from this app's API,
+          and callers must now send `ShipRequest.weight_grams`.
+  next    Keep the API as it was, or run `jadpo package update depot` in
+          `../shop` and move this call to the new major version it adds, in
+          this change (agent)
+  rule    install.call_broken
+```
+
+Making the shop's package again in the same change, and moving its call,
+clears it: a package made from the API as it is now has nothing broken.
+Only calls are named; a subscriber to an event whose payload breaks finds
+it when its package is made again.
 
 
 ## Capabilities
@@ -7231,7 +7334,7 @@ translations {
 
 `domains/shop/actions/welcome.jadpo`:
 
-```jadpo check project=capabilities-email file=domains/shop/actions/welcome.jadpo
+```jadpo check project=capabilities-email file=domains/shop/actions/welcome.jadpo migrate=initial
 use shop/types { CustomerName }
 use shop/emails { WelcomeEmail }
 
@@ -7267,8 +7370,8 @@ support can't arise.
 
 This table is the whole design. Built so far: `database` on PostgreSQL, `cache`
 on Redis and in memory, `email`, `receiving`, `schedules`, `ai`, `files` on the
-disk and S3, `search` and `publishing` through `Driver.webhook`,
-Cloudflare Queues and a package.
+disk and S3, `search`, `documents` through a hosted API's package, and
+`publishing` through `Driver.webhook`, Cloudflare Queues and a package.
 The others aren't built yet ([What is built](#what-is-built)).
 
 Some things are not capabilities:
@@ -7404,7 +7507,7 @@ provide email {
   capability, or `database`, `cache` or `schedules`, which only Jadpo's
   own drivers fill, is `package.provider_invalid`. A mapping for a
   capability whose mapping isn't read yet (`files`, `bot_check`,
-  `documents`, `scanning`) is `toolchain.not_built_yet`.
+  `scanning`) is `toolchain.not_built_yet`.
 - **Email attachments are part of the capability.** A `File` field on an
   `EmailMessage` is an attachment. It is read from its store when the
   message is sent, and checked against the mapping's
@@ -7452,6 +7555,32 @@ only.
 For `publishing`, `provides/publishing.jadpo` maps `publish:` onto one
 of the package's operations, giving its fields parts of the event
 ([How queues are received](#how-queues-are-received)).
+
+For `documents`, `provides/documents.jadpo` maps the capability's one
+operation, `pdf:`, onto an operation that changes nothing at the
+provider (`changes: false`, or `idempotent: true`). Its `input:` gives
+the document's HTML as `document.html`, and `pdf:` names the `Bytes`
+field of the answer that holds the PDF, Base64 in its JSON:
+
+```jadpo fragment
+// shared/providers/acme_pdf/v1/provides/documents.jadpo
+provide documents {
+    pdf: {
+        call: pdfs.render
+        input: {
+            html: document.html
+            paper: settings.paper
+        }
+        pdf: response.pdf
+    }
+}
+```
+
+`documents: { connection: }` names the connection, which then needs no
+`domains:`, and `documents.pdf` renders through it
+([PDFs](16-built-in-services.md#pdfs)). A provider whose answer is the
+PDF itself rather than JSON holding it, as Gotenberg's is, isn't built
+yet.
 
 ### Erasing a person at a provider
 
@@ -7601,6 +7730,13 @@ address isn't set. A case that fails is `conform.failed`.
 - **`search`** has four: *keep*, *search* (two ids read, best first),
   *no hits* and *remove*. It has no live run, which would fill the app's
   own index.
+- **`documents`** has two: *render*, a document's HTML sent where
+  `input:` maps it and the PDF read where `pdf:` says; and
+  *unavailable*, a `503` read as `unavailable`, so the subscriber's
+  delivery tries again. The live run renders one document through the
+  connection the app's `documents:` names, which keeps nothing and sends
+  no one anything; it is refused when `documents:` names another
+  connection, and skips *unavailable*.
 
 **The run a release shows.** `jadpo package check` and the
 [verifier](#the-verifier) run the suite of each capability a package fills,
@@ -7611,8 +7747,8 @@ holds each run with the release's digest, so a run speaks only for the
 files it ran against. A suite that fails refuses nothing: the release can
 be published, and the registry leaves it out of that capability's listing.
 
-> The suites of `ai`, `email`, `receiving`, `search` and `publishing` are
-> built, the capabilities whose mappings are read, and so is the run a release shows,
+> The suites of `ai`, `email`, `receiving`, `search`, `publishing` and
+> `documents` are built, the capabilities whose mappings are read, and so is the run a release shows,
 > pinned to its digest; the registry's listing reads it from the
 > verifier's answer. So is the app's own integrations' run of the suite
 > against the provider, which the contract run takes through `--live`
@@ -10348,6 +10484,7 @@ package's name, as its types are.
 | Connections to packages and the network report | Built. |
 | Lazy loading, the package cache and two versions side by side | Built. |
 | The OpenAPI importer, and the scoped review of an import's types | Built. |
+| [Packages from other Jadpo apps](#packages-from-other-jadpo-apps): `add` in one step, `update` making one again, `jadpo check`'s alert when one is out of date and the called app's report of the calls a change breaks | Built. |
 | Provider calls, decoding, `wire_parts:` and retries | Built, with the provider's request ID from `request_id_header:` on each call's span ([How provider calls are made](#how-provider-calls-are-made)). |
 | A provider's failures read by `wire_status:` and `wire_name:` ([A provider's failures](#a-providers-failures)) | Built. |
 | Walking a list operation's pages with `batches.each` or a file helper's write ([Pages of results](#pages-of-results)) | Partly built: both walk the list a page at a time. Not built yet: a `batches.each` whose `each:` action makes outside calls ([Jobs and events](12-jobs-and-events.md#walking-records-or-a-providers-list-batcheseach)). |
@@ -10356,6 +10493,7 @@ package's name, as its types are.
 | The contract run, `jadpo test --kind contract` ([Tests and fakes](#tests-and-fakes)) | Built: the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox with the settings `jadpo dev` reads, a live or unset connection refused; an unconfirmed written operation no case sends failing the run; each of the app's own integrations' suites taken through `--live`; and, with `report_decode_failures: true`, each answer a package from the registry can't decode sent to `POST decode-failures` by its shape. |
 | The `email` capability with SMTP and Resend | Built. |
 | The `publishing` capability through a package: `provides/publishing.jadpo`, its suite, and SQS's `SendMessage` ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built. |
+| The `documents` capability through a package: `provides/documents.jadpo` and its suite ([How a package provides a capability](#how-a-package-provides-a-capability)) | Partly built: a PDF read from a `Bytes` field of a JSON answer. Not built yet: a provider whose answer is the PDF itself, as Gotenberg's is. |
 | Package actions, subscribers, recipes and polls | Built. |
 | Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
 | Services (`runs:`) | Partly built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)). Not built yet: `jadpo services`, a deployable running its services, a Workers connection's `host:` for one, and a service reaching the hosts `outbound:` grants. |
@@ -10383,8 +10521,8 @@ an action of one name and a public action that emits
 (`package.action_invalid`), subscribing to a non-public event
 (`package.not_public`) and package code reading the app
 (`package.reads_app`) under "Package errors"; a
-surface that differs at install and a link in CI under "Installing
-errors"; a decoder that fails on a recording and a field's `decode:` and
+surface that differs at install, a link in CI and a call another app
+makes that a change breaks under "Installing errors"; a decoder that fails on a recording and a field's `decode:` and
 `encode:` that don't round-trip under "Recording errors"; a connection's
 keys, a host a service asks for that its connection doesn't grant, and a
 call through an OAuth grant outside its connection's scopes or naming no
@@ -10590,13 +10728,14 @@ public type SlotTaken = Failure {
 
 > The installing commands report these, and change
 > nothing when they do; `jadpo check` and `jadpo test` report a link in
-> CI. Like the publishing errors below they come from running a command,
+> CI, and `jadpo check` a call another app makes that a change breaks. Like the publishing errors below they come from running a command,
 > so [Command errors](14-tooling.md#command-errors) lists them too.
 
 - [`install.surface_mismatch`](../errors/install.surface_mismatch.md)
 - [`install.fetch_failed`](../errors/install.fetch_failed.md)
 - [`install.in_use`](../errors/install.in_use.md)
 - [`install.link_refused`](../errors/install.link_refused.md)
+- [`install.call_broken`](../errors/install.call_broken.md)
 
 
 ### Recording errors

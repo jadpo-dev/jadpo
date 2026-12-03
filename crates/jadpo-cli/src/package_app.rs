@@ -54,6 +54,8 @@ pub(crate) struct Made {
     pub(crate) from: String,
     /// The API's name, when `--api` gave it.
     pub(crate) api: Option<String>,
+    /// Its `surface.jadpo_record`, as written.
+    pub(crate) surface: String,
 }
 
 /// Whether `written` is an address rather than a folder or a package.
@@ -68,6 +70,26 @@ pub(crate) fn from_folder(
     from: String,
     written: &str,
 ) -> Result<Made, Reply> {
+    let wanted = call.value("--api");
+    let bytes = folder_document(folder, written, wanted, None)?;
+    let api = wanted.map(str::to_string);
+    made(call, &bytes, from, api, written)
+}
+
+/// The OpenAPI document of the API `wanted` names, or of the one API, of
+/// the app in `folder`, which `written` names, as its `jadpo check` would
+/// write it. `again` is the package being made again, which a next step
+/// names in place of adding one.
+pub(crate) fn folder_document(
+    folder: &Path,
+    written: &str,
+    wanted: Option<&str>,
+    again: Option<&str>,
+) -> Result<Vec<u8>, Reply> {
+    let command = |api: &str| match again {
+        Some(name) => format!("jadpo package update {name} --api {api}"),
+        None => format!("jadpo package add {written} --api {api}"),
+    };
     let loaded = jadpo_db::load(folder);
     let (db, project) = (&loaded.db, loaded.project);
     // Every finding is an error (area 1).
@@ -83,13 +105,12 @@ pub(crate) fn from_folder(
                 crate::package::plural(errors.max(1), "error", "errors")
             ))
             .next(format!(
-                "Run `jadpo check` in `{written}` and fix what it says, then add it again"
+                "Run `jadpo check` in `{written}` and fix what it says, then {} it again",
+                if again.is_some() { "update" } else { "add" }
             )),
         ));
     }
-    let title = jadpo_check::routes::openapi::title(db, project);
-    let documents = jadpo_check::routes::openapi::documents(db, project, &title);
-    let wanted = call.value("--api");
+    let documents = documents(db, project);
     let names: Vec<String> = documents.iter().map(|(api, _)| api.clone()).collect();
     let document = match (wanted, documents.as_slice()) {
         (_, []) => {
@@ -99,7 +120,10 @@ pub(crate) fn from_folder(
                     format!("`{written}` has no API to call"),
                 )
                 .reason("Its package is made from the OpenAPI document of one of its APIs, and it has no routes.")
-                .next(format!("Give `{written}` a route group, or add the package of an app that has one")),
+                .next(match again {
+                    Some(name) => format!("Give `{written}` a route group again, or remove `{name}` once nothing calls it"),
+                    None => format!("Give `{written}` a route group, or add the package of an app that has one"),
+                }),
             ));
         }
         (None, [(_, document)]) => document,
@@ -110,10 +134,7 @@ pub(crate) fn from_folder(
                     "Its package is made from one API's document, and it has {}.",
                     and_list(&crate::run::quoted(&names))
                 ),
-                format!(
-                    "Run `jadpo package add {written} --api {}`, naming the API to call",
-                    names[0]
-                ),
+                format!("Run `{}`, naming the API to call", command(&names[0])),
             )));
         }
         (Some(api), _) => match documents.iter().find(|(name, _)| name == api) {
@@ -123,21 +144,37 @@ pub(crate) fn from_folder(
                     format!("`{written}` has no API `{api}`"),
                     format!("Its APIs are {}.", and_list(&crate::run::quoted(&names))),
                     format!(
-                        "Run `jadpo package add {written} --api {}`",
-                        jadpo_diag::nearest(api, names.iter().map(String::as_str))
-                            .unwrap_or(&names[0])
+                        "Run `{}`",
+                        command(
+                            jadpo_diag::nearest(api, names.iter().map(String::as_str))
+                                .unwrap_or(&names[0])
+                        )
                     ),
                 )));
             }
         },
     };
-    let bytes = document.to_document().into_bytes();
-    let api = wanted.map(str::to_string);
-    made(call, &bytes, from, api, written)
+    Ok(document.to_document().into_bytes())
+}
+
+/// Each API's OpenAPI document of the app `db` holds, as its `jadpo check`
+/// writes them, by the API's name.
+pub(crate) fn documents(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+) -> Vec<(String, jadpo_graph::json::Value)> {
+    let title = jadpo_check::routes::openapi::title(db, project);
+    jadpo_check::routes::openapi::documents(db, project, &title)
 }
 
 /// The package of the API served at `address`.
 pub(crate) fn from_served(call: &Call, address: &str) -> Result<Made, Reply> {
+    let bytes = served_document(call, address)?;
+    made(call, &bytes, address.to_string(), None, address)
+}
+
+/// The OpenAPI document the API at `address` serves.
+pub(crate) fn served_document(call: &Call, address: &str) -> Result<Vec<u8>, Reply> {
     if call.value("--api").is_some() {
         return Err(Reply::failed(arguments(
             "`--api` doesn't go with an address".to_string(),
@@ -232,11 +269,12 @@ pub(crate) fn from_served(call: &Call, address: &str) -> Result<Made, Reply> {
             ));
         }
     }
-    made(call, &fetched.body, address.to_string(), None, address)
+    Ok(fetched.body)
 }
 
 /// The package `bytes`, another app's document, makes, in a scratch
-/// folder with its surface written at [`FIRST_VERSION`].
+/// folder with its surface written at [`FIRST_VERSION`], named by
+/// `--as` or from the document.
 fn made(
     call: &Call,
     bytes: &[u8],
@@ -244,6 +282,33 @@ fn made(
     api: Option<String>,
     written: &str,
 ) -> Result<Made, Reply> {
+    let document = read_document(bytes, written)?;
+    let (name, version) = match call.value("--as") {
+        Some(written_as) => crate::package_import::named(written_as).ok_or_else(|| {
+            Reply::failed(
+                Diagnostic::new(
+                    &rule::CLI_PACKAGE_ARGUMENTS,
+                    format!("`{written_as}` isn't a package's name and version"),
+                )
+                .reason("A package is named in `UpperCamelCase` with its version: `Orders.v1`.")
+                .next("Give `--as` a name and version, such as `--as Orders.v1`"),
+            )
+        })?,
+        None => crate::package_import::derived(&document),
+    };
+    made_as(
+        &document,
+        bytes,
+        &format!("{name}.{version}"),
+        FIRST_VERSION,
+        (from, api),
+        written,
+    )
+}
+
+/// `bytes`, another app's OpenAPI document, read as JSON, refused unless
+/// it is a Jadpo application's.
+pub(crate) fn read_document(bytes: &[u8], written: &str) -> Result<serde_json::Value, Reply> {
     let document: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| {
         Reply::failed(
             Diagnostic::new(
@@ -262,33 +327,36 @@ fn made(
             "Save the document and run `jadpo package import openapi <file>`".to_string(),
         )));
     }
-    let (name, version) = match call.value("--as") {
-        Some(written_as) => crate::package_import::named(written_as).ok_or_else(|| {
+    Ok(document)
+}
+
+/// The package `document`, read from `bytes`, makes as `package`
+/// (`Depot.v2`), in a scratch folder with its surface written at
+/// `version`; `source` is the folder or address and the API it was read
+/// from, as the lock records them.
+pub(crate) fn made_as(
+    document: &serde_json::Value,
+    bytes: &[u8],
+    package: &str,
+    version: &str,
+    (from, api): (String, Option<String>),
+    written: &str,
+) -> Result<Made, Reply> {
+    let (name, label) = package.rsplit_once('.').unwrap_or((package, "v1"));
+    let digest = crate::package_import::digest(bytes);
+    let package = crate::package_import::read_openapi(document, name, label, &from, &digest)
+        .map_err(|why| {
             Reply::failed(
                 Diagnostic::new(
-                    &rule::CLI_PACKAGE_ARGUMENTS,
-                    format!("`{written_as}` isn't a package's name and version"),
+                    &rule::CLI_PACKAGE_NOT_OPENAPI,
+                    format!("`{written}`'s document isn't one the importer reads"),
                 )
-                .reason("A package is named in `UpperCamelCase` with its version: `Orders.v1`.")
-                .next("Give `--as` a name and version, such as `--as Orders.v1`"),
+                .reason(format!(
+                    "The importer reads OpenAPI 3.0 and 3.1, and {why}."
+                ))
+                .next("Give the address of a Jadpo app's API"),
             )
-        })?,
-        None => crate::package_import::derived(&document),
-    };
-    let digest = crate::package_import::digest(bytes);
-    let package = crate::package_import::read_openapi(&document, &name, &version, &from, &digest)
-        .map_err(|why| {
-        Reply::failed(
-            Diagnostic::new(
-                &rule::CLI_PACKAGE_NOT_OPENAPI,
-                format!("`{written}`'s document isn't one the importer reads"),
-            )
-            .reason(format!(
-                "The importer reads OpenAPI 3.0 and 3.1, and {why}."
-            ))
-            .next("Give the address of a Jadpo app's API"),
-        )
-    })?;
+        })?;
     let failed =
         |error: std::io::Error| write_failed("package add", "a scratch folder", &error.to_string());
     let scratch = Scratch::new().map_err(failed)?;
@@ -315,12 +383,10 @@ fn made(
             )
         })
     })?;
-    if let Some(surface) = compiled.surface() {
-        std::fs::write(
-            folder.join(jadpo_db::record::SURFACE_FILE),
-            surface.text(Some(FIRST_VERSION)),
-        )
-        .map_err(failed)?;
+    let mut surface = String::new();
+    if let Some(made) = compiled.surface() {
+        surface = made.text(Some(version));
+        std::fs::write(folder.join(jadpo_db::record::SURFACE_FILE), &surface).map_err(failed)?;
     }
     Ok(Made {
         _scratch: scratch,
@@ -328,5 +394,6 @@ fn made(
         package,
         from,
         api,
+        surface,
     })
 }

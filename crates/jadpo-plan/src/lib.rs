@@ -37,6 +37,7 @@ mod config;
 mod connections;
 mod constant;
 mod deployable;
+mod documents;
 mod emails;
 mod export;
 mod flags;
@@ -2371,6 +2372,11 @@ impl Plan {
                 )
             })
             .collect();
+        // The connection `documents:` names and its package's mapping
+        // (chunk C6b), which a deployable keeps only when it reaches it.
+        let documents = documents::plan(db, project, &numbering, &setting_number).filter(|plan| {
+            pruning.is_none_or(|pruning| pruning.keep.connections.contains(&plan.connection))
+        });
         let flags = flags::plan(db, project, &mut types);
         let runtime = RuntimePlan {
             validators,
@@ -2391,6 +2397,7 @@ impl Plan {
             connections,
             providers,
             ai,
+            documents,
             prompts,
             locales: jadpo_check::locales::locales(db, project).plan.clone(),
             translations: jadpo_check::translations::plan(db, project),

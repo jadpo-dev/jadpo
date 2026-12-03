@@ -343,6 +343,9 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
     // A connection `publishing:` names needs no `domains:` either, since
     // only the runtime's deliveries call it (chunk J5b).
     let publishing = crate::published::named_in(db, project, "publishing");
+    // Nor does the one `documents:` names, which only `documents.pdf`
+    // calls (chunk C6b).
+    let documents = crate::documents::written_connection(db, project);
     for found in singletons(db, project, "application") {
         for (key, member) in tree::members(found.list.clone()) {
             if name_text(&key).as_deref() != Some("connections") {
@@ -368,7 +371,8 @@ pub fn package_connections(db: &dyn Db, project: Project) -> PackageConnections 
                     domains: &domains,
                     emailed: emailed.as_deref() == Some(connection.as_str())
                         || bulk.as_deref() == Some(connection.as_str())
-                        || publishing.contains(&connection),
+                        || publishing.contains(&connection)
+                        || documents.as_deref() == Some(connection.as_str()),
                 };
                 let Some(home) = reader.package(package, &homes, &mut out.problems) else {
                     continue;

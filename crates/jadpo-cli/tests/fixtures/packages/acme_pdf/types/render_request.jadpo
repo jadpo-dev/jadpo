@@ -1,0 +1,9 @@
+/// HTML to print, and the paper to print it on.
+public type RenderRequest = Object {
+    html: Text {
+        personal: PersonalData.identifying
+    }
+    paper: Text {
+        personal: none
+    }
+}

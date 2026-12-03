@@ -1411,6 +1411,13 @@ pub async fn files(
     called(calls::files(cx, connection, op, args, at).await)
 }
 
+/// `documents.pdf(document, locale:)` given `html`, the HTML its
+/// template gave, at site `at` (area 16; chunk C6b), the connection's
+/// package's functions run by the compiled program.
+pub async fn documents_pdf(cx: &mut Ctx<'_>, p: &Program, html: &Value, at: u32) -> Ran {
+    called(calls::documents_pdf(cx, p.loaded.plan(), p, html, at).await)
+}
+
 /// The provider call whose site is outside call `call` in the plan, if it
 /// is one.
 fn provider_site(p: &Program, call: Option<u32>) -> Option<&jadpo_std::provider::CallSite> {

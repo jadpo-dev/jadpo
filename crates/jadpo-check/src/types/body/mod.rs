@@ -629,6 +629,9 @@ struct Body<'a> {
     streams: Vec<String>,
     /// See [`Checked::embeds`].
     embeds: u32,
+    /// Whether the `attempt` whose arms are being checked renders a PDF
+    /// (chunk C6b), which words a mapping's kind for a render.
+    rendering: bool,
     /// What resolving the body's names finds (area 1), kept apart from
     /// `out`, whose length tells the checks what is already reported, so
     /// a name error never changes what the type checks decide.
@@ -712,6 +715,7 @@ impl<'a> Body<'a> {
             generates: Vec::new(),
             streams: Vec::new(),
             embeds: 0,
+            rendering: false,
             resolved: Vec::new(),
             loops: 0,
             pending_block: None,

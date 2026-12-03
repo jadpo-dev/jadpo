@@ -2713,13 +2713,23 @@ fake), runs `on_postgres` instead. The schema marks each kept column
 system table `jadpo_search_pending`; `boundary::seal` takes the rows of a
 store that wrote (`TAKE_PENDING`) into `jadpo.SearchChanged` events in the
 same commit, and `search::sweep`, on the tick beside the files' sweep,
-takes those a statement outside an action left. `search::deliver` reads
-the record by `id` and sends the upsert, or the remove once it is gone, a
-`gone:` failure counting as done. `jadpo package conform <package> search`
+takes those a statement outside an action left. `search::deliver` hands
+the record to `search::keep`, which reads it by `id` and sends the upsert,
+or the remove once it is gone, a `gone:` failure counting as done, then
+reads it again and sends again while it changed meanwhile, at most
+`KEEP_ROUNDS` (3) sends (chunk C4b), so an erasure committed while a
+document was out is never left in the engine. `jadpo search reindex
+<Entity>` (`jadpo-cli`'s `search`) builds the app's host with only the
+entity's connection and store, reads the store's records' ids 100 at a
+time (`jadpo_sql::search::ids_after`, counted first by
+`count_records`), and calls `keep` for each, stopping at the first
+failure as `search.reindex_failed`. `jadpo package conform <package> search`
 runs `upsert`, `query` and `remove` against the recordings and a local
 fake. `crates/jadpo-cli/tests/search_engines.rs` runs area 16's search
 under policy through `jadpo test`, compiled too in the gate's compiled
-step, and OpenSearch's package against a provider on this machine.
+step, and OpenSearch's package against a provider on this machine;
+`search_reindex.rs` rebuilds an emptied index against an OpenSearch
+stand-in that keeps what it is sent.
 
 **Writes.** The runtime runs a write plan
 (`jadpo_std::write`, one per write site, planned in `jadpo-plan`'s
@@ -4005,6 +4015,32 @@ is `Body::document_html`, `Reach::Document`, lowered to a plain
 any function and deployables reach it through `reachable_bodies`;
 nothing in the runtime is new.
 
+**Documents as PDFs** (area 16, "Documents"; area 11, "How a package
+provides a capability"; chunk C6b). `documents_mapping::mappings` reads
+each package's `provide documents { pdf: { call: input: pdf: } }` against
+its operations and settings, and `documents::connection` is the one
+`documents: { connection: }` names once its package's mapping reads
+(`documents.settings_invalid` otherwise, the connection needing no
+`domains:`). `documents.pdf(document, locale:)` is `Body::document_pdf`,
+`Reach::Pdf`, an effect typed `Bytes` whose one condition is
+`timed_out`, mapped as an `ai` call's are; lowering makes its one
+argument a `Callee::Function` call of the document's template, so each
+executor renders the HTML as `documents.html` does, and the site is
+`Callee::Pdf { connection }`. `documents::route_problems` follows each
+route's `Runs` and `Calls` edges and reports every `documents.pdf` it
+reaches (`documents.pdf_in_route`); personal data leaves through
+`Through::Document`. The plan's `DocumentsPlan` holds the connection,
+the mapped operation's number, its input mapping (`PdfInput`) and where
+the PDF is in the answer; `calls::documents_pdf`, which the interpreter's
+`Target::Pdf` and compiled code's `rt::documents_pdf` call, builds the
+input and calls the operation through `provider::call`, so the call is
+logged, retried, timed and held to `max_concurrent:`, its answer's
+`Bytes` read where `pdf:` says. A test's host and `jadpo dev` give the
+connection `PlaceholderDocuments`, whose `renders_placeholder_documents` sends the
+render through `effects::call` as the capability's own `pdf` operation
+and answers `jadpo_std::documents::placeholder()`. `jadpo package
+conform <package> documents` runs *render* and *unavailable*.
+
 **Bulk mail** (area 16, "Bulk mail"; chunk L2e). `BulkEmailMessage` is
 read as `Base::EmailMessage` everywhere but the graph, whose
 `Base::BulkEmailMessage` keeps the kind in a type's identity;
@@ -4578,7 +4614,8 @@ the tenant's id), which actions emit through what they call
 (`emitting`, from a `Fact::Emits` in each body's facts) and where each
 keeps its outbox (`outbox_store`: the store it writes, else
 `events: { store: }`, else `event.store_required`; nothing defaults to a
-store called `main`, §2.10); a subscriber whose
+store called `main`, §2.10; the schema gives that store its outbox
+tables even when it holds no entity); a subscriber whose
 action reaches a list that doesn't name `Access.system` is
 `policy.system_grant_missing` (`policy::reach::system_refused`). The
 plan holds the subscriber table (`jadpo_std::subscriber::EventsPlan`,
