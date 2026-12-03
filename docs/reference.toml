@@ -954,7 +954,7 @@ id = "commands"
 title = "Commands"
 summary = "Every jadpo command, what it does and how to run it."
 status = ["14-tooling: Commands"]
-missing = "`services`, `dev grants`, `search reindex` and the debugging commands"
+missing = "`dev grants`, `search reindex` and the debugging commands"
 
 [[group.page.section]]
 id = "the-jadpo-command"
@@ -999,6 +999,11 @@ title = "Commands for making and publishing packages"
 id = "commands-for-services-calls-email-and-stored-data"
 title = "Commands for services, calls, email and stored data"
 commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "metrics", "logs", "email", "files", "batches", "runs", "manifest"]
+
+[[group.page.section]]
+id = "commands-for-services-run-beside-the-app"
+title = "Commands for services run beside the app"
+commands = ["services"]
 
 [[group.page.section]]
 id = "commands-for-debugging-editors-and-help"

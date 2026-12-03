@@ -48,7 +48,7 @@ error: `reboot` isn't something `jadpo services` does
 
 ## How to fix it
 
-**If you want to see the services**, list them first, then name one by its
+**If you want to see the services**, list them, then name one by its
 connection:
 
 ```sh
@@ -56,9 +56,18 @@ jadpo services
 jadpo services logs pdfs
 ```
 
-**If you want a shell in a production service**, there is none: a shell is
-for development only, and `jadpo services shell` takes no `--deployable`.
-Read what it wrote with `jadpo services logs <service> --deployable <name>`.
+The list names each service the app runs, by its connection in
+`app.jadpo`, and the second command prints what that one wrote.
+
+**If you want what a production service wrote**, ask the deployable for
+it, since a shell is for development only:
+
+```sh
+jadpo services logs pdfs --deployable app
+```
+
+That reads the service's output through the running deployable, on the
+machine it runs on.
 
 ## Related
 

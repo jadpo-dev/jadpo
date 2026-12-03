@@ -81,18 +81,31 @@ error: No `jadpo dev` is running for this project
   help: https://jadpo.dev/docs/errors/services.unavailable
 ```
 
+`(agent)` at the end of the `next:` line means your coding agent can make the fix itself.
+
 ## How to fix it
 
-**In development**, start `jadpo dev` and ask again; its services run only
-while it does.
+**If you are developing**, start `jadpo dev` and ask again, since its
+services run only while it does:
 
-**In production**, run `jadpo services --deployable <name>` on the
-machine the deployable runs on, with the `JADPO_SERVICES_SOCKETS` it was
-started with, if it was given one. A deployable that logged
-`services.control_failed` as it started says why it couldn't listen.
+```sh
+jadpo dev
+jadpo services
+```
 
-**If a service waits for a person**, accept its image as `jadpo dev`'s
-alert says, and save a file to start it.
+The second, run in another terminal, lists the services `jadpo dev`
+started.
+
+**If the deployable runs in production**, ask on the machine it runs on,
+with the `JADPO_SERVICES_SOCKETS` it was started with, if it was given one:
+
+```sh
+JADPO_SERVICES_SOCKETS=/run/print-desk jadpo services --deployable app
+```
+
+That reaches the running deployable's control socket. A deployable that
+logged `services.control_failed` as it started says why it couldn't
+listen.
 
 ## Related
 
