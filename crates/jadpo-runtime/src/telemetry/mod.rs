@@ -22,6 +22,11 @@
 //!   ([`crate::Host::defer`]: `waitUntil` on Workers); and under `jadpo
 //!   dev`, to the files it keeps on the machine ([`Keep`]), whether or not
 //!   anything is sent.
+//! - **Background work** (chunk O7): a schedule's run and a delivery's
+//!   attempt, each a span of its own with its metrics ([`Telemetry::ran`]),
+//!   kept until the tick or invocation it ran in ends, which waits for
+//!   them to be sent with the tick's own metrics and alerts
+//!   ([`Telemetry::ticked`], [`Telemetry::left`]).
 //! - **While the collector can't be reached** ([`unsent`], chunk O6):
 //!   each payload it didn't answer is kept, within a bound, oldest dropped
 //!   first and counted, and sent again once it answers.
@@ -51,6 +56,10 @@ pub const MOST_POINTS: usize = 1_000;
 
 /// The most log records kept between sends.
 pub const MOST_LOGS: usize = 1_000;
+
+/// The most payloads background work leaves to send before its tick or
+/// invocation ends; past it they go at once.
+pub const MOST_PENDING: usize = 1_000;
 
 /// How long one send waits for the collector.
 pub const SEND_TIMEOUT_MS: u64 = 10_000;
@@ -516,7 +525,7 @@ pub struct Invocation<'a> {
     pub recorded: &'a Recorded,
     /// Its failure's code, and its fault's classification.
     pub failure: Option<&'a str>,
-    pub fault: Option<&'static str>,
+    pub fault: Option<&'a str>,
     /// The path it took, when it took a route (area 16, "Path IDs"; chunk
     /// E1).
     pub path: Option<&'a crate::path_ids::PathId>,
@@ -544,16 +553,37 @@ pub enum What<'a> {
         status: u16,
         request_id: Option<&'a str>,
     },
+    /// A schedule's run (area 12, "Watching schedules"; chunk O7), by its
+    /// schedule's identity key (`schedule census`): how late it
+    /// started after it was due, and whether an operator started it, when
+    /// it has no due time of its own.
+    Schedule {
+        key: &'a str,
+        delay_ms: i64,
+        by_hand: bool,
+    },
+    /// A delivery's attempt (area 12, "How a delivery runs"; chunk O7), by
+    /// its subscriber's identity key (`subscriber remind`): the
+    /// event's identity key, the delivery's id and the state its record
+    /// was left in (`succeeded`, `pending`, `failed`, …).
+    Delivery {
+        key: &'a str,
+        event: &'a str,
+        delivery: &'a str,
+        state: &'a str,
+    },
 }
 
 impl What<'_> {
     /// Its root span's name, and the key a request that took no route is
-    /// sampled by: the route's label, or the method alone.
+    /// sampled by: the route's label, or the method alone; a schedule's or
+    /// a subscriber's identity key.
     pub fn name(&self) -> String {
         match self {
             What::Request { method, route, .. } => {
                 route.map_or_else(|| method.to_string(), str::to_string)
             }
+            What::Schedule { key, .. } | What::Delivery { key, .. } => key.to_string(),
         }
     }
 
@@ -561,7 +591,44 @@ impl What<'_> {
     fn watched(&self) -> Option<String> {
         match self {
             What::Request { route, .. } => route.map(|route| format!("route {route}")),
+            What::Schedule { key, .. } | What::Delivery { key, .. } => Some(key.to_string()),
         }
+    }
+
+    /// What `jadpo.kind` calls it: `schedule` or `subscriber`; `None` for
+    /// a request, which OpenTelemetry's HTTP attributes describe.
+    pub fn kind(&self) -> Option<&'static str> {
+        match self {
+            What::Request { .. } => None,
+            What::Schedule { .. } => Some("schedule"),
+            What::Delivery { .. } => Some("subscriber"),
+        }
+    }
+}
+
+/// What `jadpo.name` calls a schedule or a subscriber of `program`, by
+/// its identity key, as a threshold names what it watches: its domain's
+/// name and its own, `home.census` for `schedule census` declared in
+/// `domains/home/`, the domain read from where it is declared.
+pub fn qualified_name(program: &dyn Executor, key: &str) -> String {
+    let plan = program.plan();
+    let file = plan
+        .schedules()
+        .and_then(|schedules| schedules.schedule(key))
+        .map(|schedule| schedule.file.clone())
+        .or_else(|| {
+            plan.events()
+                .and_then(|events| events.plan.subscriber(key).map(|s| s.file.clone()))
+        })
+        .unwrap_or_default();
+    let name = key.split_once(' ').map_or(key, |(_, name)| name);
+    let name = name.split_whitespace().next().unwrap_or(name);
+    match file
+        .strip_prefix("domains/")
+        .and_then(|rest| rest.split('/').next())
+    {
+        Some(domain) if !name.contains('.') => format!("{domain}.{name}"),
+        _ => name.to_string(),
     }
 }
 
@@ -584,6 +651,9 @@ struct State {
     /// Each path's sampling window: when it started, and how many
     /// ordinary traces went in it.
     windows: BTreeMap<String, (i64, u32)>,
+    /// What background work left to send once its tick or invocation
+    /// ends ([`Telemetry::ran`]; chunk O7).
+    pending: Vec<(Signal, Json)>,
 }
 
 /// A program's telemetry on one thread: see the module.
@@ -682,34 +752,58 @@ impl Telemetry {
         });
     }
 
-    /// Sends what invocation `invocation` did, on `host`: its trace when
+    /// Sends what request `invocation` did, on `host`: its trace when
     /// `detail:` says it goes, its metrics, and the logs kept since the
-    /// last send.
+    /// last send, with what background work left to send.
     pub fn answered(&self, host: &dyn Host, invocation: &Invocation<'_>) {
         self.said_failures(host);
+        let mut payloads = self.payloads(host, invocation);
+        let request = match invocation.what {
+            What::Request { request_id, .. } => request_id,
+            What::Schedule { .. } | What::Delivery { .. } => None,
+        };
+        payloads.extend(self.logs_payload(invocation.trace.zip(request)));
+        self.send(host, payloads);
+    }
+
+    /// Keeps what background work `invocation` did, a schedule's run or a
+    /// delivery's attempt (chunk O7), to be sent once the tick or the
+    /// invocation it ran in ends ([`Telemetry::left`]): its trace when
+    /// `detail:` says it goes, and its metrics. Past [`MOST_PENDING`]
+    /// payloads, what is kept goes now, in the host's deferred work.
+    pub fn ran(&self, host: &dyn Host, invocation: &Invocation<'_>) {
+        let payloads = self.payloads(host, invocation);
+        if payloads.is_empty() {
+            return;
+        }
+        let full = {
+            let mut state = self.state.borrow_mut();
+            state.pending.extend(payloads);
+            state.pending.len() >= MOST_PENDING
+        };
+        if full {
+            self.send(host, Vec::new());
+        }
+    }
+
+    /// `invocation`'s payloads as the section sends them, each kept in
+    /// `jadpo dev`'s files besides: its trace, when `detail:` says its
+    /// whole trace goes, and its metrics.
+    fn payloads(&self, host: &dyn Host, invocation: &Invocation<'_>) -> Vec<(Signal, Json)> {
         let plan = invocation.program.plan();
         let metrics = otlp::metrics(&self.resource, invocation, plan);
         let whole = self.sampled(invocation);
         let trace = invocation
             .trace
             .map(|trace| otlp::traces(&self.resource, invocation, trace, &mut ids(host)));
-        let logs = self.take_logs();
-        let request = match invocation.what {
-            What::Request { request_id, .. } => request_id,
-        };
-        let tied = invocation.trace.zip(request);
-        let logs = (!logs.is_empty()).then(|| otlp::logs(&self.resource, &logs, tied));
         if let Some(keep) = &self.keep {
             if let Some(trace) = &trace {
                 keep.kept(Signal::Traces, trace);
             }
             keep.kept(Signal::Metrics, &metrics);
-            if let Some(logs) = &logs {
-                keep.kept(Signal::Logs, logs);
-            }
         }
         let Some(sending) = &self.sending else {
-            return;
+            return Vec::new();
         };
         let mut payloads = Vec::new();
         if sending.plan.send.traces
@@ -721,29 +815,90 @@ impl Telemetry {
         if sending.plan.send.metrics {
             payloads.push((Signal::Metrics, metrics));
         }
-        if let Some(logs) = self.sent_logs(logs) {
-            payloads.push((Signal::Logs, logs));
-        }
-        self.send(host, payloads);
+        payloads
     }
 
-    /// Sends the logs kept since the last send, when there are any, and
-    /// what waits for the collector: what a tick does, so a quiet server's
-    /// logs still go, and what it kept while the collector was down.
-    pub fn flush(&self, host: &dyn Host) {
-        self.said_failures(host);
+    /// The logs kept since the last send as a payload the section sends,
+    /// kept in `jadpo dev`'s files besides, each tied to the request
+    /// `tied` names when it names that request; none when nothing was
+    /// logged.
+    fn logs_payload(&self, tied: Option<(crate::outbox::Trace, &str)>) -> Option<(Signal, Json)> {
         let logs = self.take_logs();
         if logs.is_empty() {
-            self.send(host, Vec::new());
-            return;
+            return None;
         }
-        let payload = otlp::logs(&self.resource, &logs, None);
+        let payload = otlp::logs(&self.resource, &logs, tied);
         if let Some(keep) = &self.keep {
             keep.kept(Signal::Logs, &payload);
         }
-        if let Some(payload) = self.sent_logs(Some(payload)) {
-            self.send(host, vec![(Signal::Logs, payload)]);
+        self.sent_logs(Some(payload))
+            .map(|payload| (Signal::Logs, payload))
+    }
+
+    /// Sends the logs kept since the last send, when there are any, what
+    /// background work left and what waits for the collector, in the
+    /// host's deferred work.
+    pub fn flush(&self, host: &dyn Host) {
+        self.said_failures(host);
+        let payloads: Vec<_> = self.logs_payload(None).into_iter().collect();
+        self.send(host, payloads);
+    }
+
+    /// What one tick did, sent once it has ended (chunk O7): each alert it
+    /// raised as its own log event (area 12, "Watching schedules"), the
+    /// tick's metrics ([`otlp::ticked`]), the logs kept since the last
+    /// send, what its schedules' runs and deliveries left
+    /// ([`Telemetry::ran`]) and what waits for the collector, so a quiet
+    /// server's logs still go. The sending, for the tick to wait for, so
+    /// a tick a scheduler runs as a command of its own sends before it
+    /// ends; `None` when there is nothing to send.
+    pub fn ticked(
+        &self,
+        host: &dyn Host,
+        program: &dyn Executor,
+        ticked: &crate::schedules::Ticked,
+        start_ms: i64,
+        end_ms: i64,
+    ) -> Option<LocalFuture<'static, ()>> {
+        self.said_failures(host);
+        for alert in &ticked.raised {
+            if let Json::Object(mut fields) = alert.event() {
+                let event = fields
+                    .remove("event")
+                    .and_then(|event| event.as_str().map(str::to_string))
+                    .unwrap_or_else(|| "schedule.alert".to_string());
+                self.log(Some(end_ms), &event, &fields);
+            }
         }
+        let mut payloads = Vec::new();
+        let metrics = otlp::ticked(&self.resource, program, ticked, start_ms, end_ms);
+        if let Some((metrics, worth_keeping)) = metrics {
+            // `jadpo dev` keeps a tick's metrics only when something is
+            // waiting, skipped or unfinished, so a quiet session's ticks
+            // don't push its requests out of what it keeps.
+            if worth_keeping && let Some(keep) = &self.keep {
+                keep.kept(Signal::Metrics, &metrics);
+            }
+            if self
+                .sending
+                .as_ref()
+                .is_some_and(|sending| sending.plan.send.metrics)
+            {
+                payloads.push((Signal::Metrics, metrics));
+            }
+        }
+        payloads.extend(self.logs_payload(None));
+        self.sending_payloads(host, payloads)
+    }
+
+    /// What background work left to send ([`Telemetry::ran`]) and the logs
+    /// kept since the last send, with what waits for the collector: the
+    /// sending, for the invocation that ran the work to wait for before it
+    /// ends; `None` when there is nothing to send.
+    pub fn left(&self, host: &dyn Host) -> Option<LocalFuture<'static, ()>> {
+        self.said_failures(host);
+        let payloads: Vec<_> = self.logs_payload(None).into_iter().collect();
+        self.sending_payloads(host, payloads)
     }
 
     /// Tells the host's log how many sends failed since it last did, as
@@ -788,9 +943,20 @@ impl Telemetry {
     /// while something does or the collector can't be reached, and then
     /// what waits sent, oldest first (chunk O6).
     fn send(&self, host: &dyn Host, payloads: Vec<(Signal, Json)>) {
-        let Some(sending) = &self.sending else {
-            return;
-        };
+        if let Some(sending) = self.sending_payloads(host, payloads) {
+            host.defer(sending);
+        }
+    }
+
+    /// The sending of `payloads`, behind what background work left to
+    /// send: `None` when nothing is to go and nothing waits.
+    fn sending_payloads(
+        &self,
+        host: &dyn Host,
+        payloads: Vec<(Signal, Json)>,
+    ) -> Option<LocalFuture<'static, ()>> {
+        let pending = std::mem::take(&mut self.state.borrow_mut().pending);
+        let sending = self.sending.as_ref()?;
         let sender = Sender {
             endpoint: sending.endpoint.clone(),
             headers: sending.headers.clone(),
@@ -801,14 +967,15 @@ impl Telemetry {
             resource: self.resource.clone(),
             now_ms: host.now_ms(),
         };
-        let fresh: Vec<(Signal, Vec<u8>)> = payloads
+        let fresh: Vec<(Signal, Vec<u8>)> = pending
             .into_iter()
+            .chain(payloads)
             .map(|(signal, payload)| (signal, payload.to_string().into_bytes()))
             .collect();
         if fresh.is_empty() && sender.unsent.waiting() == 0 {
-            return;
+            return None;
         }
-        host.defer(Box::pin(sender.deliver(fresh)));
+        Some(Box::pin(sender.deliver(fresh)))
     }
 
     /// Whether `invocation`'s whole trace goes: it failed, faulted,

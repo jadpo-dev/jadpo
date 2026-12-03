@@ -3357,6 +3357,25 @@ duration a threshold names is a histogram bucket (`RuntimePlan::
 buckets`). A start with nowhere to send fails
 (`deployable::start`).
 
+**Background work in telemetry** (area 16, "What is sent"; area 12,
+"Watching schedules"; chunk O7). A schedule's run and a delivery's
+attempt are `telemetry::What::Schedule` and `What::Delivery`, encoded
+by the same `otlp::traces` and `otlp::metrics` as a request: a run's
+root span is `INTERNAL` in its own trace, a delivery's `CONSUMER` under
+the span its event carried. `schedules::run_claimed` and the runner's
+`drive` hand each to `Telemetry::ran` from the fresh `Ctx` it ran in,
+the delivery's span the one `run_job` (or a publish) made, kept on
+`Background::delivery_span`; `ran` keeps the payloads as pending rather
+than deferring them, since a native host's deferred work is taken only
+after a response. `Serving::tick` waits for `Telemetry::ticked`, which
+logs each alert the tick raised, adds `otlp::ticked` (skipped ticks,
+`Ticked::waiting` from `schedules::WAITING` across the stores, measured
+only when the program has telemetry, and the unfinished-record gauges)
+and sends it with what is pending and the logs; the runner's
+`invocation` waits for `Telemetry::left` before it ends. A native
+deployable's `tick` command builds its host's `Telemetry` as a server's
+workers do.
+
 **When the collector can't be reached** (area 16, "When the collector
 can't be reached"; chunk O6). `Telemetry::answered` and `flush` hand
 one `Sender` to the host's deferred work: it sends what is new while
