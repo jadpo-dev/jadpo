@@ -1,10 +1,13 @@
 //! A container engine for the tests of services run by Jadpo (area 11,
-//! "Services"; chunk K11): the part of the Docker-compatible API Jadpo
-//! uses, served on a Unix socket on this machine. Starting a container
-//! starts a [`FakeProvider`] in its place, published on a loopback port
-//! as the engine would publish the container's, so the app's calls reach
-//! something that answers. It keeps every request, so a test sees exactly
-//! what Jadpo asked the engine for, and it never pulls or runs an image.
+//! "Services"; chunks K11 and K11b): the part of the Docker-compatible API
+//! Jadpo uses, served on a Unix socket on this machine, each connection on
+//! a thread of its own. Starting a container starts a [`FakeProvider`] in
+//! its place, published on a loopback port as the engine would publish
+//! the container's, so the app's calls reach something that answers; a
+//! test can have it write a line ([`FakeEngine::say`]) or stop as a
+//! crashed process would ([`FakeEngine::crash`]). It keeps every request,
+//! so a test sees exactly what Jadpo asked the engine for, and it never
+//! pulls or runs an image.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -31,15 +34,28 @@ impl EngineRequest {
     }
 }
 
+/// One container.
+struct Container {
+    /// Its create request's body.
+    created: serde_json::Value,
+    /// The service standing in for it while it runs.
+    service: Option<FakeProvider>,
+    /// How it ended, once it stopped by itself.
+    exited: Option<i64>,
+    /// When it last started, as the engine writes it.
+    started_at: Option<String>,
+    /// What it wrote: its stream (1 or 2), when, in seconds since 1970,
+    /// and the line.
+    output: Vec<(u8, f64, String)>,
+}
+
 #[derive(Default)]
 struct State {
     requests: Vec<EngineRequest>,
     /// The images it holds, by reference.
     images: Vec<String>,
     networks: Vec<String>,
-    /// Each container by name: its create request's body, and the
-    /// service standing in for it once started.
-    containers: BTreeMap<String, (serde_json::Value, Option<FakeProvider>)>,
+    containers: BTreeMap<String, Container>,
     /// What each started service answers every call with.
     answer: String,
 }
@@ -75,7 +91,8 @@ impl FakeEngine {
                         break;
                     }
                     if let Ok(stream) = stream {
-                        serve(stream, &state);
+                        let state = Arc::clone(&state);
+                        std::thread::spawn(move || serve(stream, &state));
                     }
                 }
             })
@@ -117,9 +134,63 @@ impl FakeEngine {
             .expect("state")
             .containers
             .get(name)
-            .and_then(|(_, service)| service.as_ref())
+            .and_then(|container| container.service.as_ref())
             .map(FakeProvider::requests)
             .unwrap_or_default()
+    }
+
+    /// Has container `name` write `line` on its standard output.
+    pub fn say(&self, name: &str, line: &str) {
+        if let Some(container) = self.state.lock().expect("state").containers.get_mut(name) {
+            container.output.push((1, now(), line.to_string()));
+        }
+    }
+
+    /// Stops container `name` as a process that crashed would, with
+    /// `code`.
+    pub fn crash(&self, name: &str, code: i64) {
+        if let Some(container) = self.state.lock().expect("state").containers.get_mut(name) {
+            container.service = None;
+            container.exited = Some(code);
+        }
+    }
+
+    /// Whether container `name` is running.
+    pub fn running(&self, name: &str) -> bool {
+        self.state
+            .lock()
+            .expect("state")
+            .containers
+            .get(name)
+            .is_some_and(|container| container.service.is_some())
+    }
+
+    /// Has the engine hold `image` as if it had been pulled, and start a
+    /// container `name` of it on `network`, as `docker compose up` would.
+    pub fn compose_up(&self, name: &str, image: &str, port: u16, network: &str) {
+        let mut state = self.state.lock().expect("state");
+        if !state.networks.iter().any(|held| held == network) {
+            state.networks.push(network.to_string());
+        }
+        state.images.push(image.to_string());
+        let answer = state.answer.clone();
+        let started = FakeProvider::start();
+        for _ in 0..50 {
+            started.answer(200, &answer);
+        }
+        state.containers.insert(
+            name.to_string(),
+            Container {
+                created: serde_json::json!({
+                    "Image": image,
+                    "ExposedPorts": { format!("{port}/tcp"): {} },
+                }),
+                service: Some(started),
+                exited: None,
+                started_at: Some(rfc3339(now())),
+                output: Vec::new(),
+            },
+        );
     }
 }
 
@@ -163,6 +234,11 @@ fn serve(stream: UnixStream, state: &Mutex<State>) {
         path: path.clone(),
         body,
     };
+    if method == "GET" && path.contains("/logs?") {
+        state.lock().expect("state").requests.push(request);
+        logs(stream, &path, state);
+        return;
+    }
     let (status, answer, chunked) = answer(&request, state);
     state.lock().expect("state").requests.push(request);
     let mut stream = stream;
@@ -275,52 +351,102 @@ fn answer(request: &EngineRequest, state: &Mutex<State>) -> (u16, String, bool) 
             if state.containers.contains_key(&name) {
                 return (409, r#"{"message":"Conflict"}"#.to_string(), false);
             }
-            state
-                .containers
-                .insert(name.clone(), (request.json(), None));
+            state.containers.insert(
+                name.clone(),
+                Container {
+                    created: request.json(),
+                    service: None,
+                    exited: None,
+                    started_at: None,
+                    output: Vec::new(),
+                },
+            );
             (201, format!("{{\"Id\":\"{name}\",\"Warnings\":[]}}"), false)
         }
         ("POST", ["containers", name, "start"]) => {
             let answer = state.answer.clone();
             match state.containers.get_mut(*name) {
-                Some((_, service)) => {
+                Some(container) if container.service.is_some() => (304, String::new(), false),
+                Some(container) => {
                     let started = FakeProvider::start();
                     for _ in 0..50 {
                         started.answer(200, &answer);
                     }
-                    *service = Some(started);
+                    container.service = Some(started);
+                    container.exited = None;
+                    container.started_at = Some(rfc3339(now()));
+                    container.output.push((1, now(), "listening".to_string()));
                     (204, String::new(), false)
                 }
                 None => not_found,
             }
         }
         ("POST", ["containers", name, "stop"]) => match state.containers.get_mut(*name) {
-            Some((_, service)) => {
-                *service = None;
+            Some(container) => {
+                container.service = None;
+                container.exited = Some(0);
                 (204, String::new(), false)
             }
             None => not_found,
         },
         ("GET", ["containers", name, "json"]) => match state.containers.get(*name) {
-            Some((created, service)) => {
-                let port = created["ExposedPorts"]
+            Some(container) => {
+                let port = container.created["ExposedPorts"]
                     .as_object()
                     .and_then(|ports| ports.keys().next().cloned())
                     .unwrap_or_default();
-                let published = service.as_ref().map_or(String::new(), |service| {
+                let mut ports = serde_json::Map::new();
+                if let Some(service) = &container.service {
                     let host = service.url.rsplit(':').next().unwrap_or_default();
-                    format!("\"{port}\":[{{\"HostIp\":\"127.0.0.1\",\"HostPort\":\"{host}\"}}]")
-                });
-                let running = service.is_some();
+                    ports.insert(
+                        port,
+                        serde_json::json!([{"HostIp": "127.0.0.1", "HostPort": host}]),
+                    );
+                }
+                let running = container.service.is_some();
+                let status = match (running, container.exited) {
+                    (true, _) => "running",
+                    (false, Some(_)) => "exited",
+                    (false, None) => "created",
+                };
                 (
                     200,
-                    format!(
-                        "{{\"Name\":\"/{name}\",\"State\":{{\"Status\":\"{}\",\"Running\":{running}}},\"NetworkSettings\":{{\"Ports\":{{{published}}}}}}}",
-                        if running { "running" } else { "created" }
-                    ),
+                    serde_json::json!({
+                        "Name": format!("/{name}"),
+                        "Config": { "Image": container.created["Image"] },
+                        "State": {
+                            "Status": status,
+                            "Running": running,
+                            "ExitCode": container.exited.unwrap_or(0),
+                            "StartedAt": container.started_at.clone().unwrap_or_else(|| "0001-01-01T00:00:00Z".to_string()),
+                        },
+                        "NetworkSettings": { "Ports": ports },
+                    })
+                    .to_string(),
                     false,
                 )
             }
+            None => not_found,
+        },
+        ("GET", ["containers", name, "stats"]) => match state.containers.get(*name) {
+            Some(container) if container.service.is_some() => (
+                200,
+                serde_json::json!({
+                    "cpu_stats": {
+                        "cpu_usage": { "total_usage": 300_000_000u64 },
+                        "system_cpu_usage": 20_000_000_000u64,
+                        "online_cpus": 4,
+                    },
+                    "precpu_stats": {
+                        "cpu_usage": { "total_usage": 290_000_000u64 },
+                        "system_cpu_usage": 19_000_000_000u64,
+                    },
+                    "memory_stats": { "usage": 48_000_000u64 },
+                })
+                .to_string(),
+                false,
+            ),
+            Some(_) => (200, "{}".to_string(), false),
             None => not_found,
         },
         ("DELETE", ["containers", name]) => {
@@ -332,6 +458,109 @@ fn answer(request: &EngineRequest, state: &Mutex<State>) -> (u16, String, bool) 
         }
         _ => not_found,
     }
+}
+
+/// A container's output, framed by stream as the engine sends it to a
+/// container without a terminal, each line with its time first; with
+/// `follow=1`, each new line as it is written, until the container stops
+/// or the reader goes.
+fn logs(stream: UnixStream, path: &str, state: &Mutex<State>) {
+    let (path, query) = path.split_once('?').unwrap_or((path, ""));
+    let query: BTreeMap<String, String> = query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .map(|(key, value)| (key.to_string(), decode(value)))
+        .collect();
+    let name = path
+        .trim_start_matches("/containers/")
+        .trim_end_matches("/logs")
+        .to_string();
+    let follow = query.get("follow").map(String::as_str) == Some("1");
+    let since: f64 = query
+        .get("since")
+        .and_then(|since| since.parse().ok())
+        .unwrap_or(0.0);
+    let mut stream = stream;
+    if !state.lock().expect("state").containers.contains_key(&name) {
+        let _ = stream.write_all(
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        );
+        return;
+    }
+    if stream
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: close\r\n\r\n")
+        .is_err()
+    {
+        return;
+    }
+    let mut sent = 0;
+    loop {
+        let (lines, running) = {
+            let state = state.lock().expect("state");
+            match state.containers.get(&name) {
+                Some(container) => (
+                    container.output.get(sent..).unwrap_or_default().to_vec(),
+                    container.service.is_some(),
+                ),
+                None => (Vec::new(), false),
+            }
+        };
+        sent += lines.len();
+        for (which, at, line) in lines {
+            if at < since {
+                continue;
+            }
+            let payload = format!("{} {line}\n", rfc3339(at));
+            let mut frame = vec![which, 0, 0, 0];
+            frame.extend_from_slice(&u32::try_from(payload.len()).unwrap_or(0).to_be_bytes());
+            frame.extend_from_slice(payload.as_bytes());
+            if stream.write_all(&frame).is_err() {
+                return;
+            }
+        }
+        if !follow || !running {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Now, in seconds since 1970.
+fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |since| since.as_secs_f64())
+}
+
+/// A time in seconds since 1970 as the engine writes one, in UTC to the
+/// nanosecond.
+fn rfc3339(at: f64) -> String {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let whole = at.floor() as i64;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let nanos = ((at - at.floor()) * 1e9) as u64;
+    let days = whole.div_euclid(86_400);
+    let seconds = whole.rem_euclid(86_400);
+    // Howard Hinnant's civil-from-days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let of_era = z - era * 146_097;
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * shifted + 2) / 5 + 1;
+    let month = if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{nanos:09}Z",
+        seconds / 3600,
+        seconds % 3600 / 60,
+        seconds % 60
+    )
 }
 
 /// A query value with its percent-escapes read.

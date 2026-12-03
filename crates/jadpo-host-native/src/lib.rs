@@ -64,7 +64,9 @@
     )
 )]
 
+pub mod control;
 pub mod deployable;
+mod deployable_services;
 pub mod dns;
 pub mod fetch;
 pub mod files;
@@ -73,6 +75,7 @@ mod instance;
 pub mod services;
 mod signals;
 pub mod spamassassin;
+pub mod supervisor;
 pub mod tls;
 mod tracked;
 pub mod unsent;

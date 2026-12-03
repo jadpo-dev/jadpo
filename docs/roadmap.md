@@ -388,16 +388,7 @@ work below (Richard, 2026-11-08).
    - [x] **K9 Another Jadpo app's package in one step**: area 11, "Packages from other Jadpo apps" and "How the OpenAPI importer reads a document", and its notes' decisions of 2026-12-02; area 7, "The `x-jadpo` fields"; area 14, "`jadpo package add`"; area 18, "Checking a record".
    - [x] **K10 Breaks across apps**: [When the other app changes](language/11-integrations.md#when-the-other-app-changes), `jadpo package update` made again from another app's API, an out-of-date alert and [`install.call_broken`](errors/install.call_broken.md), with the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [x] **K11 Services run by Jadpo**: [Running a service in a container](language/11-integrations.md#running-a-service-in-a-container) and [how `jadpo dev` runs one](language/11-integrations.md#how-jadpo-dev-runs-a-service), [Acceptances](language/18-records-and-manifest.md#acceptances), [`connection.asks_not_granted`](errors/connection.asks_not_granted.md), and the decisions in [area 11's notes](language/notes/11-integrations.md).
-   - [ ] **K11b `jadpo services` and services in production** `opus · high`
-     after K11: area 11, "Services"; area 14, "Commands for services, calls,
-     email and stored data", "A native deployable" and "A Workers
-     deployable". `jadpo services` with `start`, `stop`, `restart`, `logs`
-     and `shell`; `jadpo build` writing the configuration that runs each
-     service beside the app, Compose first; the native deployable
-     supervising its services; a service's output in the app's logs and a
-     call to it in the request's trace; and a Workers connection giving
-     `host:`. Done when a native deployable runs and restarts its service.
-     Rows: area 11, "Services (`runs:`)"; area 14, "Commands".
+   - [x] **K11b `jadpo services` and services in production**: [How a native deployable runs its services](language/11-integrations.md#how-a-native-deployable-runs-its-services), [Services on Workers](language/11-integrations.md#services-on-workers), [`jadpo services`](language/14-tooling.md#jadpo-services), [A native deployable](language/14-tooling.md#a-native-deployable), and the decisions of 2026-12-03 in [area 11's notes](language/notes/11-integrations.md).
    - [ ] **C6c PDFs answered whole, and Gotenberg** `opus · high` after
      K11b: an operation's `output: Bytes` reads its answer's whole body, so
      a provider that answers with the PDF itself, as Gotenberg does, can

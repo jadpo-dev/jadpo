@@ -53,6 +53,10 @@ pub struct Deployable {
     /// Each database the project keeps migrations in, with its migrations
     /// in the order they apply, as the project held them when it was built.
     pub stores: &'static [Store],
+    /// The app's name and the deployable's, as Cloudflare names a Worker
+    /// (`repair-cafe-kiosk`): what its services' network and containers
+    /// are named from (area 11, "Services"; chunk K11b).
+    pub qualified: &'static str,
 }
 
 /// The build stamp (area 18, "Production builds"; docs/compiler-runtime.md
@@ -1696,6 +1700,7 @@ mod tests {
             program: || Err(Unreadable::NotThisFormat),
             stamp: STAMP,
             stores: &[MAIN],
+            qualified: "kiosk",
         };
         fn none(_: &str) -> Option<&'static dyn Database> {
             None
@@ -1772,6 +1777,7 @@ mod tests {
             program: || Err(Unreadable::NotThisFormat),
             stamp: STAMP,
             stores: &[],
+            qualified: "kiosk",
         };
         let variables = std::collections::BTreeMap::new();
         let Err(problems) = start(&deployable, &variables, Target::Workers) else {
