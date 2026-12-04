@@ -398,18 +398,7 @@ work below (Richard, 2026-11-08).
    - [x] **K11 Services run by Jadpo**: [Running a service in a container](language/11-integrations.md#running-a-service-in-a-container) and [how `jadpo dev` runs one](language/11-integrations.md#how-jadpo-dev-runs-a-service), [Acceptances](language/18-records-and-manifest.md#acceptances), [`connection.asks_not_granted`](errors/connection.asks_not_granted.md), and the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [x] **K11b `jadpo services` and services in production**: [How a native deployable runs its services](language/11-integrations.md#how-a-native-deployable-runs-its-services), [Services on Workers](language/11-integrations.md#services-on-workers), [`jadpo services`](language/14-tooling.md#jadpo-services), [A native deployable](language/14-tooling.md#a-native-deployable), and the decisions of 2026-12-03 in [area 11's notes](language/notes/11-integrations.md).
    - [x] **C6c PDFs answered whole, and Gotenberg**: [An answer read whole](language/11-integrations.md#an-answer-read-whole), Gotenberg's package in [Running a service in a container](language/11-integrations.md#running-a-service-in-a-container) and [PDFs](language/16-built-in-services.md#pdfs), the decisions of 2026-12-03 in [area 11's notes](language/notes/11-integrations.md) and [area 16's](language/notes/16-built-in-services.md), and compiler-runtime, "PDFs answered whole".
-   - [ ] **K11c A service reaching the hosts it is granted** `opus · high`
-     after K11b: how a service run by Jadpo reaches the hosts its
-     connection's `outbound:` grants, and nothing else, which the
-     Docker-compatible API can't say on its own. Decided (Richard,
-     2026-12-03, area 11's notes): an egress gateway image Jadpo builds and pins in each
-     release, as it does the verifier's, on the app's network and on one
-     with a way out, answering DNS for the granted names only and passing
-     their TCP 80 and 443 through by name, so a service needs no proxy
-     setting (Gotenberg's Chromium reads none). Area 11, "Services". Done
-     when a service granted one host reaches it and no other, in `jadpo
-     dev` and a native deployable.
-     Rows: area 11, "Services (`runs:`)".
+   - [x] **K11c A service reaching the hosts it is granted**: [How a service reaches the hosts it is granted](language/11-integrations.md#how-a-service-reaches-the-hosts-it-is-granted), the decisions of 2026-12-03 in [area 11's notes](language/notes/11-integrations.md), `deploy/gateway/` and compiler-runtime, "A service's granted hosts".
    - [x] **K12 OAuth grants: the credential and connecting**: [OAuth grants](language/11-integrations.md#oauth-grants), its decisions in [the notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "OAuth grants".
    - [x] **K12b Calling with a grant**: [Calling with a grant](language/11-integrations.md#calling-with-a-grant), [Disconnecting](language/11-integrations.md#disconnecting) and [In development and tests](language/11-integrations.md#in-development-and-tests), area 13's [OAuth grants in tests](language/13-testing.md#oauth-grants-in-tests), area 17's [Fake OAuth grants](language/17-debugging-and-review.md#fake-oauth-grants), their decisions in [area 11's notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "Calling with a grant".
    - [ ] **K12c A grant's status, and a grant that follows its owner**

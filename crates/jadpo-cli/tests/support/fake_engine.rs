@@ -47,6 +47,8 @@ struct Container {
     /// What it wrote: its stream (1 or 2), when, in seconds since 1970,
     /// and the line.
     output: Vec<(u8, f64, String)>,
+    /// Its address on each network it is on.
+    addresses: BTreeMap<String, String>,
 }
 
 #[derive(Default)]
@@ -61,6 +63,16 @@ struct State {
     /// What each started service answers each call with in its place: a
     /// service that answers with a file, as Gotenberg does (chunk C6c).
     respond: Option<super::fake_provider::RespondBytes>,
+    /// The addresses given out on the networks so far.
+    given: u8,
+}
+
+impl State {
+    /// The next address on a network, as the engine would give one.
+    fn address(&mut self) -> String {
+        self.given += 1;
+        format!("172.30.0.{}", self.given + 1)
+    }
 }
 
 pub struct FakeEngine {
@@ -203,8 +215,32 @@ impl FakeEngine {
                 exited: None,
                 started_at: Some(rfc3339(now())),
                 output: Vec::new(),
+                addresses: BTreeMap::new(),
             },
         );
+    }
+
+    /// The body container `name` was created with.
+    pub fn created(&self, name: &str) -> serde_json::Value {
+        self.state
+            .lock()
+            .expect("state")
+            .containers
+            .get(name)
+            .map(|container| container.created.clone())
+            .unwrap_or(serde_json::Value::Null)
+    }
+
+    /// Container `name`'s address on `network`.
+    pub fn address(&self, name: &str, network: &str) -> Option<String> {
+        self.state
+            .lock()
+            .expect("state")
+            .containers
+            .get(name)?
+            .addresses
+            .get(network)
+            .cloned()
     }
 }
 
@@ -312,6 +348,17 @@ fn answer(request: &EngineRequest, state: &Mutex<State>) -> (u16, String, bool) 
                 Some(tag) => format!("{from}:{tag}"),
                 None => from,
             };
+            // A tag no registry has, as a release whose image wasn't
+            // published.
+            if reference.ends_with(":unpublished") {
+                return (
+                    200,
+                    format!(
+                        "{{\"status\":\"Pulling\"}}\n{{\"error\":\"manifest for {reference} not found\"}}\n"
+                    ),
+                    true,
+                );
+            }
             state.images.push(reference);
             (
                 200,
@@ -351,6 +398,21 @@ fn answer(request: &EngineRequest, state: &Mutex<State>) -> (u16, String, bool) 
             state.networks.push(name.clone());
             (201, format!("{{\"Id\":\"{name}\"}}"), false)
         }
+        ("POST", ["networks", network, "connect"]) => {
+            let body = request.json();
+            let name = body["Container"].as_str().unwrap_or_default().to_string();
+            if !state.networks.iter().any(|held| held == network) {
+                return not_found;
+            }
+            let address = state.address();
+            match state.containers.get_mut(&name) {
+                Some(container) => {
+                    container.addresses.insert((*network).to_string(), address);
+                    (200, String::new(), false)
+                }
+                None => not_found,
+            }
+        }
         ("DELETE", ["networks", name]) => {
             let before = state.networks.len();
             state.networks.retain(|network| network != name);
@@ -365,14 +427,20 @@ fn answer(request: &EngineRequest, state: &Mutex<State>) -> (u16, String, bool) 
             if state.containers.contains_key(&name) {
                 return (409, r#"{"message":"Conflict"}"#.to_string(), false);
             }
+            let created = request.json();
+            let mut addresses = BTreeMap::new();
+            if let Some(network) = created["HostConfig"]["NetworkMode"].as_str() {
+                addresses.insert(network.to_string(), state.address());
+            }
             state.containers.insert(
                 name.clone(),
                 Container {
-                    created: request.json(),
+                    created,
                     service: None,
                     exited: None,
                     started_at: None,
                     output: Vec::new(),
+                    addresses,
                 },
             );
             (201, format!("{{\"Id\":\"{name}\",\"Warnings\":[]}}"), false)
@@ -423,18 +491,28 @@ fn answer(request: &EngineRequest, state: &Mutex<State>) -> (u16, String, bool) 
                     (false, Some(_)) => "exited",
                     (false, None) => "created",
                 };
+                let networks: serde_json::Map<String, serde_json::Value> = container
+                    .addresses
+                    .iter()
+                    .map(|(network, address)| {
+                        (network.clone(), serde_json::json!({ "IPAddress": address }))
+                    })
+                    .collect();
                 (
                     200,
                     serde_json::json!({
                         "Name": format!("/{name}"),
-                        "Config": { "Image": container.created["Image"] },
+                        "Config": {
+                            "Image": container.created["Image"],
+                            "Cmd": container.created["Cmd"],
+                        },
                         "State": {
                             "Status": status,
                             "Running": running,
                             "ExitCode": container.exited.unwrap_or(0),
                             "StartedAt": container.started_at.clone().unwrap_or_else(|| "0001-01-01T00:00:00Z".to_string()),
                         },
-                        "NetworkSettings": { "Ports": ports },
+                        "NetworkSettings": { "Ports": ports, "Networks": networks },
                     })
                     .to_string(),
                     false,

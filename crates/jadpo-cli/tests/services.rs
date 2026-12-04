@@ -143,8 +143,8 @@ pub(crate) fn runs(image: &str, asks: &str) -> String {
     format!("        image: \"{image}\"\n        port: 3000\n{asks}")
 }
 
-const ASKS: &str = "        asks: [\"fonts.example.com\"]\n";
-const GRANTS: &str = "            outbound: [\"fonts.example.com\"]\n";
+pub(crate) const ASKS: &str = "        asks: [\"fonts.example.com\"]\n";
+pub(crate) const GRANTS: &str = "            outbound: [\"fonts.example.com\"]\n";
 
 /// A service's image is pinned by its digest, so an upgrade can't swap in
 /// another image unseen; its port is one a container listens on; each host
@@ -408,6 +408,8 @@ fn jadpo_dev_starts_the_service_and_the_app_calls_it() {
         host["SecurityOpt"],
         serde_json::json!(["no-new-privileges:true"])
     );
+    // No raw sockets, so it can't send as another container's address.
+    assert_eq!(host["CapDrop"], serde_json::json!(["NET_RAW"]));
     // Pulled, by its digest, since the engine didn't hold it.
     assert!(
         requests.iter().any(|request| request.path
@@ -465,8 +467,8 @@ fn without_an_engine_jadpo_dev_says_how_to_get_one() {
 }
 
 /// A service whose image the default branch didn't run isn't started
-/// until an acceptance lists it, and a host granted to a service isn't
-/// reached yet, which the screen says.
+/// until an acceptance lists it; accepted, it starts with the gateway that
+/// takes it to the host it is granted, and nothing needs saying.
 #[test]
 fn jadpo_dev_starts_no_service_a_person_has_not_accepted() {
     let root = desk("unaccepted", &runs(IMAGE, ASKS), GRANTS);
@@ -519,14 +521,179 @@ fn jadpo_dev_starts_no_service_a_person_has_not_accepted() {
     let listening = wait_for(&dev, "\"listening\"");
     let listening: serde_json::Value = serde_json::from_str(&listening).expect("JSON");
     assert_eq!(listening["data"]["services"][0]["state"], "running");
-    assert!(
-        listening["data"]["services"][0]["alert"]
-            .as_str()
-            .unwrap_or_default()
-            .starts_with("`pdfs`'s service can't reach `fonts.example.com` yet"),
+    assert_eq!(
+        listening["data"]["services"][0]["alert"],
+        serde_json::Value::Null,
         "{listening}"
     );
-    assert_eq!(engine.containers().len(), 1);
+    assert_eq!(engine.containers().len(), 3, "{:?}", engine.containers());
+    drop(dev);
+    assert_eq!(engine.containers(), Vec::<String>::new());
+}
+
+/// A service granted hosts reaches them through the app's egress gateway
+/// (area 11, "How a service reaches the hosts it is granted"; chunk K11c):
+/// `jadpo dev` starts the gateway and its way out from this release's
+/// image before the service, on the app's network and a network of their
+/// own with a way out; the gateway holds the granted name on the app's
+/// network and is the service's DNS; neither has a capability, a writable
+/// disk or forwarding; and stopping removes them and their network.
+#[test]
+fn jadpo_dev_starts_the_gateway_to_the_hosts_a_service_is_granted() {
+    let root = desk("gateway", &runs(IMAGE, ASKS), GRANTS);
+    assert_eq!(jadpo(&root, &["records", "update"]).code, 0);
+    let engine = FakeEngine::start("gateway", r#"{"text": "Rendered by the service"}"#);
+    let dev = Dev::start_in(
+        &root,
+        Environment::empty().with_var("DOCKER_HOST", &engine.host),
+        Vec::new(),
+    );
+    let listening = wait_for(&dev, "\"listening\"");
+    let listening: serde_json::Value = serde_json::from_str(&listening).expect("JSON");
+    let service = &listening["data"]["services"][0];
+    assert_eq!(service["state"], "running", "{listening}");
+    assert_eq!(service["alert"], serde_json::Value::Null, "{listening}");
+    let printed = dev.send("POST", "/pages", &[], r#"{"line": "Hello"}"#);
+    assert_eq!(printed.status, 200, "{printed:?}");
+
+    let requests = engine.requests();
+    let made: Vec<serde_json::Value> = requests
+        .iter()
+        .filter(|request| request.path == "/networks/create")
+        .map(|request| request.json())
+        .collect();
+    let network = made[0]["Name"].as_str().expect("a name").to_string();
+    let egress = format!("{network}--egress");
+    // The egress network is a plain bridge, which reaches beyond the
+    // machine; the app's has no address translation out.
+    assert_eq!(made[1]["Name"], egress.as_str());
+    assert_eq!(made[1]["Options"], serde_json::Value::Null);
+    let (gateway, way_out, pdfs) = (
+        format!("{network}--gateway"),
+        format!("{network}--way-out"),
+        format!("{network}-pdfs"),
+    );
+    assert_eq!(
+        engine.containers(),
+        [gateway.clone(), way_out.clone(), pdfs.clone()]
+    );
+    let grant = format!("{pdfs}=fonts.example.com");
+    let image = format!("ghcr.io/jadpo-dev/gateway:{}", env!("CARGO_PKG_VERSION"));
+    for (name, command, sysctls) in [
+        (
+            &gateway,
+            serde_json::json!(["--through", way_out, grant]),
+            serde_json::json!({
+                "net.ipv4.ip_forward": "0",
+                "net.ipv4.ip_unprivileged_port_start": "0",
+            }),
+        ),
+        (
+            &way_out,
+            serde_json::json!(["--from", gateway, grant]),
+            serde_json::json!({ "net.ipv4.ip_forward": "0" }),
+        ),
+    ] {
+        let created = engine.created(name);
+        assert_eq!(created["Image"], image.as_str(), "{name}");
+        assert_eq!(created["Cmd"], command, "{name}");
+        let host = &created["HostConfig"];
+        assert_eq!(host["NetworkMode"], egress.as_str(), "{name}");
+        assert_eq!(host["Privileged"], false, "{name}");
+        assert_eq!(host["CapDrop"], serde_json::json!(["ALL"]), "{name}");
+        assert_eq!(host["ReadonlyRootfs"], true, "{name}");
+        assert_eq!(
+            host["SecurityOpt"],
+            serde_json::json!(["no-new-privileges:true"]),
+            "{name}"
+        );
+        assert_eq!(host["Sysctls"], sysctls, "{name}");
+        assert_eq!(host["Binds"], serde_json::json!([]), "{name}");
+        assert_eq!(host["PortBindings"], serde_json::Value::Null, "{name}");
+    }
+    // Only the gateway joins the app's network, holding the granted name
+    // there.
+    let joined: Vec<serde_json::Value> = requests
+        .iter()
+        .filter(|request| request.path.ends_with("/connect"))
+        .map(|request| {
+            assert_eq!(request.path, format!("/networks/{network}/connect"));
+            request.json()
+        })
+        .collect();
+    assert_eq!(
+        joined,
+        [serde_json::json!({
+            "Container": gateway,
+            "EndpointConfig": { "Aliases": ["fonts.example.com"] },
+        })]
+    );
+    // The service asks the gateway for names, and is made after it.
+    let address = engine.address(&gateway, &network).expect("an address");
+    assert_eq!(
+        engine.created(&pdfs)["HostConfig"]["Dns"],
+        serde_json::json!([address])
+    );
+    let order: Vec<&str> = requests
+        .iter()
+        .filter_map(|request| request.path.strip_prefix("/containers/create?name="))
+        .collect();
+    assert_eq!(order, [way_out.as_str(), gateway.as_str(), pdfs.as_str()]);
+    // The release's image, pulled by its version, since the engine didn't
+    // hold it.
+    assert!(
+        requests.iter().any(|request| request.path
+            == format!(
+                "/images/create?fromImage=ghcr.io%2Fjadpo-dev%2Fgateway&tag={}",
+                env!("CARGO_PKG_VERSION")
+            )),
+        "{:?}",
+        requests
+            .iter()
+            .map(|request| &request.path)
+            .collect::<Vec<_>>()
+    );
+
+    drop(dev);
+    assert_eq!(engine.containers(), Vec::<String>::new());
+    assert_eq!(engine.networks(), Vec::<String>::new());
+}
+
+/// A gateway that can't start leaves the service running, reaching none
+/// of its hosts, and the screen says why; `JADPO_GATEWAY_IMAGE` names the
+/// gateway's image in place of the release's.
+#[test]
+fn a_gateway_that_cant_start_is_said() {
+    let root = desk("no-gateway", &runs(IMAGE, ASKS), GRANTS);
+    assert_eq!(jadpo(&root, &["records", "update"]).code, 0);
+    let engine = FakeEngine::start("no-gateway", r#"{"text": "Rendered by the service"}"#);
+    let dev = Dev::start_in(
+        &root,
+        Environment::empty()
+            .with_var("DOCKER_HOST", &engine.host)
+            .with_var(
+                "JADPO_GATEWAY_IMAGE",
+                "registry.example.com/gateway:unpublished",
+            ),
+        Vec::new(),
+    );
+    let listening = wait_for(&dev, "\"listening\"");
+    let listening: serde_json::Value = serde_json::from_str(&listening).expect("JSON");
+    let service = &listening["data"]["services"][0];
+    assert_eq!(service["state"], "running", "{listening}");
+    assert_eq!(
+        service["alert"],
+        "`pdfs`'s service can't reach `fonts.example.com`: its gateway didn't start: pulling `registry.example.com/gateway:unpublished` failed: manifest for registry.example.com/gateway:unpublished not found",
+        "{listening}"
+    );
+    let containers = engine.containers();
+    assert_eq!(containers.len(), 1, "{containers:?}");
+    assert_eq!(
+        engine.created(&containers[0])["HostConfig"]["Dns"],
+        serde_json::json!([])
+    );
+    let printed = dev.send("POST", "/pages", &[], r#"{"line": "Hello"}"#);
+    assert_eq!(printed.status, 200, "{printed:?}");
     drop(dev);
     assert_eq!(engine.containers(), Vec::<String>::new());
 }

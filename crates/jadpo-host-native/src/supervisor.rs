@@ -17,6 +17,15 @@
 //! service's name, as `docker compose up` with the file `jadpo build`
 //! writes leaves one, is used as it is and supervised, and left running
 //! when the process ends, since the supervisor didn't start it.
+//!
+//! When any service is granted hosts, the supervisor runs the app's egress
+//! gateway too (chunk K11c, [`crate::services::GatewaySpec`]): started
+//! before the first such service, so it can be handed the gateway's
+//! address for its DNS, started again when it stops, and started afresh
+//! when the services or their grants change. A service keeps the address
+//! it was started with: if the gateway's changes, the granted names still
+//! lead to it, as the engine's DNS gives them on the app's network, and
+//! only other names, which fail anyway, go unanswered rather than refused.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +35,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::services::{Addresses, Engine, EngineError, Line, NoEngine, ServiceSpec};
+use crate::services::{Addresses, Engine, EngineError, GatewaySpec, Line, NoEngine, ServiceSpec};
 
 /// The first wait before a stopped service is started again.
 const FIRST_WAIT: Duration = Duration::from_secs(1);
@@ -96,15 +105,29 @@ pub enum Event<'a> {
         connection: &'a str,
         line: Line<'a>,
     },
+    /// The egress gateway started, passing `hosts` through.
+    GatewayStarted {
+        address: &'a str,
+        hosts: &'a [String],
+        /// Found already running, rather than started.
+        adopted: bool,
+    },
+    /// The gateway couldn't start: the services granted hosts reach none
+    /// of them while it keeps trying.
+    GatewayFailed {
+        message: &'a str,
+    },
 }
 
 /// How a supervisor works.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Options {
     /// How often each service is checked.
     pub poll: Duration,
     /// Whether each service's output is handed on as [`Event::Output`].
     pub relay: bool,
+    /// The egress gateway's image ([`crate::services::gateway_image`]).
+    pub gateway_image: String,
 }
 
 /// What a command to one service can't do.
@@ -155,6 +178,22 @@ struct Held {
 type Events = Box<dyn Fn(Event<'_>) + Send + Sync>;
 type Finder = Box<dyn Fn() -> Result<Engine, NoEngine> + Send + Sync>;
 
+/// The egress gateway, as the supervisor last left it.
+struct Gateway {
+    /// What runs, once it does.
+    running: Option<GatewaySpec>,
+    /// Its address on the app's network while it runs.
+    address: Option<String>,
+    /// Whether this supervisor started it.
+    owned: bool,
+    /// Whether this supervisor made its network.
+    egress_made: Option<String>,
+    /// Why it isn't running, while it should be.
+    alert: Option<String>,
+    wait: Duration,
+    next_try: Instant,
+}
+
 struct Shared {
     find: Finder,
     engine: Mutex<Option<Engine>>,
@@ -169,6 +208,7 @@ struct Shared {
     events: Events,
     stopping: AtomicBool,
     options: Options,
+    gateway: Mutex<Gateway>,
 }
 
 /// The services of one process: see the module.
@@ -210,6 +250,15 @@ impl Supervisor {
             events: Box::new(events),
             stopping: AtomicBool::new(false),
             options,
+            gateway: Mutex::new(Gateway {
+                running: None,
+                address: None,
+                owned: false,
+                egress_made: None,
+                alert: None,
+                wait: FIRST_WAIT,
+                next_try: Instant::now(),
+            }),
         });
         let watched = Arc::clone(&shared);
         let watcher = std::thread::Builder::new()
@@ -225,33 +274,61 @@ impl Supervisor {
     /// Supervises `wanted`, starting it now: its address, or why it isn't
     /// running yet, which the supervisor keeps trying.
     pub fn want(&self, wanted: Wanted) -> Result<String, Refusal> {
-        let connection = wanted.connection.clone();
+        self.want_all(vec![wanted])
+            .pop()
+            .unwrap_or_else(|| Err(Refusal::new("engine", "nothing was asked for")))
+    }
+
+    /// Supervises each of `wanted`, starting them now, in order: each
+    /// one's address or why it isn't running yet. All are known before the
+    /// first starts, so the gateway starts once with every grant.
+    pub fn want_all(&self, wanted: Vec<Wanted>) -> Vec<Result<String, Refusal>> {
+        let connections: Vec<String> = wanted.iter().map(|want| want.connection.clone()).collect();
         {
             let _op = lock(&self.shared.ops);
-            lock(&self.shared.held).insert(
-                connection.clone(),
-                Held {
-                    wanted,
-                    state: State::Down,
-                    owned: false,
-                    ran: false,
-                    restarts: 0,
-                    wait: FIRST_WAIT,
-                    next_try: Instant::now(),
-                    up_since: None,
-                    alert: None,
-                    exit_code: None,
-                    why: "exited",
-                    relaying: false,
-                },
-            );
-            self.shared.bring_up(&connection, true);
+            for wanted in wanted {
+                self.insert(wanted);
+            }
+            for connection in &connections {
+                self.shared.bring_up(connection, true);
+            }
         }
-        self.shared.relay(&connection);
+        connections
+            .iter()
+            .map(|connection| {
+                self.shared.relay(connection);
+                self.started(connection)
+            })
+            .collect()
+    }
+
+    fn insert(&self, wanted: Wanted) {
+        lock(&self.shared.held).insert(
+            wanted.connection.clone(),
+            Held {
+                wanted,
+                state: State::Down,
+                owned: false,
+                ran: false,
+                restarts: 0,
+                wait: FIRST_WAIT,
+                next_try: Instant::now(),
+                up_since: None,
+                alert: None,
+                exit_code: None,
+                why: "exited",
+                relaying: false,
+            },
+        );
+    }
+
+    /// `connection`'s address once it was asked to start, or why it isn't
+    /// running.
+    fn started(&self, connection: &str) -> Result<String, Refusal> {
         let held = lock(&self.shared.held);
-        match held.get(&connection) {
+        match held.get(connection) {
             Some(held) if held.state == State::Running => {
-                Ok(self.shared.addresses.get(&connection).unwrap_or_default())
+                Ok(self.shared.addresses.get(connection).unwrap_or_default())
             }
             Some(held) => Err(Refusal::new(
                 if self.shared.engine().is_err() {
@@ -417,7 +494,7 @@ impl Supervisor {
     /// How `connection`'s service stands as the supervisor last saw it,
     /// asking the engine nothing.
     pub fn brief(&self, connection: &str) -> Result<Status, Refusal> {
-        let (wanted, state, restarts, ran, alert) = {
+        let (wanted, state, restarts, ran, mut alert) = {
             let held = lock(&self.shared.held);
             let Some(held) = held.get(connection) else {
                 let known: Vec<String> = held.keys().cloned().collect();
@@ -431,6 +508,24 @@ impl Supervisor {
                 held.alert.clone(),
             )
         };
+        // Running, but reaching none of its hosts while the gateway is
+        // down.
+        if state == State::Running
+            && alert.is_none()
+            && !wanted.spec.outbound.is_empty()
+            && let Some(why) = lock(&self.shared.gateway).alert.clone()
+        {
+            let hosts: Vec<String> = wanted
+                .spec
+                .outbound
+                .iter()
+                .map(|host| format!("`{host}`"))
+                .collect();
+            alert = Some(format!(
+                "`{connection}`'s service can't reach {}: {why}",
+                listed(&hosts)
+            ));
+        }
         Ok(Status {
             connection: connection.to_string(),
             package: wanted.package.clone(),
@@ -505,6 +600,17 @@ impl Supervisor {
             }
         }
         lock(&self.shared.held).clear();
+        if let Some(engine) = &engine {
+            let mut gateway = lock(&self.shared.gateway);
+            if let Some(running) = gateway.running.take()
+                && gateway.owned
+            {
+                let _ = engine.remove_gateway(&running);
+            }
+            if let Some(egress) = gateway.egress_made.take() {
+                let _ = engine.remove_network(&egress);
+            }
+        }
         if self.shared.network_made.load(Ordering::SeqCst)
             && let Some(engine) = &engine
         {
@@ -568,9 +674,16 @@ impl Shared {
                 if adopt && let Some(address) = engine.running(&wanted.spec).map_err(failed)? {
                     return Ok((address, false));
                 }
+                // Its DNS is the gateway's, once the gateway runs; until
+                // then it reaches none of its hosts, and says so.
+                let dns = if wanted.spec.outbound.is_empty() {
+                    None
+                } else {
+                    self.gateway_up(&engine, true)
+                };
                 engine.ensure_image(&wanted.spec.image).map_err(failed)?;
                 engine
-                    .run(&wanted.spec)
+                    .run(&wanted.spec, dns.as_deref())
                     .map(|address| (address, true))
                     .map_err(failed)
             });
@@ -623,9 +736,119 @@ impl Shared {
         }
     }
 
+    /// The gateway the services held now need: one granting each its
+    /// hosts, or none when no service is granted any.
+    fn gateway_wanted(&self) -> Option<GatewaySpec> {
+        let grants: BTreeMap<String, Vec<String>> = lock(&self.held)
+            .values()
+            .filter(|held| !held.wanted.spec.outbound.is_empty())
+            .map(|held| {
+                (
+                    held.wanted.spec.name.clone(),
+                    held.wanted.spec.outbound.clone(),
+                )
+            })
+            .collect();
+        (!grants.is_empty()).then(|| GatewaySpec {
+            image: self.options.gateway_image.clone(),
+            network: self.network.clone(),
+            labels: self.network_labels.clone(),
+            grants,
+        })
+    }
+
+    /// Keeps the gateway in step with the services: started when one is
+    /// granted hosts, started afresh when the grants change or it stopped,
+    /// removed when none is. Its address while it runs. `now` tries again
+    /// at once rather than when its wait is over. Called holding `ops`.
+    fn gateway_up(&self, engine: &Engine, now: bool) -> Option<String> {
+        let wanted = self.gateway_wanted();
+        let mut gateway = lock(&self.gateway);
+        let Some(wanted) = wanted else {
+            if let Some(running) = gateway.running.take()
+                && gateway.owned
+            {
+                let _ = engine.remove_gateway(&running);
+            }
+            gateway.address = None;
+            gateway.alert = None;
+            return None;
+        };
+        if gateway.running.as_ref() == Some(&wanted) {
+            match engine.gateway_running(&wanted) {
+                Ok(Some(address)) => {
+                    gateway.address = Some(address.clone());
+                    return Some(address);
+                }
+                // An engine that doesn't answer for a moment isn't a
+                // gateway that stopped.
+                Err(_) => return gateway.address.clone(),
+                Ok(None) => {}
+            }
+        }
+        if !now && Instant::now() < gateway.next_try {
+            return None;
+        }
+        let started = (|| {
+            if engine.ensure_egress_network(&wanted.egress(), &wanted.labels)? {
+                gateway.egress_made = Some(wanted.egress());
+            }
+            if gateway.running.is_none()
+                && let Some(address) = engine.gateway_running(&wanted)?
+            {
+                return Ok((address, false));
+            }
+            if let Some(running) = gateway.running.take()
+                && gateway.owned
+            {
+                engine.remove_gateway(&running)?;
+            }
+            engine.ensure_gateway_image(&wanted.image)?;
+            engine.run_gateway(&wanted).map(|address| (address, true))
+        })();
+        match started {
+            Ok((address, owned)) => {
+                gateway.running = Some(wanted.clone());
+                gateway.address = Some(address.clone());
+                gateway.owned = owned;
+                gateway.alert = None;
+                gateway.wait = FIRST_WAIT;
+                drop(gateway);
+                (self.events)(Event::GatewayStarted {
+                    address: &address,
+                    hosts: &wanted.hosts(),
+                    adopted: !owned,
+                });
+                Some(address)
+            }
+            Err(error) => {
+                let message = format!("its gateway didn't start: {error}");
+                // Nothing half started is left behind.
+                let _ = engine.remove_gateway(&wanted);
+                gateway.running = None;
+                gateway.address = None;
+                gateway.next_try = Instant::now() + gateway.wait;
+                gateway.wait = (gateway.wait * 2).min(LONGEST_WAIT);
+                let said = gateway.alert.as_deref() == Some(message.as_str());
+                gateway.alert = Some(message.clone());
+                drop(gateway);
+                if !said {
+                    (self.events)(Event::GatewayFailed { message: &message });
+                }
+                None
+            }
+        }
+    }
+
     /// One pass over the services: each running one checked, each that
     /// should run and doesn't started again once its wait is over.
     fn check(self: &Arc<Self>) {
+        {
+            let _op = lock(&self.ops);
+            if let Ok(engine) = self.engine() {
+                self.gateway_up(&engine, false);
+            }
+        }
         let connections: Vec<String> = lock(&self.held).keys().cloned().collect();
         for connection in connections {
             if self.stopping.load(Ordering::SeqCst) {
@@ -808,6 +1031,15 @@ fn unknown(connection: &str, known: &[String]) -> Refusal {
             ),
         },
     )
+}
+
+/// `items` as a sentence's list: `a`, `a and b`, `a, b and c`.
+fn listed(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 /// A lock, even one a panicking thread left.
