@@ -4075,7 +4075,7 @@ Jadpo writes always compiles; crates it can't fetch first are
 Everything a build needs comes with `jadpo` or is fetched by it, so a
 released `jadpo` builds anywhere and you don't install Rust. A native
 build still needs your machine's C compiler, which links the binary and
-compiles `ring`'s cryptography.
+compiles AWS-LC, the cryptography its TLS uses.
 
 - **The runtime crates' source** is carried in the `jadpo` binary, with
   their `Cargo.lock` and the toolchain file.

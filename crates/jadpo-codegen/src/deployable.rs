@@ -681,6 +681,9 @@ fn run(release: &Release<'_>, args: &[&str]) -> Result<String, Failed> {
         .env("CARGO_ENCODED_RUSTFLAGS", flags)
         .env_remove("RUSTFLAGS")
         .env("SOURCE_DATE_EPOCH", release.epoch.to_string())
+        // AWS-LC, rustls's cryptography, compiled from the source the lock
+        // names and linked in, never a copy this machine has installed.
+        .env("AWS_LC_SYS_USE_SYSTEM", "0")
         // ICU4X's data crates read the data the deployable carries from
         // here, in place of the full set they ship with; `include!` reads
         // a relative path from the including file, so it is absolute.
