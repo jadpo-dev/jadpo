@@ -746,8 +746,6 @@ fn owner(request: &Request) -> Result<[u8; 16], (u16, &'static str, &'static str
         .ok_or(super::INVALID_REQUEST)
 }
 
-/// The keys every token is sealed with, derived from the setting `grants:
-/// { encryption_key: }` reads and its `_PREVIOUS`.
 /// The owner `GET .../status?owner=<id>` names: its one query value, an
 /// `id`, and nothing else, no body included.
 fn queried_owner(request: &Request) -> Result<[u8; 16], (u16, &'static str, &'static str)> {
@@ -765,6 +763,8 @@ fn queried_owner(request: &Request) -> Result<[u8; 16], (u16, &'static str, &'st
     }
 }
 
+/// The keys every token is sealed with, derived from the setting `grants:
+/// { encryption_key: }` reads and its `_PREVIOUS`.
 pub(crate) fn ring(
     started: &crate::Started,
     grants: &GrantsPlan,

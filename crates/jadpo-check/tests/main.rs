@@ -36,6 +36,7 @@ mod config;
 mod confirmations;
 mod constants;
 mod copies;
+mod credential_fields;
 mod crypto;
 mod data_formats;
 mod declines;

@@ -298,7 +298,7 @@ the app for a provider package
 | Written on | It says | Looks like | Built |
 |---|---|---|---|
 | A deployable, in `app.jadpo` | Which background work that deployable runs ([`runs:`](14-tooling.md#runs-the-background-work-it-runs)) | `runs: [Trigger.schedules]` | Yes |
-| A provider, in a package's `provider.jadpo` | The container Jadpo starts for that provider ([Running a service in a container](#running-a-service-in-a-container)) | `runs: { image: "…" port: 3000 }` | In `jadpo dev`; not yet in a deployable |
+| A provider, in a package's `provider.jadpo` | The container Jadpo starts for that provider ([Running a service in a container](#running-a-service-in-a-container)) | `runs: { image: "…" port: 3000 }` | Yes, in `jadpo dev` and a native deployable |
 
 **"Service"** has two meanings too. A *built-in service*, such as feature
 flags, is part of Jadpo's runtime, inside the app's process. A *service run
@@ -363,9 +363,8 @@ deployable is a Worker. Neither is an image.
 
 ### What is built of these
 
-Of what this page describes, these aren't built yet: running a service in a
-container anywhere but `jadpo dev`, and a service reaching the hosts its
-connection grants; calling with an OAuth grant; the `cache`, `documents`,
+Of what this page describes, these aren't built yet: a service reaching
+the hosts its connection grants; calling with an OAuth grant; the `cache`, `documents`,
 `bot_check` and `scanning` capabilities; an outside engine for `search`; importers other than
 `openapi`; and choosing a provider when deploying.
 
@@ -382,8 +381,8 @@ A provider's API can be a stateless container image that Jadpo starts beside
 your app, such as Gotenberg turning HTML into PDFs or ClamAV scanning uploads.
 This is called a *service run by Jadpo*. Its package declares the image with
 `runs:`, and Jadpo starts the container through Docker or Podman and hands
-the connection the address. `jadpo dev` starts it today; a deployable
-running its services isn't built yet. This `runs:`
+the connection the address. `jadpo dev` starts it, and a native
+deployable starts and supervises its own. This `runs:`
 isn't the one on a deployable, which
 [lists its background work](14-tooling.md#runs-the-background-work-it-runs).
 
@@ -474,7 +473,7 @@ application {
 
 | `jadpo dev` | `jadpo test` | Native deployable | Workers deployable |
 |---|---|---|---|
-| Started as a container by `jadpo dev` | Never started: the package's fake answers | A container beside the app: `jadpo build` writes the configuration that runs it (Compose first), then the deployable supervises it itself. Not built yet | None: Workers runs no containers, so the connection gives `host:` where the service is hosted elsewhere |
+| Started as a container by `jadpo dev` | Never started: the package's fake answers | A container beside the app: `jadpo build` writes the configuration that runs it (Compose first), and the deployable starts and supervises it itself | None: Workers runs no containers, so the connection gives `host:` where the service is hosted elsewhere |
 
 No built-in service starts a container, but one could use a service run by
 Jadpo through its capability, as documents would use Gotenberg.
@@ -510,16 +509,18 @@ Jadpo through its capability, as documents would use Gotenberg.
   when it runs as a plain process. Nobody writes an address.
 - **Jadpo is a client, never a container runtime.** It talks to whatever
   engine the machine has through the Docker-compatible API, which Docker and
-  Podman both serve, and leaves pulling, isolation and restart policies to
-  it. An app with no service never needs an engine; when one is needed and
+  Podman both serve, and leaves pulling and isolation to it. The process
+  running the services, `jadpo dev` or the deployable, starts one that
+  stops again itself, so each restart is seen and counted. An app with no service never needs an engine; when one is needed and
   none is found, `jadpo dev` and the deployable say so and how to install
   one.
-- **Docker stays behind the scenes.** `jadpo services`
+- **Docker stays behind the scenes.** [`jadpo services`](14-tooling.md#jadpo-services)
   lists each service (package, image, state, health, CPU and memory,
   restarts, uptime); `jadpo services start`, `stop` and `restart <name>`,
   `logs <name>` (`--follow`, `--since`) and `shell <name>` (development
-  only) manage them, each with `--json`. In production the commands talk to the running app,
-  which supervises its services. A service's output joins the app's
+  only) manage them, each with `--json`. They talk to the running app,
+  `jadpo dev` or with `--deployable` a deployable, which supervises its
+  services, never to the engine. A service's output joins the app's
   OpenTelemetry logs under its name, and a call to it appears in the
   request's trace as a provider call. You never write a Dockerfile or a
   Compose file.
@@ -561,30 +562,71 @@ as a provider that is down, and an alert says how to accept it. `--fake
 no engine, its calls answer as a provider that is down, and an alert says
 to install and start Docker Desktop or Podman. Each save keeps the
 services in step with the program: a new service starts, a changed image
-replaces its container and a removed one stops. Stopping `jadpo dev`
-removes every container it started, and the network: a service holds no
-data.
+replaces its container and a removed one stops. While the session runs it
+supervises each service as a deployable does (below): one that stops by
+itself is started again. Stopping `jadpo dev` removes every container it
+started, and the network: a service holds no data.
+
+### How a native deployable runs its services
+
+`jadpo build` writes `compose.yaml` beside the binary of a native
+deployable whose connections run services: each service as the deployable
+starts it, its image pinned by digest, on the deployable's own network,
+`jadpo-<app>-<deployable>`, as the container `jadpo-<app>-<deployable>-
+<connection>`, with the three settings and its port published on
+`127.0.0.1` at a port the engine picks. The names are the app's and the
+deployable's as a Worker's are ([A Workers
+deployable](14-tooling.md#a-workers-deployable)), so two apps on one server
+never share a network. The build screen's `services` and `compose` lines
+name them ([A native deployable](14-tooling.md#a-native-deployable)).
+
+The deployable starts its services itself, through the engine
+`DOCKER_HOST` names or the first socket that answers, as `jadpo dev`
+finds one, after its stores are checked and before it listens, so its
+first calls find them. A container already running the service's image
+under its name, as `docker compose up` with that file leaves one, is used
+as it is and left running when the deployable stops; any other is
+replaced. While it serves, it checks each service every second and starts
+one that stopped by itself, or whose health check failed, again after a
+second, the wait doubling to a minute while it keeps stopping and back to
+a second once it has run a minute. The engine's own restart policy stays
+`no`, so every restart is the deployable's, counted and logged. A service
+that can't start, with no engine or an image that can't be pulled, doesn't
+stop the deployable: its calls answer as a provider that is down while it
+keeps trying, so an engine that starts after the app is found. Once it
+has stopped serving, it removes the containers it started and the network.
+
+It logs what it does as `service.started`, `service.restarted` (with
+`restarts`, `exit_code` and `why`: `exited`, `unhealthy`, `removed` or
+`asked`), `service.failed` and `service.stopped`, and each line a service
+writes as `service.output` with its `service`, `stream` and `line`; all of
+them go with the app's OpenTelemetry logs when `telemetry:` sends them
+([What it logs](14-tooling.md#what-it-logs)). A call to a service is a
+provider call in the request's trace, named by its connection and
+operation, as any provider's is.
+
+`jadpo services --deployable <name>` asks the running deployable, never
+the engine, through a Unix socket only the app's user can reach, in the
+folder `JADPO_SERVICES_SOCKETS` names, else `jadpo-services` in the
+system's temporary folder ([`jadpo services`](14-tooling.md#jadpo-services)).
+
+### Services on Workers
+
+Workers runs no containers, so `jadpo check` refuses a Workers deployable
+that calls a connection to a service until the connection gives `host:`,
+a `Url` setting holding where the service is hosted
+([`deployable.target_unsupported`](../errors/deployable.target_unsupported.md)).
+With `host:`, Jadpo runs nothing for it: the Worker calls it as any API at
+an address a setting gives, over HTTPS, and the service is the operator's
+to run, under someone else's care, judged as any provider for erasure.
+The same `host:` on a native deployable's connection points it at a
+service run elsewhere.
 
 ### Not built yet
 
-`jadpo services` isn't a command yet, a deployable doesn't run its services,
-and a service reaches none of the hosts `outbound:` grants it: it reaches
-nothing beyond the machine, and `jadpo dev` says so. Until a deployable runs
-its services, run the container yourself in production, with Docker,
-Podman or Compose, and connect to it as you would to any API at an address
-you know:
-
-1. Start the image yourself, with its port open on the machine your app runs
-   on, and keep it running and up to date yourself.
-2. Describe its API in `shared/providers/`, with neither `hosts:` nor `runs:`
-   in `provider.jadpo`.
-3. Give the connection `host:`, read from a `Url` setting such as
-   `http://localhost:3000` ([Connecting in `app.jadpo`](#connecting-in-appjadpo)).
-
-Calls go over HTTPS, or plain HTTP only to the machine the app is on. So on
-Workers, or when the container is on another machine, it needs an HTTPS
-address. Your actions call its operations through the connection: the
-`documents` capability isn't built either.
+A service reaches none of the hosts `outbound:` grants it: it reaches
+nothing beyond the machine, in `jadpo dev` and a deployable alike, and
+`jadpo dev` says so. How a grant will be routed is still to be decided.
 
 ## Kinds of package
 <!-- topic: kinds-of-package -->
@@ -861,8 +903,9 @@ packages.
 | `protocol:` | How bodies are sent: `Protocol.json_http`, `.form_http`, `.multipart_http`, `.aws_json`. Required |
 | `hosts:` | `live:` and `sandbox:`; the same host twice when the sandbox is a test credential; a host may hold one placeholder filled from a setting (`"https://{project_ref}.supabase.co"`) |
 | `runs:` | A container Jadpo runs instead of a fixed host: `image:` pinned by digest, `port:` it listens on inside the container, `asks:` the outbound hosts it needs ([Services](#services)). It isn't the `runs:` on a deployable |
-| `credential:` | The scheme (`CredentialScheme.bearer`, a named header, basic, AWS signing), which decides the shape of credential the app gives |
+| `credential:` | The scheme (`CredentialScheme.bearer`, a named header, basic, AWS signing, a form field), which decides the shape of credential the app gives |
 | `credential_header:` | For `CredentialScheme.header`, the named header the credential goes in alone (`"x-api-key"`); required for it and only for it |
+| `credential_field:` | For `CredentialScheme.form_field`, the field of each request's form-encoded body the credential goes in (`"secret"`); required for it and only for it ([A credential in the body](#a-credential-in-the-body)) |
 | `headers:` | The fixed headers every request carries, each `"Name: value"` (`["anthropic-version: 2023-06-01"]`), never one the driver writes itself |
 | `oauth:` | The provider's `authorize:`, `token:` and `revoke:` addresses, the first two required, for a connection whose credential is an `OAuthGrant`, beside `credential: CredentialScheme.bearer` ([OAuth grants](#oauth-grants)) |
 | `idempotency:` | `header:` (where the key goes), `window:` (how long the provider keeps a key; required), `max_length:`, the provider's error codes `in_use:` (the key's first request is still running), `reused:` (the key came with a different request) and `new_key_on:` (the first attempt failed and the key cannot be used again), and `replays_failures: true` (default false) for a provider that replays a failed answer under the same key. Left out when the API takes no key |
@@ -942,6 +985,40 @@ public type SlotTaken = Failure {
     message: "The collection slot is no longer available."
 }
 ```
+
+### A credential in the body
+
+A few providers take their secret as a field of the request's body rather
+than in a header: Cloudflare Turnstile, hCaptcha and Google reCAPTCHA each
+read it from the form field `secret`. `CredentialScheme.form_field` sends
+it there, the field `credential_field:` names:
+
+```jadpo fragment
+// packages/turnstile/v0/provider.jadpo
+/// Cloudflare Turnstile's server-side validation, each request carrying
+/// the widget's secret key as the form field `secret`.
+provider {
+    protocol: Protocol.form_http
+    credential: CredentialScheme.form_field
+    credential_field: "secret"
+}
+```
+
+- **The body is form-encoded**, so the scheme needs `protocol:
+  Protocol.form_http`, and every operation sends a body: a `GET` or a
+  `DELETE` would put the secret in the address, which is logged, so it is
+  [`package.operation_invalid`](../errors/package.operation_invalid.md).
+- **The field is the connection's**: an operation's input with a field
+  of that spelling is `package.operation_invalid`, since the request
+  would carry two values under one name. The secret goes last, after the
+  input's fields.
+- **It shows nowhere but the request.** The call log, a recording, a
+  trace and a step's fingerprint show the body without the field, as no
+  header's credential shows.
+- `credential_field:` is 1 to 64 letters, digits, `_`, `-` and `.`;
+  anything else, the field missing with the scheme, or given with
+  another, is
+  [`package.provider_invalid`](../errors/package.provider_invalid.md).
 
 `idempotent: true` on an operation means it is safe to send again: with
 the package's `idempotency:` block, because it takes the key; without
@@ -7776,6 +7853,13 @@ address isn't set. A case that fails is `conform.failed`.
 - **`search`** has four: *keep*, *search* (two ids read, best first),
   *no hits* and *remove*. It has no live run, which would fill the app's
   own index.
+- **`bot_check`** has four: *pass*, a token sent where `input:` maps it
+  and the verdict read as a pass; *fail*, a verdict that doesn't pass;
+  *low score*, a pass scoring under the threshold read as a fail, skipped
+  for a package that reads no score; and *unavailable*, a `503` read as a
+  provider that can't be reached, which refuses the request. It has no
+  live run, since a token comes only from the provider's widget in a
+  person's browser.
 - **`documents`** has two: *render*, a document's HTML sent where
   `input:` maps it and the PDF read where `pdf:` says; and
   *unavailable*, a `503` read as `unavailable`, so the subscriber's
@@ -7793,8 +7877,8 @@ holds each run with the release's digest, so a run speaks only for the
 files it ran against. A suite that fails refuses nothing: the release can
 be published, and the registry leaves it out of that capability's listing.
 
-> The suites of `ai`, `email`, `receiving`, `search`, `publishing` and
-> `documents` are built, and so is the run a release shows,
+> The suites of `ai`, `email`, `receiving`, `search`, `publishing`,
+> `documents` and `bot_check` are built, and so is the run a release shows,
 > pinned to its digest; the registry's listing reads it from the
 > verifier's answer. So is the app's own integrations' run of the suite
 > against the provider, which the contract run takes through `--live`
@@ -9251,8 +9335,11 @@ again, and how its answer is classified and read.
   written out (`connection.value_invalid` otherwise). It sends `Accept:
   application/json`, the body's `Content-Type`, `User-Agent: jadpo`, the
   credential as its scheme sends it, and the key in the package's header.
+  `CredentialScheme.form_field` sends it as the body's last field instead
+  ([A credential in the body](#a-credential-in-the-body)).
   A `credential:` naming a scheme other than `CredentialScheme.bearer`,
-  `.header`, `.basic` and `.aws_sigv4` is `package.provider_invalid`.
+  `.header`, `.basic`, `.aws_sigv4` and `.form_field` is
+  `package.provider_invalid`.
 - **The package driver** is one driver for every package connection,
   over the fetch its host gives. Natively that is an HTTP/1.1 client on
   the worker's thread, with its connections kept per host, checking the
@@ -10542,7 +10629,7 @@ package's name, as its types are.
 | The `documents` capability through a package: `provides/documents.jadpo` and its suite ([How a package provides a capability](#how-a-package-provides-a-capability)) | Partly built: a PDF read from a `Bytes` field of a JSON answer. Not built yet: a provider whose answer is the PDF itself, as Gotenberg's is. |
 | Package actions, subscribers, recipes and polls | Built. |
 | Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
-| Services (`runs:`) | Partly built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)). Not built yet: `jadpo services`, a deployable running its services, a Workers connection's `host:` for one, and a service reaching the hosts `outbound:` grants. |
+| Services (`runs:`) | Partly built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)); `jadpo build` writing a native deployable's `compose.yaml`, the deployable starting its services before it listens, using one Compose already runs, supervising them, starting one that stops again and removing what it started, its services' output and what it did in its log and OpenTelemetry logs, `jadpo services` asking `jadpo dev` or a deployable through its control socket, and a Workers connection's `host:` for one ([How a native deployable runs its services](#how-a-native-deployable-runs-its-services), [Services on Workers](#services-on-workers)). Not built yet: a service reaching the hosts `outbound:` grants. |
 | OAuth grants | Partly built: `credential: OAuthGrant { }` on a connection, a package's `oauth:` and each operation's `scope:`, `application { grants: { encryption_key: } }`, `jadpo_grants`, and the generated `start`, `callback` and `disconnect` routes, the `state` kept on the server and PKCE, the `update` grant on the owner, revocation at the provider retried by the tick, and erasure, and any other deletion of an owner's record, its cascades included, deleting and revoking its grants; `GET /connections/<name>/status`, whether an owner is connected, under its `read` grant and never giving a token; calling with a grant, `on_behalf_of:` naming the owner, its access token renewed before it expires and once when the provider refuses it, once however many calls race, a rotated refresh token kept, `grant_missing` and `grant_revoked` mapped at the call, and a grant that can act no longer ended with a `GrantRevoked` event; a package's action called through a grant; the disconnection's operation, `<connection>.disconnect(on_behalf_of:)`; `jadpo dev grants add` and a test's `grants:`, interpreted and compiled; a call whose scope the connection doesn't ask for and one that names no owner are errors ("Calling with a grant"). Not built yet: walking a provider's list through a grant with `batches.each`, which is `toolchain.not_built_yet`. |
 | A release's facts and change record in `jadpo package check` and `show`, the previous release's examples and tests run against the new code, and `jadpo package verify` with the fingerprints ([How they are worked out](#how-a-releases-facts-change-record-and-fingerprints-are-worked-out)) | Built. |
 | [The verifier](#the-verifier): `jadpo package verify --serve`, its sandbox, the check of a commit's files and size, and its container image | Built, and running for the registry on Cloudflare Containers. |

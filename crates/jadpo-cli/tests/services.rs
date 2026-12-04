@@ -21,7 +21,7 @@ use crate::http::{Dev, wait_for};
 use crate::support::fake_engine::FakeEngine;
 
 /// The image every test's package runs, pinned by its digest.
-const IMAGE: &str =
+pub(crate) const IMAGE: &str =
     "acme/pdf:1@sha256:4a2b7c1e9d0f3a5b6c8d7e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b";
 /// The same image at another digest: an upgrade's.
 const NEWER: &str =
@@ -70,7 +70,7 @@ fn next_step(root: &Path) -> String {
 /// A print desk whose own integration, Acme's PDF service, runs as a
 /// container beside the app: `runs` is the package's `runs:` block and
 /// `connection` the connection's keys after `package:` and `domains:`.
-fn desk(name: &str, runs: &str, connection: &str) -> PathBuf {
+pub(crate) fn desk(name: &str, runs: &str, connection: &str) -> PathBuf {
     let root = folder(name);
     write(
         &root,
@@ -139,7 +139,7 @@ fn desk(name: &str, runs: &str, connection: &str) -> PathBuf {
     root
 }
 
-fn runs(image: &str, asks: &str) -> String {
+pub(crate) fn runs(image: &str, asks: &str) -> String {
     format!("        image: \"{image}\"\n        port: 3000\n{asks}")
 }
 
@@ -529,4 +529,348 @@ fn jadpo_dev_starts_no_service_a_person_has_not_accepted() {
     assert_eq!(engine.containers().len(), 1);
     drop(dev);
     assert_eq!(engine.containers(), Vec::<String>::new());
+}
+
+/// A folder for the control sockets of one test, short enough for a
+/// socket's path.
+fn sockets(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("jk11b-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    folder
+}
+
+/// Everything a command printed.
+fn said(output: &Output) -> String {
+    format!("{}{}", output.stdout, output.stderr)
+}
+
+/// `jadpo` with `env`, in `cwd`.
+fn jadpo_in(cwd: &Path, env: &Environment, args: &[&str]) -> Output {
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    run(&args, &env.clone().with_cwd(cwd))
+}
+
+/// `jadpo ... --json`'s data.
+fn data(output: &Output) -> serde_json::Value {
+    let document: serde_json::Value = serde_json::from_str(&output.stdout)
+        .unwrap_or_else(|_| panic!("JSON: {}{}", output.stdout, output.stderr));
+    document["data"].clone()
+}
+
+/// Waits up to ten seconds for `ready`.
+fn until(what: &str, ready: impl Fn() -> bool) {
+    let started = std::time::Instant::now();
+    while !ready() {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "{what} in time"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// `jadpo services` asks the running `jadpo dev`, never the engine: it
+/// lists the service with its package, image, state, CPU, memory, restarts
+/// and uptime; reads what it wrote; and stops, starts and restarts it.
+/// One that stops by itself is started again and counted; a call while it
+/// is stopped answers as a provider that is down; a call to it is a
+/// provider call in the request's trace (chunk K11b).
+#[test]
+fn jadpo_services_manages_what_jadpo_dev_runs() {
+    let root = desk("services", &runs(IMAGE, ""), "");
+    assert_eq!(jadpo(&root, &["records", "update"]).code, 0);
+    let engine = FakeEngine::start("services", r#"{"text": "Rendered by the service"}"#);
+    let folder = sockets("services");
+    let env = Environment::empty()
+        .with_var("DOCKER_HOST", &engine.host)
+        .with_var("JADPO_SERVICES_SOCKETS", &folder.display().to_string());
+
+    // Nothing answers before `jadpo dev` runs.
+    let unstarted = jadpo_in(&root, &env, &["services"]);
+    assert_eq!(unstarted.code, 1);
+    assert!(
+        said(&unstarted).contains("No `jadpo dev` is running for this project"),
+        "{}",
+        said(&unstarted)
+    );
+    assert!(
+        said(&unstarted).contains("services.unavailable"),
+        "{}",
+        said(&unstarted)
+    );
+
+    let dev = Dev::start_in(&root, env.clone(), Vec::new());
+    wait_for(&dev, "\"listening\"");
+    let container = engine.containers()[0].clone();
+    let first = jadpo_in(&root, &env, &["services", "--json"]);
+    let listed = data(&first);
+    let service = &listed["services"][0];
+    assert_eq!(first.code, 0, "{}", said(&first));
+    assert_eq!(service["service"], "pdfs", "{listed}");
+    assert_eq!(service["package"], "AcmePdf.v1");
+    assert_eq!(service["image"], IMAGE);
+    assert_eq!(service["state"], "running");
+    assert_eq!(service["cpu_percent"], "4.0");
+    assert_eq!(service["memory_bytes"], 48_000_000);
+    assert_eq!(service["restarts"], 0);
+    assert!(service["uptime_s"].is_number(), "{listed}");
+    assert!(
+        service["address"]
+            .as_str()
+            .is_some_and(|address| address.starts_with("http://127.0.0.1:")),
+        "{listed}"
+    );
+    let screen = jadpo_in(&root, &env, &["services"]);
+    assert_eq!(screen.code, 0, "{}", said(&screen));
+    for shown in [
+        "pdfs",
+        "AcmePdf.v1",
+        "running",
+        "1 service",
+        "jadpo services logs pdfs",
+    ] {
+        assert!(said(&screen).contains(shown), "{shown}: {}", said(&screen));
+    }
+
+    // What it wrote, and a call to it in the request's trace.
+    engine.say(&container, "rendered page 1");
+    let printed = dev.send("POST", "/pages", &[], r#"{"line": "Hello"}"#);
+    assert_eq!(printed.status, 200, "{printed:?}");
+    let logs = jadpo_in(&root, &env, &["services", "logs", "pdfs"]);
+    assert_eq!(logs.code, 0, "{}", said(&logs));
+    assert_eq!(logs.stdout, "listening\nrendered page 1\n");
+    let logged = data(&jadpo_in(
+        &root,
+        &env,
+        &["services", "logs", "pdfs", "--json"],
+    ));
+    assert_eq!(logged["lines"][1]["line"], "rendered page 1");
+    assert_eq!(logged["lines"][1]["stream"], "stdout");
+    let traces = data(&jadpo_in(&root, &env, &["traces", "--json"]));
+    let trace = traces["traces"]
+        .as_array()
+        .and_then(|traces| traces.iter().find(|trace| trace["route"] == "/pages"))
+        .unwrap_or_else(|| panic!("the request's trace: {traces}"));
+    assert!(
+        trace["spans"]
+            .as_array()
+            .is_some_and(|spans| spans.iter().any(|span| span["kind"] == "call"
+                && span["name"]
+                    .as_str()
+                    .is_some_and(|name| name.contains("pdfs")))),
+        "{trace}"
+    );
+
+    // Followed, each line as it is written, until the service stops.
+    let socket = jadpo_host_native::control::socket(&folder, container.trim_end_matches("-pdfs"));
+    let (lines, read) = std::sync::mpsc::channel();
+    let following = {
+        let socket = socket.clone();
+        std::thread::spawn(move || {
+            jadpo_host_native::control::ask(
+                &socket,
+                &serde_json::json!({"do": "logs", "service": "pdfs", "follow": true}),
+                &mut |value| {
+                    let end = value.get("end").is_some();
+                    let _ = lines.send(value);
+                    !end
+                },
+            )
+        })
+    };
+    let wait = |wanted: &str| loop {
+        let value = read
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("a line in time");
+        if value["line"] == wanted || (wanted == "end" && value.get("end").is_some()) {
+            break;
+        }
+    };
+    wait("rendered page 1");
+    engine.say(&container, "rendered page 2");
+    wait("rendered page 2");
+
+    // A service that stops by itself is started again, and counted.
+    engine.crash(&container, 137);
+    wait("end");
+    following.join().expect("joined").expect("read");
+    until("the service started again", || engine.running(&container));
+    let listed = data(&jadpo_in(&root, &env, &["services", "--json"]));
+    assert_eq!(listed["services"][0]["state"], "running", "{listed}");
+    assert_eq!(listed["services"][0]["restarts"], 1, "{listed}");
+    let printed = dev.send("POST", "/pages", &[], r#"{"line": "Again"}"#);
+    assert_eq!(printed.status, 200, "{printed:?}");
+
+    // Stopped by hand, it stays stopped and its calls answer as a
+    // provider that is down, until it is started.
+    let stopped = jadpo_in(&root, &env, &["services", "stop", "pdfs"]);
+    assert_eq!(stopped.code, 0, "{}", said(&stopped));
+    assert!(
+        said(&stopped).contains("Stopped `pdfs`"),
+        "{}",
+        said(&stopped)
+    );
+    assert!(
+        said(&stopped).contains("jadpo services start pdfs"),
+        "{}",
+        said(&stopped)
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!engine.running(&container));
+    let printed = dev.send("POST", "/pages", &[], r#"{"line": "Hello"}"#);
+    assert_eq!(printed.status, 503, "{printed:?}");
+    let listed = data(&jadpo_in(&root, &env, &["services", "--json"]));
+    assert_eq!(listed["services"][0]["state"], "stopped", "{listed}");
+    let started = data(&jadpo_in(
+        &root,
+        &env,
+        &["services", "start", "pdfs", "--json"],
+    ));
+    assert_eq!(started["service"]["state"], "running", "{started}");
+    let printed = dev.send("POST", "/pages", &[], r#"{"line": "Hello"}"#);
+    assert_eq!(printed.status, 200, "{printed:?}");
+    let restarted = jadpo_in(&root, &env, &["services", "restart", "pdfs"]);
+    assert_eq!(restarted.code, 0, "{}", said(&restarted));
+    assert!(
+        said(&restarted).contains("Restarted `pdfs`"),
+        "{}",
+        said(&restarted)
+    );
+    let listed = data(&jadpo_in(&root, &env, &["services", "--json"]));
+    assert_eq!(listed["services"][0]["restarts"], 2, "{listed}");
+
+    // A service it doesn't run is named with those it does.
+    let unknown = jadpo_in(&root, &env, &["services", "logs", "ocr"]);
+    assert_eq!(unknown.code, 2);
+    assert!(
+        said(&unknown).contains("There is no service `ocr`: the app runs `pdfs`"),
+        "{}",
+        said(&unknown)
+    );
+    assert!(
+        said(&unknown).contains("cli.services_arguments"),
+        "{}",
+        said(&unknown)
+    );
+
+    // A shell is the engine's own command line, in its container.
+    let bin = folder.join("bin");
+    fs::create_dir_all(&bin).expect("a folder");
+    let written = folder.join("said");
+    let docker = bin.join("docker");
+    fs::write(
+        &docker,
+        format!(
+            "#!/bin/sh\necho \"$DOCKER_HOST $*\" > '{}'\n",
+            written.display()
+        ),
+    )
+    .expect("written");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).expect("executable");
+    }
+    let shell_env = env.clone().with_var("PATH", &bin.display().to_string());
+    let shell = jadpo_in(&root, &shell_env, &["services", "shell", "pdfs"]);
+    let Some(jadpo_cli::Session::ServiceShell(args)) = shell.session else {
+        panic!("a shell: {}", said(&shell));
+    };
+    assert_eq!(jadpo_cli::services::open_shell(&args, &shell_env), 0);
+    assert_eq!(
+        fs::read_to_string(&written).expect("said"),
+        format!("{} exec -it {container} sh\n", engine.host)
+    );
+    let json = jadpo_in(&root, &shell_env, &["services", "shell", "pdfs", "--json"]);
+    assert_eq!(json.code, 2, "{}", said(&json));
+
+    drop(dev);
+    assert_eq!(engine.containers(), Vec::<String>::new());
+    let ended = jadpo_in(&root, &env, &["services"]);
+    assert!(
+        said(&ended).contains("No `jadpo dev` is running for this project"),
+        "{}",
+        said(&ended)
+    );
+    let _ = fs::remove_dir_all(&folder);
+}
+
+/// An app whose packages run nothing has no services, and a deployable
+/// that isn't running here can't be asked (chunk K11b).
+#[test]
+fn jadpo_services_says_what_it_cant_ask() {
+    let root = folder("none-run");
+    write(&root, "app.jadpo", "application {}\n");
+    let env = Environment::empty();
+    let listed = jadpo_in(&root, &env, &["services"]);
+    assert_eq!(listed.code, 0, "{}", said(&listed));
+    assert!(said(&listed).contains("No services"), "{}", said(&listed));
+    let named = jadpo_in(&root, &env, &["services", "logs", "pdfs"]);
+    assert_eq!(named.code, 2);
+    assert!(
+        said(&named).contains("There is no service `pdfs`: the app runs none"),
+        "{}",
+        said(&named)
+    );
+    let unknown = jadpo_in(&root, &env, &["services", "reboot"]);
+    assert!(
+        said(&unknown).contains("`reboot` isn't something `jadpo services` does"),
+        "{}",
+        said(&unknown)
+    );
+    let unnamed = jadpo_in(&root, &env, &["services", "restart"]);
+    assert!(
+        said(&unnamed).contains("`jadpo services restart` needs the service"),
+        "{}",
+        said(&unnamed)
+    );
+    let since = jadpo_in(
+        &root,
+        &env,
+        &["services", "logs", "pdfs", "--since", "yesterday"],
+    );
+    assert!(
+        said(&since).contains("`yesterday` isn't a time `--since` reads"),
+        "{}",
+        said(&since)
+    );
+    let shell = jadpo_in(
+        &root,
+        &env,
+        &["services", "shell", "pdfs", "--deployable", "app"],
+    );
+    assert!(
+        said(&shell).contains("`jadpo services shell` takes no `--deployable`"),
+        "{}",
+        said(&shell)
+    );
+
+    // Hosted elsewhere, as on Workers, its connection gives `host:` and
+    // Jadpo runs nothing for it.
+    let root = desk(
+        "hosted",
+        &runs(IMAGE, ""),
+        "            host: config.pdf_url\n",
+    );
+    write(&root, "config.jadpo", "config {\n    pdf_url: Url\n}\n");
+    assert_eq!(problems(&root), Vec::<String>::new());
+    let hosted = jadpo_in(&root, &env, &["services"]);
+    assert!(said(&hosted).contains("No services"), "{}", said(&hosted));
+
+    let root = desk("not-running", &runs(IMAGE, ""), "");
+    let folder = sockets("not-running");
+    let env =
+        Environment::empty().with_var("JADPO_SERVICES_SOCKETS", &folder.display().to_string());
+    let elsewhere = jadpo_in(&root, &env, &["services", "--deployable", "app"]);
+    assert_eq!(elsewhere.code, 1);
+    assert!(
+        said(&elsewhere).contains("`app` isn't running on this machine"),
+        "{}",
+        said(&elsewhere)
+    );
+    let undeclared = jadpo_in(&root, &env, &["services", "--deployable", "kiosk"]);
+    assert!(
+        said(&undeclared).contains("`kiosk` isn't one of the app's deployables"),
+        "{}",
+        said(&undeclared)
+    );
 }

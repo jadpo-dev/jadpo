@@ -1450,7 +1450,7 @@ pub fn serve_unwatched_to(
         &first,
         databases,
         Some(&lock(&setup)),
-        services.shown(),
+        &services.shown(),
         inbox_url.as_deref(),
         sign_in.as_ref().and(page_url.as_deref()),
     );
@@ -1557,7 +1557,7 @@ pub fn serve_unwatched_to(
                     report_providers(&mut out, &lock(&setup));
                 }
                 if services_changed {
-                    report_services(&mut out, services.shown());
+                    report_services(&mut out, &services.shown());
                 }
                 if out.json {
                     let data = Json::object([

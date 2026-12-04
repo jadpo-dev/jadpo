@@ -1058,7 +1058,8 @@ approval` reads the commit through `git cat-file --batch` into an in-memory
 file set (`jadpo_db::FileSet`, loaded by `load_files`, §2.2, "Loading"),
 checks it with the same compiler and keeps its manifest, its declines and its
 personal-data report in `build/before/<commit>/`, used again while this
-compiler wrote them.
+compiler wrote them: its version and the size and modification time of
+its binary, since two `jadpo`s of one version can build differently.
 `jadpo_check::approval` then reads both sides as manifests, the graph's
 canonical JSON, rather than as `Graph`s, since a kept manifest is all the
 before side has: it compares their nodes and edges for the source, the
@@ -3284,6 +3285,28 @@ reload and removes what it started when it stops; its call log names
 the source `service`. Its tests run against an engine double on a Unix
 socket (`jadpo-cli`'s `services`).
 
+**Services in production** (area 11, "How a native deployable runs its
+services"; area 14, "`jadpo services`"; chunk K11b).
+`jadpo_host_native::supervisor` supervises one process's services:
+`want` starts one (or uses one already running its image under its
+name), a thread checks each every second and starts afresh one that
+stopped or turned unhealthy, waiting a second doubling to a minute,
+`start`, `stop` and `restart` act for `jadpo services`, and `shutdown`
+removes what it started; with `relay`, a thread per service follows its
+output through the engine (`Engine::logs`, which reads the engine's
+framed stream as it comes). `jadpo_host_native::control` is the control
+socket `jadpo services` asks, a `Controlled` behind a Unix socket of one
+JSON line a request. A native deployable's
+`deployable_services` names its services from `Deployable::qualified`,
+the app's and the deployable's names the generated crate carries, starts
+them before it listens, hands every worker's host their addresses, logs
+each event and sends it with its OpenTelemetry logs from a thread with
+its own program, and drops them after serving stops. `jadpo dev`'s
+`dev_services` keeps its acceptance rules and asks the same supervisor.
+`jadpo build` writes `compose.yaml` (`jadpo-cli`'s `compose`). The
+deployable's test runs a built binary against the engine double
+(`deployable::a_deployable_runs_restarts_and_removes_its_service`).
+
 **Request timelines** (area 17, "The request timeline in `jadpo dev`";
 chunk E0). `jadpo_runtime::timeline` keeps what a span leaves out, for a
 host that asks (`Host::keeps_timelines`, `jadpo dev`'s native host) or a
@@ -3779,6 +3802,37 @@ compiled code from the plan's bytes, and erases an owner;
 `crates/jadpo-cli/tests/grant_owners.rs` reads an organisation's status
 on both, as its owner, a caller who may only read it and one who may
 not, and deletes an organisation whose team cascades with it.
+
+**Calling with a grant** (area 11, "Calling with a grant",
+"Disconnecting" and "In development and tests"; area 13, "OAuth grants";
+area 17, "Fake OAuth grants"; chunk K12b). The checker records each call
+naming its owner in `Facts::grant_calls`, which lowering gives the owner
+as its last argument, and `provider_arms` takes `grant_missing:` and
+`grant_revoked:` (the plan's `CallSite::grant`). A grant connection's
+`CredentialPlan` has `CredentialSource::Grant { grant }`, its place among
+`GrantsPlan::connections`. `calls::provider` takes the owner off the
+arguments for such a connection (`calls::owner_taken`), a package action's
+call through one hands it to `Ctx::enter_package_for`, and
+`provider::call_for` reads the token through `grant_calls::token`: the
+grant read from `jadpo_grants` outside the action's transaction, renewed
+within a minute of expiring, or once a `401` (read as `grant_revoked` by
+`classify` under `Rejected::Grant`) refuses it, holding the row with `FOR
+UPDATE` in a transaction of its own while the token address answers, so
+racing calls renew once, the new tokens sealed and written in that
+transaction. A grant that can act no longer is ended there
+(`grant_calls::end`): deleted, moved for revocation, and `GrantRevoked`
+written by `sign_in_events::commit_with`, the call failing
+`provider::grant_revoked`, or faulting where its `attempt` maps neither
+condition. `Callee::GrantDisconnect` runs `grant_calls::disconnect` in
+the action's transaction; `Callee::FakeGrant`, which lowering wraps round
+each test call of a fixture `grants:` names, runs `grant_calls::fake`;
+`jadpo dev grants add` (`crates/jadpo-cli/src/dev_grants.rs`) writes
+`grant_calls::fake_row`. `crates/jadpo-cli/tests/grant_calls.rs` calls a
+fake API and token address over real PostgreSQL: renewal under racing
+calls, a rotated refresh token kept, a `401` renewed once, a revoked grant
+ended with its event, the token sent to the connection's own address and
+never through a redirect, and never in a log, an answer or a stored row
+but sealed.
 
 **Calling with a grant** (area 11, "Calling with a grant",
 "Disconnecting" and "In development and tests"; area 13, "OAuth grants";
@@ -6215,7 +6269,10 @@ its host ("A pooled HTTP client" below).
 and "Acting for each user: OAuth grants"). A connection's credential in
 the plan is a `CredentialPlan`: the scheme its package sends it with
 (`CredentialScheme`: bearer, basic, a named header, AWS Signature
-Version 4) and its source (`CredentialSource`). The one source built is
+Version 4, or a form field, `FormField`, which `provider::request` adds
+last to the form-encoded body that goes out and to nothing it shows, so
+the call log, a recording and a step's fingerprint never hold it; chunk
+C5b) and its source (`CredentialSource`). The one source built is
 `Setting { secret, key_id }`, one credential for the whole connection:
 the secret setting's number, and an AWS key's id beside it, so the
 scheme says only how a credential is sent and the source every setting
@@ -6650,6 +6707,12 @@ operation is called as `provider::call` calls any, its input built from the
 token, `Ctx::client` and settings and read back through its codec, and the
 verdict and score read from the answer. Both executors share it, the
 compiled corpus's "bot checks" project proving the same records.
+`jadpo package conform <package> bot_check` (`conform_suites::bot_check`,
+chunk C5b) calls `bot_check::check` in a scratch app with a checked
+route, against the local fake answering the package's recording with
+the verdict and score put where the mapping reads them; Jadpo's Turnstile,
+hCaptcha and reCAPTCHA packages, in `crates/jadpo-cli/tests/fixtures/packages/`,
+pass it.
 
 **Files and a file's run** (area 16; area 12, "How a file's run is kept"). The `files` capability's
 first part is on the seam: `jadpo_runtime::files` sends a store's `put`
@@ -7419,7 +7482,9 @@ release-please's and dist's workflows make releases
   incident` therefore needs only `check` of the stamped commit with the
   stamped compiler, not rustc, fetching that release when it isn't the
   one running: it keeps each commit's build ids, placed declarations and
-  decoded paths in `build/incident/<commit>.json` (chunks E0e and E4).
+  decoded paths in `build/incident/<commit>.json` (chunks E0e and E4),
+  taken again only by the compiler that kept them: this binary (its
+  version, size and modification time), or the fetched release.
 - **Toolchain pinning.** Each Jadpo release pins one Rust toolchain and
   ships the runtime crates' `Cargo.lock`. `jadpo build` writes a
   `rust-toolchain.toml` into the generated crate, builds `--locked` and

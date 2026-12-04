@@ -167,7 +167,7 @@ fn code(response: &Response) -> String {
 }
 
 /// A store the desk never asks for anything: it keeps nothing.
-struct Nothing;
+pub(crate) struct Nothing;
 
 impl Database for Nothing {
     fn begin_at(

@@ -45,6 +45,7 @@ pub use crate::runs::runs;
 pub use crate::schedules::schedules;
 pub use crate::search::search;
 pub use crate::seed::seed;
+pub use crate::services::services;
 pub use crate::sql::sql;
 use crate::suggest::nearest;
 pub use crate::suggestions::suggest;

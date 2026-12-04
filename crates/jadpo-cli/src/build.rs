@@ -177,6 +177,7 @@ pub fn build(call: &Call) -> Reply {
             &plan,
             &jadpo_codegen::deployable::Deployable {
                 name,
+                app: project.name(db),
                 host,
                 stamp: jadpo_codegen::deployable::Stamp {
                     build: &build,
@@ -279,7 +280,45 @@ pub fn build(call: &Call) -> Reply {
                 if let Err(error) = place(&root, &compiled, &binary) {
                     return Reply::failed(write_failed(&binary, &error));
                 }
-                Artifact::Native { binary, tick }
+                // The services it runs beside it, written as Compose
+                // runs them (chunk K11b).
+                let services: Vec<(String, String, u16)> = plan
+                    .package_connections()
+                    .filter_map(|(_, connection, planned)| {
+                        let service = planned.service.as_ref()?;
+                        Some((connection.to_string(), service.image.clone(), service.port))
+                    })
+                    .collect();
+                let compose = if services.is_empty() {
+                    None
+                } else {
+                    let path = format!("{out}/{}", crate::compose::FILE);
+                    let written = crate::compose::compose(
+                        name,
+                        &jadpo_codegen::workers::worker_name(project.name(db), name),
+                        &services
+                            .iter()
+                            .map(|(connection, image, port)| crate::compose::Service {
+                                connection,
+                                image,
+                                port: *port,
+                            })
+                            .collect::<Vec<_>>(),
+                    );
+                    if let Err(error) = write_new(&root, &path, written.as_bytes()) {
+                        return Reply::failed(write_failed(&path, &error));
+                    }
+                    Some(path)
+                };
+                Artifact::Native {
+                    binary,
+                    tick,
+                    compose,
+                    services: services
+                        .into_iter()
+                        .map(|(connection, image, _)| (connection, image))
+                        .collect(),
+                }
             }
             Host::Workers(_) => {
                 say(&format!("Binding `{name}`"));
@@ -834,7 +873,14 @@ enum Artifact {
     /// A server's binary, and how often another scheduler runs its `tick`
     /// command, in milliseconds, when the server's own timer doesn't tick
     /// it.
-    Native { binary: String, tick: Option<u64> },
+    /// The Compose file of the services it runs beside it, and each
+    /// service's connection and image (chunk K11b).
+    Native {
+        binary: String,
+        tick: Option<u64>,
+        compose: Option<String>,
+        services: Vec<(String, String)>,
+    },
     /// A Worker: its Wrangler file and its module, beside the module's
     /// JavaScript and Jadpo's shim, the module's size, raw and gzipped,
     /// and its databases' Hyperdrive bindings.
@@ -886,13 +932,26 @@ fn shown(built: Built) -> Reply {
     let one = built.binaries.len() == 1;
     for binary in &built.binaries {
         let mut fields = match &binary.artifact {
-            Artifact::Native { binary, tick } => {
+            Artifact::Native {
+                binary,
+                tick,
+                compose,
+                services,
+            } => {
                 let mut fields = vec![("binary".to_string(), binary.clone())];
                 if let Some(every) = tick {
                     fields.push((
                         "tick".to_string(),
                         format!("{binary} tick · {}", how_often(*every)),
                     ));
+                }
+                if let Some(compose) = compose {
+                    let names: Vec<String> = services
+                        .iter()
+                        .map(|(connection, _)| connection.clone())
+                        .collect();
+                    fields.push(("services".to_string(), joined(&names)));
+                    fields.push(("compose".to_string(), compose.clone()));
                 }
                 fields
             }
@@ -1017,7 +1076,7 @@ fn shown(built: Built) -> Reply {
             "deployables",
             Json::array(built.binaries.iter().map(|binary| {
                 let (native, tick, wrangler, module, hyperdrive) = match &binary.artifact {
-                    Artifact::Native { binary, tick } => (
+                    Artifact::Native { binary, tick, .. } => (
                         binary.as_str().into(),
                         tick.map_or(Json::Null, |every| {
                             Json::object([
@@ -1052,10 +1111,26 @@ fn shown(built: Built) -> Reply {
                         })),
                     ),
                 };
+                let (compose, services) = match &binary.artifact {
+                    Artifact::Native {
+                        compose, services, ..
+                    } => (
+                        compose.as_deref().map_or(Json::Null, Json::from),
+                        Json::array(services.iter().map(|(connection, image)| {
+                            Json::object([
+                                ("service", connection.as_str().into()),
+                                ("image", image.as_str().into()),
+                            ])
+                        })),
+                    ),
+                    Artifact::Worker { .. } => (Json::Null, Json::array(Vec::<Json>::new())),
+                };
                 Json::object([
                     ("deployable", binary.name.as_str().into()),
                     ("target", binary.target.into()),
                     ("binary", native),
+                    ("compose", compose),
+                    ("services", services),
                     ("tick", tick),
                     ("wrangler", wrangler),
                     ("module", module),
@@ -1588,6 +1663,8 @@ mod tests {
                 artifact: Artifact::Native {
                     binary: "build/target/app/app".into(),
                     tick: None,
+                    compose: None,
+                    services: Vec::new(),
                 },
                 openapi: Vec::new(),
                 build: "b_e20fc10f5474".into(),
@@ -1652,6 +1729,57 @@ mod tests {
     }
 
     #[test]
+    fn a_deployable_that_runs_services_names_them_and_its_compose_file() {
+        let image =
+            "acme/pdf:1@sha256:4a2b7c1e9d0f3a5b6c8d7e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b";
+        let built = Built {
+            binaries: vec![Binary {
+                name: "app".into(),
+                declared: false,
+                target: "native",
+                artifact: Artifact::Native {
+                    binary: "build/target/app/app".into(),
+                    tick: None,
+                    compose: Some("build/target/app/compose.yaml".into()),
+                    services: vec![("pdfs".into(), image.into())],
+                },
+                openapi: Vec::new(),
+                build: "b_e20fc10f5474".into(),
+                serves: Vec::new(),
+                runs: Vec::new(),
+                per_instance: Vec::new(),
+            }],
+            commit: Some("8d113e6".into()),
+            modified: false,
+            settings: Vec::new(),
+            migrations: false,
+            rust: None,
+            crates: 0,
+            seconds: 1.0,
+        };
+        let Reply::Done {
+            text: crate::run::Text::Screen(screen),
+            data,
+        } = shown(built)
+        else {
+            panic!("a screen");
+        };
+        let text = screen.render(&jadpo_term::Style::new(jadpo_term::Mode::Plain));
+        assert!(text.contains("  services: pdfs\n"), "{text}");
+        assert!(
+            text.contains("  compose: build/target/app/compose.yaml\n"),
+            "{text}"
+        );
+        let data = data.to_line();
+        assert!(
+            data.contains(&format!(
+                r#""compose":"build/target/app/compose.yaml","services":[{{"service":"pdfs","image":"{image}"}}]"#
+            )),
+            "{data}"
+        );
+    }
+
+    #[test]
     fn a_deployable_another_scheduler_ticks_says_how_often_to_run_its_tick() {
         assert_eq!(how_often(60_000), "each minute");
         assert_eq!(how_often(10_000), "every 10 s");
@@ -1665,6 +1793,8 @@ mod tests {
                 artifact: Artifact::Native {
                     binary: "build/target/office/office".into(),
                     tick,
+                    compose: None,
+                    services: Vec::new(),
                 },
                 openapi: Vec::new(),
                 build: "b_e20fc10f5474".into(),

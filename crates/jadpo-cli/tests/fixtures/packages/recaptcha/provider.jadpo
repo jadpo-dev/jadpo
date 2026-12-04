@@ -1,0 +1,15 @@
+/// reCAPTCHA's server-side verification, each request carrying the site's
+/// secret key as the form field `secret`. The connection gives its
+/// address, `https://www.google.com`, in `host:`, and may give the lowest
+/// score a v3 token passes with in `score_threshold:`.
+provider {
+    protocol: Protocol.form_http
+    credential: CredentialScheme.form_field
+    credential_field: "secret"
+    reviewed: [TokenVerdict, VerifyRequest]
+    settings: {
+        score_threshold: Decimal {
+            default: 0.5
+        }
+    }
+}

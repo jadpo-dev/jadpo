@@ -242,6 +242,14 @@ these chunks are what is left on either side.
   when `jadpo package add @jadpo/gemini` installs it.
   Rows: area 21, "The Gemini package"; area 19, "The rest of geospatial and
   AI".
+- [ ] **R15 The bot-check packages on the registry** `sonnet · high`, once
+  the registry takes releases again: area 16, "Jadpo's bot-check
+  packages". `Turnstile.v0`, `Hcaptcha.v1` and `Recaptcha.v1` moved from
+  Jadpo's tests to repositories of their own under jadpo-dev and released
+  as `@jadpo/turnstile`, `@jadpo/hcaptcha` and `@jadpo/recaptcha`, the
+  tests keeping their own copies. Done when `jadpo package add
+  @jadpo/turnstile` installs it.
+  Rows: area 16, "The bot-check packages on the registry".
 
 ## Reviewing a change
 
@@ -388,16 +396,7 @@ work below (Richard, 2026-11-08).
    - [x] **K9 Another Jadpo app's package in one step**: area 11, "Packages from other Jadpo apps" and "How the OpenAPI importer reads a document", and its notes' decisions of 2026-12-02; area 7, "The `x-jadpo` fields"; area 14, "`jadpo package add`"; area 18, "Checking a record".
    - [x] **K10 Breaks across apps**: [When the other app changes](language/11-integrations.md#when-the-other-app-changes), `jadpo package update` made again from another app's API, an out-of-date alert and [`install.call_broken`](errors/install.call_broken.md), with the decisions in [area 11's notes](language/notes/11-integrations.md).
    - [x] **K11 Services run by Jadpo**: [Running a service in a container](language/11-integrations.md#running-a-service-in-a-container) and [how `jadpo dev` runs one](language/11-integrations.md#how-jadpo-dev-runs-a-service), [Acceptances](language/18-records-and-manifest.md#acceptances), [`connection.asks_not_granted`](errors/connection.asks_not_granted.md), and the decisions in [area 11's notes](language/notes/11-integrations.md).
-   - [ ] **K11b `jadpo services` and services in production** `opus · high`
-     after K11: area 11, "Services"; area 14, "Commands for services, calls,
-     email and stored data", "A native deployable" and "A Workers
-     deployable". `jadpo services` with `start`, `stop`, `restart`, `logs`
-     and `shell`; `jadpo build` writing the configuration that runs each
-     service beside the app, Compose first; the native deployable
-     supervising its services; a service's output in the app's logs and a
-     call to it in the request's trace; and a Workers connection giving
-     `host:`. Done when a native deployable runs and restarts its service.
-     Rows: area 11, "Services (`runs:`)"; area 14, "Commands".
+   - [x] **K11b `jadpo services` and services in production**: [How a native deployable runs its services](language/11-integrations.md#how-a-native-deployable-runs-its-services), [Services on Workers](language/11-integrations.md#services-on-workers), [`jadpo services`](language/14-tooling.md#jadpo-services), [A native deployable](language/14-tooling.md#a-native-deployable), and the decisions of 2026-12-03 in [area 11's notes](language/notes/11-integrations.md).
    - [ ] **C6c PDFs answered whole, and Gotenberg** `opus · high` after
      K11b: an operation's `output: Bytes` reads its answer's whole body, so
      a provider that answers with the PDF itself, as Gotenberg does, can
@@ -424,14 +423,7 @@ work below (Richard, 2026-11-08).
    - [x] **K12 OAuth grants: the credential and connecting**: [OAuth grants](language/11-integrations.md#oauth-grants), its decisions in [the notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "OAuth grants".
    - [x] **K12b Calling with a grant**: [Calling with a grant](language/11-integrations.md#calling-with-a-grant), [Disconnecting](language/11-integrations.md#disconnecting) and [In development and tests](language/11-integrations.md#in-development-and-tests), area 13's [OAuth grants in tests](language/13-testing.md#oauth-grants-in-tests), area 17's [Fake OAuth grants](language/17-debugging-and-review.md#fake-oauth-grants), their decisions in [area 11's notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "Calling with a grant".
    - [x] **K12c A grant's status, and a grant that follows its owner**: [Disconnecting](language/11-integrations.md#disconnecting) and [Whether an owner is connected](language/11-integrations.md#whether-an-owner-is-connected), their decisions in [area 11's notes](language/notes/11-integrations.md), and compiler-runtime §2.6, "OAuth grants".
-   - [ ] **C5b A credential sent in the request body** `opus · high`: area
-     11, "Credentials", and its notes, "A credential sent in the request
-     body" (decided by Richard, 2026-12-03). `CredentialScheme.form_field`
-     with `credential_field:` in `provider.jadpo`, never logged, traced or
-     recorded; then packages for Cloudflare Turnstile, hCaptcha and Google
-     reCAPTCHA filling `bot_check`. Done when each package passes `jadpo
-     package conform <pkg> bot_check` against a local fake of its API.
-     Rows: area 16, "Bot protection".
+   - [x] **C5b A credential sent in the request body**: [A credential in the body](language/11-integrations.md#a-credential-in-the-body), [Jadpo's bot-check packages](language/16-built-in-services.md#jadpos-bot-check-packages), their decisions in the notes of areas 11 and 16, and compiler-runtime §2.6, "Bot checks".
    - [ ] **K12d Walking a list through a grant** `opus · high`, when an app
      needs it: area 11, "Calling with a grant"; area 12, "Batches".
      `batches.each` whose `from:` is a provider's list operation called

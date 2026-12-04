@@ -3340,3 +3340,195 @@ fn a_deployable_keeps_what_work_that_writes_nothing_emits() {
         vec![vec!["sweep".to_string()], vec!["dust".to_string()]]
     );
 }
+
+/// The first event named `name` that `wanted` holds of, within `seconds`,
+/// passing over any other line.
+fn event_of(
+    lines: &Receiver<Value>,
+    name: &str,
+    seconds: u64,
+    wanted: impl Fn(&Value) -> bool,
+) -> Value {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        let event = lines
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|_| panic!("`{name}` logged in time"));
+        if event["event"] == name && wanted(&event) {
+            return event;
+        }
+    }
+}
+
+/// A print desk whose own integration, Acme's PDF service, runs as a
+/// container beside it (chunk K11b), kept where its build is.
+fn print_desk() -> PathBuf {
+    let fresh = crate::services::desk(
+        "deployable-desk",
+        &crate::services::runs(crate::services::IMAGE, ""),
+        "",
+    );
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/print-desk");
+    copy_folder(&fresh, &root);
+    jadpo(&root, &["records", "update"]);
+    root
+}
+
+/// A native deployable supervises its services (area 11, "Services"; area
+/// 14, "A native deployable"; chunk K11b): `jadpo build` writes the
+/// Compose file that runs each one beside it; started, the deployable
+/// starts its service through the engine before it listens, its call
+/// reaches it, what the service writes is in its log under its name, and
+/// one that stops by itself is started again, as `jadpo services
+/// --deployable` restarting it does; stopping removes what it started. A
+/// service `docker compose up` already runs is used as it is and left
+/// running. The engine is a double, so nothing is pulled or run.
+#[cfg(unix)]
+#[test]
+fn a_deployable_runs_restarts_and_removes_its_service() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let image = crate::services::IMAGE;
+    let root = print_desk();
+    let built = jadpo(&root, &["build", "--json"]);
+    let document: Value = serde_json::from_str(&built.stdout).expect("JSON");
+    let app = &document["data"]["deployables"][0];
+    assert_eq!(app["compose"], "build/target/app/compose.yaml", "{app}");
+    assert_eq!(
+        app["services"],
+        json!([{"service": "pdfs", "image": image}])
+    );
+    let compose = fs::read_to_string(root.join("build/target/app/compose.yaml")).expect("written");
+    for line in [
+        "name: \"jadpo-print-desk-app\"".to_string(),
+        format!("    image: \"{image}\""),
+        "    container_name: \"jadpo-print-desk-app-pdfs\"".to_string(),
+        "      - \"127.0.0.1::3000\"".to_string(),
+        "    privileged: false".to_string(),
+        "      com.docker.network.bridge.enable_ip_masquerade: \"false\"".to_string(),
+    ] {
+        assert!(
+            compose.lines().any(|written| written == line),
+            "{line}: {compose}"
+        );
+    }
+    let binary = root.join("build/target/app/app");
+    let engine = crate::support::fake_engine::FakeEngine::start(
+        "deployable",
+        r#"{"text": "Rendered by the service"}"#,
+    );
+    let sockets = std::env::temp_dir().join(format!("jk11b-{}-deployable", std::process::id()));
+    let _ = fs::remove_dir_all(&sockets);
+    let sockets_text = sockets.display().to_string();
+    let variables = [
+        ("HOST", "127.0.0.1"),
+        ("PORT", "0"),
+        ("DOCKER_HOST", engine.host.as_str()),
+        ("JADPO_SERVICES_SOCKETS", sockets_text.as_str()),
+    ];
+    let (mut child, lines) = start(&binary, &variables);
+    let started = event_of(&lines, "service.started", 30, |_| true);
+    assert_eq!(started["service"], "pdfs", "{started}");
+    assert_eq!(started["adopted"], false, "{started}");
+    let listening = event_of(&lines, "runtime.started", 30, |_| true);
+    assert_eq!(listening["services"][0]["service"], "pdfs", "{listening}");
+    assert_eq!(listening["services"][0]["state"], "running", "{listening}");
+    let address = listening["address"]
+        .as_str()
+        .expect("an address")
+        .to_string();
+    let container = "jadpo-print-desk-app-pdfs";
+    assert_eq!(engine.containers(), [container]);
+    let created = engine
+        .requests()
+        .iter()
+        .find(|request| request.path.starts_with("/containers/create"))
+        .expect("a container")
+        .json();
+    assert_eq!(created["HostConfig"]["Privileged"], false);
+    assert_eq!(created["HostConfig"]["NetworkMode"], "jadpo-print-desk-app");
+    let (status, body) = exchange(&address, "POST", "/pages", r#"{"line": "Hello"}"#);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Rendered by the service"), "{body}");
+
+    // What it writes joins the deployable's log under its name.
+    engine.say(container, "rendered page 1");
+    let output = event_of(&lines, "service.output", 30, |event| {
+        event["line"] == "rendered page 1"
+    });
+    assert_eq!(output["service"], "pdfs", "{output}");
+    assert_eq!(output["stream"], "stdout", "{output}");
+
+    // One that stops by itself is started again.
+    engine.crash(container, 1);
+    let restarted = event_of(&lines, "service.restarted", 30, |_| true);
+    assert_eq!(restarted["restarts"], 1, "{restarted}");
+    assert_eq!(restarted["exit_code"], 1, "{restarted}");
+    assert_eq!(restarted["why"], "exited", "{restarted}");
+    let (status, body) = exchange(&address, "POST", "/pages", r#"{"line": "Again"}"#);
+    assert_eq!(status, 200, "{body}");
+
+    // `jadpo services` asks the deployable, never the engine.
+    let env = at(&root, &shared_cache()).with_var("JADPO_SERVICES_SOCKETS", &sockets_text);
+    let ask = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        run(&args, &env)
+    };
+    let listed = ask(&["services", "--deployable", "app", "--json"]);
+    assert_eq!(listed.code, 0, "{}", listed.stdout);
+    let listed: Value = serde_json::from_str(&listed.stdout).expect("JSON");
+    assert_eq!(
+        listed["data"]["services"][0]["state"], "running",
+        "{listed}"
+    );
+    assert_eq!(listed["data"]["services"][0]["restarts"], 1, "{listed}");
+    let asked = engine.requests().len();
+    let restart = ask(&["services", "restart", "pdfs", "--deployable", "app"]);
+    assert_eq!(restart.code, 0, "{}", restart.stdout);
+    let restarted = event_of(&lines, "service.restarted", 30, |_| true);
+    assert_eq!(restarted["restarts"], 2, "{restarted}");
+    assert_eq!(restarted["why"], "asked", "{restarted}");
+    assert!(engine.requests().len() > asked);
+    let shell = ask(&["services", "logs", "pdfs", "--deployable", "app"]);
+    assert_eq!(shell.code, 0, "{}", shell.stdout);
+    assert!(shell.stdout.contains("listening"), "{}", shell.stdout);
+
+    terminate(&child);
+    event_of(&lines, "runtime.stopped", 30, |_| true);
+    assert_eq!(ended(&mut child, 30), Some(0));
+    assert_eq!(engine.containers(), Vec::<String>::new());
+    assert_eq!(engine.networks(), Vec::<String>::new());
+
+    // Already running under its name, as Compose leaves it, it is used
+    // as it is, and left running.
+    engine.compose_up(container, image, 3000, "jadpo-print-desk-app");
+    let creates = |engine: &crate::support::fake_engine::FakeEngine| {
+        engine
+            .requests()
+            .iter()
+            .filter(|request| request.path.starts_with("/containers/create"))
+            .count()
+    };
+    let before = creates(&engine);
+    let (mut child, lines) = start(&binary, &variables);
+    let started = event_of(&lines, "service.started", 30, |_| true);
+    assert_eq!(started["adopted"], true, "{started}");
+    let listening = event_of(&lines, "runtime.started", 30, |_| true);
+    let address = listening["address"]
+        .as_str()
+        .expect("an address")
+        .to_string();
+    let (status, body) = exchange(&address, "POST", "/pages", r#"{"line": "Hello"}"#);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(creates(&engine), before);
+    terminate(&child);
+    event_of(&lines, "runtime.stopped", 30, |_| true);
+    assert_eq!(ended(&mut child, 30), Some(0));
+    assert_eq!(engine.containers(), [container]);
+    let _ = fs::remove_dir_all(&sockets);
+}

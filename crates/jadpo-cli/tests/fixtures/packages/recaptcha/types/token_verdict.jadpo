@@ -1,0 +1,13 @@
+/// Whether the token is valid, for a v3 token how likely its sender is a
+/// person, from 0.0 to 1.0, and why it isn't valid when it isn't.
+public type TokenVerdict = Object {
+    success: Bool
+    score: Decimal? {
+        wire: Wire.number
+    }
+    action: Text?
+    hostname: Text?
+    error_codes: List<Text>? {
+        wire_name: "error-codes"
+    }
+}
