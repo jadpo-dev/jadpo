@@ -282,11 +282,16 @@ pub fn build(call: &Call) -> Reply {
                 }
                 // The services it runs beside it, written as Compose
                 // runs them (chunk K11b).
-                let services: Vec<(String, String, u16)> = plan
+                let services: Vec<(String, String, u16, Vec<String>)> = plan
                     .package_connections()
                     .filter_map(|(_, connection, planned)| {
                         let service = planned.service.as_ref()?;
-                        Some((connection.to_string(), service.image.clone(), service.port))
+                        Some((
+                            connection.to_string(),
+                            service.image.clone(),
+                            service.port,
+                            service.outbound.clone(),
+                        ))
                     })
                     .collect();
                 let compose = if services.is_empty() {
@@ -298,11 +303,14 @@ pub fn build(call: &Call) -> Reply {
                         &jadpo_codegen::workers::worker_name(project.name(db), name),
                         &services
                             .iter()
-                            .map(|(connection, image, port)| crate::compose::Service {
-                                connection,
-                                image,
-                                port: *port,
-                            })
+                            .map(
+                                |(connection, image, port, outbound)| crate::compose::Service {
+                                    connection,
+                                    image,
+                                    port: *port,
+                                    outbound,
+                                },
+                            )
                             .collect::<Vec<_>>(),
                     );
                     if let Err(error) = write_new(&root, &path, written.as_bytes()) {
@@ -316,7 +324,7 @@ pub fn build(call: &Call) -> Reply {
                     compose,
                     services: services
                         .into_iter()
-                        .map(|(connection, image, _)| (connection, image))
+                        .map(|(connection, image, _, _)| (connection, image))
                         .collect(),
                 }
             }

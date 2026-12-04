@@ -3365,8 +3365,8 @@ fn event_of(
 fn print_desk() -> PathBuf {
     let fresh = crate::services::desk(
         "deployable-desk",
-        &crate::services::runs(crate::services::IMAGE, ""),
-        "",
+        &crate::services::runs(crate::services::IMAGE, crate::services::ASKS),
+        crate::services::GRANTS,
     );
     let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let root = target
@@ -3386,7 +3386,10 @@ fn print_desk() -> PathBuf {
 /// one that stops by itself is started again, as `jadpo services
 /// --deployable` restarting it does; stopping removes what it started. A
 /// service `docker compose up` already runs is used as it is and left
-/// running. The engine is a double, so nothing is pulled or run.
+/// running. Granted a host, the service reaches it through the egress
+/// gateway the deployable starts first and is its DNS, which the Compose
+/// file runs too (chunk K11c). The engine is a double, so nothing is
+/// pulled or run.
 #[cfg(unix)]
 #[test]
 fn a_deployable_runs_restarts_and_removes_its_service() {
@@ -3410,7 +3413,18 @@ fn a_deployable_runs_restarts_and_removes_its_service() {
         "    container_name: \"jadpo-print-desk-app-pdfs\"".to_string(),
         "      - \"127.0.0.1::3000\"".to_string(),
         "    privileged: false".to_string(),
+        "    cap_drop: [\"NET_RAW\"]".to_string(),
         "      com.docker.network.bridge.enable_ip_masquerade: \"false\"".to_string(),
+        "  \"jadpo-gateway\":".to_string(),
+        "    container_name: \"jadpo-print-desk-app--gateway\"".to_string(),
+        format!(
+            "    image: \"${{JADPO_GATEWAY_IMAGE:-ghcr.io/jadpo-dev/gateway:{}}}\"",
+            env!("CARGO_PKG_VERSION")
+        ),
+        "    command: [\"--through\", \"jadpo-print-desk-app--way-out\", \"jadpo-print-desk-app-pdfs=fonts.example.com\"]".to_string(),
+        "        aliases: [\"fonts.example.com\"]".to_string(),
+        "    command: [\"--from\", \"jadpo-print-desk-app--gateway\", \"jadpo-print-desk-app-pdfs=fonts.example.com\"]".to_string(),
+        "    name: \"jadpo-print-desk-app--egress\"".to_string(),
     ] {
         assert!(
             compose.lines().any(|written| written == line),
@@ -3432,6 +3446,9 @@ fn a_deployable_runs_restarts_and_removes_its_service() {
         ("JADPO_SERVICES_SOCKETS", sockets_text.as_str()),
     ];
     let (mut child, lines) = start(&binary, &variables);
+    let gateway = event_of(&lines, "gateway.started", 30, |_| true);
+    assert_eq!(gateway["hosts"], json!(["fonts.example.com"]), "{gateway}");
+    assert_eq!(gateway["adopted"], false, "{gateway}");
     let started = event_of(&lines, "service.started", 30, |_| true);
     assert_eq!(started["service"], "pdfs", "{started}");
     assert_eq!(started["adopted"], false, "{started}");
@@ -3443,15 +3460,22 @@ fn a_deployable_runs_restarts_and_removes_its_service() {
         .expect("an address")
         .to_string();
     let container = "jadpo-print-desk-app-pdfs";
-    assert_eq!(engine.containers(), [container]);
-    let created = engine
-        .requests()
-        .iter()
-        .find(|request| request.path.starts_with("/containers/create"))
-        .expect("a container")
-        .json();
+    assert_eq!(
+        engine.containers(),
+        [
+            "jadpo-print-desk-app--gateway",
+            "jadpo-print-desk-app--way-out",
+            container
+        ]
+    );
+    let created = engine.created(container);
     assert_eq!(created["HostConfig"]["Privileged"], false);
+    assert_eq!(created["HostConfig"]["CapDrop"], json!(["NET_RAW"]));
     assert_eq!(created["HostConfig"]["NetworkMode"], "jadpo-print-desk-app");
+    assert_eq!(
+        created["HostConfig"]["Dns"],
+        json!([gateway["address"].as_str().expect("an address")])
+    );
     let (status, body) = exchange(&address, "POST", "/pages", r#"{"line": "Hello"}"#);
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("Rendered by the service"), "{body}");

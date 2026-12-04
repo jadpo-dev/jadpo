@@ -168,6 +168,7 @@ Rust 1.88 or later).
 | `jadpo-cldr` | The CLDR data a deployable carries: ICU4X's compiled data baked again for the app's supported locales | |
 | `jadpo-registry` | The registry protocol (area 11): its table, requests and answers, the RFC 6962 log and its proofs, release archives, a local registry served on this machine and the conformance test of a served OpenAPI document | |
 | `jadpo-verifier` | The registry's verifier (area 11): which of a commit's files a release may hold, fetching one commit with `git` at a checked address, the sandbox, the two runs of `jadpo package verify` and the service that answers the registry | |
+| `jadpo-gateway` | The egress gateway a service run by Jadpo reaches its granted hosts through (area 11): DNS for the granted names, and their TCP 80 and 443 passed through by name, std-only, the one program in its image | |
 | `jadpo-cli` | The `jadpo` binary: commands, help, completion | |
 
 **`jadpo-std`** decides once what both sides need: what a valid value is
@@ -3279,7 +3280,7 @@ the provider down and a test's fake answers it as any other.
 `jadpo_host_native::services` is the engine's client, std-only HTTP/1.1
 over its Unix socket: it finds the engine, makes the app's network with
 address translation off, pulls by digest and creates each container with
-the three settings. `jadpo dev` (`dev_services`) starts each accepted
+the four settings. `jadpo dev` (`dev_services`) starts each accepted
 service, keeps `NativeHost::with_services`' addresses current on every
 reload and removes what it started when it stops; its call log names
 the source `service`. Its tests run against an engine double on a Unix
@@ -3306,6 +3307,25 @@ its own program, and drops them after serving stops. `jadpo dev`'s
 `jadpo build` writes `compose.yaml` (`jadpo-cli`'s `compose`). The
 deployable's test runs a built binary against the engine double
 (`deployable::a_deployable_runs_restarts_and_removes_its_service`).
+
+**A service's granted hosts** (area 11, "How a service reaches the hosts
+it is granted"; chunk K11c). `jadpo-gateway` is the egress gateway's one
+program, std-only: DNS answers (`dns`), the server name of a TLS
+ClientHello (`tls`) and a request's `Host` (`http`), which addresses are
+public (`address`), and `Gateway`, run as the gateway (`pass`,
+`answer_dns`, connecting `Through` its way out) or the way out
+(`way_out`), each connection's service found by looking its container up
+by name (`Peers`). `deploy/gateway/Dockerfile` compiles it with `rustc`
+alone into an image with nothing else, and `gateway-image.yml` tests it
+with `deploy/gateway/smoke.py` before publishing it.
+`jadpo_host_native::services::GatewaySpec` names the two containers, the
+egress network and their commands; `Engine::run_gateway` creates them and
+gives the gateway's address, which `run` sets as a service's DNS. The
+supervisor keeps one gateway for the services held (`gateway_up`, every
+pass and before a service granted hosts starts), and `want_all` holds
+every service before starting any, so the gateway starts once with every
+grant. Its tests are the crate's own, against listeners on this machine,
+and `jadpo-cli`'s `services` and `deployable` against the engine double.
 
 **Request timelines** (area 17, "The request timeline in `jadpo dev`";
 chunk E0). `jadpo_runtime::timeline` keeps what a span leaves out, for a
