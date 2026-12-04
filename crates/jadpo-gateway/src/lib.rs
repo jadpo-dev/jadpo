@@ -502,7 +502,9 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(5)))
             .expect("timeout");
         stream.write_all(request).expect("sent");
-        stream.shutdown(Shutdown::Write).expect("ended");
+        // The gateway may already have answered and closed the connection,
+        // which Linux reports here as NotConnected; that is not a failure.
+        let _ = stream.shutdown(Shutdown::Write);
         let mut out = Vec::new();
         let _ = stream.read_to_end(&mut out);
         String::from_utf8_lossy(&out).into_owned()
