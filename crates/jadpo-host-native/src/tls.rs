@@ -4,7 +4,9 @@
 //! is checked against Mozilla's roots compiled in (`webpki-roots`), so a
 //! deployable trusts the same servers on every machine; its certificate
 //! must be issued for the name it was reached by, TLS 1.2 or 1.3, with
-//! `ring`'s cryptography.
+//! aws-lc-rs's cryptography: the hybrid post-quantum key exchange,
+//! X25519MLKEM768, offered first, and X25519, P-256 and P-384 for a
+//! server without it.
 
 use std::io;
 use std::sync::{Arc, OnceLock};
@@ -54,12 +56,13 @@ pub fn trusting_all(authorities: &[Vec<u8>]) -> io::Result<Arc<ClientConfig>> {
 }
 
 fn built(roots: RootCertStore) -> io::Result<Arc<ClientConfig>> {
-    let config =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(io::Error::other)?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let config = ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(io::Error::other)?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     Ok(Arc::new(config))
 }
 
@@ -113,5 +116,31 @@ mod tests {
                 .kind(),
             io::ErrorKind::InvalidInput
         );
+    }
+
+    #[test]
+    fn the_hybrid_post_quantum_exchange_is_offered_first_with_classical_fallbacks() {
+        use rustls::NamedGroup;
+        let groups = |config: &ClientConfig| -> Vec<NamedGroup> {
+            config
+                .crypto_provider()
+                .kx_groups
+                .iter()
+                .map(|group| group.name())
+                .collect()
+        };
+        let named = groups(&config().expect("a configuration"));
+        assert_eq!(
+            named.first(),
+            Some(&NamedGroup::X25519MLKEM768),
+            "{named:?}"
+        );
+        assert!(named.contains(&NamedGroup::X25519), "{named:?}");
+        assert!(named.contains(&NamedGroup::secp256r1), "{named:?}");
+        // A database's own authority is reached the same way.
+        let authority = rcgen::generate_simple_self_signed(vec!["db.example.test".to_string()])
+            .expect("a certificate");
+        let trusting = trusting(authority.cert.der()).expect("a configuration");
+        assert_eq!(groups(&trusting), named);
     }
 }
