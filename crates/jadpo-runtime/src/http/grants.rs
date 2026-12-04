@@ -613,22 +613,39 @@ impl<'a> Site<'a> {
             )
             .await
             .map_err(|_| AUTHENTICATION_UNAVAILABLE)?;
-        let answer = match rows.first().map(Vec::as_slice) {
-            Some([SqlValue::Text(scopes), SqlValue::Timestamp(at)]) => serde_json::json!({
-                "connected": true,
-                "scopes": scopes.split(' ').filter(|scope| !scope.is_empty()).collect::<Vec<_>>(),
-                "connected_at": jadpo_std::format_instant(at.div_euclid(1000)),
-            }),
-            _ => serde_json::json!({
-                "connected": false,
-                "scopes": [],
-                "connected_at": null,
-            }),
-        };
+        // `{"connected":..,"scopes":[..],"connected_at":..}`, its time as
+        // the contract sends an `Instant` (area 19, "How a standard value
+        // is sent, stored and shown").
+        let mut answer = String::from("{\"connected\":");
+        match rows.first().map(Vec::as_slice) {
+            Some([SqlValue::Text(scopes), SqlValue::Timestamp(at)]) => {
+                answer.push_str("true,\"scopes\":[");
+                for (i, scope) in scopes
+                    .split(' ')
+                    .filter(|scope| !scope.is_empty())
+                    .enumerate()
+                {
+                    if i > 0 {
+                        answer.push(',');
+                    }
+                    jadpo_value::json::write_string(scope, &mut answer);
+                }
+                answer.push_str("],\"connected_at\":");
+                let at = jadpo_value::Value::Instant(at.div_euclid(1000));
+                match jadpo_value::standard::entry_of(&at) {
+                    Some(standard) => {
+                        jadpo_value::standard::json::write(standard, &at, &mut answer)
+                    }
+                    None => answer.push_str("null"),
+                }
+            }
+            _ => answer.push_str("false,\"scopes\":[],\"connected_at\":null"),
+        }
+        answer.push('}');
         Ok(Response {
             status: 200,
             headers: vec![("content-type".to_string(), "application/json".to_string())],
-            body: answer.to_string().into_bytes(),
+            body: answer.into_bytes(),
             ..Response::default()
         })
     }

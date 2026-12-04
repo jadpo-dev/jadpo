@@ -845,6 +845,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "answers a backup service with each erasure log entry's time as an `Instant` `Value`, written by the contract's own JSON writer (chunk O5)",
     ),
     (
+        "crates/jadpo-runtime/src/http/grants.rs",
+        "answers a grant's status with when it connected as an `Instant` `Value`, written by the contract's own JSON writer (chunk K12c)",
+    ),
+    (
         "crates/jadpo-runtime/src/http/magic_links.rs",
         "makes the `MagicLinkRequest` the application's own sending is given, a value in memory, never sent by the runtime",
     ),
