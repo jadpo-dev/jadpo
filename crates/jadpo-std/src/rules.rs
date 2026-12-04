@@ -685,7 +685,7 @@ pub fn check_builtin_text(builtin: Builtin, text: &str) -> Result<(), String> {
         }
         Builtin::PostgresUrl => match crate::database_tls::tls_parameter(text) {
             Some(key) => Err(format!(
-                "sets `{key}`, which the database's connection in `app.jadpo` decides: TLS always, but to this machine (area 5, \"PostgreSQL over TLS\")"
+                "sets `{key}`, which the database's connection in `app.jadpo` decides: TLS always, but to this machine (Entities, stores and migrations, \"PostgreSQL over TLS\")"
             )),
             None => Ok(()),
         },

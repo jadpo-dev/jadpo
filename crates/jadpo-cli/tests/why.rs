@@ -169,7 +169,7 @@ fn jadpo_why_answers_for_a_request_an_event_a_delivery_and_a_record() {
     );
     assert!(
         said.contains(&format!(
-            "  Todo {}… exists, but policy concealed it (area 4: hidden looks absent)\n",
+            "  Todo {}… exists, but policy concealed it (Failures: concealing records)\n",
             &todo[..4]
         )),
         "{said}"
@@ -319,7 +319,7 @@ fn jadpo_why_answers_for_a_request_an_event_a_delivery_and_a_record() {
     let note_id = note.header("x-request-id").expect("an id").to_string();
     let signed = why(&root, &dev, &[&note_id]);
     assert!(
-        signed.contains("  Policy refused the call to `staff_note` as it started (area 9)\n"),
+        signed.contains("  Policy refused the call to `staff_note` as it started\n"),
         "{signed}"
     );
     assert!(
@@ -337,7 +337,7 @@ fn jadpo_why_answers_for_a_request_an_event_a_delivery_and_a_record() {
     );
     let logged = ok(&root, &["why", "req_0b1e", "--log", "export.txt"]);
     assert!(
-        logged.starts_with("GET /todos/{todo_id} answered todo_not_found, in production\n  Policy concealed the Todo it looked for (area 4: hidden looks absent)\n"),
+        logged.starts_with("GET /todos/{todo_id} answered todo_not_found, in production\n  Policy concealed the Todo it looked for (Failures: concealing records)\n"),
         "{logged}"
     );
     assert!(

@@ -1691,7 +1691,7 @@ impl Reader<'_> {
         };
         if provider.credential.is_none() && schemes.is_some_and(|schemes| !schemes.is_empty()) {
             let what = if self.exact {
-                "It signs callers in only with a browser session, which another application can't hold; give the API service keys (area 8) and import it again"
+                "It signs callers in only with a browser session, which another application can't hold; give the API service keys (Sign-in and identity) and import it again"
             } else {
                 "Its sign-in isn't a bearer token or basic authentication; write `credential:` from the provider's documentation"
             };

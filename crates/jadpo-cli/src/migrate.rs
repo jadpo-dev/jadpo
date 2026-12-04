@@ -1683,7 +1683,7 @@ fn apply(call: &Call) -> Reply {
         Ok(None) => {
             return Reply::failed(arguments(
                 "`jadpo migrate apply` needs the database's URL".to_string(),
-                "No variable gives the address of the store's connection: a connection reads it from the setting its `url:` names (area 10), and `--url` names a database directly.".to_string(),
+                "No variable gives the address of the store's connection: a connection reads it from the setting its `url:` names (Configuration), and `--url` names a database directly.".to_string(),
                 "Run `jadpo config set <the connection's setting>`, or add `--url postgresql://…`".to_string(),
             ));
         }

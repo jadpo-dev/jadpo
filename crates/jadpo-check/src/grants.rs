@@ -204,7 +204,7 @@ pub fn grants(db: &dyn Db, project: Project) -> Grants {
                 )
                 .at(at.clone(), "nowhere to come back to")
                 .reason(format!(
-                    "The provider sends the person back to `<origin>/connections/{}/callback`, the address registered with it, and on to `return_to:` on the same site, so the origin comes from configuration (area 10), never from a request.",
+                    "The provider sends the person back to `<origin>/connections/{}/callback`, the address registered with it, and on to `return_to:` on the same site, so the origin comes from configuration (Configuration), never from a request.",
                     connection.name
                 ))
                 .next("Declare `browser_session: { cookie: \"<name>\"  origin: config.<name> }` in `authentication { }`, `origin:` reading a `Url` setting"),
@@ -260,7 +260,7 @@ fn encryption_key(
     out: &mut Vec<Diagnostic>,
 ) -> Option<String> {
     let declare = "Declare `grant_encryption_key: SigningKey` in `config.jadpo`, and write `grants: { encryption_key: config.grant_encryption_key }`";
-    let reason = "A grant's tokens act for its owner at the provider, so they are kept encrypted with a key read only from secret configuration (area 10): a `SigningKey` setting, read as `config.<name>`, replaced by moving the old value to the variable with `_PREVIOUS` after its name.";
+    let reason = "A grant's tokens act for its owner at the provider, so they are kept encrypted with a key read only from secret configuration (Configuration): a `SigningKey` setting, read as `config.<name>`, replaced by moving the old value to the variable with `_PREVIOUS` after its name.";
     let span = node_span(path, member.syntax());
     let Some(block) = member.block() else {
         out.push(

@@ -179,7 +179,7 @@ impl Reader<'_> {
             self.unsupported(
                 scope,
                 whole,
-                format!("`{written}` has no SQL form, an expression PostgreSQL works out exactly as the code does (area 19, \"SQL forms\"), so the database can't decide this condition."),
+                format!("`{written}` has no SQL form, an expression PostgreSQL works out exactly as the code does (Standard library, \"SQL forms\"), so the database can't decide this condition."),
                 format!("Compare `{field_written}` itself, or keep what the condition needs in a field of its own"),
             );
             return None;
@@ -214,7 +214,7 @@ impl Reader<'_> {
             self.unsupported(
                 scope,
                 whole,
-                format!("PostgreSQL can't index `{written}`'s SQL form on `{field_written}`: it reads a subquery, converts text through the database's encoding, or takes a range written out (area 6, \"Operations in conditions\"), so no index can serve the condition."),
+                format!("PostgreSQL can't index `{written}`'s SQL form on `{field_written}`: it reads a subquery, converts text through the database's encoding, or takes a range written out (Reads and writes, \"Operations in conditions\"), so no index can serve the condition."),
                 format!("Compare `{field_written}` itself, or keep what the condition needs in a field of its own"),
             );
             return None;
@@ -288,7 +288,7 @@ impl Reader<'_> {
             self.unsupported(
                 scope,
                 whole,
-                format!("`{written}` has no SQL form for these arguments (area 19, \"SQL forms\"), so the database can't decide this condition."),
+                format!("`{written}` has no SQL form for these arguments (Standard library, \"SQL forms\"), so the database can't decide this condition."),
                 format!("Compare `{field_written}` itself, or keep what the condition needs in a field of its own"),
             );
             return None;
@@ -392,7 +392,7 @@ impl Reader<'_> {
             self.unsupported(
                 scope,
                 whole,
-                format!("A trigram index finds the records a search inside text may keep, never those it doesn't, so the search can't be under `{word}`: it stands on a `where:` or `where_present:` line of its own, or joined to the others with `and` (area 6, \"Searching inside text\")."),
+                format!("A trigram index finds the records a search inside text may keep, never those it doesn't, so the search can't be under `{word}`: it stands on a `where:` or `where_present:` line of its own, or joined to the others with `and` (Reads and writes, \"Searching inside text\")."),
                 if *word == "or" {
                     "Write each side as a query of its own".to_string()
                 } else {
@@ -652,7 +652,7 @@ impl Reader<'_> {
                 this.unsupported(
                     scope,
                     whole,
-                    format!("An index holds `{written}`'s result for each record, so its text to find is written out, fixed while compiling; `{}` is given when the query runs. A search for text given when the query runs ignores case, through a trigram index (area 6, \"Searching inside text\").", shown(expr.syntax())),
+                    format!("An index holds `{written}`'s result for each record, so its text to find is written out, fixed while compiling; `{}` is given when the query runs. A search for text given when the query runs ignores case, through a trigram index (Reads and writes, \"Searching inside text\").", shown(expr.syntax())),
                     format!("Write `text.contains_ignoring_case({tested_field}, {})`", shown(expr.syntax())),
                 );
                 return;
@@ -749,7 +749,7 @@ impl Reader<'_> {
                     format!("`{written}`'s `{}` is never negative", param.name),
                 )
                 .at(span, "below `0`")
-                .reason(format!("`{shown_value}` is below `0`, and a count or a position never is, as in code (area 19, \"Cutting from either end\")."))
+                .reason(format!("`{shown_value}` is below `0`, and a count or a position never is, as in code (Standard library, \"Cutting from either end\")."))
                 .next("Pass a number of at least `0`"),
             );
             return None;
@@ -763,7 +763,7 @@ impl Reader<'_> {
                     format!("`{written}`'s `{}` is never empty", param.name),
                 )
                 .at(span, "empty text")
-                .reason(format!("`{written}` never looks for `\"\"`, as in code (area 19, \"What every operation follows\")."))
+                .reason(format!("`{written}` never looks for `\"\"`, as in code (Standard library, \"What every operation follows\")."))
                 .next("Pass text of at least one character"),
             );
             return None;

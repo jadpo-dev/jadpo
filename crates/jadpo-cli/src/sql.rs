@@ -130,7 +130,7 @@ pub fn sql(call: &Call) -> Reply {
                 format!("`{name}` reads `{}`, which is kept in Redis", redis.entity.entity),
             )
             .reason(format!(
-                "`jadpo sql` shows the PostgreSQL a query sends, and `{}` is kept in the Redis connection `{}`, read by key with no SQL (area 5, \"Entities in Redis\").",
+                "`jadpo sql` shows the PostgreSQL a query sends, and `{}` is kept in the Redis connection `{}`, read by key with no SQL (Entities, stores and migrations, \"Entities in Redis\").",
                 redis.entity.entity, redis.entity.store
             ))
             .next("Name a query of an entity kept in a database"),

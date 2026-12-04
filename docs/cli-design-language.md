@@ -1,7 +1,7 @@
 # CLI design language
 
 How everything `jadpo` prints looks and behaves. The commands and the
-fields each one prints are in [area 14](language/14-tooling.md); this page
+fields each one prints are in [Tools](language/14-tooling.md); this page
 says how they look. `crates/jadpo-term` builds it.
 
 ## Principles
@@ -23,7 +23,7 @@ says how they look. `crates/jadpo-term` builds it.
 | Mode | When | Looks like |
 |---|---|---|
 | Rich | The stream is a terminal and `TERM` is not `dumb` | Colour, symbols, alignment, live lines |
-| Plain | Piped, `TERM=dumb`, or `JADPO_PLAIN=1` | No colour, symbols or cursor movement; area 14's `error:` / `-->` form; pickers become numbered lists |
+| Plain | Piped, `TERM=dumb`, or `JADPO_PLAIN=1` | No colour, symbols or cursor movement; the `error:` / `-->` form of [Tools](language/14-tooling.md); pickers become numbered lists |
 | JSON | `--json` | One JSON document on stdout, nothing else |
 
 Results go to stdout; progress, spinners and prompts to stderr, each stream
@@ -117,14 +117,14 @@ long one gets a line of its own so it copies whole.
   never stops anyone and ends `(agent)`. Identifiers belong on
   the `rule` line. There is no `warning`: every finding is an error, and
   a declinable error's `next` offers its `decline` line.
-- **Errors.** Area 14's fields in its order: path, code frame,
+- **Errors.** The fields [Tools](language/14-tooling.md) gives, in its order: path, code frame,
   `reason`, `next` (`(agent)` muted, `(human)` in decision colour),
   `fix` when an agent's next step carries edits (the lines they change,
   under the label at indent 4: the line number muted, then `-` as it was
   or `+` as it becomes, the lines' common indent left out, at most eight
   lines and then `… N more lines`; an edit to another file names it
-  first, muted), `in use` when a rename needs the names taken (area 1's
-  `semantic.duplicate_declaration`: one name and its file per line, in
+  first, muted), `in use` when a rename needs the names taken (as
+  `semantic.duplicate_declaration` has: one name and its file per line, in
   two columns, the files muted as paths in lists are), `impact` only when
   it says something, `rule`, `help`. Failed tests and
   incidents use the same headline and labels.
@@ -147,7 +147,7 @@ long one gets a line of its own so it copies whole.
   answered the prompt collapses to `✓ question  answer`, so scrollback
   reads as a record. Pickers filter as you type and mark the selection with
   `›` and an accent bold name. Without a terminal the command fails and
-  lists the valid values (area 14).
+  lists the valid values (Tools).
 - **Keys.** One map in every mode: `enter` run, `a` run all, `f` run
   failed, `o` open report, `w` watch, `/` search, `esc` back, `q` quit.
   Every live key is in the key bar, written lower case, bold key then muted

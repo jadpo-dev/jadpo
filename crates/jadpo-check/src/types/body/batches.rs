@@ -594,7 +594,7 @@ impl Body<'_> {
                 self,
                 "not an `Input`".to_string(),
                 format!(
-                    "A row read from a file is an `Input`, checked with an `Input`'s rules (area 7): its fields are its columns, unknown ones refused, and `optional` and `default` apply; `{target}` isn't one."
+                    "A row read from a file is an `Input`, checked with an `Input`'s rules (HTTP): its fields are its columns, unknown ones refused, and `optional` and `default` apply; `{target}` isn't one."
                 ),
                 "Declare the row as `type <Name> = Input { ... }`, and read the file as it"
                     .to_string(),

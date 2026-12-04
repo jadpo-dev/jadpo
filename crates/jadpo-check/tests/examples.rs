@@ -107,11 +107,11 @@ const EXEMPT: &[(&str, &str)] = &[
     // Typed body parts later areas build.
     (
         "body operator in",
-        "a query's condition (area 6); area 3's operators don't include it",
+        "a query's condition (Reads and writes); Logic's operators don't include it",
     ),
     (
         "body operator matches",
-        "a query's condition (area 6); area 3's operators don't include it",
+        "a query's condition (Reads and writes); Logic's operators don't include it",
     ),
     (
         "body fallible unknown",
@@ -129,14 +129,17 @@ const EXEMPT: &[(&str, &str)] = &[
     ),
     (
         "setting AuthenticationMethod.external_token",
-        "provisioned external-provider authentication; teaching examples are updated in the phase 9 examples chunk (area 8)",
+        "provisioned external-provider authentication; teaching examples are updated in the phase 9 examples chunk (Sign-in and identity)",
     ),
     (
         "setting AuthenticationMethod.oauth_token",
-        "not built: acting as an OAuth provider, after the first build (area 8)",
+        "not built: acting as an OAuth provider, after the first build (Sign-in and identity)",
     ),
     // Layout places later areas fill.
-    ("root file flags.jadpo", "not built: flags (area 16)"),
+    (
+        "root file flags.jadpo",
+        "not built: flags (Built-in services)",
+    ),
 ];
 
 fn root() -> PathBuf {

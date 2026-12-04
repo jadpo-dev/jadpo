@@ -2222,7 +2222,7 @@ impl Reader<'_> {
                     )
                     .at(node_span(path, value.syntax()), "no column type yet")
                     .reason(format!(
-                        "Area 5 gives every stored field a column type, and `{what}` has none in this compiler yet."
+                        "Every stored field has a column type (Entities, stores and migrations), and `{what}` has none in this compiler yet."
                     ))
                     .next(format!("Store `{entity}.{name}` as another type for now")),
                 );
@@ -2338,7 +2338,7 @@ impl Reader<'_> {
                         )
                         .at(key_span, "not a `File` field")
                         .reason(format!(
-                            "`store:`, `max_size:` and `types:` say where a `File` field's bytes are kept, how many it holds and which types it takes (area 16); `{entity}.{name}` isn't a `File`."
+                            "`store:`, `max_size:` and `types:` say where a `File` field's bytes are kept, how many it holds and which types it takes (Built-in services); `{entity}.{name}` isn't a `File`."
                         ))
                         .next(format!("Remove `{word}`")),
                     );
@@ -2662,7 +2662,7 @@ impl Reader<'_> {
                     format!("The HNSW index `{rule_name}` isn't on one vector field of fixed length"),
                 )
                 .at(at.clone(), "hnsw")
-                .reason("An HNSW index is pgvector's, on one field whose type is built on `Vector` with `dimensions:`, which `nearest` searches (area 21, \"The index\").")
+                .reason("An HNSW index is pgvector's, on one field whose type is built on `Vector` with `dimensions:`, which `nearest` searches (AI, \"The index\").")
                 .next(format!("List one such field in `{rule_name}`, or leave `kind:` out")),
             );
             return None;
@@ -2916,7 +2916,7 @@ impl Reader<'_> {
                                             "A full-text index is the entity's `search:`",
                                         )
                                         .at(value_span, "not an index kind")
-                                        .reason("Searching records by words is one declaration, the entity's `search:` section, which gives the index, keeps it up to date, writes its migration and lets a query find records with `matches` (area 16, \"Search\"), rather than an index and conditions written by hand.")
+                                        .reason("Searching records by words is one declaration, the entity's `search:` section, which gives the index, keeps it up to date, writes its migration and lets a query find records with `matches` (Built-in services, \"Search\"), rather than an index and conditions written by hand.")
                                         .next(format!("Remove this index, and add `search: {{ fields: [...] language: SearchLanguage.english }}` to `{}`", entity.name)),
                                     );
                                 }
@@ -2928,7 +2928,7 @@ impl Reader<'_> {
                                             "`kind` takes `IndexKind.geographic`, `IndexKind.hnsw` or `IndexKind.json`",
                                         )
                                         .at(value_span, "not an index kind")
-                                        .reason("An index's `kind:` names a special kind of index the store builds: `IndexKind.geographic`, a GiST index on a geometry field (area 20, \"Indexes\"), `IndexKind.hnsw`, pgvector's index on a vector field (area 21, \"The index\"), or `IndexKind.json`, a GIN index on a field kept as JSON (area 5, \"Special kinds of index\"). An index without `kind:` is an ordinary one.")
+                                        .reason("An index's `kind:` names a special kind of index the store builds: `IndexKind.geographic`, a GiST index on a geometry field (Geospatial, \"Indexes\"), `IndexKind.hnsw`, pgvector's index on a vector field (AI, \"The index\"), or `IndexKind.json`, a GIN index on a field kept as JSON (Entities, stores and migrations, \"Special kinds of index\"). An index without `kind:` is an ordinary one.")
                                         .next("Write `kind: IndexKind.geographic`, `kind: IndexKind.hnsw` or `kind: IndexKind.json`, or leave `kind:` out"),
                                     );
                                 }
@@ -2946,7 +2946,7 @@ impl Reader<'_> {
                                     format!("An index has no setting `{other}`"),
                                 )
                                 .at(key_span, "not an index setting")
-                                .reason("An index with options is a block of `fields:`, the list of the entity's fields it covers, and `kind:`, the kind of index (area 5, \"Indexes\"); an HNSW index may add `m:` and `ef_construction:` (area 21, \"The index\").")
+                                .reason("An index with options is a block of `fields:`, the list of the entity's fields it covers, and `kind:`, the kind of index (Entities, stores and migrations, \"Indexes\"); an HNSW index may add `m:` and `ef_construction:` (AI, \"The index\").")
                                 .next(format!("Remove `{other}`")),
                             );
                         }
@@ -2962,7 +2962,7 @@ impl Reader<'_> {
                             )
                             .at(key_span.clone(), "only an HNSW index's")
                             .reason(format!(
-                                "`m:` and `ef_construction:` tune pgvector's HNSW index on a vector field, which `kind: IndexKind.hnsw` asks for (area 21, \"The index\"); `{rule_name}` isn't one."
+                                "`m:` and `ef_construction:` tune pgvector's HNSW index on a vector field, which `kind: IndexKind.hnsw` asks for (AI, \"The index\"); `{rule_name}` isn't one."
                             ))
                             .next(format!("Remove `{setting}`, or add `kind: IndexKind.hnsw` if `{rule_name}` is on a vector field")),
                         );
@@ -3143,7 +3143,7 @@ impl Reader<'_> {
                             format!("The geographic index `{rule_name}` isn't on one geometry field"),
                         )
                         .at(at.clone(), "geographic")
-                        .reason("A geographic index is a GiST index on one field holding a geometry (`Point`, `LineString`, `Polygon`, their multi-part forms, or `Geometry`), which `geo.` conditions search (area 20, \"Indexes\").")
+                        .reason("A geographic index is a GiST index on one field holding a geometry (`Point`, `LineString`, `Polygon`, their multi-part forms, or `Geometry`), which `geo.` conditions search (Geospatial, \"Indexes\").")
                         .next(format!("List one geometry field in `{rule_name}`, or leave `kind:` out")),
                     );
                     continue;
@@ -3167,7 +3167,7 @@ impl Reader<'_> {
                             format!("The JSON index `{rule_name}` isn't on one field kept as JSON"),
                         )
                         .at(at.clone(), "json")
-                        .reason("A JSON index is PostgreSQL's GIN index on one field kept whole as its JSON (an object, an enum with data, a list, a set or a map of yours, or a standard collection), which finds records by what the value holds, for lookups made from outside the application (area 5, \"Special kinds of index\").")
+                        .reason("A JSON index is PostgreSQL's GIN index on one field kept whole as its JSON (an object, an enum with data, a list, a set or a map of yours, or a standard collection), which finds records by what the value holds, for lookups made from outside the application (Entities, stores and migrations, \"Special kinds of index\").")
                         .next(format!("List one field kept as JSON in `{rule_name}`, or leave `kind:` out")),
                     );
                     continue;
@@ -3206,7 +3206,7 @@ impl Reader<'_> {
                     .at(span, "same fields")
                     .also(spans[at].clone(), "first here")
                     .reason(if unique {
-                        "Both cover the same fields, in whatever order, so they are one rule; a write's conflict names one of them (area 6).".to_string()
+                        "Both cover the same fields, in whatever order, so they are one rule; a write's conflict names one of them (Reads and writes).".to_string()
                     } else {
                         "Both list the same fields in the same order, so the database would keep the same index twice.".to_string()
                     })

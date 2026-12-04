@@ -3209,7 +3209,7 @@ record](07-http.md#the-public-api-record)) or the identity registry
 
 ```text
 build/
-  manifest.json               the application's manifest (area 18)
+  manifest.json               the application's manifest (Review and records)
   catalogue/
     libraries.md              every library function and constant: signature or type and value, description, callers or readers
     failures.md               every failure: code, kind, status, client fields

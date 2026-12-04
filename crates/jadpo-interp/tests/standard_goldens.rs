@@ -396,7 +396,7 @@ impl Golden {
 
     fn write(&self, entry: &StandardType) -> String {
         let mut out = format!(
-            "{name}: every form its examples take (area 19, \"Changing a standard type's encoding\")\nencoding {encoding}\n",
+            "{name}: every form its examples take (Standard library, \"Changing a standard type's encoding\")\nencoding {encoding}\n",
             name = entry.name,
             encoding = self.encoding
         );
@@ -497,7 +497,7 @@ fn every_standard_type_s_forms_match_its_golden_file() {
                 entry.name
             )),
             (Some(_), Some((_, change))) => problems.push(format!(
-                "{}: {change}. A release changes a form only with a reader for the old one and a release note (area 19, \"Changing a standard type's encoding\")",
+                "{}: {change}. A release changes a form only with a reader for the old one and a release note (Standard library, \"Changing a standard type's encoding\")",
                 entry.name
             )),
             (Some(saved), None) if *saved != text => problems.push(format!(

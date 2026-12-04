@@ -189,7 +189,7 @@ impl Body<'_> {
                 )
                 .at(span, "not audited")
                 .reason(format!(
-                    "`{written}` reads the history of changes an entity's `audit:` keeps (area 16, \"Audit trail\"), and `{entity}` has no `audit:`."
+                    "`{written}` reads the history of changes an entity's `audit:` keeps (Built-in services, \"Audit trail\"), and `{entity}` has no `audit:`."
                 ))
                 .next(format!(
                     "Give `{entity}` an `audit:` section to keep a history of its changes"
@@ -591,7 +591,7 @@ impl Body<'_> {
                 )
                 .at(head_span.clone(), "writes a record")
                 .reason(format!(
-                    "Only actions write records (area 6), so a test changes data through the action that does it, which is what it proves; a fixture, a test-only action, or a data builder, `make.{entity} {{ ... }}`, builds the data a test starts from. A test may still read, with `{entity}.get` and queries."
+                    "Only actions write records (Reads and writes), so a test changes data through the action that does it, which is what it proves; a fixture, a test-only action, or a data builder, `make.{entity} {{ ... }}`, builds the data a test starts from. A test may still read, with `{entity}.get` and queries."
                 ))
                 .next(if op == WriteOp::Create {
                     format!(
@@ -911,7 +911,7 @@ impl Body<'_> {
                 )
                 .at(head_span.clone(), "erases a person")
                 .reason(format!(
-                    "Only actions write records (area 6), so a test erases a person through the action that does it, which is what it proves. A test may still read, with `{entity}.get` and queries, to see what erasure left."
+                    "Only actions write records (Reads and writes), so a test erases a person through the action that does it, which is what it proves. A test may still read, with `{entity}.get` and queries, to see what erasure left."
                 ))
                 .next(format!("Call the action that erases the `{entity}`")),
             );

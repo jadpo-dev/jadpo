@@ -307,7 +307,7 @@ a caller (`jadpo why <Entity> <id> --as <user>`):
 ```text
 $ jadpo why req_0b1e
 GET /todos/0192… answered 404 todo_not_found
-  Todo 0192… exists, but policy concealed it (area 4: hidden looks absent)
+  Todo 0192… exists, but policy concealed it (Failures: concealing records)
   read: [owner_id]          owner_id is user 0192…a7; caller is user 0192…c3   no match
   policy   domains/planning/entities/todo.jadpo:31
 
@@ -324,7 +324,7 @@ TodoCompleted from req_9a40 (complete_todo, committed)
 
 $ jadpo why req_5d3e --query todos_for_owner
 todos_for_owner served from cache `cache` (age 14 s, keep: 60 s)
-  display read on GET /todos; your own write was older than the copy (area 6)
+  display read on GET /todos; your own write was older than the copy (Reads and writes)
   cache    domains/planning/queries/todos_for_owner.jadpo:10
 ```
 
@@ -347,7 +347,7 @@ user in by magic link with one factor, as `jadpo call --as` does:
 ```text
 $ jadpo why req_5aff
 POST /staff/note answered 403 not_permitted
-  Policy refused the call to `staff_note` as it started (area 9)
+  Policy refused the call to `staff_note` as it started
   planning.staff_note: [StaffRole.admin]   caller holds admin, signed in with an external token; admin counts only signed in through `external_token` with a second factor   no match   domains/planning/entities/staff_member.jadpo:18
   policy   policy.jadpo:9
 ```

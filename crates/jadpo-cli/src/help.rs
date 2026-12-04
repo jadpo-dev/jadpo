@@ -159,7 +159,10 @@ pub fn find_topic(id: &str) -> Option<Topic> {
 pub fn topic(topic: &Topic) -> Reply {
     let mut screen = Screen::new().with(Block::header(
         topic.title.clone(),
-        [format!("area {}", topic.area), topic.id.clone()],
+        [
+            jadpo_diag::area_name(topic.area).to_string(),
+            topic.id.clone(),
+        ],
     ));
     let body: String = topic
         .page
@@ -189,7 +192,7 @@ pub fn topic(topic: &Topic) -> Reply {
 /// check` printed. Supporting files the site hides are left out here too.
 pub fn rule(rule: &Rule) -> Reply {
     let page = rule_page(rule.id);
-    let mut facts = vec![format!("area {}", rule.area)];
+    let mut facts = vec![rule.area_name().to_string()];
     if rule.declinable {
         facts.push("declinable".to_string());
     }
@@ -564,7 +567,7 @@ mod tests {
 
     #[test]
     fn each_topic_runs_from_its_heading_to_the_next() {
-        let lifecycle = find_topic("lifecycle").expect("area 5's topic");
+        let lifecycle = find_topic("lifecycle").expect("the lifecycle topic");
         assert_eq!((lifecycle.area, lifecycle.title.as_str()), (5, "Lifecycle"));
         assert!(lifecycle.page.starts_with("## Lifecycle\n"));
         assert!(!lifecycle.page.contains("<!-- topic:"));
@@ -573,7 +576,7 @@ mod tests {
             "a topic ends at the next `##`"
         );
         // An area's own topic is its `#` heading, up to its first `##`.
-        let data = find_topic("data").expect("area 5's own topic");
+        let data = find_topic("data").expect("the data page's own topic");
         assert!(data.page.starts_with("# Entities, stores and migrations\n"));
         // A renamed topic is found by the ID it had.
         assert_eq!(
@@ -615,8 +618,8 @@ mod tests {
     #[test]
     fn links_read_as_their_text() {
         assert_eq!(
-            link_text("See [area 1, Imports](../language/01-x.md#imports) and `a[0]`."),
-            "See area 1, Imports and `a[0]`."
+            link_text("See [Imports](../language/01-x.md#imports) and `a[0]`."),
+            "See Imports and `a[0]`."
         );
     }
 

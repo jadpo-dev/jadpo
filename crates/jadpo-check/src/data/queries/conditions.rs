@@ -30,7 +30,7 @@ impl Reader<'_> {
                     "`where_present:` can't hold a `geo.` condition".to_string(),
                 )
                 .at(Self::span(scope.path, &value), "a `geo.` condition")
-                .reason("`where_present:` applies a field's comparison only when its value is there; a `geo.` condition's value is always given, in a `where:` line (area 20, \"Queries\").")
+                .reason("`where_present:` applies a field's comparison only when its value is there; a `geo.` condition's value is always given, in a `where:` line (Geospatial, \"Queries\").")
                 .next("Write the condition in `where:`")
                 .edit(
                     member.member_key().map_or_else(|| Self::span(scope.path, &value), |k| Self::span(scope.path, &k)),

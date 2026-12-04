@@ -153,7 +153,7 @@ pub fn usage(call: &Call) -> Reply {
         Ok(None) => {
             return arguments(
                 format!("`jadpo ai usage` needs the address of the database `{store}`"),
-                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (area 10), and `--url` names a database directly.",
+                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (Configuration), and `--url` names a database directly.",
                 "Run `jadpo config set <the connection's setting>`, or add `--url postgresql://…`",
             );
         }

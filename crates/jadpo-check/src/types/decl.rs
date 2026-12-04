@@ -2862,7 +2862,7 @@ impl Decls<'_> {
                     format!("`{name}` belongs to the runtime"),
                 )
                 .at(span, "read by the runtime")
-                .reason("The runtime reads `Idempotency-Key` to answer a retried write once, before anything runs, so the action never sees the key (area 7).")
+                .reason("The runtime reads `Idempotency-Key` to answer a retried write once, before anything runs, so the action never sees the key (HTTP).")
                 .next("Remove the field; a retry with the same key is answered by the runtime"),
             );
             return;
@@ -2878,7 +2878,7 @@ impl Decls<'_> {
                     format!("`{name}` belongs to authentication"),
                 )
                 .at(span, "read by authentication")
-                .reason("Credentials (`Authorization`, cookies) and Jadpo's own `X-Jadpo-` headers are read by authentication (area 8), so a route never sees them as input.")
+                .reason("Credentials (`Authorization`, cookies) and Jadpo's own `X-Jadpo-` headers are read by authentication (Sign-in and identity), so a route never sees them as input.")
                 .next("Remove the field, and take the caller as the route's `current_principal`"),
             );
             return;

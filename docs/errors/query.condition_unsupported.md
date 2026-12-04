@@ -84,7 +84,7 @@ error: `text.lower(Book.title) == title` isn't a condition a query can use
    |
 12 |     where: text.lower(Book.title) == title
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not an indexable condition
-  reason: `text.lower` has no SQL form, an expression PostgreSQL works out exactly as the code does (area 19, "SQL forms"), so the database can't decide this condition.
+  reason: `text.lower` has no SQL form, an expression PostgreSQL works out exactly as the code does (Standard library, "SQL forms"), so the database can't decide this condition.
   next: Compare `Book.title` itself, or keep what the condition needs in a field of its own (agent)
   rule: query.condition_unsupported
   help: https://jadpo.dev/docs/errors/query.condition_unsupported
@@ -123,7 +123,7 @@ error: `text.contains(Book.title, title)` isn't a condition a query can use
    |
 12 |     where: text.contains(Book.title, title)
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not an indexable condition
-  reason: An index holds `text.contains`'s result for each record, so its text to find is written out, fixed while compiling; `title` is given when the query runs. A search for text given when the query runs ignores case, through a trigram index (area 6, "Searching inside text").
+  reason: An index holds `text.contains`'s result for each record, so its text to find is written out, fixed while compiling; `title` is given when the query runs. A search for text given when the query runs ignores case, through a trigram index (Reads and writes, "Searching inside text").
   next: Write `text.contains_ignoring_case(Book.title, title)` (agent)
   rule: query.condition_unsupported
   help: https://jadpo.dev/docs/errors/query.condition_unsupported
@@ -233,7 +233,7 @@ error: `where_present:` can't hold a `geo.` condition
   |
 8 |     where_present: geo.within(Shop.spot, area)
   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^ a `geo.` condition
-  reason: `where_present:` applies a field's comparison only when its value is there; a `geo.` condition's value is always given, in a `where:` line (area 20, "Queries").
+  reason: `where_present:` applies a field's comparison only when its value is there; a `geo.` condition's value is always given, in a `where:` line (Geospatial, "Queries").
   next: Write the condition in `where:` (agent)
   fix:
     8 - where_present: geo.within(Shop.spot, area)

@@ -1132,7 +1132,7 @@ impl Names<'_> {
         let start = self.span(first).start;
         let end = rest.last().map_or(start, |last| self.span(last).end);
         let span = Span::new(self.path, start, end);
-        let reason = "A call names who it belongs to, then what it calls: `domain.action(...)`, `library.function(...)` or `namespace.operation(...)`. Only a connection's operations take three names, `connection.resource.operation(...)` (area 11).";
+        let reason = "A call names who it belongs to, then what it calls: `domain.action(...)`, `library.function(...)` or `namespace.operation(...)`. Only a connection's operations take three names, `connection.resource.operation(...)` (External services).";
         let problem = Diagnostic::new(
             &rule::SEMANTIC_UNKNOWN_CALLEE,
             format!("`{written}` has more dots than a call takes"),

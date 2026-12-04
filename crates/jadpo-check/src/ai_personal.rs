@@ -198,7 +198,7 @@ pub(crate) fn mark_problem(key: &str, value: &Const, span: Span) -> Option<Diagn
             };
             let problem = Diagnostic::new(
                 &rule::TYPE_SETTING_VALUE,
-                "`personal` takes one of area 15's categories",
+                "`personal` takes one of the personal-data categories",
             )
             .at(
                 span.clone(),
@@ -307,7 +307,7 @@ pub(crate) fn read_allowed(
     entry: &ast::Member,
     out: &mut Vec<Diagnostic>,
 ) -> Vec<String> {
-    let reason = "`personal_data: { allowed: [...] }` lists each personal-data category the application's prompts and embedded texts may send its model, each `PersonalData.<category>` (area 15), so what the provider is given is decided in `app.jadpo`, where a reviewer sees it.";
+    let reason = "`personal_data: { allowed: [...] }` lists each personal-data category the application's prompts and embedded texts may send its model, each `PersonalData.<category>` (Personal data), so what the provider is given is decided in `app.jadpo`, where a reviewer sees it.";
     let invalid = |title: String, span: Span, label: &str| {
         Diagnostic::new(&rule::AI_SETTINGS_INVALID, title)
             .at(span, label.to_string())
@@ -391,7 +391,7 @@ pub(crate) fn read_allowed(
                             "not a category",
                         )
                         .next(format!(
-                            "List categories of area 15's, such as `PersonalData.contact`; they are {}",
+                            "List personal-data categories, such as `PersonalData.contact`; they are {}",
                             category_names().join(", ")
                         )),
                     );

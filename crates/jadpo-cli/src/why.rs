@@ -1808,7 +1808,7 @@ impl Kept<'_> {
                 kind: if concealed { "concealment" } else { "missing" },
                 said: Some(match concealed {
                     true => format!(
-                        "Policy concealed {}{shown} (area 4: hidden looks absent); jadpo why couldn't read the local database to say which grant it failed: {why}",
+                        "Policy concealed {}{shown} (Failures: concealing records); jadpo why couldn't read the local database to say which grant it failed: {why}",
                         entity.name
                     ),
                     false => format!(
@@ -1827,7 +1827,7 @@ impl Kept<'_> {
                 Decision {
                     kind: "concealment",
                     said: Some(format!(
-                        "{} {} exists, but policy concealed it (area 4: hidden looks absent)",
+                        "{} {} exists, but policy concealed it (Failures: concealing records)",
                         entity.name,
                         path_short(&row.id)
                     )),
@@ -1840,7 +1840,7 @@ impl Kept<'_> {
             (None, true) => Decision {
                 kind: "concealment",
                 said: Some(format!(
-                    "Policy concealed {}{shown} (area 4: hidden looks absent); it isn't in the local database now, so jadpo why can't say which grant it failed",
+                    "Policy concealed {}{shown} (Failures: concealing records); it isn't in the local database now, so jadpo why can't say which grant it failed",
                     entity.name
                 )),
                 place: self
@@ -1925,7 +1925,7 @@ impl Kept<'_> {
             return Decision {
                 kind: "policy",
                 said: Some(format!(
-                    "Policy refused {changing} {} {}{within} (area 9)",
+                    "Policy refused {changing} {} {}{within}",
                     article(&entity.name),
                     entity.name
                 )),
@@ -1947,8 +1947,8 @@ impl Kept<'_> {
         Decision {
             kind: "policy",
             said: Some(match query {
-                true => format!("Policy refused the query `{name}` as it started (area 9)"),
-                false => format!("Policy refused the call to `{name}` as it started (area 9)"),
+                true => format!("Policy refused the query `{name}` as it started"),
+                false => format!("Policy refused the call to `{name}` as it started"),
             }),
             checks,
             column: FACTS,
@@ -2040,17 +2040,19 @@ impl Kept<'_> {
                 "served" => (
                     format!("{query} served from cache `{store}` (age {age}, keep: {keep})"),
                     if revision {
-                        format!("{display}; your own write was older than the copy (area 6)")
+                        format!(
+                            "{display}; your own write was older than the copy (Reads and writes)"
+                        )
                     } else {
                         format!(
-                            "{display}; it carried no write revision, so a copy younger than keep: serves it (area 6)"
+                            "{display}; it carried no write revision, so a copy younger than keep: serves it (Reads and writes)"
                         )
                     },
                 ),
                 "newer_revision" => (
                     format!("{query} read the store, not cache `{store}`"),
                     format!(
-                        "{display}; your own write was newer than the copy (age {age}), so it skipped it (area 6)"
+                        "{display}; your own write was newer than the copy (age {age}), so it skipped it (Reads and writes)"
                     ),
                 ),
                 "no_copy" => (
@@ -2061,7 +2063,9 @@ impl Kept<'_> {
                 ),
                 "cleared" => (
                     format!("{query} read the store: a change cleared the copy in cache `{store}`"),
-                    format!("{display}; a committed change to what it reads clears it (area 5)"),
+                    format!(
+                        "{display}; a committed change to what it reads clears it (Entities, stores and migrations)"
+                    ),
                 ),
                 "secret_argument" => (
                     format!("{query} read the store, not cache `{store}`"),
@@ -2071,7 +2075,9 @@ impl Kept<'_> {
                 ),
                 _ => (
                     format!("{query} read the store: cache `{store}` couldn't be asked"),
-                    format!("{display}; a cache that can't answer never fails a request (area 5)"),
+                    format!(
+                        "{display}; a cache that can't answer never fails a request (Entities, stores and migrations)"
+                    ),
                 ),
             };
             return Ok(Answer {
@@ -2130,18 +2136,22 @@ impl Kept<'_> {
         let (headline, note) = if inside {
             (
                 format!("{query} read the store"),
-                "it ran inside an action, which always reads the store, in its transaction (area 6)"
+                "it ran inside an action, which always reads the store, in its transaction (Reads and writes)"
                     .to_string(),
             )
         } else if self.known.caches.contains_key(query) {
             (
                 format!("{query} read the store"),
-                format!("display read on {route}; its answer isn't one a cache keeps (area 5)"),
+                format!(
+                    "display read on {route}; its answer isn't one a cache keeps (Entities, stores and migrations)"
+                ),
             )
         } else {
             (
                 format!("{query} read the store"),
-                format!("display read on {route}; its query declares no `cache:` (area 5)"),
+                format!(
+                    "display read on {route}; its query declares no `cache:` (Entities, stores and migrations)"
+                ),
             )
         };
         let place = read["place"]
@@ -2553,7 +2563,7 @@ impl Kept<'_> {
         let headline = match verdict {
             Verdict::Match => format!("{} {} is visible to {who}", entity.name, short(&row.id)),
             Verdict::NoMatch => format!(
-                "{} {} is hidden from {who} by policy (area 4: hidden looks absent)",
+                "{} {} is hidden from {who} by policy (Failures: concealing records)",
                 entity.name,
                 short(&row.id)
             ),
@@ -2937,7 +2947,7 @@ fn explain_logged(known: &Known, event: &crate::incident::events::Event, log: &s
             Decision {
                 kind: "concealment",
                 said: Some(format!(
-                    "Policy concealed the {} it looked for (area 4: hidden looks absent)",
+                    "Policy concealed the {} it looked for (Failures: concealing records)",
                     entity.map_or_else(|| "record".to_string(), |entity| entity.clone())
                 )),
                 notes,
@@ -2959,7 +2969,7 @@ fn explain_logged(known: &Known, event: &crate::incident::events::Event, log: &s
                 .or_else(|| site.clone().map(|site| ("refused".to_string(), site)));
             Decision {
                 kind: "policy",
-                said: Some(format!("Policy refused it{inside} (area 9)")),
+                said: Some(format!("Policy refused it{inside}")),
                 notes: vec![unseen.to_string()],
                 place,
                 ..Decision::default()
@@ -3163,7 +3173,7 @@ mod tests {
             plain(&answer),
             "\
 GET /todos/0192… answered 404 todo_not_found
-  Todo 0192… exists, but policy concealed it (area 4: hidden looks absent)
+  Todo 0192… exists, but policy concealed it (Failures: concealing records)
   read: [owner_id]          owner_id is user 0192…a7; caller is user 0192…c3   no match
   policy   domains/planning/entities/todo.jadpo:31
 "
@@ -3214,7 +3224,7 @@ Todo 0192…f1 is not visible to normal reads
         assert_eq!(
             plain(&hidden),
             "\
-Todo 0192…f1 is hidden from user 0192…c3 by policy (area 4: hidden looks absent)
+Todo 0192…f1 is hidden from user 0192…c3 by policy (Failures: concealing records)
   read: [owner_id]          owner_id is user 0192…a7; caller is user 0192…c3   no match
   policy   domains/planning/entities/todo.jadpo:31
 "
@@ -3298,7 +3308,7 @@ TodoCompleted from req_9a40 (complete_todo, committed)
             plain(&answer),
             "\
 todos_for_owner served from cache `cache` (age 14 s, keep: 60 s)
-  display read on GET /todos; your own write was older than the copy (area 6)
+  display read on GET /todos; your own write was older than the copy (Reads and writes)
   cache    domains/planning/queries/todos_for_owner.jadpo:10
 "
         );
@@ -3396,7 +3406,7 @@ todos_for_owner served from cache `cache` (age 14 s, keep: 60 s)
             plain(&answer),
             "\
 POST /staff/note answered 403 not_permitted
-  Policy refused the call to `staff_note` as it started (area 9)
+  Policy refused the call to `staff_note` as it started
   planning.staff_note: [StaffRole.admin]   caller holds admin, signed in with an external token; admin counts only signed in through `external_token` with a second factor   no match   domains/planning/entities/staff_member.jadpo:18
   policy   policy.jadpo:9
 "
@@ -3508,7 +3518,7 @@ POST /staff/note answered 403 not_permitted
             plain(&answer),
             "\
 POST /todos/0192…/tidy answered 404 todo_not_found
-  Todo 0192… exists, but policy concealed it (area 4: hidden looks absent)
+  Todo 0192… exists, but policy concealed it (Failures: concealing records)
   planning.tidy_title: [Todo.owner_id, StaffRole.support]   anyone it names lets the caller in   no match
   Todo.owner_id             owner_id is user 0192…a7; caller is user 0192…c3   no match
   StaffRole.support         caller holds no StaffRole role   no match
@@ -3570,7 +3580,7 @@ POST /todos/0192…/tidy answered 404 todo_not_found
             plain(&concealed),
             "\
 GET /todos/{todo_id} answered todo_not_found, in production
-  Policy concealed the Todo it looked for (area 4: hidden looks absent)
+  Policy concealed the Todo it looked for (Failures: concealing records)
   the log keeps no caller and no record, so which grant it failed can't be told
   raised at domains/planning/queries/find_todo.jadpo:9
   logged by the build from 8d113e6
@@ -3582,7 +3592,7 @@ next: jadpo incident export.txt  shows its lines then and now
         let refused = production(&known, LOG, "req_5aff", "export.txt").expect("an answer");
         assert!(
             plain(&refused).starts_with(
-                "POST /staff/note answered not_permitted, in production\n  Policy refused it in action staff_note (area 9)\n"
+                "POST /staff/note answered not_permitted, in production\n  Policy refused it in action staff_note\n"
             ),
             "{}",
             plain(&refused)

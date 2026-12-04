@@ -1086,6 +1086,20 @@ class Structure(unittest.TestCase):
         self.assertEqual(docs.numbered_references(pages[0]), [])
         self.assertEqual([text for _, text in docs.numbered_references(pages[1])], ['area 9', 'question 2'])
 
+    def test_the_compiler_names_no_area_by_number(self):
+        help_data = {
+            'commands': [{'name': 'routes', 'description': 'List every route (area 7).', 'flags': []}],
+            'rules': [{'id': 'data.x', 'area': 5, 'summary': 'A rule', 'help': 'See Policy (Areas 9 and 4)'}],
+            'type_pages': {'types': [{'name': 'Money', 'summary': 'Named by its area 19 page'}]},
+        }
+        self.assertEqual(docs.numbered_in_reference(help_data),
+                         [('commands[0].description', 'area 7'), ('rules[0].help', 'Areas 9'),
+                          ('type_pages.types[0].summary', 'area 19')])
+
+    def test_an_error_page_names_no_area_by_number_even_in_its_output(self):
+        page = SimpleNamespace(body='Prose (Policy).\n\n```text output\nreason: kept (area 6)\n```\n', offset=2)
+        self.assertEqual(docs.numbered_in_error_page(page), [(6, 'area 6')])
+
     def test_an_id_stands_after_a_heading(self):
         found = ' '.join(self.problems(two=AREA_TWO + '\n<!-- topic: stray -->\n'))
         self.assertIn('a topic ID belongs on the line after', found)

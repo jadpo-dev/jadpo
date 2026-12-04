@@ -28,7 +28,7 @@ error: `field_encryption_key:` reads `session_key`, which isn't an `EncryptionKe
   |
 6 |     field_encryption_key: config.session_key
   |                           ^^^^^^^^^^^^^^^^^^ `session_key` is `SigningKey`
-  reason: Encrypted fields are sealed with an `EncryptionKey` setting: 32 random bytes, written as 43 Base64url characters, and replaced by moving the old value to the variable with `_PREVIOUS` after its name (area 10). A `SigningKey` is text of any length, so it isn't one.
+  reason: Encrypted fields are sealed with an `EncryptionKey` setting: 32 random bytes, written as 43 Base64url characters, and replaced by moving the old value to the variable with `_PREVIOUS` after its name (Configuration). A `SigningKey` is text of any length, so it isn't one.
   next: Declare `session_key: EncryptionKey` in `config.jadpo` (agent)
   rule: data.field_encryption_key_invalid
   help: https://jadpo.dev/docs/errors/data.field_encryption_key_invalid

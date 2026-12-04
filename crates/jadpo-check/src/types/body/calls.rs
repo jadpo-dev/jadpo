@@ -2023,7 +2023,7 @@ impl Body<'_> {
                     "Pass a value whose type has `min: 0`, building it where a negative one is handled",
                 ),
                 jadpo_std::Op::GeoWithin => (
-                    "is how far apart the two points may be (area 20, \"Operations\")",
+                    "is how far apart the two points may be (Geospatial, \"Operations\")",
                     "Pass a length whose type has `min: 0metre`, or a length written out",
                 ),
                 jadpo_std::Op::DecimalPower => (
@@ -2395,11 +2395,11 @@ impl Body<'_> {
                 .join(" or ")
         };
         let why = if accepts == [jadpo_std::standard::geo::POINT] {
-            "measures between points only: from a point to a line or a polygon is a further geodesic algorithm, left out until a scenario needs it (area 20, question 10)"
+            "measures between points only: from a point to a line or a polygon is a further geodesic algorithm, left out until a scenario needs it (Geospatial)"
         } else if any_geometry {
-            "compares shapes, each a `Point`, a `LineString`, a `Polygon`, one of the three multi-part geometries, or a `Geometry` holding one (area 20, \"Operations\")"
+            "compares shapes, each a `Point`, a `LineString`, a `Polygon`, one of the three multi-part geometries, or a `Geometry` holding one (Geospatial, \"Operations\")"
         } else {
-            "measures only those (area 20, \"Operations\"); a `Geometry` is matched first, to measure the shape it holds"
+            "measures only those (Geospatial, \"Operations\"); a `Geometry` is matched first, to measure the shape it holds"
         };
         let span = self.span(value);
         self.out.push(
@@ -2481,7 +2481,7 @@ impl Body<'_> {
                 )
                 .at(span, format!("this is `{ty}`"))
                 .reason(format!(
-                    "`{written}`'s `{name}` takes a `Point` here: {because}, and a distance from a point to a line or a polygon is a further geodesic algorithm, left out until a scenario needs it (area 20, question 10)."
+                    "`{written}`'s `{name}` takes a `Point` here: {because}, and a distance from a point to a line or a polygon is a further geodesic algorithm, left out until a scenario needs it (Geospatial)."
                 ))
                 .next("Pass a `Point` here, or compare the shape with a `Polygon`"),
             );

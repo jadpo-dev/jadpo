@@ -314,7 +314,7 @@ impl Project {
             Ok(Some(url)) => Ok((store, url)),
             Ok(None) => Err(Reply::failed(arguments(
                 format!("`jadpo schedules` needs the address of the database `{store}`"),
-                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (area 10), and `--url` names a database directly.".to_string(),
+                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (Configuration), and `--url` names a database directly.".to_string(),
                 "Run `jadpo config set <the connection's setting>`, start `jadpo dev`, or add `--url postgresql://…`".to_string(),
             ))),
             Err(reply) => Err(reply),

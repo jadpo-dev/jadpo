@@ -993,7 +993,7 @@ fn help_with_a_rule_prints_its_page_offline() {
     assert!(
         output
             .stdout
-            .starts_with("import.unused, area 1, an agent can fix it\nA `use` line brings in something the file doesn't use.\n\nWhy Jadpo refuses it\n"),
+            .starts_with("import.unused, Project layout and modules, an agent can fix it\nA `use` line brings in something the file doesn't use.\n\nWhy Jadpo refuses it\n"),
         "the rule, its facts and summary, then the page's reason: {}",
         output.stdout
     );

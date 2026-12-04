@@ -149,7 +149,7 @@ fn not_read(capability: &str, span: Span, folder: &str) -> Diagnostic {
     )
     .at(span, "decided, not built")
     .reason(format!(
-        "Area 11 lets a package fill `{capability}` with `provides/{capability}.jadpo`, but nothing reads that mapping yet: only `email`'s, `receiving`'s, `search`'s, `publishing`'s, `documents`'s, `ai`'s and `bot_check`'s are read. Accepted, it would never be used."
+        "A package may fill `{capability}` with `provides/{capability}.jadpo` (External services), but nothing reads that mapping yet: only `email`'s, `receiving`'s, `search`'s, `publishing`'s, `documents`'s, `ai`'s and `bot_check`'s are read. Accepted, it would never be used."
     ))
     .next(format!(
         "Leave `{folder}/provides/{capability}.jadpo` out for now; the package's own operations can still be called"

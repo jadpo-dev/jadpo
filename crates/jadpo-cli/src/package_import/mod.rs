@@ -59,7 +59,7 @@ pub(crate) fn import(call: &Call) -> Reply {
                 &rule::TOOLCHAIN_NOT_BUILT_YET,
                 format!("Importing `{format}` isn't built yet"),
             )
-            .reason("Area 11 decides importers for Smithy, Postman collections, HAR captures and TypeScript definitions; this compiler reads OpenAPI only.")
+            .reason("The language decides importers (External services) for Smithy, Postman collections, HAR captures and TypeScript definitions; this compiler reads OpenAPI only.")
             .next("Import the provider's OpenAPI document, or write the package from its documentation"),
         );
     }
