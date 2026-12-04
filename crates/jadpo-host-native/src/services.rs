@@ -5,13 +5,24 @@
 //! pull an image, make a network and start a container, and leaves
 //! pulling, isolation and restart policies to it.
 //!
-//! Every container is created with the three settings Jadpo always
+//! Every container is created with the four settings Jadpo always
 //! applies: no way out of the machine (its network is a bridge with no
 //! address translation, so nothing beyond the machine answers it), never
-//! privileged (and no new privileges inside it), and none of the host's
-//! disk (no binds, mounts or volumes from elsewhere). Its port is
+//! privileged (and no new privileges inside it), none of the host's
+//! disk (no binds, mounts or volumes from elsewhere), and no raw sockets
+//! (`NET_RAW` dropped), so a service can't send as another's address,
+//! which the egress gateway trusts. Its port is
 //! published on the loopback address, at a port the engine picks, which is
 //! the address the connection is handed.
+//!
+//! A service granted hosts (`outbound:`) reaches them, and nothing else,
+//! through the egress gateway (chunk K11c): two containers of the image
+//! each Jadpo release builds and pins ([`gateway_image`]). The gateway is
+//! on the app's network, holding the granted names there as aliases and
+//! answering the services' DNS, and on a network of its own with a way
+//! out, where the second, its way out, connects to the hosts
+//! ([`GatewaySpec`]). Each service granted hosts asks the gateway for
+//! every name the engine's DNS doesn't know.
 //!
 //! The client speaks HTTP/1.1 over the engine's Unix socket, or plain TCP
 //! when `DOCKER_HOST` names one, one connection per request.
@@ -150,6 +161,82 @@ pub struct ServiceSpec {
     /// The service's name on that network: its connection's.
     pub alias: String,
     pub labels: BTreeMap<String, String>,
+    /// The hosts its connection's `outbound:` grants it, reached through
+    /// the egress gateway.
+    pub outbound: Vec<String>,
+}
+
+/// Where the egress gateway's image comes from: `JADPO_GATEWAY_IMAGE`,
+/// for a registry's mirror or an image built from this repository, else
+/// the image this Jadpo's release published, at its own version.
+pub fn gateway_image(var: &dyn Fn(&str) -> Option<String>) -> String {
+    var("JADPO_GATEWAY_IMAGE")
+        .filter(|image| !image.trim().is_empty())
+        .unwrap_or_else(|| GATEWAY_RELEASED.to_string())
+}
+
+/// The gateway image this Jadpo's release published.
+pub const GATEWAY_RELEASED: &str = concat!("ghcr.io/jadpo-dev/gateway:", env!("CARGO_PKG_VERSION"));
+
+/// The egress gateway of one app's network: who it lets reach what.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GatewaySpec {
+    pub image: String,
+    /// The app's network, where the services are.
+    pub network: String,
+    pub labels: BTreeMap<String, String>,
+    /// The hosts granted to each service, by its container's name.
+    pub grants: BTreeMap<String, Vec<String>>,
+}
+
+impl GatewaySpec {
+    /// The gateway's container, on the app's network. Two dashes keep it
+    /// from any connection's container, `<network>-<connection>`.
+    pub fn gateway(&self) -> String {
+        format!("{}--gateway", self.network)
+    }
+
+    /// Its way out's container, on the egress network alone.
+    pub fn way_out(&self) -> String {
+        format!("{}--way-out", self.network)
+    }
+
+    /// The network with a way out.
+    pub fn egress(&self) -> String {
+        format!("{}--egress", self.network)
+    }
+
+    /// Each service's grant as the gateway takes it,
+    /// `<container>=<host>[,<host>...]`.
+    pub fn grants(&self) -> Vec<String> {
+        self.grants
+            .iter()
+            .map(|(container, hosts)| format!("{container}={}", hosts.join(",")))
+            .collect()
+    }
+
+    /// The gateway's command.
+    pub fn gateway_command(&self) -> Vec<String> {
+        let mut command = vec!["--through".to_string(), self.way_out()];
+        command.extend(self.grants());
+        command
+    }
+
+    /// Its way out's command.
+    pub fn way_out_command(&self) -> Vec<String> {
+        let mut command = vec!["--from".to_string(), self.gateway()];
+        command.extend(self.grants());
+        command
+    }
+
+    /// Every host granted, once each, in order: the gateway's names on
+    /// the app's network.
+    pub fn hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = self.grants.values().flatten().cloned().collect();
+        hosts.sort();
+        hosts.dedup();
+        hosts
+    }
 }
 
 /// A request's answer: its status and body.
@@ -173,12 +260,35 @@ impl Engine {
         }
         let pinned = jadpo_std::services::pinned(image)
             .ok_or_else(|| EngineError(format!("`{image}` isn't pinned by its digest")))?;
+        self.pull(image, &pinned.repository, &pinned.digest)
+    }
+
+    /// Makes sure the engine holds the gateway's image, `image`, pulling
+    /// it by its digest when it has one and else by its tag, the
+    /// release's version.
+    pub fn ensure_gateway_image(&self, image: &str) -> Result<(), EngineError> {
+        let held = self.send("GET", &format!("/images/{image}/json"), None, SHORT)?;
+        if held.status == 200 {
+            return Ok(());
+        }
+        if let Some(pinned) = jadpo_std::services::pinned(image) {
+            return self.pull(image, &pinned.repository, &pinned.digest);
+        }
+        let last = image.rfind('/').map_or(0, |at| at + 1);
+        let (repository, tag) = match image[last..].rfind(':') {
+            Some(at) => (&image[..last + at], &image[last + at + 1..]),
+            None => (image, "latest"),
+        };
+        self.pull(image, repository, tag)
+    }
+
+    fn pull(&self, image: &str, repository: &str, tag: &str) -> Result<(), EngineError> {
         let pulled = self.send(
             "POST",
             &format!(
                 "/images/create?fromImage={}&tag={}",
-                escape(&pinned.repository),
-                escape(&pinned.digest)
+                escape(repository),
+                escape(tag)
             ),
             None,
             PULL,
@@ -231,6 +341,34 @@ impl Engine {
         }
     }
 
+    /// Makes sure the gateway's network with a way out exists: a plain
+    /// bridge, whose address translation reaches beyond the machine, that
+    /// only the gateway and its way out are on. Whether it made it.
+    pub fn ensure_egress_network(
+        &self,
+        name: &str,
+        labels: &BTreeMap<String, String>,
+    ) -> Result<bool, EngineError> {
+        let held = self.send("GET", &format!("/networks/{name}"), None, SHORT)?;
+        if held.status == 200 {
+            return Ok(false);
+        }
+        let body = serde_json::json!({
+            "Name": name,
+            "Driver": "bridge",
+            "CheckDuplicate": true,
+            "Internal": false,
+            "Attachable": false,
+            "Labels": labels,
+        });
+        let made = self.send("POST", "/networks/create", Some(&body.to_string()), SHORT)?;
+        match made.status {
+            200 | 201 => Ok(true),
+            409 => Ok(false),
+            _ => Err(refused("making the gateway's network", &made)),
+        }
+    }
+
     /// Removes a network; one already gone is no error.
     pub fn remove_network(&self, name: &str) -> Result<(), EngineError> {
         let removed = self.send("DELETE", &format!("/networks/{name}"), None, SHORT)?;
@@ -242,9 +380,13 @@ impl Engine {
 
     /// Starts `spec` afresh, replacing a container of its name left from
     /// before, and gives the loopback address its port was published at.
-    pub fn run(&self, spec: &ServiceSpec) -> Result<String, EngineError> {
+    /// `dns` is the gateway's address, for a service granted hosts: the
+    /// engine's DNS asks it for every name the engine doesn't know, so
+    /// the service learns no name beyond the machine but those granted.
+    pub fn run(&self, spec: &ServiceSpec, dns: Option<&str>) -> Result<String, EngineError> {
         self.remove(&spec.name)?;
         let port = format!("{}/tcp", spec.port);
+        let dns: Vec<&str> = dns.into_iter().collect();
         let body = serde_json::json!({
             "Image": spec.image,
             "Labels": spec.labels,
@@ -252,6 +394,7 @@ impl Engine {
             "HostConfig": {
                 "Privileged": false,
                 "SecurityOpt": ["no-new-privileges:true"],
+                "CapDrop": ["NET_RAW"],
                 "Binds": [],
                 "Mounts": [],
                 "VolumesFrom": [],
@@ -259,6 +402,7 @@ impl Engine {
                 "PortBindings": { &port: [{ "HostIp": "127.0.0.1", "HostPort": "" }] },
                 "PublishAllPorts": false,
                 "RestartPolicy": { "Name": "no" },
+                "Dns": dns,
             },
             "NetworkingConfig": {
                 "EndpointsConfig": { &spec.network: { "Aliases": [spec.alias] } }
@@ -319,6 +463,153 @@ impl Engine {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    /// Starts the gateway `spec` describes, and its way out, afresh, and
+    /// gives the gateway's address on the app's network. Both are on the
+    /// egress network, which the way out alone reaches the hosts through;
+    /// the gateway is on the app's network too, holding every granted
+    /// name there. Each has every capability dropped, a read-only disk, no
+    /// new privileges and forwarding off, so neither routes a packet; the
+    /// gateway may listen on ports 53, 80 and 443 as the image's user.
+    pub fn run_gateway(&self, spec: &GatewaySpec) -> Result<String, EngineError> {
+        self.remove(&spec.gateway())?;
+        self.remove(&spec.way_out())?;
+        let egress = spec.egress();
+        let create = |name: &str, command: &[String], low_ports: bool| {
+            let mut sysctls = serde_json::Map::new();
+            sysctls.insert("net.ipv4.ip_forward".to_string(), "0".into());
+            if low_ports {
+                sysctls.insert(
+                    "net.ipv4.ip_unprivileged_port_start".to_string(),
+                    "0".into(),
+                );
+            }
+            let body = serde_json::json!({
+                "Image": spec.image,
+                "Cmd": command,
+                "Labels": spec.labels,
+                "HostConfig": {
+                    "Privileged": false,
+                    "SecurityOpt": ["no-new-privileges:true"],
+                    "CapDrop": ["ALL"],
+                    "ReadonlyRootfs": true,
+                    "Binds": [],
+                    "Mounts": [],
+                    "VolumesFrom": [],
+                    "NetworkMode": egress,
+                    "Sysctls": sysctls,
+                    "RestartPolicy": { "Name": "no" },
+                },
+                "NetworkingConfig": { "EndpointsConfig": { &egress: {} } },
+            });
+            let created = self.send(
+                "POST",
+                &format!("/containers/create?name={}", escape(name)),
+                Some(&body.to_string()),
+                SHORT,
+            )?;
+            if matches!(created.status, 200 | 201) {
+                Ok(())
+            } else {
+                Err(refused("creating the gateway's container", &created))
+            }
+        };
+        create(&spec.way_out(), &spec.way_out_command(), false)?;
+        create(&spec.gateway(), &spec.gateway_command(), true)?;
+        let joined = serde_json::json!({
+            "Container": spec.gateway(),
+            "EndpointConfig": { "Aliases": spec.hosts() },
+        });
+        let connected = self.send(
+            "POST",
+            &format!("/networks/{}/connect", spec.network),
+            Some(&joined.to_string()),
+            SHORT,
+        )?;
+        if !matches!(connected.status, 200 | 201 | 204) {
+            return Err(refused(
+                "joining the gateway to the app's network",
+                &connected,
+            ));
+        }
+        for name in [spec.way_out(), spec.gateway()] {
+            let started = self.send("POST", &format!("/containers/{name}/start"), None, SHORT)?;
+            if !matches!(started.status, 204 | 304) {
+                return Err(refused("starting the gateway", &started));
+            }
+        }
+        let deadline = Instant::now() + READY;
+        loop {
+            match self.gateway_state(spec)? {
+                GatewayState::Running(address) => return Ok(address),
+                GatewayState::Stopped(why) => return Err(EngineError(why)),
+                GatewayState::Starting if Instant::now() > deadline => {
+                    return Err(EngineError(
+                        "the gateway wasn't ready within a minute".to_string(),
+                    ));
+                }
+                GatewayState::Starting => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+
+    /// The gateway's address on the app's network when it and its way out
+    /// are running as `spec` says, as `docker compose up` with the file
+    /// `jadpo build` writes leaves them.
+    pub fn gateway_running(&self, spec: &GatewaySpec) -> Result<Option<String>, EngineError> {
+        Ok(match self.gateway_state(spec)? {
+            GatewayState::Running(address) => Some(address),
+            _ => None,
+        })
+    }
+
+    fn gateway_state(&self, spec: &GatewaySpec) -> Result<GatewayState, EngineError> {
+        let (Some(gateway), Some(way_out)) = (
+            self.inspect(&spec.gateway())?,
+            self.inspect(&spec.way_out())?,
+        ) else {
+            return Ok(GatewayState::Stopped(
+                "the gateway's containers are gone".to_string(),
+            ));
+        };
+        let wanted = |inspected: &Inspected, command: &[String]| {
+            inspected.image == spec.image && inspected.command == command
+        };
+        if !wanted(&gateway, &spec.gateway_command()) || !wanted(&way_out, &spec.way_out_command())
+        {
+            return Ok(GatewayState::Stopped(
+                "the gateway's containers run something else".to_string(),
+            ));
+        }
+        for inspected in [&gateway, &way_out] {
+            if !inspected.running && inspected.status == "exited" {
+                return Ok(GatewayState::Stopped(format!(
+                    "the gateway stopped, with exit code {}",
+                    inspected
+                        .exit_code
+                        .map_or_else(String::new, |code| code.to_string())
+                )));
+            }
+        }
+        Ok(
+            match (
+                gateway.running && way_out.running,
+                gateway.addresses.get(&spec.network),
+            ) {
+                (true, Some(address)) if !address.is_empty() => {
+                    GatewayState::Running(address.clone())
+                }
+                _ => GatewayState::Starting,
+            },
+        )
+    }
+
+    /// Removes the gateway and its way out; those already gone are no
+    /// error.
+    pub fn remove_gateway(&self, spec: &GatewaySpec) -> Result<(), EngineError> {
+        self.remove(&spec.gateway())?;
+        self.remove(&spec.way_out())
     }
 
     /// The container `spec` names when it is already running its image,
@@ -387,6 +678,29 @@ impl Engine {
                 .map(str::to_string),
             started_at: text("/State/StartedAt"),
             image: text("/Config/Image").unwrap_or_default(),
+            command: value
+                .pointer("/Config/Cmd")
+                .and_then(serde_json::Value::as_array)
+                .map(|command| {
+                    command
+                        .iter()
+                        .filter_map(|part| part.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            addresses: value
+                .pointer("/NetworkSettings/Networks")
+                .and_then(serde_json::Value::as_object)
+                .map(|networks| {
+                    networks
+                        .iter()
+                        .filter_map(|(network, endpoint)| {
+                            let address = endpoint.get("IPAddress")?.as_str()?;
+                            Some((network.clone(), address.to_string()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             ports,
         }))
     }
@@ -661,8 +975,21 @@ pub struct Inspected {
     pub started_at: Option<String>,
     /// The image it runs, as it was created with.
     pub image: String,
+    /// The command it was created with.
+    pub command: Vec<String>,
+    /// Its address on each network it is on.
+    pub addresses: BTreeMap<String, String>,
     /// Each port published, `3000/tcp`, and the port on the machine.
     pub ports: Vec<(String, String)>,
+}
+
+/// How the gateway and its way out stand.
+enum GatewayState {
+    /// Both running: the gateway's address on the app's network.
+    Running(String),
+    Starting,
+    /// Gone, stopped or running something else, and why.
+    Stopped(String),
 }
 
 impl Inspected {

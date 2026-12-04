@@ -135,7 +135,9 @@ impl DevServices {
                         *name == connection
                             && self.accepted_now(name, &want.image, &accepted)
                             && supervisor.wanted(name).is_some_and(|held| {
-                                held.spec.image == want.image && held.spec.port == want.port
+                                held.spec.image == want.image
+                                    && held.spec.port == want.port
+                                    && held.spec.outbound == want.outbound
                             })
                     });
                 if !keep {
@@ -143,8 +145,48 @@ impl DevServices {
                 }
             }
         }
+        // Those to start now, all asked for at once, so the gateway starts
+        // once with every grant.
+        let starting: Vec<Wanted> = wanted
+            .iter()
+            .filter(|(connection, _, plan)| {
+                !fake.contains(connection)
+                    && self.accepted_now(connection, &plan.image, &accepted)
+                    && self
+                        .supervisor
+                        .as_ref()
+                        .is_none_or(|supervisor| supervisor.wanted(connection).is_none())
+            })
+            .map(|(connection, package, plan)| Wanted {
+                connection: connection.clone(),
+                package: package.clone(),
+                spec: ServiceSpec {
+                    name: format!("{}-{connection}", self.network),
+                    image: plan.image.clone(),
+                    port: plan.port,
+                    network: self.network.clone(),
+                    alias: connection.clone(),
+                    labels: self.labels(Some(connection)),
+                    outbound: plan.outbound.clone(),
+                },
+            })
+            .collect();
+        let mut started: BTreeMap<String, Result<String, (String, String)>> = BTreeMap::new();
+        if !starting.is_empty() {
+            let names: Vec<String> = starting
+                .iter()
+                .map(|want| want.connection.clone())
+                .collect();
+            let answers = self.supervisor().want_all(starting);
+            for (connection, answer) in names.into_iter().zip(answers) {
+                started.insert(
+                    connection,
+                    answer.map_err(|refusal| (refusal.code, refusal.message)),
+                );
+            }
+        }
         let mut shown = Vec::new();
-        for (connection, package, plan) in wanted {
+        for (connection, _, plan) in wanted {
             let mut entry = Shown {
                 connection: connection.clone(),
                 image: plan.image.clone(),
@@ -162,8 +204,7 @@ impl DevServices {
                 ));
             } else {
                 let supervisor = self.supervisor();
-                let held = supervisor.wanted(&connection).is_some();
-                let started = if held {
+                let answer = started.remove(&connection).unwrap_or_else(|| {
                     supervisor
                         .brief(&connection)
                         .map_err(|refusal| (refusal.code, refusal.message))
@@ -174,24 +215,17 @@ impl DevServices {
                             }
                             _ => Ok(status.address.unwrap_or_default()),
                         })
-                } else {
-                    supervisor
-                        .want(Wanted {
-                            connection: connection.clone(),
-                            package,
-                            spec: ServiceSpec {
-                                name: format!("{}-{connection}", self.network),
-                                image: plan.image.clone(),
-                                port: plan.port,
-                                network: self.network.clone(),
-                                alias: connection.clone(),
-                                labels: self.labels(Some(&connection)),
-                            },
-                        })
-                        .map_err(|refusal| (refusal.code, refusal.message))
-                };
-                match started {
-                    Ok(address) => entry.address = Some(address),
+                });
+                match answer {
+                    Ok(address) => {
+                        entry.address = Some(address);
+                        // Running, but reaching none of its hosts while its
+                        // gateway is down.
+                        entry.alert = supervisor
+                            .brief(&connection)
+                            .ok()
+                            .and_then(|status| status.alert);
+                    }
                     Err((code, message)) if code == "no_engine" => {
                         entry.state = State::NoEngine;
                         entry.alert = Some(format!(
@@ -204,19 +238,6 @@ impl DevServices {
                         entry.alert = Some(message);
                     }
                 }
-            }
-            // A host granted to it isn't reached yet: the service reaches
-            // nothing beyond the machine.
-            if entry.state == State::Running && !plan.outbound.is_empty() && entry.alert.is_none() {
-                let hosts: Vec<String> = plan
-                    .outbound
-                    .iter()
-                    .map(|host| format!("`{host}`"))
-                    .collect();
-                entry.alert = Some(format!(
-                    "`{connection}`'s service can't reach {} yet: Jadpo doesn't route the hosts `outbound:` grants, so it reaches nothing beyond this machine",
-                    crate::package::and_list(&hosts)
-                ));
             }
             shown.push(entry);
         }
@@ -249,6 +270,9 @@ impl DevServices {
             Options {
                 poll: POLL,
                 relay: false,
+                gateway_image: jadpo_host_native::services::gateway_image(&|name| {
+                    self.env.var(name).map(str::to_string)
+                }),
             },
             |_| {},
         ));

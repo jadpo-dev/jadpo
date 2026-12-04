@@ -510,6 +510,13 @@ needs, or use a local clone with a file-reading coding agent.
     stores, which needs no token: the Marketplace publisher `jadpo` has a
     trusted publishing policy for `vscode-extension.yml`, and the Open VSX
     namespace `jadpo` a trusted publisher for it.
+  - The egress gateway's container image (`deploy/gateway/`), which a
+    service run by Jadpo reaches its granted hosts through, is built for
+    amd64 and arm64 and tested with the release's own `jadpo` on each
+    release and on each pre-release's tag, and pushed to
+    `ghcr.io/jadpo-dev/gateway` at the release's version, the one that
+    `jadpo` runs, while the repository variable `JADPO_GATEWAY_PUBLISH` is
+    `on`, with the workflow's own token.
   - The verifier's container image (`deploy/verifier/`) is built and tested
     on each release and on each pre-release's tag (`v0.5.0-rc.1`), and
     pushed to `ghcr.io/jadpo-dev/verifier` while the repository variable

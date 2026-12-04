@@ -496,11 +496,14 @@ Jadpo through its capability, as documents would use Gotenberg.
   grants them (`outbound: [...]`), and a new grant is a new outside host,
   which needs a person's acceptance (`NetworkChange.host_added`). Until
   then `jadpo check` names the hosts asked for and the line that grants
-  them.
-- **Three settings Jadpo always applies** when it creates a container: no
-  outbound network unless granted, never privileged, and no access to the
-  host's disk. Jadpo creates the containers itself, so there is no
-  configuration to audit.
+  them. A granted host is reached through the app's egress gateway, and
+  nothing else is ([How a service reaches the hosts it is
+  granted](#how-a-service-reaches-the-hosts-it-is-granted)).
+- **Four settings Jadpo always applies** when it creates a container: no
+  outbound network unless granted, never privileged, no access to the
+  host's disk, and no raw sockets, so one service can't fake another's
+  address on the app's network and borrow its grants. Jadpo creates the
+  containers itself, so there is no configuration to audit.
 - **Reaching a service.** A package says only the port its service listens
   on inside its container, so two packages can both use 3000. Jadpo gives
   each app a private network that only it and its services are on, and
@@ -545,12 +548,14 @@ gives each service's address or why it isn't running, with `--json` a
 `services` list of each one's `connection`, `image`, `state` (`running`,
 `waiting`, `no_engine`, `faked` or `failed`), `address` and `alert`.
 
-The three settings are applied to every container it creates: the
+The four settings are applied to every container it creates: the
 network is a bridge with no address translation, so nothing beyond the
 machine answers the service, while its published port still answers on
 the machine; the container is never privileged and gains no new
-privileges; and it has no binds, mounts or volumes from elsewhere, so
-none of the machine's disk.
+privileges; it has no binds, mounts or volumes from elsewhere, so
+none of the machine's disk; and it has no `NET_RAW` capability, so it
+can't send packets with another container's address, which the egress
+gateway goes by.
 
 A service starts only once its image is accepted: an image the default
 branch's network record runs, or one an acceptance lists as
@@ -573,7 +578,7 @@ started, and the network: a service holds no data.
 deployable whose connections run services: each service as the deployable
 starts it, its image pinned by digest, on the deployable's own network,
 `jadpo-<app>-<deployable>`, as the container `jadpo-<app>-<deployable>-
-<connection>`, with the three settings and its port published on
+<connection>`, with the four settings and its port published on
 `127.0.0.1` at a port the engine picks. The names are the app's and the
 deployable's as a Worker's are ([A Workers
 deployable](14-tooling.md#a-workers-deployable)), so two apps on one server
@@ -598,7 +603,9 @@ has stopped serving, it removes the containers it started and the network.
 
 It logs what it does as `service.started`, `service.restarted` (with
 `restarts`, `exit_code` and `why`: `exited`, `unhealthy`, `removed` or
-`asked`), `service.failed` and `service.stopped`, and each line a service
+`asked`), `service.failed` and `service.stopped`, its egress gateway's
+`gateway.started` (with `address`, `hosts` and `adopted`) and
+`gateway.failed` (with `message`), and each line a service
 writes as `service.output` with its `service`, `stream` and `line`; all of
 them go with the app's OpenTelemetry logs when `telemetry:` sends them
 ([What it logs](14-tooling.md#what-it-logs)). A call to a service is a
@@ -622,11 +629,51 @@ to run, under someone else's care, judged as any provider for erasure.
 The same `host:` on a native deployable's connection points it at a
 service run elsewhere.
 
-### Not built yet
+### How a service reaches the hosts it is granted
 
-A service reaches none of the hosts `outbound:` grants it: it reaches
-nothing beyond the machine, in `jadpo dev` and a deployable alike, and
-`jadpo dev` says so. How a grant will be routed is still to be decided.
+A service reaches the hosts its connection's `outbound:` grants, by name
+on ports 80 and 443, and nothing else, through the app's *egress
+gateway*: two containers of an image each Jadpo release builds and
+publishes, `ghcr.io/jadpo-dev/gateway` at the release's version, as it
+does the verifier's. The service needs no proxy setting: it looks a
+granted name up and connects, as it would anywhere.
+
+- **The gateway** is on the app's network and holds every granted name
+  there, so the engine's DNS gives the gateway's address for each of
+  them. It is also the DNS of each service granted hosts, answering the
+  granted names with its address and any other name as one that doesn't
+  exist, so no other name is looked up beyond the machine. On port 443 it
+  reads the name a TLS connection asks for from its first message and
+  passes the connection through untouched, so TLS stays between the
+  service and the host; on port 80 it reads the request's `Host`.
+- **It checks who asks.** A connection is passed on only when the service
+  it comes from, told by its address on the app's network, is granted the
+  host it names. One service can't use another's grant, and a request
+  with no name, another port, or an address in place of a name is closed.
+- **Its way out** is on a network of its own with a way out,
+  `<network>--egress`, which the gateway is on too, and it is the only
+  container that connects beyond the machine. It takes connections from
+  the gateway alone, looks the host up as the machine does, and connects
+  only to its public addresses, never to this machine, its network or a
+  cloud's metadata address, so a granted name can't be pointed back
+  inside.
+- **Neither holds anything.** Both are a single program of Jadpo's with
+  no shell, started with every capability dropped, a read-only disk, no
+  new privileges and forwarding off, so neither routes a packet. Each
+  says what it refused on its output.
+
+`jadpo dev` and a native deployable start the gateway before the first
+service granted hosts, as `<network>--gateway` and `<network>--way-out`,
+start it again when it stops and afresh when the grants change, and
+remove it, and its network, with the services. `JADPO_GATEWAY_IMAGE` names
+another image, a registry's mirror or one built from Jadpo's repository.
+A gateway that can't start leaves its services running, reaching none of
+their hosts, and `jadpo dev`'s alert or the deployable's `gateway.failed`
+says why. The Compose file `jadpo build` writes runs the gateway too; the
+one thing it can't say is a service's DNS, which the deployable sets to
+the gateway's address, so a service Compose starts finds its granted
+names the same way but isn't refused other names, which still lead
+nowhere.
 
 ## Kinds of package
 <!-- topic: kinds-of-package -->
@@ -10629,7 +10676,7 @@ package's name, as its types are.
 | The `documents` capability through a package: `provides/documents.jadpo` and its suite ([How a package provides a capability](#how-a-package-provides-a-capability)) | Partly built: a PDF read from a `Bytes` field of a JSON answer. Not built yet: a provider whose answer is the PDF itself, as Gotenberg's is. |
 | Package actions, subscribers, recipes and polls | Built. |
 | Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
-| Services (`runs:`) | Partly built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)); `jadpo build` writing a native deployable's `compose.yaml`, the deployable starting its services before it listens, using one Compose already runs, supervising them, starting one that stops again and removing what it started, its services' output and what it did in its log and OpenTelemetry logs, `jadpo services` asking `jadpo dev` or a deployable through its control socket, and a Workers connection's `host:` for one ([How a native deployable runs its services](#how-a-native-deployable-runs-its-services), [Services on Workers](#services-on-workers)). Not built yet: a service reaching the hosts `outbound:` grants. |
+| Services (`runs:`) | Built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)); `jadpo build` writing a native deployable's `compose.yaml`, the deployable starting its services before it listens, using one Compose already runs, supervising them, starting one that stops again and removing what it started, its services' output and what it did in its log and OpenTelemetry logs, `jadpo services` asking `jadpo dev` or a deployable through its control socket, and a Workers connection's `host:` for one ([How a native deployable runs its services](#how-a-native-deployable-runs-its-services), [Services on Workers](#services-on-workers)). and each service reaching the hosts `outbound:` grants, and nothing else, through the app's egress gateway ([How a service reaches the hosts it is granted](#how-a-service-reaches-the-hosts-it-is-granted)). |
 | OAuth grants | Partly built: `credential: OAuthGrant { }` on a connection, a package's `oauth:` and each operation's `scope:`, `application { grants: { encryption_key: } }`, `jadpo_grants`, and the generated `start`, `callback` and `disconnect` routes, the `state` kept on the server and PKCE, the `update` grant on the owner, revocation at the provider retried by the tick, and erasure, and any other deletion of an owner's record, its cascades included, deleting and revoking its grants; `GET /connections/<name>/status`, whether an owner is connected, under its `read` grant and never giving a token; calling with a grant, `on_behalf_of:` naming the owner, its access token renewed before it expires and once when the provider refuses it, once however many calls race, a rotated refresh token kept, `grant_missing` and `grant_revoked` mapped at the call, and a grant that can act no longer ended with a `GrantRevoked` event; a package's action called through a grant; the disconnection's operation, `<connection>.disconnect(on_behalf_of:)`; `jadpo dev grants add` and a test's `grants:`, interpreted and compiled; a call whose scope the connection doesn't ask for and one that names no owner are errors ("Calling with a grant"). Not built yet: walking a provider's list through a grant with `batches.each`, which is `toolchain.not_built_yet`. |
 | A release's facts and change record in `jadpo package check` and `show`, the previous release's examples and tests run against the new code, and `jadpo package verify` with the fingerprints ([How they are worked out](#how-a-releases-facts-change-record-and-fingerprints-are-worked-out)) | Built. |
 | [The verifier](#the-verifier): `jadpo package verify --serve`, its sandbox, the check of a commit's files and size, and its container image | Built, and running for the registry on Cloudflare Containers. |

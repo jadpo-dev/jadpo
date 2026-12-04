@@ -4058,7 +4058,8 @@ The binary is `build/target/app/app`, and each API's OpenAPI document and
 It is built without the runtime's `testing` feature.
 
 A deployable whose connections run services gets `compose.yaml` beside
-its binary too: each service as the deployable starts it, for an operator
+its binary too: each service as the deployable starts it, and the egress
+gateway when one is granted hosts, for an operator
 who runs containers with Compose ([How a native deployable runs its
 services](11-integrations.md#how-a-native-deployable-runs-its-services)).
 The screen's `services` line names them and `compose` gives the file;

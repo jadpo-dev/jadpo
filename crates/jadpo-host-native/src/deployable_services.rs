@@ -108,6 +108,7 @@ pub fn start(
                         ),
                         ("dev.jadpo.connection".to_string(), connection.to_string()),
                     ]),
+                    outbound: service.outbound.clone(),
                 },
             })
         })
@@ -140,14 +141,18 @@ pub fn start(
         Options {
             poll: POLL,
             relay: true,
+            gateway_image: crate::services::gateway_image(&|name| std::env::var(name).ok()),
         },
         events,
     ));
     let mut started = Vec::new();
-    for want in wanted {
-        let connection = want.connection.clone();
-        let image = want.spec.image.clone();
-        let (state, address) = match supervisor.want(want) {
+    let described: Vec<(String, String)> = wanted
+        .iter()
+        .map(|want| (want.connection.clone(), want.spec.image.clone()))
+        .collect();
+    let answers = supervisor.want_all(wanted);
+    for ((connection, image), answer) in described.into_iter().zip(answers) {
+        let (state, address) = match answer {
             Ok(address) => ("running", Value::from(address)),
             Err(_) => ("failed", Value::Null),
         };
@@ -257,6 +262,20 @@ fn logged(event: &Event<'_>) -> (&'static str, Map<String, Value>) {
             fields.insert("stream".to_string(), Value::from(line.output.word()));
             fields.insert("line".to_string(), Value::from(line.text));
             "service.output"
+        }
+        Event::GatewayStarted {
+            address,
+            hosts,
+            adopted,
+        } => {
+            fields.insert("address".to_string(), Value::from(*address));
+            fields.insert("hosts".to_string(), Value::from(hosts.to_vec()));
+            fields.insert("adopted".to_string(), Value::from(*adopted));
+            "gateway.started"
+        }
+        Event::GatewayFailed { message } => {
+            fields.insert("message".to_string(), Value::from(*message));
+            "gateway.failed"
         }
     };
     (name, fields)
