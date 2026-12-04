@@ -321,17 +321,21 @@ sigstore-types = { version = "=0.15.1", default-features = false }
 p384 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 # TLS for the native host (jadpo-host-native only; chunk 8.1b): the one
 # stack every connection a deployable makes is secured with, rustls, so no
-# OpenSSL on the request path. `ring` is its cryptography: built with only
-# a C compiler, where aws-lc-rs wants a much larger C build for the
-# post-quantum key exchange it would add, which one provider value can
-# switch on later. No `logging`. `tokio-rustls` turns a driver's stream
-# into TLS (`Transport::upgrade`). The roots are Mozilla's, compiled in
-# (`webpki-roots`, CDLA-Permissive-2.0), not the platform's verifier: a
-# deployable checks a server the same way on every machine, a container
-# image with no CA bundle included, and a test can't pass because of what
-# a developer's keychain trusts.
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+# OpenSSL on the request path. Its cryptography is aws-lc-rs (AWS-LC, the
+# provider rustls itself defaults to), for the hybrid post-quantum key
+# exchange X25519MLKEM768, which `prefer-post-quantum` offers first, with
+# X25519, P-256 and P-384 for a server without it; `ring` has no ML-KEM.
+# AWS-LC builds with only a C compiler on every target Jadpo is released
+# for (`aws-lc-sys`'s `cc` builder, pregenerated bindings, and its
+# prebuilt NASM objects on Windows): no CMake, Go or Clang. No `logging`.
+# `tokio-rustls` turns a driver's stream into TLS (`Transport::upgrade`).
+# The roots are Mozilla's, compiled in (`webpki-roots`,
+# CDLA-Permissive-2.0), not the platform's verifier: a deployable checks a
+# server the same way on every machine, a container image with no CA
+# bundle included, and a test can't pass because of what a developer's
+# keychain trusts.
+rustls = { version = "=0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 webpki-roots = { version = "=1.0.10", default-features = false }
 # The disk driver's file system calls on Unix (jadpo-host-native only;
 # area 16, "The disk driver"; chunk B2): opening each folder and file
@@ -348,8 +352,9 @@ rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"
 # of our own would need.
 stats_alloc = "=0.1.10"
 # A test's own certificates (jadpo-host-native's tests only): an authority
-# and a server's certificate it signs, made as the test runs.
-rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring"] }
+# and a server's certificate it signs, made as the test runs, with the
+# same AWS-LC as rustls.
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "aws_lc_rs"] }
 # A calendar file read back by a parser Jadpo didn't write (jadpo-value's
 # tests only, area 19, "Calendar files"): ical-rs, Apache-2.0, whose only
 # dependency, thiserror, is already in the lock; its line reader unfolds

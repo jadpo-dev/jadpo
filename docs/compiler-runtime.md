@@ -2531,9 +2531,31 @@ HQ and in the passkey tests, beside `webauthn-rs`, their reference
 ("Passkeys", below). `crate_graph.rs` holds a native deployable's crates
 to it through `cargo tree` (normal and build edges, default features),
 and `tools/checks/deployable.py` reads a deployable's symbols for OpenSSL's and
-`webauthn-rs`'s. Its cryptography is `ring`, built with only
-a C compiler; aws-lc-rs would add the post-quantum key exchange for a
-far larger C build, and is one provider value away. Servers are checked
+`webauthn-rs`'s.
+
+Its cryptography is aws-lc-rs, rustls's default provider, chosen for its
+post-quantum key exchange. Every connection offers the hybrid
+X25519MLKEM768 first (rustls's `prefer-post-quantum`), so traffic
+recorded today can't be read later by a quantum computer that breaks
+X25519 alone, and falls back to X25519, P-256 or P-384 for a server that
+doesn't offer it (`crates/jadpo-host-native/tests/key_exchange.rs` holds
+both, against a server on this machine). `ring`, which has no ML-KEM,
+isn't linked. AWS-LC builds from C with the C compiler a native build
+already needs, through `aws-lc-sys`'s `cc` builder with pregenerated
+bindings and Windows's assembly prebuilt: no CMake, Go, NASM or Clang on
+any target `jadpo` is released for. It is compiled from source and
+linked statically, never a copy the build machine has installed (`jadpo
+build` sets `AWS_LC_SYS_USE_SYSTEM=0`). A Worker doesn't link rustls:
+its `fetch` and its sockets' `startTls()` are the platform's TLS, which
+Jadpo doesn't configure. `jadpo`'s own client for HQ is OpenSSL, and a
+release's, built in (`vendored-openssl`, OpenSSL 3.6), also offers
+X25519MLKEM768 first. What this doesn't cover: signatures stay
+classical, the certificates servers present and the RS256 and ES256 a
+deployable verifies (provider tokens, passkeys), and a native deployable
+serves plain HTTP, so TLS to it is whatever the deployment puts in front
+of it.
+
+Servers are checked
 against Mozilla's roots compiled in (`webpki-roots`), not the platform's
 verifier: a deployable trusts the same servers on every machine,
 container images without a CA bundle included, and a test can't pass on

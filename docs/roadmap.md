@@ -100,6 +100,7 @@ every test passing interpreted and compiled.
   (area 16, "What the binding promises").
   Rows: area 5, "PostgreSQL over TLS and through Hyperdrive"; area 16,
   "Rate limits".
+- [x] **PQ1 Post-quantum key exchange for outbound TLS**: "TLS through the transport" in [compiler-runtime](compiler-runtime.md).
 
 ## Phase 9 — Performance
 
