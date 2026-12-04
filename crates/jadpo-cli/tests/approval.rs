@@ -467,6 +467,20 @@ fn the_base_is_built_once_and_its_manifest_kept() {
     assert!(manifest.contains("\"route GET /books\""), "{manifest}");
     // The kept manifest is what the next report compares with.
     assert_eq!(report(&root), first);
+    // One kept by another binary of this version isn't used: two `jadpo`s of one
+    // version can build differently, so the base is built again.
+    fs::write(
+        &cached,
+        manifest.replace("route GET /books", "route GET /stale"),
+    )
+    .expect("written");
+    fs::write(
+        root.join(format!("build/before/{commit}/compiler")),
+        "another",
+    )
+    .expect("written");
+    assert_eq!(report(&root), first);
+    assert_eq!(fs::read_to_string(&cached).expect("cached"), manifest);
 }
 
 #[test]

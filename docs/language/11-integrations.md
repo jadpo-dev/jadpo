@@ -6604,16 +6604,271 @@ browser session's `origin:`.
 
 ### Calling with a grant
 
-Every call names whose grant it uses: `on_behalf_of: owner_id`, an id of the
-owner's entity that the action has loaded or been given. The caller of the
+Every call names whose grant it uses: `on_behalf_of: owner_id`, an id of the owner's entity that the action has loaded or been given. The caller of the
 route need not be the owner: a scheduled job acting for an organisation
-names the organisation. `grant_missing` and `grant_revoked` are failures the
-app maps, as the example maps both to `CalendarNotConnected`.
+names the organisation. `grant_missing` and `grant_revoked` are conditions
+the call raises, which its `attempt` maps to the app's own failures, of
+whatever kind suits; one the call doesn't map is a fault naming it.
 
-Tokens are refreshed for you: renewed before they expire, once when
-several calls race, and a rotated refresh token kept. A revoked grant
-gives `grant_revoked` and a `GrantRevoked` event, so the app can ask the
-owner to connect again.
+Here a team connects its calendar, and a schedule books the platform
+team's stand-up there each morning, through the team's grant:
+
+`domains/teams/actions/add_standup.jadpo`:
+
+```jadpo check project=grant-calls file=domains/teams/actions/add_standup.jadpo
+use app { calendar }
+use teams/entities { Team }
+use teams/failures { CalendarNotConnected }
+use shared/providers/google_calendar
+
+/// Adds tomorrow's stand-up to the team's calendar, through its grant.
+action add_standup(team_id: Team.id) fails CalendarNotConnected -> GoogleCalendar.AddedEvent {
+    var event: GoogleCalendar.NewEvent = GoogleCalendar.NewEvent {
+        summary: "Stand-up"
+    }
+    return attempt calendar.events.insert(event, on_behalf_of: team_id) {
+        grant_missing: CalendarNotConnected
+        grant_revoked: CalendarNotConnected
+    }
+}
+```
+
+`domains/teams/schedules/standups.jadpo`:
+
+```jadpo check project=grant-calls file=domains/teams/schedules/standups.jadpo
+use teams/actions { book_platform_standup }
+
+/// Books the platform team's stand-up each morning.
+schedule standups {
+    every: 1d
+    run: book_platform_standup()
+}
+```
+
+```jadpo check project=grant-calls file=app.jadpo hidden
+use teams/entities { Member, Team }
+
+application {
+    connections: {
+        calendar: {
+            package: GoogleCalendar.v3
+            domains: [teams]
+            environment: config.calendar_environment
+            credential: OAuthGrant {
+                owner: Team
+                client_id: config.google_client_id
+                client_secret: config.google_client_secret
+                scopes: ["calendar.events"]
+                return_to: "/settings/integrations"
+            }
+        }
+    }
+    grants: {
+        encryption_key: config.grant_encryption_key
+    }
+}
+
+principal {
+    user: {
+        subject: Member.email
+    }
+}
+```
+
+```jadpo check project=grant-calls file=config.jadpo hidden
+config {
+    calendar_environment: ProviderEnvironment {
+        default: ProviderEnvironment.sandbox
+    }
+    google_client_id: Text {
+        test: "1077-standups.apps.googleusercontent.com"
+    }
+    google_client_secret: Text {
+        secret: true
+    }
+    grant_encryption_key: SigningKey
+    site: Url {
+        test: "https://standups.example"
+    }
+}
+```
+
+```jadpo check project=grant-calls file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "standups_session"
+        origin: config.site
+    }
+}
+```
+
+```jadpo check project=grant-calls file=domains/teams/entities/member.jadpo hidden
+entity Member {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+        update: [id]
+    }
+}
+```
+
+```jadpo check project=grant-calls file=domains/teams/types/team_name.jadpo hidden
+/// What a team is called.
+type TeamName = Text {
+    max_length: 80
+}
+```
+
+```jadpo check project=grant-calls file=domains/teams/entities/team.jadpo hidden
+use teams/types { TeamName }
+
+entity Team {
+    id: Uuid
+    name: TeamName {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+        update: [Access.system]
+    }
+}
+```
+
+```jadpo check project=grant-calls file=domains/teams/failures/calendar_not_connected.jadpo hidden
+/// The team hasn't connected its calendar, or has to connect it again.
+type CalendarNotConnected = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=grant-calls file=domains/teams/failures/team_not_found.jadpo hidden
+/// No team has that name.
+type TeamNotFound = Failure {
+    kind: FailureKind.not_found
+}
+```
+
+```jadpo check project=grant-calls file=domains/teams/queries/team_named.jadpo hidden
+use teams/entities { Team }
+use teams/types { TeamName }
+use teams/failures { TeamNotFound }
+
+/// The team with this name.
+query team_named(name: TeamName) fails TeamNotFound -> Team {
+    from: Team
+    where: Team.name == name
+    missing: TeamNotFound
+}
+```
+
+```jadpo check project=grant-calls file=domains/teams/actions/book_platform_standup.jadpo hidden
+use teams/entities { Team }
+use teams/failures { CalendarNotConnected, TeamNotFound }
+use teams/actions { add_standup }
+use teams/queries { team_named }
+
+/// Books the platform team's stand-up, for the schedule.
+action book_platform_standup() fails CalendarNotConnected, TeamNotFound -> Unit {
+    var team: Team = attempt team_named("Platform")
+    attempt add_standup(team.id)
+}
+```
+
+```jadpo check project=grant-calls file=shared/providers/google_calendar/v3/package.jadpo hidden
+/// Google Calendar's API, written from its documentation.
+package GoogleCalendar.v3 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=grant-calls file=shared/providers/google_calendar/v3/provider.jadpo hidden
+/// Google Calendar's API, which each team connects its calendar to.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://www.googleapis.com"
+        sandbox: "https://www.googleapis.com"
+    }
+    credential: CredentialScheme.bearer
+    oauth: {
+        authorize: "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline"
+        token: "https://oauth2.googleapis.com/token"
+        revoke: "https://oauth2.googleapis.com/revoke"
+    }
+}
+```
+
+```jadpo check project=grant-calls file=shared/providers/google_calendar/v3/resources/events.jadpo hidden
+public resource events {
+    insert: {
+        method: HttpMethod.post
+        path: "/calendar/v3/calendars/primary/events"
+        input: NewEvent
+        output: AddedEvent
+        changes: true
+        scope: "calendar.events"
+        source: PackageSource.written
+    }
+}
+```
+
+```jadpo check project=grant-calls file=shared/providers/google_calendar/v3/types/new_event.jadpo hidden
+/// An event to add to the team's calendar.
+public type NewEvent = Object {
+    summary: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=grant-calls file=shared/providers/google_calendar/v3/types/added_event.jadpo hidden migrate=initial
+/// The event the calendar added.
+public type AddedEvent = Object {
+    id: Text
+}
+```
+
+Tokens are renewed for you. An access token that expires within a
+minute is renewed with the grant's refresh token before the call is made
+(RFC 6749 §6), and so is one the provider refuses with `401` (RFC 6750
+§3.1), once, the call then sent again, which is safe since a refused call
+did nothing. Renewing holds the grant's row while the token address
+answers, so calls that race renew it once: each waits, and one that finds
+it renewed uses the new token. The new tokens replace the old in that same
+transaction, a rotated refresh token kept and one the provider doesn't
+rotate left as it was.
+
+The grant can act no longer when its token address refuses its refresh
+token (`invalid_grant`), when its access token has expired with nothing to
+renew it, and when the provider refuses a call again once its token is
+new. Then the grant is deleted, revoked at the provider where the package
+gives `revoke:`, and a `GrantRevoked` event published with it, so the app
+can ask the owner to connect again; the call fails `grant_revoked`, and
+later calls `grant_missing`.
+
+| Event | Fields | When |
+|---|---|---|
+| `GrantRevoked` | `connection: Text`, the connection's name; `owner_id: Uuid`, the owner's `id` | A grant its provider no longer honours was ended |
+
+```jadpo fragment
+/// Asks each team whose calendar grant was revoked to connect again.
+subscriber reconnections {
+    on: GrantRevoked
+    run: ask_to_reconnect(event)
+}
+```
+
+A grant's token is sent only to its connection's own address, as the
+call's request is made, and never followed through a redirect. It is
+never in a log, a trace, `jadpo watch`, an error or a test's `.requests`.
 
 Scopes are checked when you compile: calling an operation whose scope the
 connection doesn't request is an error
@@ -6633,8 +6888,8 @@ not_permitted` when the caller may not update the record, or there is none.
 ### Disconnecting
 
 The generated `POST /connections/<name>/disconnect`, and its operation,
-disconnect a grant, revoking it at the provider when the package declares
-how. Erasing a person or a record ([Erasure](15-personal-data.md#erasure))
+`calendar.disconnect(on_behalf_of: owner_id)` in an action, disconnect a
+grant, revoking it at the provider when the package declares how. Erasing a person or a record ([Erasure](15-personal-data.md#erasure))
 deletes and revokes its grants.
 
 The route takes `{ "owner": "<id>" }`, as the start does, and answers
@@ -6646,12 +6901,17 @@ else its access token. A revocation the provider doesn't take is sent again
 by the tick, waiting longer each time, up to six hours, and given up after
 twenty tries, its tokens deleted with it. An erasure deletes the grants of
 every record it deletes in its own statement and moves them to the same
-table, so they are revoked once it commits.
+table, so they are revoked once it commits. The operation does the same in
+the action's transaction, and the tick revokes the grant once it commits.
 
 ### In development and tests
 
-Calls are faked by default. `jadpo dev grants add <connection> --owner <id>`,
-not built yet, makes a fake grant, and tests declare grants as fixtures.
+Calls are faked by default. `jadpo dev grants add <connection> --owner <id>`
+makes a fake grant in the database `jadpo dev` serves
+([Fake OAuth grants](17-debugging-and-review.md#fake-oauth-grants)), and a
+test gives its fixtures' records grants with `grants:`
+([OAuth grants in tests](13-testing.md#oauth-grants-in-tests)). A fake grant acts
+only with faked calls.
 
 ### Later
 
@@ -6659,9 +6919,8 @@ Each of these comes when an app needs it: several accounts per owner,
 scopes added after connecting, provider notifications per grant, and
 GitHub App installation tokens (a credential scheme in the runtime).
 
-> Calling with a grant (`on_behalf_of:`, `grant_missing`, `grant_revoked`
-> and refreshing), the disconnection's operation and `jadpo dev grants
-> add` aren't built yet, and nor is acting as an OAuth provider
+> Walking a provider's list through a grant with `batches.each` isn't built
+> yet, and nor is acting as an OAuth provider
 > ([What is built](#what-is-built)).
 
 ## Packages from other Jadpo apps
@@ -10391,7 +10650,7 @@ package's name, as its types are.
 | Package actions, subscribers, recipes and polls | Built. |
 | Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
 | Services (`runs:`) | Partly built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)); `jadpo build` writing a native deployable's `compose.yaml`, the deployable starting its services before it listens, using one Compose already runs, supervising them, starting one that stops again and removing what it started, its services' output and what it did in its log and OpenTelemetry logs, `jadpo services` asking `jadpo dev` or a deployable through its control socket, and a Workers connection's `host:` for one ([How a native deployable runs its services](#how-a-native-deployable-runs-its-services), [Services on Workers](#services-on-workers)). Not built yet: a service reaching the hosts `outbound:` grants. |
-| OAuth grants | Partly built: `credential: OAuthGrant { }` on a connection, a package's `oauth:` and each operation's `scope:`, `application { grants: { encryption_key: } }`, `jadpo_grants`, and the generated `start`, `callback` and `disconnect` routes, the `state` kept on the server and PKCE, the `update` grant on the owner, revocation at the provider retried by the tick, and erasure deleting and revoking an owner's grants, interpreted and compiled; a call whose scope the connection doesn't ask for and one that names no owner are errors. Not built yet: calling with a grant (`on_behalf_of:`, refreshing, `grant_missing`, `grant_revoked` and `GrantRevoked`), the disconnection's operation, and `jadpo dev grants add`, which isn't a command yet. |
+| OAuth grants | Partly built: `credential: OAuthGrant { }` on a connection, a package's `oauth:` and each operation's `scope:`, `application { grants: { encryption_key: } }`, `jadpo_grants`, and the generated `start`, `callback` and `disconnect` routes, the `state` kept on the server and PKCE, the `update` grant on the owner, revocation at the provider retried by the tick, and erasure deleting and revoking an owner's grants; calling with a grant, `on_behalf_of:` naming the owner, its access token renewed before it expires and once when the provider refuses it, once however many calls race, a rotated refresh token kept, `grant_missing` and `grant_revoked` mapped at the call, and a grant that can act no longer ended with a `GrantRevoked` event; a package's action called through a grant; the disconnection's operation, `<connection>.disconnect(on_behalf_of:)`; `jadpo dev grants add` and a test's `grants:`, interpreted and compiled; a call whose scope the connection doesn't ask for and one that names no owner are errors ("Calling with a grant"). Not built yet: walking a provider's list through a grant with `batches.each`, which is `toolchain.not_built_yet`. |
 | A release's facts and change record in `jadpo package check` and `show`, the previous release's examples and tests run against the new code, and `jadpo package verify` with the fingerprints ([How they are worked out](#how-a-releases-facts-change-record-and-fingerprints-are-worked-out)) | Built. |
 | [The verifier](#the-verifier): `jadpo package verify --serve`, its sandbox, the check of a commit's files and size, and its container image | Built, and running for the registry on Cloudflare Containers. |
 | Publisher trust for third-party git packages | Built: a package from a git repository under none of `packages:`'s `own_sources:` needs an [acceptance](18-records-and-manifest.md#acceptances), as does adding or widening an entry; an entry is `package.own_source_invalid` unless it is a host and a path ending in `/`. |

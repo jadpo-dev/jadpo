@@ -5,7 +5,10 @@
 //! The build is rebuilt, not shipped: its commit's source is read from git
 //! and checked with this compiler, its deployables' build ids worked out
 //! as `jadpo build` works them out (without rustc), and kept in
-//! `build/incident/<commit>.json`, so each commit is built once. The
+//! `build/incident/<commit>.json`, so each commit is built once by each
+//! compiler: what is kept names the compiler that made it as the package
+//! cache tells compilers apart, so a `jadpo` rebuilt at the same version
+//! never takes an older one's build ids for its own. The
 //! event's innermost `.jadpo` frame names a declaration of that build by
 //! its file, line and label; its node's id is its key, the name it was
 //! born with, which the identity registry keeps through renames and
@@ -26,8 +29,9 @@ use crate::help::VERSION;
 
 /// The version of what `build/incident/<commit>.json` keeps: 2 since it
 /// keeps the version of Jadpo that rebuilt it and the paths decoded
-/// against its builds (chunk E4).
-const KEPT_FORMAT: u64 = 2;
+/// against its builds (chunk E4); 3 since it keeps which compiler rebuilt
+/// it, `rebuiltBy`, as well as its version.
+const KEPT_FORMAT: u64 = 3;
 
 /// The longest declaration whose lines are compared line by line.
 const MOST_COMPARED: usize = 4_000;
@@ -78,17 +82,15 @@ impl Built {
 }
 
 /// The commit's build as `build/incident/<commit>.json` keeps it, when it
-/// was rebuilt with `compiler` and holds the paths `wanted`.
-pub fn kept(
-    root: &Path,
-    commit: &str,
-    compiler: &str,
-    wanted: &[(String, String)],
-) -> Option<Built> {
+/// was rebuilt by `by` and holds the paths `wanted`. `by` is the compiler
+/// as [`this_compiler`] or a fetched release's version names it, never
+/// the version alone: two `jadpo`s of one version can make different
+/// build ids.
+pub fn kept(root: &Path, commit: &str, by: &str, wanted: &[(String, String)]) -> Option<Built> {
     std::fs::read_to_string(root.join(kept_path(commit)))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(|kept| kept["compiler"] == compiler && kept["format"] == KEPT_FORMAT)
+        .filter(|kept| kept["rebuiltBy"] == by && kept["format"] == KEPT_FORMAT)
         .and_then(|kept| read_kept(&kept, commit))
         .filter(|built| built.covers(wanted))
 }
@@ -97,11 +99,19 @@ fn kept_path(commit: &str) -> String {
     format!("build/incident/{commit}.json")
 }
 
-/// Keeps `built` in `build/incident/<commit>.json`.
-pub fn keep(root: &Path, built: &Built) {
+/// This `jadpo`, as what it keeps is told apart from what another made:
+/// its version and its binary (the package cache's key), since a rebuilt
+/// compiler keeps its version.
+pub fn this_compiler() -> String {
+    crate::package_cache::compiler()
+}
+
+/// Keeps `built`, rebuilt by `by`, in `build/incident/<commit>.json`.
+pub fn keep(root: &Path, built: &Built, by: &str) {
     let kept = json!({
         "format": KEPT_FORMAT,
         "compiler": built.compiler,
+        "rebuiltBy": by,
         "commit": built.commit,
         "builds": built.builds.iter().map(|(name, id)| json!([name, id])).collect::<Vec<_>>(),
         "nodes": built.nodes.iter().map(|node| json!([node.id, node.kind, node.name, node.file, node.lines.0, node.lines.1])).collect::<Vec<_>>(),
@@ -164,7 +174,8 @@ fn commit_day(root: &Path, commit: &str) -> i32 {
 /// holding the paths `wanted` its builds decode: kept from an earlier run
 /// of this compiler, or made now and kept.
 pub fn built(root: &Path, commit: &str, wanted: &[(String, String)]) -> Built {
-    if let Some(kept) = kept(root, commit, VERSION, wanted) {
+    let by = this_compiler();
+    if let Some(kept) = kept(root, commit, &by, wanted) {
         return kept;
     }
     let files = crate::before::tree(root, commit);
@@ -210,7 +221,7 @@ pub fn built(root: &Path, commit: &str, wanted: &[(String, String)]) -> Built {
         compiler: VERSION.to_string(),
         paths,
     };
-    keep(root, &made);
+    keep(root, &made, &by);
     made
 }
 

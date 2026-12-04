@@ -930,6 +930,7 @@ topics = [
   "controlling-time",
   "configuration-in-tests",
   "fakes-for-integrations",
+  "oauth-grants-in-tests",
   "shared-test-data-fixtures",
   "assertions",
   "running-tests",

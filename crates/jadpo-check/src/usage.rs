@@ -159,6 +159,8 @@ pub fn mentions(db: &dyn Db, project: Project, file: File) -> Mentions {
                 | Callee::Provider { .. }
                 | Callee::Pdf { .. }
                 | Callee::Fake { .. }
+                | Callee::GrantDisconnect { .. }
+                | Callee::FakeGrant { .. }
                 | Callee::FixtureFile { .. }
                 | Callee::AdvanceClock
                 | Callee::Escape

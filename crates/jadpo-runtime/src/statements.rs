@@ -513,6 +513,17 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "http::grants::REVOKED",
             crate::http::grants::REVOKED.to_string(),
         ),
+        ("grant_calls::READ", crate::grant_calls::READ.to_string()),
+        ("grant_calls::HOLD", crate::grant_calls::HOLD.to_string()),
+        (
+            "grant_calls::REFRESHED",
+            crate::grant_calls::REFRESHED.to_string(),
+        ),
+        (
+            "grant_calls::END_GIVING",
+            crate::grant_calls::END_GIVING.to_string(),
+        ),
+        ("grant_calls::FAKE", crate::grant_calls::FAKE.to_string()),
         (
             "http::grants::RETRY",
             crate::http::grants::RETRY.to_string(),

@@ -82,14 +82,15 @@ pub fn dev(call: &Call) -> Reply {
     match call.arguments.first().map(String::as_str) {
         None => {}
         Some("token") => return crate::dev_token::token(call),
+        Some("grants") => return crate::dev_grants::grants(call),
         Some(other) => {
             return Reply::failed(
                 Diagnostic::new(
                     &rule::CLI_DEV_ARGUMENTS,
                     format!("`jadpo dev` has no `{other}`"),
                 )
-                .reason("`jadpo dev` serves the app; `jadpo dev token <user-id>` signs a token from its local issuer.")
-                .next("Run `jadpo dev`, or `jadpo dev token <user-id>`"),
+                .reason("`jadpo dev` serves the app; `jadpo dev token <user-id>` signs a token from its local issuer, and `jadpo dev grants add <connection> --owner <id>` gives a record a fake OAuth grant.")
+                .next("Run `jadpo dev`, `jadpo dev token <user-id>` or `jadpo dev grants add <connection> --owner <id>`"),
             );
         }
     }

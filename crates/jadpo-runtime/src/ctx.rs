@@ -340,6 +340,9 @@ pub struct Ctx<'p> {
     /// through, innermost last (area 11, "What package code may do";
     /// chunk 7.6): a package action's own operations go through it.
     through: Vec<String>,
+    /// The owner each of `through`'s package actions acts for, where its
+    /// connection's credential is an OAuth grant (chunk K12b).
+    acting_for: Vec<Option<[u8; 16]>>,
     /// The steps it reached under a record, and the crash `jadpo test`
     /// asked for, if any (chunk 7.5d).
     #[cfg(feature = "testing")]
@@ -453,6 +456,7 @@ impl<'p> Ctx<'p> {
             resumable: None,
             record: None,
             through: Vec::new(),
+            acting_for: Vec::new(),
             #[cfg(feature = "testing")]
             crashes: crate::crashes::Crashes::default(),
             reused: Vec::new(),
@@ -560,12 +564,26 @@ impl<'p> Ctx<'p> {
 
     /// A package action called through `connection` starts (chunk 7.6).
     pub fn enter_package(&mut self, connection: &str) {
+        self.enter_package_for(connection, None);
+    }
+
+    /// A package action called through `connection` starts, acting with
+    /// `owner`'s grant where its credential is an OAuth grant (chunk
+    /// K12b).
+    pub fn enter_package_for(&mut self, connection: &str, owner: Option<[u8; 16]>) {
         self.through.push(connection.to_string());
+        self.acting_for.push(owner);
     }
 
     /// The package action [`Ctx::enter_package`] started has ended.
     pub fn leave_package(&mut self) {
         self.through.pop();
+        self.acting_for.pop();
+    }
+
+    /// The owner whose grant the package action running was called with.
+    pub fn package_owner(&self) -> Option<[u8; 16]> {
+        self.acting_for.last().copied().flatten()
     }
 
     /// The connection the package action running was called through, which

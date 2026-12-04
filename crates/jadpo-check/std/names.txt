@@ -32,7 +32,8 @@
 # `AuditEntry` and `AuditFieldChange` are what an audited entity's
 # `history` gives, and `AuditEntryRecorded` the event each entry is also
 # emitted as (area 16), their fields in `jadpo-std`'s `audit`.
-# `PersonErased` is the event an erasure emits and `PersonalDataExport`
+# `GrantRevoked` is the event a grant its provider no longer honours
+# publishes (area 11, "Calling with a grant"). `PersonErased` is the event an erasure emits and `PersonalDataExport`
 # what a person's export gives (area 15), their fields in `jadpo-std`'s
 # `erasure`. `AnyObject` is a provider package's input field that takes
 # any of the app's object types (areas 2 and 11), in `jadpo-std`'s
@@ -61,7 +62,7 @@ Driver Engine ProviderEnvironment CredentialScheme PackageSource Protocol
 FieldAccess OnDelete Generated FieldChange EntityChange
 ApiChange PersonalData Erasure SearchLanguage RateLimitKey FlagKey
 AuditEntry AuditFieldChange AuditEntryRecorded AuditChange AuditBy
-PersonErased PersonalDataExport AnyObject
+PersonErased PersonalDataExport AnyObject GrantRevoked
 
 # Standard-library namespaces and the operations the pages name so far,
 # always called through the namespace (area 10); none waits for a stub

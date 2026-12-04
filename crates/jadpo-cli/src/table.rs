@@ -563,11 +563,13 @@ pub static COMMANDS: &[Command] = &[
                       appear. With --no-run it only checks on every save and writes build/. An app \
                       that signs in with external_token gets a local issuer in place of the \
                       configured one, and `jadpo dev token <user-id>`, beside a running session, \
-                      prints a bearer token from it for that user.",
+                      prints a bearer token from it for that user. `jadpo dev grants add \
+                      <connection> --owner <id>` gives that record a fake OAuth grant on the \
+                      connection, which acts only with faked calls.",
         arguments: &[
             Argument {
                 name: "action",
-                description: "token, to print a bearer token for a user, or nothing to serve",
+                description: "token, to print a bearer token for a user; grants, to add a fake grant; or nothing to serve",
                 required: false,
                 // Not a fixed list, which the command overview would show
                 // beside `dev`'s summary, past the width the others fit in.
@@ -575,7 +577,13 @@ pub static COMMANDS: &[Command] = &[
             },
             Argument {
                 name: "user-id",
-                description: "The user's id, for token",
+                description: "The user's id, for token; add, for grants",
+                required: false,
+                values: Values::Id,
+            },
+            Argument {
+                name: "connection",
+                description: "The grant connection, for grants add",
                 required: false,
                 values: Values::Id,
             },
@@ -617,6 +625,12 @@ pub static COMMANDS: &[Command] = &[
                 description: "Also send telemetry to the collector",
                 values: &[],
             },
+            Flag {
+                name: "--owner",
+                value: Some("id"),
+                description: "The record a fake grant is for",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
@@ -634,6 +648,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Call the running app as a user, with a token from its local issuer",
                 command: "curl -H \"Authorization: Bearer $(jadpo dev token <user-id>)\" localhost:3000/me",
+            },
+            Example {
+                description: "Give a user a fake grant on the calendar connection",
+                command: "jadpo dev grants add calendar --owner <user-id>",
             },
         ],
         arguments_rule: &rule::CLI_DEV_ARGUMENTS,

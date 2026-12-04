@@ -1156,7 +1156,19 @@ impl Body<'_> {
     /// Checks arguments against one of the project's signatures: given in
     /// order, without names, one for each parameter (area 3).
     pub(super) fn args(&mut self, sig: &Sig, call: &ast::CallExpr, callee: &str) {
-        let args = Self::arguments(call);
+        self.args_given(sig, Self::arguments(call), call, callee);
+    }
+
+    /// [`Body::args`] with the arguments `args` of `call`: all of them but
+    /// a grant's `on_behalf_of:`, which a package action's call through a
+    /// grant connection gives beside its own.
+    pub(super) fn args_given(
+        &mut self,
+        sig: &Sig,
+        args: Vec<ast::Arg>,
+        call: &ast::CallExpr,
+        callee: &str,
+    ) {
         let named: Vec<&ast::Arg> = args.iter().filter(|arg| arg.name().is_some()).collect();
         if let Some(first) = named.first()
             && let Some(name) = first.name()

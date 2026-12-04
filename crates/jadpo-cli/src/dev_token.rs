@@ -131,10 +131,11 @@ const NEXT: &str = "Run `jadpo dev token <user-id>`, with the user's `id`";
 /// when it expires.
 pub(crate) fn token(call: &Call) -> Reply {
     if let Some(extra) = call.arguments.get(2) {
+        let first = call.arguments.get(1).map_or("<user-id>", String::as_str);
         return refused(
             format!("`jadpo dev token` takes one user's id, not `{extra}` too"),
             "It signs one token, for one user.",
-            NEXT,
+            &format!("Run `jadpo dev token {first}`"),
         );
     }
     let Some(written) = call.arguments.get(1) else {
