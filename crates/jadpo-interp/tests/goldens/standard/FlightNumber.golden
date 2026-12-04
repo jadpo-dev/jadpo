@@ -1,4 +1,4 @@
-FlightNumber: every form its examples take (area 19, "Changing a standard type's encoding")
+FlightNumber: every form its examples take (Standard library, "Changing a standard type's encoding")
 encoding 1
 column airline text
 column number integer
