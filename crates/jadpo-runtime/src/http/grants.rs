@@ -58,12 +58,12 @@ const START_MS: i64 = 600_000;
 
 /// The most a token or revocation address's answer may hold, and how long
 /// it may take.
-const ANSWER_BYTES: usize = 65_536;
-const EXCHANGE_MS: u64 = 5_000;
+pub(crate) const ANSWER_BYTES: usize = 65_536;
+pub(crate) const EXCHANGE_MS: u64 = 5_000;
 
 /// The label the grants' key is derived under: the setting's key never
 /// serves two uses as itself.
-const GRANT_KEY: &str = "jadpo grant encryption key v1";
+pub(crate) const GRANT_KEY: &str = "jadpo grant encryption key v1";
 
 /// How many times a revocation is sent before its row is given up, and
 /// how long a claimed one is held while it is sent.
@@ -592,18 +592,18 @@ impl<'a> Site<'a> {
 
 /// What the token address answers with, held only while the callback
 /// seals it. `Debug` is never derived, so nothing prints a token.
-struct Tokens {
-    access: String,
-    refresh: Option<String>,
-    expires_in: Option<i64>,
-    scope: Option<String>,
+pub(crate) struct Tokens {
+    pub(crate) access: String,
+    pub(crate) refresh: Option<String>,
+    pub(crate) expires_in: Option<i64>,
+    pub(crate) scope: Option<String>,
 }
 
 /// The tokens in a token address's answer (RFC 6749 §5.1): a bearer access
 /// token, required, of printable characters; a refresh token where it
 /// gives one; how many seconds the access token lasts; and the scopes it
 /// granted, each a scope-token, when it says.
-fn tokens(bytes: &[u8]) -> Option<Tokens> {
+pub(crate) fn tokens(bytes: &[u8]) -> Option<Tokens> {
     let document = jadpo_value::jwt::strict_document(bytes)?;
     let document = document.as_object()?;
     let token_type = document.get("token_type")?.as_str()?;
@@ -684,7 +684,10 @@ fn owner(request: &Request) -> Result<[u8; 16], (u16, &'static str, &'static str
 
 /// The keys every token is sealed with, derived from the setting `grants:
 /// { encryption_key: }` reads and its `_PREVIOUS`.
-fn ring(started: &crate::Started, grants: &GrantsPlan) -> Option<jadpo_value::crypto::KeyRing> {
+pub(crate) fn ring(
+    started: &crate::Started,
+    grants: &GrantsPlan,
+) -> Option<jadpo_value::crypto::KeyRing> {
     started
         .keys()
         .get(grants.encryption_key?)?
@@ -704,7 +707,7 @@ fn start_context(connection: &str, digest: &str) -> String {
 /// What a grant's token in `column` is bound to: its connection and owner,
 /// `bound` ([`owner_text`]), so it opens in `jadpo_grants` and, once
 /// deleted, in `jadpo_grant_revocations`, and in no other row.
-fn token_context(column: &str, bound: &str) -> String {
+pub(crate) fn token_context(column: &str, bound: &str) -> String {
     jadpo_std::read::sealed_context(
         &format!("{}.{column}", jadpo_std::system::GRANTS.table),
         bound,
@@ -712,13 +715,13 @@ fn token_context(column: &str, bound: &str) -> String {
 }
 
 /// A grant's connection and owner, as its tokens are bound to them.
-fn owner_text(connection: &str, owner: &[u8; 16]) -> String {
+pub(crate) fn owner_text(connection: &str, owner: &[u8; 16]) -> String {
     format!("{connection} {}", crate::read::uuid_text(owner))
 }
 
 /// `Authorization: Basic` for the client (RFC 6749 §2.3.1): its id and
 /// secret, each form-encoded, then joined by `:` and written in Base64.
-fn basic(client: &GrantSettings) -> String {
+pub(crate) fn basic(client: &GrantSettings) -> String {
     let pair = format!(
         "{}:{}",
         super::percent_encode(&client.client_id),
@@ -730,7 +733,7 @@ fn basic(client: &GrantSettings) -> String {
     )
 }
 
-fn form(pairs: &[(&str, &str)]) -> String {
+pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
         .map(|(name, value)| {

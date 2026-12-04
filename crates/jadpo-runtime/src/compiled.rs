@@ -1428,18 +1428,42 @@ fn provider_site(p: &Program, call: Option<u32>) -> Option<&jadpo_std::provider:
 }
 
 /// A provider operation's call, outside call `call` in the plan, with
-/// `input`, at site `at` (area 11), its package's functions run by the
-/// compiled program.
+/// `args`, its input and, through a grant, its owner last, at site `at`
+/// (area 11), its package's functions run by the compiled program.
 pub async fn provider(
     cx: &mut Ctx<'_>,
     p: &Program,
     call: Option<u32>,
-    input: Option<Value>,
+    args: Vec<Value>,
     at: u32,
 ) -> Ran {
     static NONE: OnceLock<jadpo_std::provider::CallSite> = OnceLock::new();
     let site = provider_site(p, call).unwrap_or_else(|| NONE.get_or_init(Default::default));
-    called(calls::provider(cx, p.loaded.plan(), p, site, input, at).await)
+    called(calls::provider(cx, p.loaded.plan(), p, site, args, at).await)
+}
+
+/// `connection.disconnect(on_behalf_of: id)` at site `at` (area 11,
+/// "Disconnecting"; chunk K12b).
+pub async fn disconnect(
+    cx: &mut Ctx<'_>,
+    p: &Program,
+    connection: &str,
+    args: &[Value],
+    at: u32,
+) -> Ran {
+    called(calls::disconnect(cx, p.loaded.plan(), connection, args, at).await)
+}
+
+/// A test's fake grant on `connection` for the owner its fixture's value,
+/// `args`' one, names, at site `at` (area 13, "OAuth grants"; chunk K12b).
+pub async fn fake_grant(
+    cx: &mut Ctx<'_>,
+    p: &Program,
+    connection: &str,
+    args: &[Value],
+    at: u32,
+) -> Ran {
+    called(calls::fake_grant(cx, p.loaded.plan(), connection, args, at).await)
 }
 
 /// Whether failure `key` of provider call `call` is one its `attempt`
@@ -1493,7 +1517,14 @@ pub async fn package(
     at: u32,
     caught: bool,
 ) -> Ran {
-    cx.enter_package(connection);
+    let mut args = args;
+    // Through a grant, the owner it acts for is given last (chunk K12b).
+    let owner = if calls::granted(p.loaded.plan(), connection) {
+        calls::owner_taken(&mut args)
+    } else {
+        None
+    };
+    cx.enter_package_for(connection, owner);
     let ran = invoke(cx, p, callee, args, at, caught).await;
     cx.leave_package();
     ran

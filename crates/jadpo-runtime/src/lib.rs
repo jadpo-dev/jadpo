@@ -127,6 +127,7 @@ pub mod fakes;
 mod fault;
 pub mod files;
 pub mod flags;
+pub mod grant_calls;
 mod host;
 pub mod http;
 pub mod instance;

@@ -1224,18 +1224,26 @@ impl Emitter<'_> {
                 )
             }
             Callee::Provider { .. } => {
+                // Its input, and through a grant its owner last (chunk K12b).
                 let (lets, names) = self.arguments(args, id);
-                let input = match names.first() {
-                    Some(input) => quote!(Some(#input)),
-                    None => quote!(None),
-                };
                 let (call, at) = (self.call_number(id), number(id.0));
                 self.waited(
                     id,
                     lets,
-                    quote!(rt::provider(cx, p, #call, #input, #at).await),
+                    quote!(rt::provider(cx, p, #call, vec![#(#names),*], #at).await),
                     false,
                 )
+            }
+            // A grant ended from code, or a test's fake grant (chunk K12b).
+            Callee::GrantDisconnect { connection } | Callee::FakeGrant { connection } => {
+                let (lets, names) = self.arguments(args, id);
+                let (connection, at) = (text(connection), number(id.0));
+                let made = if matches!(callee, Callee::FakeGrant { .. }) {
+                    quote!(rt::fake_grant(cx, p, #connection, &[#(#names),*], #at).await)
+                } else {
+                    quote!(rt::disconnect(cx, p, #connection, &[#(#names),*], #at).await)
+                };
+                self.waited(id, lets, made, false)
             }
             Callee::Fake {
                 connection,
