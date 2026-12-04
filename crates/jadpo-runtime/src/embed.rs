@@ -455,6 +455,12 @@ async fn embedded(
         Answer::Unavailable | Answer::Unknown => {
             return Done::Failed(Box::new(crate::unavailable()));
         }
+        // Only an answer read whole is too long (chunk C6c).
+        Answer::TooLong => {
+            return Done::Fault(FaultKind::Defect(
+                "an answer to `ai.embed` read whole".into(),
+            ));
+        }
         Answer::Value(_) => {
             return Done::Fault(FaultKind::Defect(
                 "an answer to `ai.embed` that isn't an embeddings answer".into(),

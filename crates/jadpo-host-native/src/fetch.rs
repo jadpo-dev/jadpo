@@ -44,7 +44,7 @@ use hyper::body::Incoming;
 use hyper::client::conn::http1;
 use hyper::header::{self, HeaderMap};
 use hyper_util::rt::TokioIo;
-use jadpo_drivers::package::{Fetch, FetchError, Opened};
+use jadpo_drivers::package::{Fetch, FetchError, Opened, TOO_LONG};
 use jadpo_runtime::LocalFuture;
 use jadpo_runtime::provider::{MOST_ANSWER, Request, Response};
 use jadpo_runtime::stream::{Chunk, Coming};
@@ -893,7 +893,7 @@ async fn whole(mut body: Incoming, limit: usize) -> Result<Vec<u8>, FetchError> 
         let frame = frame.map_err(|error| FetchError::NoAnswer(error.to_string()))?;
         if let Some(data) = frame.data_ref() {
             if read.len() + data.len() > limit {
-                return Err(FetchError::NoAnswer("an answer too long".into()));
+                return Err(FetchError::NoAnswer(TOO_LONG.into()));
             }
             read.extend_from_slice(data);
         }

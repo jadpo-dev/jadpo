@@ -27,7 +27,10 @@
 //!   fields of an object the operation takes;
 //! - `pdf:` names the `Bytes` field of the answer that holds the PDF
 //!   (`response.<field>...`), sent as Base64 in its JSON, as Jadpo's
-//!   contract writes `Bytes`.
+//!   contract writes `Bytes`; or, for an operation that reads its whole
+//!   answer as `Bytes`, the answer itself (`response`), as Gotenberg
+//!   answers with the PDF (chunk C6c). `document.html` given to a `Bytes`
+//!   field, as a file part, is its UTF-8.
 
 use std::collections::BTreeMap;
 
@@ -58,6 +61,8 @@ pub enum Mapped {
     Bool(bool),
     /// `document.html`.
     Html,
+    /// `document.html` given to a `Bytes` field: its UTF-8 (chunk C6c).
+    HtmlBytes,
     /// A block: an object of type `ty`, each of its fields by name.
     Object {
         ty: String,
@@ -74,7 +79,8 @@ pub struct Mapping {
     pub ty: String,
     /// Each member of its input, by its field's name.
     pub input: Vec<(String, Mapped)>,
-    /// Where the PDF's bytes are in the answer, by field names.
+    /// Where the PDF's bytes are in the answer, by field names: none for
+    /// an answer read whole.
     pub pdf: Vec<String>,
 }
 
@@ -88,7 +94,7 @@ pub struct Mappings {
     pub problems: Vec<Diagnostic>,
 }
 
-const REASON: &str = "`provide documents` maps the capability's one operation, `pdf:`, onto one of the package's own, as data: `call:` names an operation that changes nothing, its `input:` gives the HTML as `document.html`, and `pdf: response.<field>` names the `Bytes` field of the answer holding the PDF. An input's value may also be `settings.<name>`, a setting the package declares, a value written there, or a block giving an object's fields.";
+const REASON: &str = "`provide documents` maps the capability's one operation, `pdf:`, onto one of the package's own, as data: `call:` names an operation that changes nothing, its `input:` gives the HTML as `document.html`, and `pdf: response.<field>` names the `Bytes` field of the answer holding the PDF, or `pdf: response` an answer that is the PDF itself, read whole as `Bytes`. An input's value may also be `settings.<name>`, a setting the package declares, a value written there, or a block giving an object's fields.";
 
 /// Every provider package's `provides/documents.jadpo`, read and checked
 /// against its operations and settings.
@@ -351,11 +357,15 @@ impl Reader<'_> {
         if table.base_prim(ty.strip_nullable()) != Some(Prim::Bytes)
             || matches!(ty, Ty::Nullable(_))
         {
+            let place = std::iter::once("response")
+                .chain(path.iter().map(String::as_str))
+                .collect::<Vec<_>>()
+                .join(".");
             self.invalid(
                 self.span(pdf),
-                format!("`response.{}` isn't `Bytes`", path.join(".")),
+                format!("`{place}` isn't `Bytes`"),
                 "not the PDF's bytes",
-                "Name the answer's `Bytes` field that holds the PDF".to_string(),
+                "Name the answer's `Bytes` field that holds the PDF, or `response` for an operation whose `output:` is `Bytes`".to_string(),
             );
             return None;
         }
@@ -477,17 +487,23 @@ impl Reader<'_> {
                 );
                 return None;
             }
-            if table.base_prim(field.strip_nullable()) != Some(Prim::Text) {
-                self.invalid(
-                    self.span(&value),
-                    format!("`{HTML}` doesn't fit a field of type `{field}`"),
-                    "the wrong type",
-                    format!("Give `{HTML}` to a field built on `Text`"),
-                );
-                return None;
-            }
+            let mapped = match table.base_prim(field.strip_nullable()) {
+                Some(Prim::Text) => Mapped::Html,
+                // Sent as a file, as a body of parts sends `Bytes`
+                // (chunk C6c).
+                Some(Prim::Bytes) => Mapped::HtmlBytes,
+                _ => {
+                    self.invalid(
+                        self.span(&value),
+                        format!("`{HTML}` doesn't fit a field of type `{field}`"),
+                        "the wrong type",
+                        format!("Give `{HTML}` to a field built on `Text`, or on `Bytes` to send it as a file"),
+                    );
+                    return None;
+                }
+            };
             *html = true;
-            return Some(Mapped::Html);
+            return Some(mapped);
         }
         match Const::from_expr(&value) {
             Const::Str(text) => Some(Mapped::Text(text)),
@@ -527,9 +543,11 @@ impl Reader<'_> {
                 .filter_map(|part| tree::name_ref_text(&part))
                 .collect::<Vec<_>>()
         });
-        let Some(parts) = parts.filter(|parts| {
-            parts.first().map(String::as_str) == Some("response") && parts.len() > 1
-        }) else {
+        // `response` alone is the whole answer: `Bytes` read whole when
+        // the operation's `output:` is `Bytes` (chunk C6c).
+        let Some(parts) =
+            parts.filter(|parts| parts.first().map(String::as_str) == Some("response"))
+        else {
             self.invalid(
                 self.span(&value),
                 format!(

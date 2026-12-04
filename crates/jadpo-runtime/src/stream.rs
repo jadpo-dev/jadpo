@@ -939,6 +939,8 @@ async fn streamed(
             Answer::Unavailable | Answer::Unknown => {
                 return Done::Failed(Box::new(crate::unavailable()));
             }
+            // Only an answer read whole is too long (chunk C6c).
+            Answer::TooLong => return defect("an answer to `ai.stream` read whole"),
             Answer::Value(_) => {
                 return defect("an answer to `ai.stream` that isn't a chat completion");
             }

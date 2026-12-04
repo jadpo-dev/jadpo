@@ -341,6 +341,10 @@ pub(crate) fn answered(repeat: Repeat, answer: Answer) -> Result<Given, Unanswer
         }
         Answer::Unknown | Answer::TimedOut => raised(crate::outcome_unknown()),
         Answer::Misconfigured => raised(crate::misconfigured()),
+        // Reading it again gives the same (chunk C6c).
+        Answer::TooLong => Err(Unanswered::Fault(FaultKind::Provider(
+            crate::provider::too_long("the call"),
+        ))),
     }
 }
 

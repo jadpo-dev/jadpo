@@ -43,6 +43,11 @@ type Hold = Arc<dyn Fn(&Request) + Send + Sync>;
 /// What answers a request no answer is scripted for: its status and body.
 type Respond = Arc<dyn Fn(&Request) -> (u16, String) + Send + Sync>;
 
+/// The same, its `Content-Type` and its body any bytes: a provider that
+/// answers with a file itself, as Gotenberg answers with a PDF (chunk
+/// C6c).
+pub type RespondBytes = Arc<dyn Fn(&Request) -> (u16, String, Vec<u8>) + Send + Sync>;
+
 /// A scripted answer's status, body, how long it waits first, in
 /// milliseconds, and the headers it adds.
 type Answer = (u16, String, u64, Vec<(String, String)>);
@@ -53,6 +58,7 @@ struct State {
     answers: VecDeque<Answer>,
     hold: Option<Hold>,
     respond: Option<Respond>,
+    respond_bytes: Option<RespondBytes>,
 }
 
 pub struct FakeProvider {
@@ -138,6 +144,12 @@ impl FakeProvider {
         self.state.lock().expect("state").respond = Some(Arc::new(respond));
     }
 
+    /// Answers each request no answer is scripted for with the status,
+    /// `Content-Type` and bytes `respond` gives (chunk C6c).
+    pub fn respond_bytes(&self, respond: RespondBytes) {
+        self.state.lock().expect("state").respond_bytes = Some(respond);
+    }
+
     /// Every request so far.
     pub fn requests(&self) -> Vec<Request> {
         self.state.lock().expect("state").requests.clone()
@@ -204,17 +216,27 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
     if let Some(hold) = hold {
         hold(&request);
     }
-    let (scripted, respond) = {
+    let (scripted, respond, respond_bytes) = {
         let mut state = state.lock().expect("state");
-        (state.answers.pop_front(), state.respond.clone())
+        (
+            state.answers.pop_front(),
+            state.respond.clone(),
+            state.respond_bytes.clone(),
+        )
     };
-    let (status, reply, wait, extra) = scripted.unwrap_or_else(|| match respond {
-        Some(respond) => {
-            let (status, body) = respond(&request);
-            (status, body, 0, Vec::new())
+    let json = "application/json".to_string();
+    let (status, content_type, reply, wait, extra) = match (scripted, respond_bytes, respond) {
+        (Some((status, body, wait, extra)), _, _) => (status, json, body.into_bytes(), wait, extra),
+        (None, Some(respond), _) => {
+            let (status, content_type, body) = respond(&request);
+            (status, content_type, body, 0, Vec::new())
         }
-        None => (200, "{}".to_string(), 0, Vec::new()),
-    });
+        (None, None, Some(respond)) => {
+            let (status, body) = respond(&request);
+            (status, json, body.into_bytes(), 0, Vec::new())
+        }
+        (None, None, None) => (200, json, b"{}".to_vec(), 0, Vec::new()),
+    };
     if wait > 0 {
         std::thread::sleep(Duration::from_millis(wait));
     }
@@ -222,11 +244,12 @@ fn serve(stream: TcpStream, state: &Mutex<State>) {
         .iter()
         .map(|(name, value)| format!("{name}: {value}\r\n"))
         .collect();
-    let response = format!(
-        "HTTP/1.1 {status} Status\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n{reply}",
+    let head = format!(
+        "HTTP/1.1 {status} Status\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
         reply.len()
     );
     let mut stream = stream;
-    let _ = stream.write_all(response.as_bytes());
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&reply);
     let _ = stream.flush();
 }

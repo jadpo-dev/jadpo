@@ -35,7 +35,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use jadpo_drivers::package::{Fetch, FetchError, Opened};
+use jadpo_drivers::package::{Fetch, FetchError, Opened, TOO_LONG};
 use jadpo_runtime::provider::{MOST_ANSWER, Reading, Request, Response};
 use jadpo_runtime::stream::{Chunk, Coming};
 use jadpo_runtime::{LocalFuture, Outbound};
@@ -302,7 +302,7 @@ async fn whole(answer: &web_sys::Response, limit: usize) -> Result<Vec<u8>, Fetc
     while let Some(bytes) = piece(&reader).await? {
         if read.len() + bytes.len() > limit {
             let _ = reader.cancel();
-            return Err(FetchError::NoAnswer("an answer too long".into()));
+            return Err(FetchError::NoAnswer(TOO_LONG.into()));
         }
         read.extend_from_slice(&bytes);
     }

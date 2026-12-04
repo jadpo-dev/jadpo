@@ -876,6 +876,12 @@ pub struct OperationPlan {
     /// JSON (chunk K2).
     #[serde(default)]
     pub files: Vec<String>,
+    /// Whether its answer is read whole (area 11, "Decoding"; chunk C6c):
+    /// its `output:` is `Bytes`, so a success's whole body is its value,
+    /// carried, recorded and faked as the JSON text of its Base64, as
+    /// Jadpo's contract writes `Bytes`.
+    #[serde(default)]
+    pub whole: bool,
 }
 
 /// What the call at one site needs (chunk 7.2c2): the operation it calls,
@@ -1314,6 +1320,7 @@ mod tests {
             changes: false,
             failures: Vec::new(),
             files: Vec::new(),
+            whole: false,
         };
         let plan = ProviderPlan {
             operations: vec![

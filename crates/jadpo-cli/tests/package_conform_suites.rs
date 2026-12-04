@@ -645,3 +645,102 @@ fn the_live_documents_run_renders_one_document_through_its_connection() {
         Some("Bearer test_key_c6b")
     );
 }
+
+/// An app rendering its documents to PDFs through Gotenberg's package, run
+/// as a service, or with `host` the connection's `host:` where it is run
+/// elsewhere (chunk C6c).
+fn gotenberg_app(test: &str, host: &str) -> PathBuf {
+    let root = folder(test);
+    let source = package("gotenberg");
+    for entry in walk(&source) {
+        let relative = entry.strip_prefix(&source).expect("inside");
+        let text = fs::read_to_string(&entry).expect("text");
+        write(
+            &root,
+            &format!("shared/providers/gotenberg/v9/{}", relative.display()),
+            &text,
+        );
+    }
+    write(
+        &root,
+        "app.jadpo",
+        &format!(
+            "application {{\n    connections: {{\n        pdfs: {{\n            package: Gotenberg.v9\n{host}            paper: \"A4\"\n        }}\n    }}\n    documents: {{\n        connection: pdfs\n    }}\n}}\n"
+        ),
+    );
+    if !host.is_empty() {
+        write(&root, "config.jadpo", "config {\n    pdf_host: Url\n}\n");
+    }
+    checked(&root);
+    root
+}
+
+/// Gotenberg answers with the PDF itself, read whole: the suite answers
+/// the render with a PDF, as Gotenberg sends one, and finds the HTML in
+/// the body of parts the local fake was sent.
+#[test]
+fn gotenberg_conforms_to_documents_against_its_recordings_and_a_local_fake() {
+    let root = gotenberg_app("documents-gotenberg", "");
+    let out = jadpo(&root, &["package", "conform", "gotenberg", "documents"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "Conformance suite\n  \
+         render        passed                        its HTML sent, the PDF read\n  \
+         unavailable   passed                        a 503 tried again\n\
+         \n\
+         documents conforms: Gotenberg.v9, 2 passed, its recordings and a local fake\n\
+         \n\
+         next: jadpo package conform gotenberg documents --live  renders one document through the provider's API\n",
+    );
+}
+
+/// The live run renders one document through a Gotenberg run elsewhere,
+/// the connection's `host:`: here one on this machine answering as
+/// Gotenberg does.
+#[test]
+fn the_live_documents_run_renders_through_gotenberg() {
+    let api = FakeProvider::start();
+    api.respond_bytes(std::sync::Arc::new(|request| {
+        if request.path == "/forms/chromium/convert/html"
+            && request.body.contains("Jadpo conformance check")
+        {
+            (
+                200,
+                "application/pdf".to_string(),
+                b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n%%EOF\n".to_vec(),
+            )
+        } else {
+            (400, "text/plain".to_string(), b"Invalid form data".to_vec())
+        }
+    }));
+    let root = gotenberg_app(
+        "documents-gotenberg-live",
+        "            host: config.pdf_host\n",
+    );
+    write(&root, ".env.local", &format!("PDF_HOST={}\n", api.url));
+    let out = jadpo(
+        &root,
+        &[
+            "package",
+            "conform",
+            "gotenberg",
+            "documents",
+            "--live",
+            "--json",
+        ],
+    );
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        cases(&out),
+        states(&[("render", "passed"), ("unavailable", "skipped")])
+    );
+    let requests = api.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert!(
+        requests[0]
+            .body
+            .contains("name=\"paperSize\"\r\n\r\nA4\r\n"),
+        "{requests:?}"
+    );
+}

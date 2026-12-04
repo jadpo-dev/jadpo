@@ -341,6 +341,22 @@ impl Dev {
         Dev::launch_in(root, None, fake, Vec::new(), false, env)
     }
 
+    /// As [`Dev::start_in`], serving a database (chunk C6c).
+    pub(super) fn start_in_with_database(root: &Path, env: Environment) -> Dev {
+        Dev::start_in_with_database_faking(root, env, Vec::new())
+    }
+
+    /// The same, with `--fake` naming `fake`.
+    pub(super) fn start_in_with_database_faking(
+        root: &Path,
+        env: Environment,
+        fake: Vec<String>,
+    ) -> Dev {
+        let server = jadpo_test::database::server().expect("a PostgreSQL server");
+        let url = server.create_database("http").expect("a database");
+        Dev::launch_in(root, Some(url), fake, Vec::new(), false, env)
+    }
+
     fn launch(root: &Path, url: Option<String>, fake: Vec<String>, sandbox: Vec<String>) -> Dev {
         Dev::launch_with(root, url, fake, sandbox, false)
     }
