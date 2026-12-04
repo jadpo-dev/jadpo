@@ -1,0 +1,15 @@
+/// Gotenberg's HTTP API, run by Jadpo as a container beside the app: its
+/// Chromium image, pinned by its digest, listening on port 3000. Each
+/// request is a body of parts, and the connection gives the paper each PDF
+/// is printed on in `paper:`, as Gotenberg names it (`A4`, `Letter`).
+provider {
+    protocol: Protocol.multipart_http
+    runs: {
+        image: "gotenberg/gotenberg:9.12.0-chromium@sha256:ba65b2fee2749b6e55e3bdb60d4ea5f55f970a0182cd06dd37e54527f0550a49"
+        port: 3000
+    }
+    max_concurrent: 6
+    settings: {
+        paper: Text
+    }
+}

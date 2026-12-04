@@ -66,6 +66,9 @@ pub(crate) struct LocalFake {
     /// Where it listens: `http://127.0.0.1:<port>`.
     pub url: String,
     current: Arc<Mutex<Option<Answer>>>,
+    /// The body of the last request it was sent: what a body of parts,
+    /// which the call log doesn't show, held (chunk C6c).
+    last: Arc<Mutex<Vec<u8>>>,
     stop: Arc<AtomicBool>,
     port: u16,
     thread: Option<JoinHandle<()>>,
@@ -76,9 +79,11 @@ impl LocalFake {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
         let current = Arc::new(Mutex::new(None::<Answer>));
+        let last = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let current = Arc::clone(&current);
+            let last = Arc::clone(&last);
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 for stream in listener.incoming() {
@@ -87,7 +92,10 @@ impl LocalFake {
                     }
                     if let Ok(stream) = stream {
                         let answer = current.lock().ok().and_then(|held| held.clone());
-                        serve(stream, answer);
+                        let body = serve(stream, answer);
+                        if let Ok(mut held) = last.lock() {
+                            *held = body;
+                        }
                     }
                 }
             })
@@ -95,6 +103,7 @@ impl LocalFake {
         Ok(LocalFake {
             url: format!("http://127.0.0.1:{port}"),
             current,
+            last,
             stop,
             port,
             thread: Some(thread),
@@ -106,6 +115,14 @@ impl LocalFake {
         if let Ok(mut held) = self.current.lock() {
             *held = Some(answer);
         }
+    }
+
+    /// The body of the last request it was sent.
+    pub(crate) fn last_body(&self) -> Vec<u8> {
+        self.last
+            .lock()
+            .map(|held| held.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -178,16 +195,17 @@ impl jadpo_drivers::package::Fetch for ToFake {
     }
 }
 
-/// Reads one request whole, then answers it and closes the connection.
-fn serve(stream: TcpStream, answer: Option<Answer>) {
+/// Reads one request whole, then answers it and closes the connection:
+/// the request's body.
+fn serve(stream: TcpStream, answer: Option<Answer>) -> Vec<u8> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let Ok(clone) = stream.try_clone() else {
-        return;
+        return Vec::new();
     };
     let mut reader = BufReader::new(clone);
     let mut line = String::new();
     if reader.read_line(&mut line).unwrap_or(0) == 0 {
-        return;
+        return Vec::new();
     }
     let mut length = 0usize;
     loop {
@@ -223,6 +241,7 @@ fn serve(stream: TcpStream, answer: Option<Answer>) {
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.write_all(answer.body.as_bytes());
     let _ = stream.flush();
+    body
 }
 
 // --- marking an answer ------------------------------------------------------

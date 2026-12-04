@@ -1,0 +1,6 @@
+/// Gotenberg: Chromium turning HTML into a PDF, run by Jadpo as a service
+/// beside the app, as the `documents` capability.
+package Gotenberg.v9 {
+    licence: Licence.mit
+    jadpo: "1.0"
+}

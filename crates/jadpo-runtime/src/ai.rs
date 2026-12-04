@@ -689,6 +689,16 @@ async fn generated(
                 )
                 .await;
             }
+            // Only an answer read whole is too long (chunk C6c).
+            Answer::TooLong => {
+                return crate::ai_budget::debited(
+                    ctx,
+                    taken,
+                    used,
+                    defect("an answer to `ai.generate` read whole"),
+                )
+                .await;
+            }
             Answer::Value(_) => {
                 return crate::ai_budget::debited(
                     ctx,

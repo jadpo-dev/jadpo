@@ -140,7 +140,9 @@ class Pages(unittest.TestCase):
         self.assertEqual(bundle.landing_problems(built), [])
         self.assertEqual(bundle.status_line_problems(built), [])
         text = {page_id: text for _, page_id, _, _, _, text, _ in built}
-        self.assertTrue(text['documents'].startswith('# Documents\n\n**Partly built.** Missing: PDFs a provider answers whole, as Gotenberg does.'))
+        partly = [page for page, written in text.items() if '\n\n**Partly built.** Missing: ' in written.split('\n\n## ')[0][:400]]
+        self.assertTrue(partly)
+        self.assertFalse(text['documents'].startswith('# Documents\n\n**Partly built.'), text['documents'][:200])
         kinds = {page_id: kind for kind, page_id, *_ in built}
         for group in ('language', 'storing-data', 'apis', 'commands', 'dates-and-times', 'background-events'):
             self.assertEqual(kinds[group], 'landing', group)

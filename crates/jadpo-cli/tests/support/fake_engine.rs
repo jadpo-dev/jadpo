@@ -60,6 +60,9 @@ struct State {
     containers: BTreeMap<String, Container>,
     /// What each started service answers every call with.
     answer: String,
+    /// What each started service answers each call with in its place: a
+    /// service that answers with a file, as Gotenberg does (chunk C6c).
+    respond: Option<super::fake_provider::RespondBytes>,
     /// The addresses given out on the networks so far.
     given: u8,
 }
@@ -86,11 +89,26 @@ impl FakeEngine {
     /// body. Its socket is in the system's temporary folder, since a
     /// socket's path is limited to about a hundred bytes.
     pub fn start(name: &str, answer: &str) -> FakeEngine {
+        FakeEngine::starting(name, answer, None)
+    }
+
+    /// An engine whose services answer each call with what `respond`
+    /// gives: its status, `Content-Type` and bytes (chunk C6c).
+    pub fn responding(name: &str, respond: super::fake_provider::RespondBytes) -> FakeEngine {
+        FakeEngine::starting(name, "{}", Some(respond))
+    }
+
+    fn starting(
+        name: &str,
+        answer: &str,
+        respond: Option<super::fake_provider::RespondBytes>,
+    ) -> FakeEngine {
         let socket = std::env::temp_dir().join(format!("jk11-{}-{name}.sock", std::process::id()));
         let _ = std::fs::remove_file(&socket);
         let listener = UnixListener::bind(&socket).expect("a socket");
         let state = Arc::new(Mutex::new(State {
             answer: answer.to_string(),
+            respond,
             ..State::default()
         }));
         let stop = Arc::new(AtomicBool::new(false));
@@ -185,11 +203,7 @@ impl FakeEngine {
             state.networks.push(network.to_string());
         }
         state.images.push(image.to_string());
-        let answer = state.answer.clone();
-        let started = FakeProvider::start();
-        for _ in 0..50 {
-            started.answer(200, &answer);
-        }
+        let started = service(&state);
         state.containers.insert(
             name.to_string(),
             Container {
@@ -432,15 +446,15 @@ fn answer(request: &EngineRequest, state: &Mutex<State>) -> (u16, String, bool) 
             (201, format!("{{\"Id\":\"{name}\",\"Warnings\":[]}}"), false)
         }
         ("POST", ["containers", name, "start"]) => {
-            let answer = state.answer.clone();
+            let started = state
+                .containers
+                .get(*name)
+                .is_some_and(|container| container.service.is_none())
+                .then(|| service(&state));
             match state.containers.get_mut(*name) {
                 Some(container) if container.service.is_some() => (304, String::new(), false),
                 Some(container) => {
-                    let started = FakeProvider::start();
-                    for _ in 0..50 {
-                        started.answer(200, &answer);
-                    }
-                    container.service = Some(started);
+                    container.service = started;
                     container.exited = None;
                     container.started_at = Some(rfc3339(now()));
                     container.output.push((1, now(), "listening".to_string()));
@@ -659,4 +673,19 @@ fn decode(text: &str) -> String {
         at += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A service standing in for a container as it starts: answering every
+/// call with the engine's answer, or with what its `respond` gives.
+fn service(state: &State) -> FakeProvider {
+    let started = FakeProvider::start();
+    match &state.respond {
+        Some(respond) => started.respond_bytes(Arc::clone(respond)),
+        None => {
+            for _ in 0..50 {
+                started.answer(200, &state.answer);
+            }
+        }
+    }
+    started
 }

@@ -52,6 +52,7 @@ fn inputs(
                 Mapped::Int(n) => PdfInput::Int(*n),
                 Mapped::Bool(flag) => PdfInput::Bool(*flag),
                 Mapped::Html => PdfInput::Html,
+                Mapped::HtmlBytes => PdfInput::HtmlBytes,
                 Mapped::Object { ty, members } => PdfInput::Object {
                     ty: ty.clone(),
                     members: inputs(members, given, setting)?,

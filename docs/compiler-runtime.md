@@ -4128,6 +4128,28 @@ render through `effects::call` as the capability's own `pdf` operation
 and answers `jadpo_std::documents::placeholder()`. `jadpo package
 conform <package> documents` runs *render* and *unavailable*.
 
+**PDFs answered whole** (area 11, "Decoding"; area 16, "PDFs"; chunk
+C6c). `providers::reads_whole` marks an operation whose `output:` is
+`Bytes`, or a type built on it, and the plan carries it as
+`OperationPlan::whole`; the operation may give no `output_at:`,
+`failed_when:`, `wire_output:` or `decode:`, and `Bytes?` is refused
+(`package.operation_invalid`). Its request asks `Accept: */*`, and
+`provider::classify` reads a success's body whole as `whole_answer`, the
+JSON text of its Base64, so the step record, the development call log,
+`jadpo package record` (which keeps it as sent, not as a placeholder),
+recordings and fakes all carry it as any answer and the contract's
+`Bytes` codec decodes it. An answer longer than `MOST_ANSWER` (10 MB, the
+whole-read limit `store.read` has) is `Answer::TooLong`: the hosts'
+`whole` stops at the limit with `package::TOO_LONG`, the package driver
+maps that to `TooLong` for a whole read, and the call's site faults
+naming the operation, never trying again. A mapping's `pdf: response` is
+the whole answer (an empty `DocumentsPlan::pdf`), and `document.html`
+given to a `Bytes` field is `PdfInput::HtmlBytes`, its UTF-8, sent as a
+file part. In `jadpo dev` a documents connection to a running service
+isn't given `PlaceholderDocuments`, so the render goes to the service;
+`--fake` keeps the placeholder. Gotenberg's package is the test fixture
+`crates/jadpo-cli/tests/fixtures/packages/gotenberg`.
+
 **Bulk mail** (area 16, "Bulk mail"; chunk L2e). `BulkEmailMessage` is
 read as `Base::EmailMessage` everywhere but the graph, whose
 `Base::BulkEmailMessage` keeps the kind in a type's identity;

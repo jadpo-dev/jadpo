@@ -1312,6 +1312,7 @@ pub fn serve_unwatched_to(
         // connection is asked for, since saving the project changes them:
         // the inbox first, so a mail package's connection is caught too.
         let chosen = Arc::clone(&make_shared);
+        let served = Arc::clone(&make_setup);
         // Every event published outward, logged in place of being sent.
         let publish: Rc<dyn jadpo_runtime::capability::Capability> =
             Rc::new(PublishLog(Arc::clone(&make_shared)));
@@ -1373,11 +1374,15 @@ pub fn serve_unwatched_to(
                 {
                     return Some(3);
                 }
+                // A documents connection to a service Jadpo runs renders
+                // through the service, as every call to one goes there;
+                // `--fake` keeps the placeholder (chunk C6c).
                 if plan
                     .runtime()
                     .documents
                     .as_ref()
                     .is_some_and(|documents| documents.connection == connection)
+                    && !lock(&served).services.iter().any(|name| name == connection)
                 {
                     return Some(4);
                 }

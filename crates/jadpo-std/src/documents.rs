@@ -7,7 +7,7 @@
 //! connection: }` names, whose package maps the capability's one
 //! operation, `pdf:`, onto one of its own: the HTML goes where its
 //! `input:` says, and the PDF's bytes are read where its `pdf:` says, a
-//! `Bytes` field of the answer. In tests and `jadpo dev` the capability's
+//! `Bytes` field of the answer or the whole answer (chunk C6c). In tests and `jadpo dev` the capability's
 //! fake answers a placeholder PDF ([`placeholder`]), so nothing leaves the
 //! machine.
 
@@ -35,7 +35,8 @@ pub struct DocumentsPlan {
     pub ty: String,
     /// Each member of its input, by its field's name.
     pub input: Vec<(String, PdfInput)>,
-    /// Where the PDF's bytes are in its answer, by field names.
+    /// Where the PDF's bytes are in its answer, by field names: none when
+    /// the answer is the PDF itself, read whole (chunk C6c).
     pub pdf: Vec<String>,
 }
 
@@ -50,6 +51,9 @@ pub enum PdfInput {
     Bool(bool),
     /// `document.html`: the HTML `documents.html` gives.
     Html,
+    /// `document.html` given to a `Bytes` field, sent as a file: its UTF-8
+    /// (chunk C6c).
+    HtmlBytes,
     /// An object of type `ty`, each of its fields by name.
     Object {
         ty: String,

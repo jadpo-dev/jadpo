@@ -346,3 +346,137 @@ fn a_test_reads_the_html_and_renders_through_an_action() {
         "{found:#?}"
     );
 }
+
+// --- an answer read whole (chunk C6c) ------------------------------------------
+
+const GOTENBERG: &str = "shared/providers/gotenberg/v9";
+
+/// Gotenberg's package the CLI's tests hold, by its path in the package.
+const GOTENBERG_PACKAGE: [(&str, &str); 5] = [
+    (
+        "package.jadpo",
+        include_str!("../../jadpo-cli/tests/fixtures/packages/gotenberg/package.jadpo"),
+    ),
+    (
+        "provider.jadpo",
+        include_str!("../../jadpo-cli/tests/fixtures/packages/gotenberg/provider.jadpo"),
+    ),
+    (
+        "resources/chromium.jadpo",
+        include_str!("../../jadpo-cli/tests/fixtures/packages/gotenberg/resources/chromium.jadpo"),
+    ),
+    (
+        "types/convert_html.jadpo",
+        include_str!("../../jadpo-cli/tests/fixtures/packages/gotenberg/types/convert_html.jadpo"),
+    ),
+    (
+        "provides/documents.jadpo",
+        include_str!("../../jadpo-cli/tests/fixtures/packages/gotenberg/provides/documents.jadpo"),
+    ),
+];
+
+const GOTENBERG_CONNECTION: &str = "        pdfs: {\n            package: Gotenberg.v9\n            paper: \"A4\"\n            timeout: 30s\n        }\n";
+
+/// The invoice project rendering through Gotenberg, its package's file
+/// `path` replaced by `text` when given.
+fn gotenberg(path: Option<(&str, &str)>) -> Vec<(String, String)> {
+    let app = format!(
+        "application {{\n    display_name: \"Acme\"\n    connections: {{\n{GOTENBERG_CONNECTION}    }}\n{NAMED}}}\n\nlocales {{\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}}\n"
+    );
+    let mut out: Vec<(String, String)> = files(NAMED, &[], &rendering(TIMED_OUT), &[])
+        .into_iter()
+        .filter(|(at, _)| at != "app.jadpo" && at != "config.jadpo")
+        .collect();
+    out.push(("app.jadpo".into(), app));
+    for (at, text) in GOTENBERG_PACKAGE {
+        let text = match path {
+            Some((changed, written)) if changed == at => written.to_string(),
+            _ => text.to_string(),
+        };
+        out.push((format!("{GOTENBERG}/{at}"), text));
+    }
+    out
+}
+
+#[test]
+fn a_pdf_answered_whole_is_read_from_the_response_itself() {
+    let found = problems(&gotenberg(None));
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn the_html_sent_as_a_file_is_a_bytes_field() {
+    // `document.html` given to a field that is neither `Text` nor `Bytes`.
+    let types = GOTENBERG_PACKAGE[3]
+        .1
+        .replace("index_html: Bytes {", "index_html: Int {");
+    let found = problems(&gotenberg(Some(("types/convert_html.jadpo", &types))));
+    assert!(
+        found.iter().any(|problem| problem.contains(
+            "package.provider_invalid: `document.html` doesn't fit a field of type `Int`"
+        )),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn only_an_answer_read_whole_is_the_pdf_itself() {
+    // `pdf: response` where the answer is JSON holding the PDF.
+    let mapping = PACKAGE[5].1.replace("pdf: response.pdf", "pdf: response");
+    let found = problems(&files(
+        NAMED,
+        &changed("provides/documents.jadpo", &mapping),
+        &rendering(TIMED_OUT),
+        &[],
+    ));
+    assert!(
+        found
+            .iter()
+            .any(|problem| problem.contains("package.provider_invalid: `response` isn't `Bytes`")),
+        "{found:#?}"
+    );
+    // A field of an answer read whole.
+    let mapping = GOTENBERG_PACKAGE[4]
+        .1
+        .replace("pdf: response\n", "pdf: response.pdf\n");
+    let found = problems(&gotenberg(Some(("provides/documents.jadpo", &mapping))));
+    assert!(
+        found.iter().any(|problem| problem
+            .contains("package.provider_invalid: `response.pdf` has no field `pdf`")),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn an_answer_read_whole_is_not_looked_into() {
+    for (key, line) in [
+        ("output_at", "        output_at: \"data\"\n"),
+        (
+            "failed_when",
+            "        failed_when: {\n            path: \"ok\"\n            equals: false\n        }\n",
+        ),
+    ] {
+        let resource = GOTENBERG_PACKAGE[2].1.replace(
+            "        changes: false\n",
+            &format!("{line}        changes: false\n"),
+        );
+        let found = problems(&gotenberg(Some(("resources/chromium.jadpo", &resource))));
+        assert!(
+            found.iter().any(|problem| problem.contains(&format!(
+                "package.operation_invalid: `chromium.convert_html` reads its whole answer as `Bytes`, so it can't give `{key}:`"
+            ))),
+            "{key}: {found:#?}"
+        );
+    }
+    // An answer read whole is always there.
+    let resource = GOTENBERG_PACKAGE[2]
+        .1
+        .replace("output: Bytes\n", "output: Bytes?\n");
+    let found = problems(&gotenberg(Some(("resources/chromium.jadpo", &resource))));
+    assert!(
+        found.iter().any(|problem| problem.contains(
+            "package.operation_invalid: `chromium.convert_html`'s `output:` is `Bytes` that may be `none`"
+        )),
+        "{found:#?}"
+    );
+}
