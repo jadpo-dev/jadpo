@@ -1647,7 +1647,7 @@ pub fn test_settings<'db>(
 
 /// The settings a test writes at the top of its body (area 13, "Test
 /// settings").
-const TEST_SETTINGS: [&str; 4] = ["clock", "config", "fakes", "flags"];
+const TEST_SETTINGS: [&str; 5] = ["clock", "config", "fakes", "flags", "grants"];
 
 /// A test's `clock:`: an instant written out, `"2026-01-15T12:00:00Z"`.
 fn test_clock(path: &str, value: &ast::Expr) -> Result<i64, Box<Diagnostic>> {

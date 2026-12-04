@@ -446,6 +446,20 @@ pub(crate) fn connection_plan(
         reach.credential.as_deref(),
         connection.credential.as_deref(),
     ) {
+        // An OAuth grant's access token, sent as a bearer token (area 11,
+        // "Calling with a grant"; chunk K12b), by the connection's place
+        // among the grant connections.
+        (Some("bearer"), _) if connection.grant.is_some() => {
+            jadpo_check::grants::grants(db, project)
+                .connections
+                .iter()
+                .position(|grant| grant.name == connection.name)
+                .and_then(|at| u32::try_from(at).ok())
+                .map(|grant| CredentialPlan {
+                    scheme: CredentialScheme::Bearer,
+                    source: CredentialSource::Grant { grant },
+                })
+        }
         (Some(scheme), Some(name)) => {
             // Each scheme's credential is one setting for the whole
             // connection; an AWS key's id is a second beside it.
@@ -454,6 +468,7 @@ pub(crate) fn connection_plan(
                 "bearer" => Some(CredentialScheme::Bearer),
                 "basic" => Some(CredentialScheme::Basic),
                 "header" => Some(CredentialScheme::Header),
+                "form_field" => Some(CredentialScheme::FormField),
                 "aws_sigv4" if key_id.is_some() => Some(CredentialScheme::AwsSigV4),
                 _ => None,
             };
@@ -481,6 +496,7 @@ pub(crate) fn connection_plan(
         address,
         credential,
         credential_header: reach.credential_header.clone(),
+        credential_field: reach.credential_field.clone(),
         request_id_header: reach
             .request_id_header
             .as_ref()

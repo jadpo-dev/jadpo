@@ -134,6 +134,9 @@ pub(crate) enum SignInEvent {
         /// Milliseconds.
         deadline: i64,
     },
+    /// A grant its provider no longer honours was ended (area 11, "Calling
+    /// with a grant"; chunk K12b): its connection and its owner's `id`.
+    GrantRevoked { connection: String, owner: [u8; 16] },
 }
 
 impl SignInEvent {
@@ -149,6 +152,7 @@ impl SignInEvent {
             SignInEvent::PrivacyExportReady { .. } => PRIVACY_EXPORT_READY,
             SignInEvent::PrivacyErasureCompleted { .. } => PRIVACY_ERASURE_COMPLETED,
             SignInEvent::PrivacyRequestOverdue { .. } => PRIVACY_REQUEST_OVERDUE,
+            SignInEvent::GrantRevoked { .. } => jadpo_std::http::GRANT_REVOKED,
         }
     }
 
@@ -275,6 +279,10 @@ impl SignInEvent {
                 ("user_id", user(&Some(*id))),
                 ("passkey_id", user(&Some(*passkey))),
             ],
+            SignInEvent::GrantRevoked { connection, owner } => vec![
+                ("connection", Value::Text(Rc::from(connection.as_str()))),
+                ("owner_id", user(&Some(*owner))),
+            ],
         };
         Value::record(
             self.name(),
@@ -386,6 +394,10 @@ impl SignInEvent {
             | SignInEvent::PasskeyRemoved { user: id, passkey } => serde_json::json!({
                 "user_id": user(&Some(*id)),
                 "passkey_id": user(&Some(*passkey)),
+            }),
+            SignInEvent::GrantRevoked { connection, owner } => serde_json::json!({
+                "connection": connection,
+                "owner_id": user(&Some(*owner)),
             }),
         };
         object.to_string()
@@ -571,6 +583,16 @@ pub(crate) fn read_payload(key: &str, payload: &str) -> Option<Result<Value, Str
                     method,
                     reason,
                     user,
+                },
+                _ => return Some(Err(not())),
+            }
+        }
+        jadpo_std::http::GRANT_REVOKED => {
+            let owner = text("owner_id").and_then(super::magic_links::parse_uuid);
+            match (text("connection"), owner) {
+                (Some(connection), Some(owner)) => SignInEvent::GrantRevoked {
+                    connection: connection.to_string(),
+                    owner,
                 },
                 _ => return Some(Err(not())),
             }

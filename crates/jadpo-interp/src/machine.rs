@@ -123,6 +123,10 @@ pub(crate) enum Target {
     /// `connection.resource.operation(input)` through the connection its
     /// site names (area 11, chunk 7.2c): an outside call.
     Provider,
+    /// `connection.disconnect(on_behalf_of: id)`, or a test's fake grant,
+    /// on the grant connection its site names (area 11, area 13; chunk
+    /// K12b): a store's write.
+    Grant,
     /// `documents.pdf(document, locale:)` through the connection
     /// `documents:` names, given the HTML its template gave (area 16,
     /// chunk C6b): an outside call.
@@ -580,6 +584,22 @@ impl<'p> Machine<'p> {
                 callee: Callee::Files { connection, .. },
                 ..
             }) => Some(connection.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The grant connection the call at `at` acts on, and whether it makes
+    /// a test's fake grant rather than ending one (chunk K12b).
+    pub fn grant_call(&self, at: SiteId) -> Option<(&'p str, bool)> {
+        match &self.site(at)?.node {
+            Node::Expr(Expr::Call {
+                callee: Callee::GrantDisconnect { connection },
+                ..
+            }) => Some((connection.as_str(), false)),
+            Node::Expr(Expr::Call {
+                callee: Callee::FakeGrant { connection },
+                ..
+            }) => Some((connection.as_str(), true)),
             _ => None,
         }
     }
@@ -1390,6 +1410,7 @@ impl<'p> Machine<'p> {
                     | Target::Batch(..)
                     | Target::Files(..)
                     | Target::Provider
+                    | Target::Grant
                     | Target::Pdf
                     | Target::Generate
                     | Target::Stream
@@ -2674,6 +2695,16 @@ impl<'p> Machine<'p> {
             Callee::Files { op, .. } => {
                 self.tasks.push(Task::Invoke {
                     target: Target::Files(*op),
+                    count: args.len(),
+                    at: id,
+                    then: None,
+                });
+                self.arguments(args, id);
+            }
+            // A grant ended from code, or a test's fake grant (chunk K12b).
+            Callee::GrantDisconnect { .. } | Callee::FakeGrant { .. } => {
+                self.tasks.push(Task::Invoke {
+                    target: Target::Grant,
                     count: args.len(),
                     at: id,
                     then: None,

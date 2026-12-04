@@ -94,6 +94,10 @@ pub(crate) enum Reach {
         /// tables know it by (chunk 7.6); `None` for an operation.
         action: Option<String>,
     },
+    /// `connection.disconnect(on_behalf_of: id)` through a connection whose
+    /// credential is an OAuth grant (area 11, "Disconnecting"; chunk
+    /// K12b), by the connection's name.
+    GrantDisconnect(String),
     /// `clock.advance(duration)` in a test (area 13).
     AdvanceClock,
     /// `telemetry.<metric>.add(...)` and its kin, or `telemetry.note(...)`
@@ -222,6 +226,15 @@ pub(crate) struct Facts {
     pub reads: BTreeMap<NodeKey, usize>,
     /// What each call reaches.
     pub reaches: BTreeMap<NodeKey, Reach>,
+    /// Each call through a connection whose credential is an OAuth grant
+    /// that names its owner with `on_behalf_of:` (area 11, "Calling with a
+    /// grant"; chunk K12b): lowered with the owner as its last argument.
+    pub grant_calls: BTreeSet<NodeKey>,
+    /// A test's `grants:` (area 13, "OAuth grants"; chunk K12b): each
+    /// fixture named, by the name the test calls it by, with the grant
+    /// connections whose fake grant the owner its value names is given at
+    /// each of the test's calls of it.
+    pub fake_grants: BTreeMap<String, Vec<String>>,
     /// Each value of a key type going where a key may go: a `crypto` call's
     /// `key:`, or a key-type field (area 19, "A key is never a value").
     pub key_sinks: BTreeSet<NodeKey>,

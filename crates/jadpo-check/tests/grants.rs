@@ -436,9 +436,82 @@ fn a_call_through_a_grant_asks_only_for_its_scopes_and_names_its_owner() {
     let named = call("calendar.events.insert(event, on_behalf_of: me.id)");
     assert_eq!(
         problems(&files(&app, PROVIDER, EVENTS, &[(path, &named)])),
+        Vec::<String>::new()
+    );
+    let wrong = call("calendar.events.insert(event, on_behalf_of: event)");
+    let found = problems(&files(&app, PROVIDER, EVENTS, &[(path, &wrong)]));
+    assert!(
+        found.len() == 1 && found[0].starts_with(&format!("{path} type.mismatch")),
+        "{found:#?}"
+    );
+}
+
+/// The `accounts` domain's `NotConnected` failure.
+const NOT_CONNECTED: &str = "/// The calendar isn't connected.\ntype NotConnected = Failure {\n    kind: FailureKind.conflict\n}\n";
+
+#[test]
+fn a_call_through_a_grant_maps_a_missing_or_revoked_grant() {
+    let app = app(GRANT, KEY);
+    let path = "domains/accounts/actions/reach.jadpo";
+    let action = |arms: &str| {
+        format!(
+            "use app {{ calendar }}\nuse shared/providers/google_calendar\nuse accounts/failures {{ NotConnected }}\n\n/// Calls the calendar.\naction reach(me: Principal.user, event: GoogleCalendar.NewEvent) fails NotConnected -> GoogleCalendar.AddedEvent {{\n    return attempt calendar.events.insert(event, on_behalf_of: me.id) {{\n{arms}    }}\n}}\n"
+        )
+    };
+    let failure = (
+        "domains/accounts/failures/not_connected.jadpo",
+        NOT_CONNECTED,
+    );
+    let both = action("        grant_missing: NotConnected\n        grant_revoked: NotConnected\n");
+    assert_eq!(
+        problems(&files(&app, PROVIDER, EVENTS, &[(path, &both), failure])),
+        Vec::<String>::new()
+    );
+    let near = action("        grant_mising: NotConnected\n");
+    let found = problems(&files(&app, PROVIDER, EVENTS, &[(path, &near), failure]));
+    assert_eq!(
+        found,
         [format!(
-            "{path} toolchain.not_built_yet: Calling `calendar` with a grant isn't built yet"
+            "{path} failure.unknown_mapping: `calendar.events.insert(...)` has no `grant_mising:` condition to map"
         )]
+    );
+}
+
+#[test]
+fn a_grant_is_disconnected_by_its_owner_from_code() {
+    let app = app(GRANT, KEY);
+    let path = "domains/accounts/actions/leave.jadpo";
+    let action = |body: &str| {
+        format!(
+            "use app {{ calendar }}\n\n/// Disconnects the caller's calendar.\naction leave(me: Principal.user) -> Unit {{\n    {body}\n}}\n"
+        )
+    };
+    let named = action("calendar.disconnect(on_behalf_of: me.id)");
+    assert_eq!(
+        problems(&files(&app, PROVIDER, EVENTS, &[(path, &named)])),
+        Vec::<String>::new()
+    );
+    let nobody = action("calendar.disconnect()");
+    assert_eq!(
+        problems(&files(&app, PROVIDER, EVENTS, &[(path, &nobody)])),
+        [format!(
+            "{path} connection.on_behalf_of_missing: `calendar.disconnect` doesn't say whose grant it uses"
+        )]
+    );
+}
+
+#[test]
+fn a_revoked_grant_is_an_event_the_app_listens_for() {
+    let app = app(GRANT, KEY);
+    let action = "/// Notes a revoked grant.\naction noted(event: GrantRevoked) -> Unit {\n}\n";
+    let subscriber = "use accounts/actions { noted }\n\n/// Notes each revoked grant.\nsubscriber revocations {\n    on: GrantRevoked\n    run: noted(event)\n}\n";
+    let more = [
+        ("domains/accounts/actions/noted.jadpo", action),
+        ("domains/accounts/subscribers/revocations.jadpo", subscriber),
+    ];
+    assert_eq!(
+        problems(&files(&app, PROVIDER, EVENTS, &more)),
+        Vec::<String>::new()
     );
 }
 

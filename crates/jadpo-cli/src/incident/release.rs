@@ -233,7 +233,9 @@ pub fn built_by(
         compiler: version.to_string(),
         paths,
     };
-    follow::keep(root, &built);
+    // A fetched release is the one its version names: its archive is
+    // checked against the digest the release publishes.
+    follow::keep(root, &built, version);
     Ok(built)
 }
 

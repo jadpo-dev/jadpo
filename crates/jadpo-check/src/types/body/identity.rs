@@ -212,6 +212,12 @@ pub(crate) fn sign_in_object_fields(
         ]),
         jadpo_std::http::MAGIC_LINK_CONFIRMED => Some(vec![("return_to", Ty::Prim(Prim::Text))]),
         jadpo_std::http::MAGIC_LINK_TOKEN => Some(vec![("token", Ty::Prim(Prim::ApiToken))]),
+        // A grant its provider no longer honours (area 11, "Calling with a
+        // grant"; chunk K12b): its connection's name and its owner's `id`.
+        jadpo_std::http::GRANT_REVOKED => Some(vec![
+            ("connection", Ty::Prim(Prim::Text)),
+            ("owner_id", Ty::Prim(Prim::Uuid)),
+        ]),
         // A passkey's own events (chunk 5.5z2).
         jadpo_std::http::PASSKEY_ADDED | jadpo_std::http::PASSKEY_REMOVED => Some(vec![
             ("user_id", user_id(identity)),

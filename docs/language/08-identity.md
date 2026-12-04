@@ -5526,7 +5526,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Scope declarations, `external_token: { scopes: }`, with [policy's scopes](09-policy.md#scopes) | Built. |
 | Scopes on issued tokens, `api_token: { scopes: }` and `sessions.issue_token(user_id, scopes:)` | Built. |
 | Scopes on `oauth_token` | Not built yet: they come with `oauth_provider:`, which declares its own. |
-| OAuth grants: `OAuthGrant` credentials, the connecting and disconnecting routes and `on_behalf_of:` ([OAuth grants](11-integrations.md#oauth-grants)) | Partly built: `OAuthGrant` credentials and the connecting and disconnecting routes, interpreted and compiled. Not built yet: `on_behalf_of:`, which comes with calling with a grant. |
+| OAuth grants: `OAuthGrant` credentials, the connecting and disconnecting routes and `on_behalf_of:` ([OAuth grants](11-integrations.md#oauth-grants)) | Built: `OAuthGrant` credentials, the connecting and disconnecting routes, and calling with a grant, every call naming its owner with `on_behalf_of:`, interpreted and compiled. |
 
 ## Errors
 

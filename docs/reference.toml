@@ -739,8 +739,8 @@ topics = [
 
 [[group.page]]
 title = "Bot protection"
-status = ["16-built-in-services: Bot protection"]
-missing = "packages for Turnstile, hCaptcha and reCAPTCHA"
+status = ["16-built-in-services: Bot protection", "16-built-in-services: The bot-check packages on the registry"]
+missing = "the bot-check packages on the registry"
 topics = [
   "bot-protection",
 ]
@@ -931,6 +931,7 @@ topics = [
   "controlling-time",
   "configuration-in-tests",
   "fakes-for-integrations",
+  "oauth-grants-in-tests",
   "shared-test-data-fixtures",
   "assertions",
   "running-tests",

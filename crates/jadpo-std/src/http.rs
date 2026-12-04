@@ -972,7 +972,11 @@ pub const SIGN_IN_CODES_DISABLED: &str = "SignInCodesDisabled";
 /// passkey's, never its credential ID or key.
 pub const PASSKEY_ADDED: &str = "PasskeyAdded";
 pub const PASSKEY_REMOVED: &str = "PasskeyRemoved";
-pub const SIGN_IN_EVENTS: [&str; 10] = [
+/// A grant its provider no longer honours was ended (area 11, "Calling
+/// with a grant"; chunk K12b): its connection's name and its owner's `id`,
+/// never a token.
+pub const GRANT_REVOKED: &str = "GrantRevoked";
+pub const SIGN_IN_EVENTS: [&str; 11] = [
     SIGNED_IN,
     SIGN_IN_REFUSED,
     SIGN_IN_CODES_DISABLED,
@@ -983,6 +987,7 @@ pub const SIGN_IN_EVENTS: [&str; 10] = [
     PRIVACY_EXPORT_READY,
     PRIVACY_ERASURE_COMPLETED,
     PRIVACY_REQUEST_OVERDUE,
+    GRANT_REVOKED,
 ];
 
 /// The identity key the outbox keeps the built-in sign-in event `name`
@@ -999,6 +1004,7 @@ pub fn sign_in_event_key(name: &str) -> Option<&'static str> {
         PRIVACY_EXPORT_READY => Some("jadpo.PrivacyExportReady"),
         PRIVACY_ERASURE_COMPLETED => Some("jadpo.PrivacyErasureCompleted"),
         PRIVACY_REQUEST_OVERDUE => Some("jadpo.PrivacyRequestOverdue"),
+        GRANT_REVOKED => Some("jadpo.GrantRevoked"),
         _ => None,
     }
 }
@@ -1007,6 +1013,12 @@ pub fn sign_in_event_key(name: &str) -> Option<&'static str> {
 /// `passkey:` publishes, rather than one every way in publishes.
 pub fn passkey_event(name: &str) -> bool {
     matches!(name, PASSKEY_ADDED | PASSKEY_REMOVED)
+}
+
+/// Whether the built-in event `name` is a grant's own, which only a
+/// connection whose credential is an OAuth grant publishes.
+pub fn grant_event(name: &str) -> bool {
+    name == GRANT_REVOKED
 }
 
 /// Whether the built-in event `name` is a data request's own, which only
@@ -1033,6 +1045,7 @@ pub fn published_by(name: &str) -> &'static str {
         PRIVACY_EXPORT_READY => "an export made for a data request",
         PRIVACY_ERASURE_COMPLETED => "an erasure every provider has confirmed",
         PRIVACY_REQUEST_OVERDUE => "a data request past its deadline",
+        GRANT_REVOKED => "a grant its provider no longer honours",
         _ => "signing in",
     }
 }
@@ -1057,6 +1070,7 @@ pub fn test_built_fields(name: &str) -> Option<&'static [&'static str]> {
         PRIVACY_EXPORT_READY => Some(&["request_id", "user_id", "download_link", "expires_at"]),
         PRIVACY_ERASURE_COMPLETED => Some(&["request_id", "user_id", "completed_at"]),
         PRIVACY_REQUEST_OVERDUE => Some(&["request_id", "user_id", "kind", "deadline"]),
+        GRANT_REVOKED => Some(&["connection", "owner_id"]),
         PRIVACY_ASK => Some(&["address", "locale"]),
         PRIVACY_CONFIRMATION => Some(&["token", "kind"]),
         PRIVACY_CANCELLATION => Some(&["token"]),
@@ -1797,6 +1811,20 @@ pub const GRANT_ADDRESS: &str = "GrantAddress";
 /// refused the code, answered with no usable token or couldn't be reached.
 pub const GRANT_DECLINED: &str = "grant_declined";
 pub const GRANT_FAILED: &str = "grant_failed";
+
+/// The two conditions a call through a grant raises for its `attempt` to
+/// map (area 11, "Calling with a grant"; chunk K12b): the owner it names
+/// has no grant, or its grant can act no longer.
+pub const GRANT_MISSING: &str = "grant_missing";
+pub const GRANT_REVOKED_CONDITION: &str = "grant_revoked";
+
+/// `connection.disconnect(on_behalf_of: id)`, the disconnection's
+/// operation (chunk K12b): the one name a grant connection answers beside
+/// its package's operations and actions.
+pub const GRANT_DISCONNECT: &str = "disconnect";
+
+/// `on_behalf_of:`, the argument naming whose grant a call uses.
+pub const ON_BEHALF_OF: &str = "on_behalf_of";
 
 /// The connections whose credential is an OAuth grant (area 11, "OAuth
 /// grants"; chunk K12).

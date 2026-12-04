@@ -48,6 +48,9 @@ var
 # Words the language itself defines: a feature flag's `owner:` (area 16,
 # "Feature flags")
 owner
+# Words the language itself defines: `GrantRevoked`'s `owner_id`, the owner
+# of an OAuth grant (area 11, "Calling with a grant"; chunk K12b)
+owner_id
 # Words the language itself defines: a write's revision, the `Jadpo-Revision`
 # header and its cookie (area 7, "Write revisions"; chunk Q9)
 revision

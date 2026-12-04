@@ -197,7 +197,9 @@ struct BaseBuild {
 }
 
 /// The before side at `commit`, kept in `build/before/<commit>/` once built,
-/// and used from there while this compiler wrote it, since the same source
+/// and used from there while this compiler wrote it (its `compiler` file
+/// naming it as the package cache tells compilers apart, since two
+/// `jadpo`s of one version can build differently), since the same source
 /// and compiler always build the same graph (area 18, "Comparing two
 /// builds").
 fn base_build(root: &Path, commit: &str, day: i32) -> Result<BaseBuild, Box<Diagnostic>> {
@@ -207,6 +209,8 @@ fn base_build(root: &Path, commit: &str, day: i32) -> Result<BaseBuild, Box<Diag
     let kept_personal = format!("build/before/{full}/personal-data.json");
     let kept_flow = format!("build/before/{full}/flow.json");
     let kept_queries = format!("build/before/{full}/queries.json");
+    let kept_by = format!("build/before/{full}/compiler");
+    let by = crate::package_cache::compiler();
     if let (Some(value), Some(declines), Some(personal), Some(flow), Some(queries)) = (
         read_manifest(&root.join(&kept)),
         read_manifest(&root.join(&kept_declines)),
@@ -215,6 +219,7 @@ fn base_build(root: &Path, commit: &str, day: i32) -> Result<BaseBuild, Box<Diag
         read_manifest(&root.join(&kept_queries)),
     ) && value.get("compiler").and_then(Value::as_str) == Some(VERSION)
         && value.get("format") == Some(&Value::Int(manifest::FORMAT))
+        && std::fs::read_to_string(root.join(&kept_by)).ok().as_deref() == Some(by.as_str())
     {
         // A before side with errors keeps `null` for both.
         return Ok(BaseBuild {
@@ -272,6 +277,8 @@ fn base_build(root: &Path, commit: &str, day: i32) -> Result<BaseBuild, Box<Diag
         &kept_queries,
         &queries.clone().unwrap_or(Value::Null).to_document(),
     )?;
+    // Written last, so a side only partly written is never taken whole.
+    crate::derived::put(root, &kept_by, &by)?;
     Ok(BaseBuild {
         commit: full,
         manifest: value,

@@ -364,6 +364,12 @@ a running `jadpo dev` in the project, whose key it signs with: the key is
 made for the session, kept in `build/dev/issuer.json`, readable only by
 you, while it runs, and removed when it stops.
 
+**OAuth grants.** `jadpo dev grants add <connection> --owner <id>`, beside
+a running session, gives that record a fake OAuth grant on a connection
+whose credential is a grant, in the database the session serves, so code
+calling the connection on its behalf runs without connecting at the
+provider ([Fake OAuth grants](17-debugging-and-review.md#fake-oauth-grants)).
+
 **Sign-in providers.** An app that signs in through a provider
 ([Providers](08-identity.md#providers)) gets the local issuer in each
 provider's place, so none of the provider's settings is needed. Its start
@@ -1928,12 +1934,13 @@ nothing (`recording.failed`). A missing or wrong
 ([Proving a package works](11-integrations.md#proving-a-package-works))
 in a scratch app holding the package as installed. By default it uses the
 package's recordings and a local fake, so nothing leaves your machine. `ai` runs six cases ([AI](21-ai.md)), `email` four,
-`receiving` three, `search` four and `publishing` three.
+`receiving` three, `search` four, `publishing` three, `documents` two and
+`bot_check` four.
 
 `--live` runs them against the provider's API through the app's
 connection to the package, and is refused without it, its credential or
 address, or `ai:` or `email:` through it (`conform.refused`). `receiving`,
-`search` and `publishing` have no live run. A case that fails is `conform.failed`.
+`search`, `publishing` and `bot_check` have no live run. A case that fails is `conform.failed`.
 
 ### `jadpo package protocol`
 
@@ -2390,11 +2397,6 @@ A credential is never printed. An unknown action, store, key or local
 file is `cli.files_arguments`, with the nearest, and a store that can't be
 reached, read or written, or whose settings have no value here, is
 `files.unavailable`.
-
-Not built yet:
-
-- `jadpo dev grants add <connection> --owner <id>`, which makes a fake
-  OAuth grant for local development ([OAuth grants](11-integrations.md#oauth-grants)).
 
 ## Commands for batches, deploys and search indexes
 <!-- topic: commands-for-batches-deploys-and-search-indexes -->
@@ -4807,7 +4809,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `acceptance.no_reason` | `check`, `build` | An acceptance this change adds has no `///` line above `acceptance` saying why a person accepted the changes it lists |
 | `acceptance.unmatched` | `check`, `build` | Acceptance lists a change this change doesn't make |
 | `conform.failed` | `package conform`, `test` | A package's answers to `jadpo package conform` don't fit the capability it fills, or the suite couldn't run |
-| `conform.refused` | `package conform`, `test` | The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, `search` or `publishing`, which have no live run |
+| `conform.refused` | `package conform`, `test` | The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, `search`, `publishing` or `bot_check`, which have no live run |
 | `protocol.mismatch` | `package protocol` | A registry's OpenAPI document differs from the registry protocol |
 | `protocol.unreadable` | `package protocol` | The document given to `jadpo package protocol` couldn't be read as OpenAPI's JSON |
 | `recording.failed` | `package record`, `ai record` | A recording by `jadpo package record` or `jadpo ai record` got no answer worth keeping from the sandbox or the model, or its call couldn't be made |
@@ -5087,7 +5089,7 @@ Each row says what is built and what is specified but not built yet.
 | Error messages | Built: one error per mistake, in the field order [Error messages](#error-messages) gives, `impact` only when it says something, edits on the next step where one exists, and help links to each error's page on the site. |
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
-| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `dev grants`, `console` and `mcp`. |
+| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `mcp`. |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init` ([Generated CI](#generated-ci)). |

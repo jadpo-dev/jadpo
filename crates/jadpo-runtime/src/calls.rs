@@ -63,6 +63,21 @@ impl Called {
         Called::fault(ctx, FaultKind::Defect(what.to_string()), at)
     }
 
+    /// A store that couldn't keep what the call wrote: `unavailable`, or
+    /// a fault naming what it said.
+    fn store(ctx: &mut Ctx<'_>, error: crate::StoreError, at: u32) -> Called {
+        match error {
+            crate::StoreError::Unavailable | crate::StoreError::ConcurrentChange => {
+                Called::Failed(Box::new(crate::unavailable()))
+            }
+            other => Called::fault(
+                ctx,
+                FaultKind::Defect(crate::deployable::store_error(&other)),
+                at,
+            ),
+        }
+    }
+
     fn broke(rule: RuleKey, problem: Option<Value>) -> Called {
         Called::Broke {
             rule,
@@ -166,12 +181,30 @@ pub async fn provider(
     plan: Plan<'_>,
     functions: &dyn Functions,
     call: &CallSite,
-    input: Option<Value>,
+    mut args: Vec<Value>,
     at: u32,
 ) -> Called {
     use crate::provider::{self, Done};
     // The call's span names the site it is at (chunk 10.3c).
     ctx.at(at);
+    // A call through a grant names its owner last (area 11, "Calling with
+    // a grant"; chunk K12b).
+    let through = match call.called {
+        Operation::Operation(number) => plan
+            .providers
+            .and_then(|providers| providers.operations.get(number as usize))
+            .and_then(|op| jadpo_std::connections::package(plan.connections, op.connection))
+            .and_then(|connection| connection.credential),
+        Operation::Own(_) => None,
+    };
+    let owner = match through.map(|credential| credential.source) {
+        Some(jadpo_std::provider::CredentialSource::Grant { .. }) => match owner_taken(&mut args) {
+            Some(owner) => Some(owner),
+            None => return Called::defect(ctx, "a call through a grant naming no owner", at),
+        },
+        _ => None,
+    };
+    let input = args.into_iter().next();
     let calling = provider::Calling {
         plan,
         site: provider::Site {
@@ -180,16 +213,102 @@ pub async fn provider(
             at,
         },
     };
-    match provider::call(ctx, calling, input).await {
+    match crate::boxed(|| provider::call_for(ctx, calling, input, owner)).await {
         Done::Value(value) => Called::Value(value),
         Done::Failed(failure) => Called::Failed(failure),
         Done::Fault(kind) => Called::fault(ctx, kind, at),
     }
 }
 
+/// Whether calls through the package connection `connection` act with an
+/// OAuth grant (chunk K12b), so that a call of its package's action gives
+/// the owner last, after the action's own arguments.
+pub fn granted(plan: Plan<'_>, connection: &str) -> bool {
+    jadpo_std::connections::named(plan.connections, connection)
+        .and_then(|(at, _)| jadpo_std::connections::package(plan.connections, at))
+        .and_then(|connection| connection.credential)
+        .is_some_and(|credential| {
+            matches!(
+                credential.source,
+                jadpo_std::provider::CredentialSource::Grant { .. }
+            )
+        })
+}
+
+/// The owner a call through a grant names, its last argument, taken off
+/// `args`.
+pub fn owner_taken(args: &mut Vec<Value>) -> Option<[u8; 16]> {
+    args.pop().as_ref().and_then(crate::grant_calls::owner_of)
+}
+
+/// `connection.disconnect(on_behalf_of: id)` at site `at` (area 11,
+/// "Disconnecting"; chunk K12b): the owner's grant ended in the action's
+/// transaction, revoked at the provider once it commits.
+pub async fn disconnect(
+    ctx: &mut Ctx<'_>,
+    plan: Plan<'_>,
+    connection: &str,
+    args: &[Value],
+    at: u32,
+) -> Called {
+    let Some((grant, owner)) = granted_to(plan, connection, args) else {
+        return Called::defect(ctx, "a disconnection of a grant the plan doesn't have", at);
+    };
+    let Some(grant) = crate::grant_calls::Grant::of(grant.0, grant.1, owner) else {
+        return Called::defect(ctx, "a disconnection of a grant the plan doesn't have", at);
+    };
+    match crate::grant_calls::disconnect(ctx, grant).await {
+        Ok(()) => Called::Value(Value::Unit),
+        Err(error) => Called::store(ctx, error, at),
+    }
+}
+
+/// A test's fake grant on `connection` for the owner its fixture's value
+/// names, `args`' one, given back as it was (area 13, "OAuth grants";
+/// chunk K12b).
+pub async fn fake_grant(
+    ctx: &mut Ctx<'_>,
+    plan: Plan<'_>,
+    connection: &str,
+    args: &[Value],
+    at: u32,
+) -> Called {
+    let Some((grant, owner)) = granted_to(plan, connection, args) else {
+        return Called::defect(ctx, "a fake grant for no owner the plan has", at);
+    };
+    let Some(found) = crate::grant_calls::Grant::of(grant.0, grant.1, owner) else {
+        return Called::defect(ctx, "a fake grant for no owner the plan has", at);
+    };
+    match crate::grant_calls::fake(ctx, found).await {
+        Ok(()) => Called::Value(args.first().cloned().unwrap_or(Value::Unit)),
+        Err(error) => Called::store(ctx, error, at),
+    }
+}
+
+/// The grant connection `connection`, by its place among the grant
+/// connections, and the owner `args`' last value names.
+fn granted_to<'p>(
+    plan: Plan<'p>,
+    connection: &str,
+    args: &[Value],
+) -> Option<((&'p jadpo_std::http::GrantsPlan, u32), [u8; 16])> {
+    let grants = plan.routes?.identity.as_ref()?.grants.as_ref()?;
+    let at = grants
+        .connections
+        .iter()
+        .position(|grant| grant.name == connection)?;
+    let owner = crate::grant_calls::owner_of(args.last()?)?;
+    Some(((grants, u32::try_from(at).ok()?), owner))
+}
+
 /// The key of the failure a provider call that ran out of time raises
 /// ([`crate::provider::timed_out`]).
 const TIMED_OUT: &str = "runtime timed_out";
+
+/// The keys of the failures a call through a grant raises
+/// ([`crate::provider::grant_missing`], [`crate::provider::grant_revoked`]).
+const GRANT_MISSING: &str = "runtime grant_missing";
+const GRANT_REVOKED: &str = "runtime grant_revoked";
 
 /// Whether failure `key`, which a call of `call` gave, is one its
 /// `attempt` maps by its code (area 11, chunk 7.2c): one its operation
@@ -200,6 +319,8 @@ pub fn provider_maps(plan: Plan<'_>, call: &CallSite, key: &str) -> bool {
         return false;
     };
     key == TIMED_OUT
+        || key == GRANT_MISSING
+        || key == GRANT_REVOKED
         || plan
             .providers
             .and_then(|providers| providers.operations.get(number as usize))
