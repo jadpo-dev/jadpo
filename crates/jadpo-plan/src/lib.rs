@@ -1459,10 +1459,14 @@ impl Plan {
             // Someone who signs in goes with their sign-in state, in the
             // tables their store holds (area 15; chunks P2 and P4).
             let sign_in = purge::sign_in_state(db, project);
+            // A record owning OAuth grants goes with them (chunk K12c).
+            let granting = writes::granting_entities(db, project);
             model
                 .entities
                 .iter()
-                .flat_map(|entity| purge::plans(model, entity, &setting_number, &sign_in))
+                .flat_map(|entity| {
+                    purge::plans(model, entity, &setting_number, (&sign_in, &granting))
+                })
                 .collect()
         } else {
             Vec::new()

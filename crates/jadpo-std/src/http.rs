@@ -1716,14 +1716,23 @@ pub enum GrantStep {
     /// `POST /connections/<name>/disconnect`: the owner's grant deleted,
     /// and revoked at the provider where its package says how.
     Disconnect,
+    /// `GET /connections/<name>/status?owner=<id>`: whether an owner the
+    /// signed-in caller may read is connected, its scopes and when, never
+    /// its tokens (area 11, "Whether an owner is connected"; chunk K12c).
+    Status,
 }
 
 impl GrantStep {
-    pub const ALL: [GrantStep; 3] = [GrantStep::Start, GrantStep::Callback, GrantStep::Disconnect];
+    pub const ALL: [GrantStep; 4] = [
+        GrantStep::Start,
+        GrantStep::Callback,
+        GrantStep::Disconnect,
+        GrantStep::Status,
+    ];
 
     pub fn method(self) -> crate::HttpMethod {
         match self {
-            GrantStep::Callback => crate::HttpMethod::Get,
+            GrantStep::Callback | GrantStep::Status => crate::HttpMethod::Get,
             GrantStep::Start | GrantStep::Disconnect => crate::HttpMethod::Post,
         }
     }
@@ -1734,17 +1743,20 @@ impl GrantStep {
             GrantStep::Start => "start",
             GrantStep::Callback => "callback",
             GrantStep::Disconnect => "disconnect",
+            GrantStep::Status => "status",
         };
         vec![GRANTS_PATH.to_string(), name.to_string(), tail.to_string()]
     }
 
-    /// The start and the disconnection need a signed-in caller; the
-    /// callback needs none, since the `state` the start kept is what ties
-    /// it to that caller.
+    /// The start, the disconnection and the status need a signed-in
+    /// caller; the callback needs none, since the `state` the start kept is
+    /// what ties it to that caller.
     pub fn authentication(self) -> Authentication {
         match self {
             GrantStep::Callback => Authentication::Public,
-            GrantStep::Start | GrantStep::Disconnect => Authentication::Required,
+            GrantStep::Start | GrantStep::Disconnect | GrantStep::Status => {
+                Authentication::Required
+            }
         }
     }
 
@@ -1753,14 +1765,14 @@ impl GrantStep {
     pub fn status(self) -> crate::SuccessStatus {
         match self {
             GrantStep::Disconnect => crate::SuccessStatus::NoContent,
-            GrantStep::Start | GrantStep::Callback => crate::SuccessStatus::Ok,
+            GrantStep::Start | GrantStep::Callback | GrantStep::Status => crate::SuccessStatus::Ok,
         }
     }
 
     /// The status it answers with when it succeeds.
     pub fn code(self) -> u16 {
         match self {
-            GrantStep::Start => 200,
+            GrantStep::Start | GrantStep::Status => 200,
             GrantStep::Callback => 303,
             GrantStep::Disconnect => 204,
         }
@@ -1772,6 +1784,7 @@ impl GrantStep {
             GrantStep::Start => "grant start",
             GrantStep::Callback => "grant callback",
             GrantStep::Disconnect => "grant disconnect",
+            GrantStep::Status => "grant status",
         }
     }
 }
@@ -1804,6 +1817,11 @@ pub fn scope_token(text: &str) -> bool {
 /// them (chunk K12).
 pub const GRANT_OWNER: &str = "GrantOwner";
 pub const GRANT_ADDRESS: &str = "GrantAddress";
+
+/// What `GET /connections/<name>/status` answers with, by the name the API
+/// record and OpenAPI give it (chunk K12c): `connected`, `scopes` and
+/// `connected_at`, never a token or anything worked out from one.
+pub const GRANT_STATUS: &str = "GrantStatus";
 
 /// The codes the callback's redirect names after `?error=` (chunk K12):
 /// the owner said no at the provider; or the consent expired, was used,
@@ -1864,6 +1882,11 @@ pub struct GrantPlan {
     /// (area 11, "Who may connect"). `None` when the owner's entity can't
     /// be read for a caller, so no caller may.
     pub may_update: Option<crate::policy::Gated>,
+    /// Whether the caller may `read` the owner's record, `$1` its `id`, as
+    /// [`GrantPlan::may_update`] says it may update it: what the status
+    /// needs (area 11, "Whether an owner is connected"; chunk K12c).
+    #[serde(default)]
+    pub may_read: Option<crate::policy::Gated>,
 }
 
 impl GrantsPlan {

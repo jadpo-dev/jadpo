@@ -170,9 +170,10 @@ impl Planner<'_> {
     }
 
     /// The connections whose credential is an OAuth grant (area 11,
-    /// "OAuth grants"; chunk K12): each with the statement that says
+    /// "OAuth grants"; chunk K12): each with the statements that say
     /// whether the caller may `update` an owner's record, which connecting
-    /// and disconnecting need (area 11, "Who may connect"). The key's
+    /// and disconnecting need (area 11, "Who may connect"), and `read` it,
+    /// which its status needs (chunk K12c). The key's
     /// setting is numbered once the settings are.
     fn grants_plan(&self, db: &dyn Db, project: Project) -> Option<jadpo_std::http::GrantsPlan> {
         let grants = jadpo_check::grants::grants(db, project);
@@ -199,6 +200,9 @@ impl Planner<'_> {
                     revoke: connection.revoke.clone(),
                     may_update: self.model.entity(&connection.owner).and_then(|entity| {
                         self.gated(entity, Effect::Update, 1, &holder, statements::may_update)
+                    }),
+                    may_read: self.model.entity(&connection.owner).and_then(|entity| {
+                        self.gated(entity, Effect::Read, 1, &holder, statements::may_read)
                     }),
                 })
                 .collect(),

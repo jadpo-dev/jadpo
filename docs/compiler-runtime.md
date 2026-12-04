@@ -3772,7 +3772,7 @@ through `LocalIssuer::authorize`; the workers redeem it from the same
 nothing gives get stand-ins. The module is in the `testing` feature, which
 `tools/checks/deployable.py` holds out of a deployable.
 
-**OAuth grants** (area 11, "OAuth grants" to "Disconnecting"; chunk K12).
+**OAuth grants** (area 11, "OAuth grants" to "Whether an owner is connected"; chunks K12 and K12c).
 `jadpo_check::connections` reads a provider's `oauth:` into `Reach::oauth`
 and a connection's `credential: OAuthGrant { }` into `WrittenGrant`
 (`packages::oauth` checks the addresses and the bearer scheme,
@@ -3804,11 +3804,55 @@ once. `grants::revoke_due` sends the rest on the tick
 waiting longer after each refusal. An erasure's statement deletes the
 grants of each record it deletes and moves the revocable ones
 (`jadpo_sql::statement::Granted`, from `writes::grant_owners`, only in a
-store whose latest migration holds the tables). Tokens are sealed bound to
+store whose latest migration holds the tables). Any other deletion of an
+owner's record does the same in its own statement (chunk K12c):
+`purge::signing_out` wraps an action's `delete`, a retention's and a
+lifecycle `purge:`'s statement in `jadpo_sql::statement::with_removed_granted`,
+which follows the cascades from the deleted records to every one owning
+grants (`purge::grants_reached`, from `writes::granting_entities`) and
+deletes and moves their grants with a `Now` parameter, so the tick revokes
+them. `GrantStep::Status` is `GET /connections/<name>/status`: the plan's
+`may_read`, the owner entity's `read` policy as `may_update` is its
+`update`, then `http::grants::STATUS`, which selects only `scopes` and
+`connected_at`, answered as `GrantStatus`. Tokens are sealed bound to
 their connection, owner and column, never logged, and held unsealed only
 while sent. `crates/jadpo-cli/tests/oauth_grants.rs` connects, lists and
 disconnects a grant against a fake provider on the interpreter and on
-compiled code from the plan's bytes, and erases an owner.
+compiled code from the plan's bytes, and erases an owner;
+`crates/jadpo-cli/tests/grant_owners.rs` reads an organisation's status
+on both, as its owner, a caller who may only read it and one who may
+not, and deletes an organisation whose team cascades with it.
+
+**Calling with a grant** (area 11, "Calling with a grant",
+"Disconnecting" and "In development and tests"; area 13, "OAuth grants";
+area 17, "Fake OAuth grants"; chunk K12b). The checker records each call
+naming its owner in `Facts::grant_calls`, which lowering gives the owner
+as its last argument, and `provider_arms` takes `grant_missing:` and
+`grant_revoked:` (the plan's `CallSite::grant`). A grant connection's
+`CredentialPlan` has `CredentialSource::Grant { grant }`, its place among
+`GrantsPlan::connections`. `calls::provider` takes the owner off the
+arguments for such a connection (`calls::owner_taken`), a package action's
+call through one hands it to `Ctx::enter_package_for`, and
+`provider::call_for` reads the token through `grant_calls::token`: the
+grant read from `jadpo_grants` outside the action's transaction, renewed
+within a minute of expiring, or once a `401` (read as `grant_revoked` by
+`classify` under `Rejected::Grant`) refuses it, holding the row with `FOR
+UPDATE` in a transaction of its own while the token address answers, so
+racing calls renew once, the new tokens sealed and written in that
+transaction. A grant that can act no longer is ended there
+(`grant_calls::end`): deleted, moved for revocation, and `GrantRevoked`
+written by `sign_in_events::commit_with`, the call failing
+`provider::grant_revoked`, or faulting where its `attempt` maps neither
+condition. `Callee::GrantDisconnect` runs `grant_calls::disconnect` in
+the action's transaction; `Callee::FakeGrant`, which lowering wraps round
+each test call of a fixture `grants:` names, runs `grant_calls::fake`;
+`jadpo dev grants add` (`crates/jadpo-cli/src/dev_grants.rs`) writes
+`grant_calls::fake_row`. `crates/jadpo-cli/tests/grant_calls.rs` calls a
+fake API and token address over real PostgreSQL: renewal under racing
+calls, a rotated refresh token kept, a `401` renewed once, a revoked grant
+ended with its event, the token sent to the connection's own address and
+never through a redirect, and never in a log, an answer or a stored row
+but sealed.
 
 **Calling with a grant** (area 11, "Calling with a grant",
 "Disconnecting" and "In development and tests"; area 13, "OAuth grants";

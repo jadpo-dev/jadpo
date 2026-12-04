@@ -544,13 +544,15 @@ fn provider_entries(name: &str) -> Vec<Generated> {
         .collect()
 }
 
-/// A connection's three grant routes (area 11, "Connecting"; chunk K12),
-/// as the record lists them: the runtime's, the start and the
-/// disconnection for a signed-in user, each taking the owner's `id`; the
-/// start answers with the provider's consent address, the callback is a
-/// redirect and the disconnection answers with nothing.
+/// A connection's four grant routes (area 11, "Connecting" and "Whether
+/// an owner is connected"; chunks K12 and K12c), as the record lists them:
+/// the runtime's, the start, the disconnection and the status for a
+/// signed-in user, each taking the owner's `id`; the start answers with
+/// the provider's consent address, the callback is a redirect, the
+/// disconnection answers with nothing and the status with the grant's
+/// scopes and when it connected.
 fn grant_entries(name: &str) -> Vec<Generated> {
-    use jadpo_std::http::{GRANT_ADDRESS, GRANT_OWNER, GrantStep};
+    use jadpo_std::http::{GRANT_ADDRESS, GRANT_OWNER, GRANT_STATUS, GrantStep};
     GrantStep::ALL
         .into_iter()
         .map(|step| {
@@ -589,6 +591,21 @@ fn grant_entries(name: &str) -> Vec<Generated> {
                     entry.push("caller user");
                     entry.push(format!("input {GRANT_OWNER} (body)"));
                     vec![owner()]
+                }
+                GrantStep::Status => {
+                    entry.push("caller user");
+                    entry.push(format!("input {GRANT_OWNER} (query)"));
+                    entry.push(format!("output {GRANT_STATUS}"));
+                    vec![
+                        owner(),
+                        (
+                            GRANT_STATUS.to_string(),
+                            Entry::new(format!("output {GRANT_STATUS}"))
+                                .with("connected: Bool")
+                                .with("connected_at: Instant?")
+                                .with("scopes: List<Text>"),
+                        ),
+                    ]
                 }
             };
             entry.push(format!("status {}", step.code()));

@@ -1554,9 +1554,11 @@ fn provider_operation(
     out
 }
 
-/// One of a connection's grant routes (area 11, "Connecting"; chunk K12):
-/// the start answers with the provider's consent address, the callback
-/// redirects, and the disconnection answers with nothing.
+/// One of a connection's grant routes (area 11, "Connecting" and "Whether
+/// an owner is connected"; chunks K12 and K12c): the start answers with the
+/// provider's consent address, the callback redirects, the disconnection
+/// answers with nothing, and the status with whether the owner is
+/// connected.
 fn grant_operation(
     name: &str,
     step: jadpo_std::http::GrantStep,
@@ -1584,10 +1586,13 @@ fn grant_operation(
             S::Start => "Starts connecting an owner's account at the provider: answers with the provider's consent address, which the browser goes to. The caller must be allowed to update the owner's record.",
             S::Callback => "Where the provider sends the person back: keeps the owner's grant, once, and redirects to the connection's `return_to`, or to it with `?error=<code>`.",
             S::Disconnect => "Deletes the owner's grant, revoking it at the provider where the provider takes a revocation. The caller must be allowed to update the owner's record.",
+            S::Status => "Whether the owner is connected at the provider, with the scopes it granted and when it last connected. The caller must be allowed to read the owner's record.",
         },
     );
     out.set("x-jadpo-generated", true);
-    out.set("x-jadpo-changes", true);
+    if step != S::Status {
+        out.set("x-jadpo-changes", true);
+    }
     if !step.authentication().needs_caller() {
         out.set("security", Vec::<Value>::new());
     }
@@ -1649,6 +1654,76 @@ fn grant_operation(
             responses.set("400", shared_response("InvalidRequest"));
             responses.set("413", shared_response("RequestTooLarge"));
             responses.set("422", shared_response("InvalidInput"));
+            responses.set("429", shared_response("RateLimited"));
+            responses.set("500", shared_response("InternalFault"));
+            responses.set("503", shared_response("Unavailable"));
+            responses.set("504", shared_response("DeadlineExceeded"));
+        }
+        S::Status => {
+            let mut owner = text("The `id` of the record whose grant it is.");
+            owner.set("format", "uuid");
+            let mut parameter = Value::object();
+            parameter.set("name", "owner");
+            parameter.set("in", "query");
+            parameter.set("required", true);
+            parameter.set("schema", owner);
+            out.set("parameters", vec![parameter]);
+            let mut properties = Value::object();
+            let mut connected = Value::object();
+            connected.set("type", "boolean");
+            connected.set("description", "Whether the owner has a grant.");
+            properties.set("connected", connected);
+            let mut scopes = Value::object();
+            scopes.set("type", "array");
+            scopes.set("items", text("A scope the provider granted."));
+            scopes.set(
+                "description",
+                "The scopes the provider granted, none when not connected.",
+            );
+            properties.set("scopes", scopes);
+            let mut at = Value::object();
+            at.set(
+                "type",
+                Value::from(vec![Value::from("string"), Value::from("null")]),
+            );
+            at.set("format", "date-time");
+            at.set(
+                "description",
+                "When the owner last connected, the consent the scopes come from; null when not connected.",
+            );
+            properties.set("connected_at", at);
+            let mut answer = Value::object();
+            answer.set("type", "object");
+            answer.set("properties", properties);
+            answer.set(
+                "required",
+                vec![
+                    Value::from("connected"),
+                    Value::from("scopes"),
+                    Value::from("connected_at"),
+                ],
+            );
+            answer.set("additionalProperties", false);
+            responses.set(
+                "200",
+                response("Whether the owner is connected.", Some(answer)),
+            );
+            failure_schemas.insert(
+                "NotPermittedToRead".to_string(),
+                envelope(
+                    "not_permitted",
+                    "The caller may not read the owner's record, or there is no such record.",
+                    None,
+                ),
+            );
+            responses.set(
+                "403",
+                response(
+                    "Fails with `not_permitted`.",
+                    Some(reference("NotPermittedToRead")),
+                ),
+            );
+            responses.set("400", shared_response("InvalidRequest"));
             responses.set("429", shared_response("RateLimited"));
             responses.set("500", shared_response("InternalFault"));
             responses.set("503", shared_response("Unavailable"));
