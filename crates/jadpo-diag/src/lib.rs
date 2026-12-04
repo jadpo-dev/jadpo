@@ -67,7 +67,48 @@ pub struct Rule {
 /// `docs/errors/<id>.md` is this address followed by the rule's ID.
 pub const ERROR_PAGES: &str = "https://jadpo.dev/docs/errors/";
 
+/// Each language area's name, as `docs/language/README.md` lists them:
+/// what a reader sees where the compiler points at an area, since a number
+/// is nothing a reader can follow.
+pub const AREAS: [&str; 21] = [
+    "Project layout and modules",
+    "Values and types",
+    "Logic",
+    "Failures",
+    "Entities, stores and migrations",
+    "Reads and writes",
+    "HTTP",
+    "Sign-in and identity",
+    "Policy",
+    "Configuration",
+    "External services",
+    "Background work",
+    "Testing",
+    "Tools",
+    "Personal data",
+    "Built-in services",
+    "Debugging",
+    "Review and records",
+    "Standard library",
+    "Geospatial",
+    "AI",
+];
+
+/// The name of area `area` (1–21), or `""` for a number outside them.
+pub fn area_name(area: u32) -> &'static str {
+    (area as usize)
+        .checked_sub(1)
+        .and_then(|i| AREAS.get(i))
+        .copied()
+        .unwrap_or("")
+}
+
 impl Rule {
+    /// The name of the area whose page documents the rule.
+    pub fn area_name(&self) -> &'static str {
+        area_name(u32::from(self.area))
+    }
+
     /// The help link printed on the `help` line: the address of the
     /// rule's own error page on the site, which a reader can open
     /// wherever they are, `https://jadpo.dev/docs/errors/<id>`.
@@ -2145,6 +2186,22 @@ impl Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_area_is_named_as_the_language_index_names_it() {
+        let index = include_str!("../../../docs/language/README.md");
+        for (i, name) in AREAS.iter().enumerate() {
+            let row = format!("| {} | [{name}](", i + 1);
+            assert!(index.contains(&row), "the index's row {row}…");
+        }
+        assert_eq!(area_name(9), "Policy");
+        assert_eq!(area_name(0), "");
+        assert_eq!(area_name(22), "");
+        assert!(
+            CATALOGUE.iter().all(|rule| !rule.area_name().is_empty()),
+            "every rule's area is one of the 21"
+        );
+    }
 
     #[test]
     fn catalogue_is_sorted_and_unique() {

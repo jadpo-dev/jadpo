@@ -441,7 +441,7 @@ impl Body<'_> {
                         format!("`{word}:` says how `as:`'s user signed in, and this request signs no user in"),
                     )
                     .at(key_span, "no user signs in")
-                    .reason("A request signs in as `as:`'s caller; `sign_in:` and `strength:` say which way in and how strongly a user did, for a role that needs one (area 9). Without them the user signed in by magic link with one factor.")
+                    .reason("A request signs in as `as:`'s caller; `sign_in:` and `strength:` say which way in and how strongly a user did, for a role that needs one (Policy). Without them the user signed in by magic link with one factor.")
                     .next("Give `as: Principal.user(...)`, or remove this line"),
                 );
             }
@@ -459,7 +459,7 @@ impl Body<'_> {
                             "`scopes:` says which scopes `as:`'s user's token carries, and this request signs no user in",
                         )
                         .at(key_span, "no user signs in")
-                        .reason("With `scopes:`, `as:`'s user signs in with an external token carrying those scopes, narrowed as a token issued to another application is (area 9, \"Scopes\").")
+                        .reason("With `scopes:`, `as:`'s user signs in with an external token carrying those scopes, narrowed as a token issued to another application is (Policy, \"Scopes\").")
                         .next("Give `as: Principal.user(...)`, or remove this line"),
                     );
                 }

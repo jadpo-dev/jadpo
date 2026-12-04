@@ -911,7 +911,7 @@ fn reader(
         problems.push(
             Diagnostic::new(&rule::DATA_ERASURE_LOG_READER_INVALID, message)
                 .at(span, label)
-                .reason("A backup service reads the erasure log with a key of its own, which comes only from secret configuration (area 10): a `SigningKey` setting, read as `config.<name>`.")
+                .reason("A backup service reads the erasure log with a key of its own, which comes only from secret configuration (Configuration): a `SigningKey` setting, read as `config.<name>`.")
                 .next(declare),
         );
         return None;
@@ -926,7 +926,7 @@ fn reader(
                     format!("`reader:` reads `{read}`, which isn't a `SigningKey`"),
                 )
                 .at(span, format!("`{read}` is `{}`", setting.ty))
-                .reason("A backup service's key is a `SigningKey` setting: secret, at least 32 characters, and replaced by moving the old value to the variable with `_PREVIOUS` after its name (area 10).")
+                .reason("A backup service's key is a `SigningKey` setting: secret, at least 32 characters, and replaced by moving the old value to the variable with `_PREVIOUS` after its name (Configuration).")
                 .next(format!("Declare `{read}: SigningKey` in `config.jadpo`")),
             );
             return None;

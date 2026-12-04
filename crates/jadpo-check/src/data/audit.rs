@@ -270,7 +270,7 @@ pub fn audit_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
                 )
                 .at(span.clone(), "keeps a history")
                 .reason(format!(
-                    "`{name}` is audited, and `{name}.history` is the query area 16 generates for it, so a transition can't take its name."
+                    "`{name}` is audited, and `{name}.history` is the query the audit trail generates for it, so a transition can't take its name."
                 ))
                 .next("Rename the transition"),
             );

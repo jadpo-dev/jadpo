@@ -320,7 +320,7 @@ impl Body<'_> {
                 self,
                 "not an `Output`".to_string(),
                 format!(
-                    "A row written to a file is an `Output`, written as a response's body is (area 7): its fields are its columns, in the order it declares them; `{row}` isn't one."
+                    "A row written to a file is an `Output`, written as a response's body is (HTTP): its fields are its columns, in the order it declares them; `{row}` isn't one."
                 ),
                 "Declare the row as `type <Name> = Output { ... }`, and build it in `each:`"
                     .to_string(),

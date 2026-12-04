@@ -248,7 +248,7 @@ pub const NEW_CI: &[Value] = &[
     },
 ];
 
-/// What `jadpo api` does (areas 7 and 18).
+/// What `jadpo api` does (HTTP; Review and records).
 pub const API_ACTIONS: &[Value] = &[Value {
     name: "update",
     description: "Rewrite each API's record from the routes",
@@ -847,7 +847,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Data",
         summary: "Write and apply migrations",
-        description: "Keep the database in step with the entities (area 5). `new` compares the \
+        description: "Keep the database in step with the entities (Entities, stores and migrations). `new` compares the \
                       entities with the latest migration's snapshot and writes the next folder in \
                       database/migrations/: the whole schema as snapshot.json, the SQL that gets there \
                       as postgres.sql, and changes.jadpo when a change needs a decision, such as a \
@@ -932,7 +932,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Data",
         summary: "Fill the development database from a seed",
         description: "Run a seed, `database/seeds/<name>.jadpo`, against the development database \
-                      (area 5): its calls go through the app's own actions, so validation, \
+                      (Entities, stores and migrations): its calls go through the app's own actions, so validation, \
                       lifecycles and policy apply, and a call that passes a caller runs as them. \
                       The database is the one --url names, else the address its connection's \
                       setting gives, else the one a running `jadpo dev` started. It must be on this \
@@ -981,7 +981,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Data",
         summary: "Run one query or action on your machine",
-        description: "Runs one query or action against the database on this machine (area 17), \
+        description: "Runs one query or action against the database on this machine (Debugging), \
                       its arguments from --input, one JSON object of the parameters by name, and \
                       prints what it answers as JSON: the value, or the failure's envelope as a \
                       route would send it. --as <user id> signs in as that user through the same \
@@ -1046,7 +1046,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Data",
         summary: "Show the SQL a query or action sends",
-        description: "Print the PostgreSQL a query compiles to (area 6): its statement, then one more \
+        description: "Print the PostgreSQL a query compiles to (Reads and writes): its statement, then one more \
                       for each include, however many records it is included in, each with the \
                       parameters that fill it and where their values come from. Given an action, \
                       print the statement each of its writes sends, with what each refusal raises: \
@@ -1093,7 +1093,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "List every route",
-        description: "List every route the project answers (area 7), grouped by API: its method and \
+        description: "List every route the project answers (HTTP), grouped by API: its method and \
                       full path, the query or action it runs, its authentication and the file it is \
                       written in. Authentication is required, none (anyone may call it) or fresh \
                       (the caller's record is read now).",
@@ -1118,7 +1118,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Print a digest of the app",
-        description: "Print a digest of the app (area 14), read from its checked code: who calls and \
+        description: "Print a digest of the app (Tools), read from its checked code: who calls and \
                       what tenancy limits them to, each entity's fields, lifecycle and who may \
                       create, read, update and delete it, each route with its input, output and what \
                       it runs, the background work, the acceptances already given, and for each kind \
@@ -1145,7 +1145,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Print the project map, or one node",
-        description: "Print the project map (areas 14 and 18): each domain's declarations, where each \
+        description: "Print the project map (Tools; Review and records): each domain's declarations, where each \
                       is written, and what each calls, runs and raises, then a count. Given a name, \
                       print that one node: where it is, its description, its signature, a type's \
                       final fields with where each came from, and its edges both ways. --json \
@@ -1178,7 +1178,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "List what a change to a name reaches",
-        description: "List what a change to one declaration reaches (areas 1 and 14): the domains \
+        description: "List what a change to one declaration reaches (Project layout and modules; Tools): the domains \
                       that call it, with how many calls each makes, or that use it; the routes, \
                       schedules and subscribers it reaches through them; the test files that reach \
                       it; and whether it is public. Run it before changing or removing anything \
@@ -1203,7 +1203,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Show prompts, record, usage",
-        description: "`show` prints what a prompt sends a model (area 21): its type, its file and its \
+        description: "`show` prints what a prompt sends a model (AI): its type, its file and its \
                       version, the first 8 hex characters of a SHA-256 over its two files, then the \
                       instructions as the system message, the conversation's turns, and the request \
                       as the user message. Placeholders are shown as the prompt's file writes them, \
@@ -1283,7 +1283,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Change safely",
         summary: "Rewrite the API records",
         description: "`update` rewrites each API's committed record, api/<api>.jadpo_record, from the \
-                      routes (areas 7 and 18): every route, the fields it takes and sends, and the \
+                      routes (HTTP; Review and records): every route, the fields it takes and sends, and the \
                       failure codes it can answer with. The OpenAPI document's version is a hash of \
                       the record. jadpo check fails while a record disagrees with the routes, so \
                       every change to an API is a diff of one file to review and commit with the \
@@ -1316,7 +1316,7 @@ pub static COMMANDS: &[Command] = &[
                       `--publisher <handle>` names who publishes it, and without it the command asks on a \
                       terminal and leaves the key out elsewhere. \
                       `show <name>` prints a package's description, licence, version, kind and public \
-                      surface (area 11), installed in packages/ or the app's own in shared/providers/; \
+                      surface (External services), installed in packages/ or the app's own in shared/providers/; \
                       `show <name> <declaration>` prints one operation, function, type or failure in \
                       full with its file, and `--guide` prints the package's GUIDE.md. `check`, run in \
                       a package's own repository, checks it as the app's own integration, runs the \
@@ -1336,7 +1336,7 @@ pub static COMMANDS: &[Command] = &[
                       x-jadpo fields, any other's by its formats, with what it leaves out listed to \
                       check; importing again merges, keeping corrections. `protocol <document>` checks a \
                       registry's OpenAPI document, a file or an address, against the registry protocol \
-                      (area 11), exiting 1 if it differs. `record <connection> \
+                      (External services), exiting 1 if it differs. `record <connection> \
                       <resource>.<operation>` calls the provider's sandbox once, never live, with \
                       `--input` as the operation's input, checks the answer against the operation's \
                       types and keeps it in the package's recordings/ with its values as placeholders; \
@@ -1620,7 +1620,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "List and update the records",
-        description: "Every file Jadpo generates and the project commits is a record (area 18): each \
+        description: "Every file Jadpo generates and the project commits is a record (Review and records): each \
                       API's api/<api>.jadpo_record, who can do what (access.jadpo_record), the outside \
                       hosts (network.jadpo_record), the identity registry, each translations \
                       folder's sources, the suggestions the project ignored or taught, and jadpo.lock. \
@@ -1661,7 +1661,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "Draft a person's acceptance",
-        description: "Some changes need a person to accept them (area 18): an API break, a widening of \
+        description: "Some changes need a person to accept them (Review and records): an API break, a widening of \
                       who can do what, a new outside host, a new domain, a package from git. `new` \
                       writes acceptances/<stamp>_<purpose>.jadpo listing every such change since the \
                       default branch at its merge base that no acceptance this change adds lists yet, \
@@ -1705,7 +1705,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "Explain a change, decisions first",
-        description: "Writes the approval report a reviewer reads (area 17): build/review/approval.md \
+        description: "Writes the approval report a reviewer reads (Debugging): build/review/approval.md \
                       and approval.json, the difference between this change and its before side, the \
                       default branch at its merge base, or the branch or commit --before names. It \
                       builds the before side with this compiler and keeps its manifest in \
@@ -1762,7 +1762,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Production",
         summary: "Watch and control schedules",
         description: "Every schedule's state and runs are recorded in the database its state is kept \
-                      in (area 12). `jadpo schedules` lists each schedule with its last run, when it \
+                      in (Background work). `jadpo schedules` lists each schedule with its last run, when it \
                       is next due or that it is paused, and the alerts that hold: no successful run \
                       within twice its interval, ticks no longer arriving, a run past 80% of the \
                       15-minute limit, three failures in a row, or a lease held past its expiry. \
@@ -1835,7 +1835,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &["file"],
         group: "Production",
         summary: "Read and copy stored files",
-        description: "A store of files is a connection with `Driver.disk` or `Driver.s3` (area 16). \
+        description: "A store of files is a connection with `Driver.disk` or `Driver.s3` (Built-in services). \
                       `jadpo files` lists the app's stores. `ls` lists the files a store keeps with \
                       their sizes, the erasure log's among them. `show` reads one file through and \
                       says its size, the type its first bytes look like and its hash. `get` writes \
@@ -1906,7 +1906,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &["flag"],
         group: "Production",
         summary: "Change and remove flags",
-        description: "Each flag's state is kept in the database `flags: { store: }` names (area 16). \
+        description: "Each flag's state is kept in the database `flags: { store: }` names (Built-in services). \
                       `jadpo flags` lists each flag with everyone's value, how many users are named, \
                       its shares, when it last changed, and whether it is ready to remove: every \
                       caller has had one value for seven days. `set` changes one part: with no \
@@ -2011,7 +2011,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &["service"],
         group: "Production",
         summary: "Show and manage the app's services",
-        description: "Shows each container a package runs beside the app (area 11): its package, \
+        description: "Shows each container a package runs beside the app (External services): its package, \
                       image, state, health, CPU and memory, restarts and uptime. `start`, `stop` \
                       and `restart` manage one, `logs` prints what it wrote (`--since`, \
                       `--follow`) and `shell` opens a shell inside one, in development only. It \
@@ -2079,7 +2079,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Production",
         summary: "Retry, dismiss or cancel deliveries",
         description: "Lists the deliveries of events to subscribers, and the schedules' runs, that need \
-                      an operator (area 12): those that failed, those whose outcome is unknown, and \
+                      an operator (Background work): those that failed, those whose outcome is unknown, and \
                       those whose action, with several changing calls, diverged from the record of \
                       its steps, newest first, 20 a page; a route's steps whose client didn't retry \
                       within a day are listed as unfinished. --state lists those pending, running, \
@@ -2192,7 +2192,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &["batch"],
         group: "Production",
         summary: "Watch and stop batch runs",
-        description: "Lists the app's batch runs (area 12): its file reads and writes and its \
+        description: "Lists the app's batch runs (Background work): its file reads and writes and its \
                       `batches.each` runs, those running first, then those that ended, newest \
                       first, 20 a page, each with its state, how far it is against its estimated \
                       total, and its problems. --state lists one state's. `show` shows one run's \
@@ -2270,7 +2270,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Production",
         summary: "List data requests",
-        description: "Lists the data requests people have made (area 15): `requests` shows those \
+        description: "Lists the data requests people have made (Personal data): `requests` shows those \
                       still to finish, the nearest legal deadline first, 20 a page, with what was \
                       asked, how it started and how it stands. --state lists those in one state and \
                       --all every request, newest first. An alert says how many are past their \
@@ -2331,7 +2331,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Production",
         summary: "Send manifests to monitoring",
-        description: "The manifest protocol (area 16): `send`, run as a deploy happens, checks the \
+        description: "The manifest protocol (Built-in services): `send`, run as a deploy happens, checks the \
                       project and gives the monitoring product at the app's telemetry endpoint each \
                       deployable's manifest, or the one deployable it names, which its telemetry's \
                       `jadpo.build`, `jadpo.identity` and `jadpo.source` decode against. It reads the \
@@ -2379,7 +2379,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Production",
         summary: "Rebuild a search index",
         description: "Rebuilds the index an engine keeps an entity's words in, from the entity's \
-                      records (area 16, \"An engine instead of PostgreSQL\"): `reindex <Entity>` \
+                      records (Built-in services, \"An engine instead of PostgreSQL\"): `reindex <Entity>` \
                       sends each record's document through the connection its `search:` names, as \
                       the app keeps it after each commit, its searched fields and tenancy \
                       reference and nothing else, and reads it again once the engine has answered, \
@@ -2425,7 +2425,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Production",
         summary: "Check runs before a deploy",
-        description: "Run against production before a deploy (area 12, \"Deploys\"): `unfinished` \
+        description: "Run against production before a deploy (Background work, \"Deploys\"): `unfinished` \
                       lists the unfinished runs of actions with several changing calls, and the \
                       batch runs still going, that the build named by --build changes, so they can \
                       be let finish first. The build is the checkout's, which must make the build \
@@ -2475,7 +2475,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Show provider calls in dev",
-        description: "Lists the provider calls `jadpo dev` made (area 17), oldest first: each \
+        description: "Lists the provider calls `jadpo dev` made (Debugging), oldest first: each \
                       call's id, its operation, where its answer came from (generated, scripted or \
                       sandbox), how it ended, how long it took and its request. Calls are faked \
                       unless a connection's `development: { sandbox: }` lets them through to the \
@@ -2551,7 +2551,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Look things up",
         summary: "Show what one request did",
         description: "Shows one request's timeline from what `jadpo dev` keeps on this machine \
-                      (area 17): the route and the caller, each action, query and write with its \
+                      (Debugging): the route and the caller, each action, query and write with its \
                       time, its rows and its SQL with placeholders, each provider call with what \
                       was sent and what came back, each step's state, the failure and where it \
                       was raised, and the outcome: committed or rolled back, the events emitted \
@@ -2591,7 +2591,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Look things up",
         summary: "Wait for code to run and show it",
         description: "Waits for one part of the code to run in `jadpo dev` on this machine and \
-                      shows each run of it (area 17): a route, action, query, subscriber, schedule, \
+                      shows each run of it (Debugging): a route, action, query, subscriber, schedule, \
                       provider operation (`call`), domain or file, named as the compiler knows it. \
                       Each match shows the step that ran: its inputs, its output or failure, the \
                       queries, writes and calls inside it with their times and values, each step's \
@@ -2684,7 +2684,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Explain a production event",
-        description: "Explains production events from log text (area 17): a file, standard input \
+        description: "Explains production events from log text (Debugging): a file, standard input \
                       (`-`), or, with no argument in a terminal, text given at its prompt. It finds \
                       each `operation.failed` and `failure.rejected` event inside whatever wraps it, \
                       keeps one a request, and puts the requests that ended at the same place \
@@ -2730,7 +2730,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Look things up",
         summary: "Draw the way a request went",
         description: "Draws the way one request went through the app from its path alone \
-                      (area 16, \"Path IDs\"): the route, each action and function it ran, \
+                      (Built-in services, \"Path IDs\"): the route, each action and function it ran, \
                       each choice and the line it took, the ways each loop's turns took, the \
                       queries and writes on the way, and where each returned or stopped. A \
                       request's telemetry carries its build as `jadpo.build` and its path as \
@@ -2773,7 +2773,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Look things up",
         summary: "Replay a request a deployment recorded",
         description: "Runs on this machine a failing request a deployment recorded and says \
-                      whether it gets the same results (area 17, \"Replaying a production \
+                      whether it gets the same results (Debugging, \"Replaying a production \
                       request\"): the same status, code and path. A deployment that sets \
                       JADPO_RECORD_FAILING_REQUESTS=true logs each failing request as a \
                       `request.recorded` event, its personal data as keyed hashes. The command \
@@ -2819,7 +2819,7 @@ pub static COMMANDS: &[Command] = &[
         group: "Look things up",
         summary: "List the requests jadpo dev traced",
         description: "Lists the requests `jadpo dev` answered, from the traces it keeps on this \
-                      machine (area 17): each request's id, route, how it ended, how long it took, \
+                      machine (Debugging): each request's id, route, how it ended, how long it took, \
                       how many spans it has and its trace's id, oldest first. The filters choose \
                       requests by route, action, domain, failure, slowness and request id; \
                       `--follow` keeps printing as new ones arrive. `jadpo dev` keeps every \
@@ -2846,7 +2846,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Add up the metrics jadpo dev kept",
-        description: "Adds up the metrics of the requests `jadpo dev` answered (area 17): the \
+        description: "Adds up the metrics of the requests `jadpo dev` answered (Debugging): the \
                       runtime's own, per route, action, query and provider call, and the app's \
                       own from `monitoring.jadpo`, a line for each series, with how many values \
                       it has and what they come to. The filters choose which requests are added \
@@ -2872,7 +2872,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "List the log events jadpo dev kept",
-        description: "Lists the events the app logged under `jadpo dev` (area 17), oldest first: \
+        description: "Lists the events the app logged under `jadpo dev` (Debugging), oldest first: \
                       each one's time, level, event, request and fields, which never hold a \
                       value the log's rules hash. `--level` lists events from that level up; \
                       the other filters choose the requests whose events are listed; \
@@ -2898,7 +2898,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &["mail"],
         group: "Look things up",
         summary: "Read the dev inbox and check mail",
-        description: "Reads the inbox `jadpo dev` catches every mail in (area 16), so nothing \
+        description: "Reads the inbox `jadpo dev` catches every mail in (Built-in services), so nothing \
                       leaves the machine: `list` shows each mail's id, email, address, subject and \
                       health, oldest first; `show` prints one with its text (`--html` for its \
                       HTML), its links numbered, its attachments and what Jadpo's health checks \
@@ -2981,7 +2981,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Look things up",
         summary: "Explain a decision the language made",
-        description: "Explains one decision the language made for you (area 17), from what the \
+        description: "Explains one decision the language made for you (Debugging), from what the \
                       compiler knows, what jadpo dev kept and the local database, saying so when it \
                       doesn't know, and ends with the .jadpo place that made it. A request's id \
                       (req_…) says whether policy concealed or refused a record, a lifecycle hid \
@@ -3126,7 +3126,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "Rename or reshape a domain",
-        description: "Move a domain's files and update every call into them (areas 1, 14 and 18). \
+        description: "Move a domain's files and update every call into them (Project layout and modules; Tools; Review and records). \
                       `rename` moves the domain's folder and every place code names the domain; \
                       the identity registry (database/identities.jadpo_record) gets one line, \
                       which its types, functions and constants follow, so stored data, \
@@ -3254,7 +3254,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "Rename a declaration or field everywhere",
-        description: "Rename a declaration or a field (areas 14 and 18): at its declaration and \
+        description: "Rename a declaration or a field (Tools; Review and records): at its declaration and \
                       every place code names it, the fields copied from it with `pick:` among \
                       them, moving the file named after it. The identity registry \
                       (database/identities.jadpo_record) records the name it was born with, so a \
@@ -3413,7 +3413,7 @@ pub static COMMANDS: &[Command] = &[
         synonyms: &[],
         group: "Change safely",
         summary: "Keep translations up to date",
-        description: "The text the server writes for its readers is translated in Jadpo itself (area 10). \
+        description: "The text the server writes for its readers is translated in Jadpo itself (Configuration). \
                       `missing` lists, by language file, the wording a locale lacks (and what an \
                       in-progress locale falls back on), the translations made from default wording \
                       that has since changed, and, with `translations: { review: \

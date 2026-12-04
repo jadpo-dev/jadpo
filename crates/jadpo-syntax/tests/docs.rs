@@ -29,12 +29,12 @@ const EXPECTED_TO_FAIL: &[(&str, &str, &str)] = &[
     (
         "docs/language/02-values-and-types.md",
         "Region.mainland: 395,",
-        "a map literal with entries, decided 2026-11-29 (area 2, \"A map literal\"), parses once chunk Q13 builds it",
+        "a map literal with entries, decided 2026-11-29 (Values and types, \"A map literal\"), parses once chunk Q13 builds it",
     ),
     (
         "docs/language/06-reads-and-writes.md",
         "route GET /todos {",
-        "a lone `route` outside a `routes` group is not decided syntax (area 7)",
+        "a lone `route` outside a `routes` group is not decided syntax (HTTP)",
     ),
     (
         "docs/language/16-built-in-services.md",
@@ -44,7 +44,7 @@ const EXPECTED_TO_FAIL: &[(&str, &str, &str)] = &[
     (
         "docs/language/21-ai.md",
         "order: [HelpArticle.body_meaning nearest question_meaning]",
-        "`nearest` in a query's `order:`, decided 2026-10-18 (area 21), parses with vectors in PostgreSQL (chunk 5.5v1)",
+        "`nearest` in a query's `order:`, decided 2026-10-18 (AI), parses with vectors in PostgreSQL (chunk 5.5v1)",
     ),
 ];
 

@@ -543,7 +543,7 @@ work below (Richard, 2026-11-08).
    ordinary frontend code.
 8. `jadpo docs` or `jadpo mcp` serving the bundle offline
    ([documentation](documentation.md), "Not decided yet").
-9. [ ] **D18 Areas by name** `opus · medium`: command and error pages and CLI strings saying "Area 14" or "(area 12)" name the area instead, as the [writing guide](writing.md)'s "Link by name, never by number" says.
+9. [x] **D18 Areas by name**: the compiler and its pages name areas as the [language index](language/README.md) does; `tools/docs/language_docs.py` fails an error page or `jadpo help --json` text that names one by number.
 
 10. Data and queries (areas 5, 6, 19 and 20), added by the audit of
     2026-11-08. Each keeps every test passing on both executors.

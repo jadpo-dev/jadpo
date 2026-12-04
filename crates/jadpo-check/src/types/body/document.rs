@@ -72,7 +72,7 @@ impl Body<'_> {
                 )
                 .at(span, "renders a PDF")
                 .reason(format!(
-                    "`{written}` is an outside call; a test reaches one through the application's actions, every render answered with the placeholder PDF, and reads a document's HTML with `documents.html` (area 13, \"Documents\")."
+                    "`{written}` is an outside call; a test reaches one through the application's actions, every render answered with the placeholder PDF, and reads a document's HTML with `documents.html` (Testing, \"Documents\")."
                 ))
                 .next("Call the action that renders the document, or `documents.html` to read its HTML"),
             );

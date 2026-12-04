@@ -486,7 +486,7 @@ impl<'a> Reader<'a, '_> {
             Expr::PrefixExpr(prefix) if prefix.op().is_some_and(|op| op.text() == "not") => {
                 self.unsupported(
                     &expr,
-                    format!("{} compares the record's fields with `==`, `!=`, `<`, `<=`, `>` and `>=`, `none` checks and `clock.now`, joined with `and` and `or` (area 5); `not` is written as the opposite comparison.", self.noun()),
+                    format!("{} compares the record's fields with `==`, `!=`, `<`, `<=`, `>` and `>=`, `none` checks and `clock.now`, joined with `and` and `or` (Entities, stores and migrations); `not` is written as the opposite comparison.", self.noun()),
                     "Write the opposite comparison instead of `not`".to_string(),
                 );
                 None
@@ -523,7 +523,7 @@ impl<'a> Reader<'a, '_> {
         {
             self.unsupported(
                 whole,
-                format!("{} compares the record's fields with `==`, `!=`, `<`, `<=`, `>` and `>=`, `none` checks and `clock.now`, joined with `and` and `or` (area 5).", self.noun()),
+                format!("{} compares the record's fields with `==`, `!=`, `<`, `<=`, `>` and `>=`, `none` checks and `clock.now`, joined with `and` and `or` (Entities, stores and migrations).", self.noun()),
                 "Write the test as comparisons joined with `or`".to_string(),
             );
             return None;
@@ -588,13 +588,13 @@ impl<'a> Reader<'a, '_> {
                 let head = tree::name_ref_text(&first).unwrap_or_default();
                 let reason = if starts_upper(&head) {
                     format!(
-                        "{} can't mention other records: it tests `{}`'s own fields, so it can become part of every statement's `WHERE` and an index. Who may see another record is policy (area 9).",
+                        "{} can't mention other records: it tests `{}`'s own fields, so it can become part of every statement's `WHERE` and an index. Who may see another record is policy.",
                         self.noun(),
                         entity.name
                     )
                 } else {
                     format!(
-                        "{} tests `{}`'s own fields, never who is asking or anything else: that is policy (area 9).",
+                        "{} tests `{}`'s own fields, never who is asking or anything else: that is policy.",
                         self.noun(),
                         entity.name
                     )
@@ -746,7 +746,7 @@ impl<'a> Reader<'a, '_> {
                 )
                 .at(self.span(&expr), label)
                 .reason(format!(
-                    "`{}.{}` is stored whole as its JSON in one `jsonb` column (area 5, \"Storage types\"), so {does}.",
+                    "`{}.{}` is stored whole as its JSON in one `jsonb` column (Entities, stores and migrations, \"Storage types\"), so {does}.",
                     self.entity.name, field.name
                 ))
                 .next(if set {
@@ -896,7 +896,7 @@ impl<'a> Reader<'a, '_> {
                 ),
                 "from outside the record",
                 format!(
-                    "{} compares the record's own fields with fixed values: a literal, an enum value or `clock.now`. It never mentions other records or who is asking, which is policy (area 9), so it can join every statement's `WHERE` and an index.",
+                    "{} compares the record's own fields with fixed values: a literal, an enum value or `clock.now`. It never mentions other records or who is asking, which is policy, so it can join every statement's `WHERE` and an index.",
                     self.noun()
                 ),
             )
@@ -1053,7 +1053,7 @@ impl<'a> Reader<'a, '_> {
                 ))
             } else if entity.person && ["erase", "export"].contains(&transition.as_str()) {
                 Some(format!(
-                    "`{}` is a person, and `{}.{transition}` is the operation area 15 generates for one, so a transition can't take its name.",
+                    "`{}` is a person, and `{}.{transition}` is the operation personal data generates for one, so a transition can't take its name.",
                     entity.name, entity.name
                 ))
             } else if entity.fields.iter().any(|f| f.name == transition) {

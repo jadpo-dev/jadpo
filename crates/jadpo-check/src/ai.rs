@@ -306,7 +306,7 @@ pub fn settings(db: &dyn Db, project: Project) -> AiSettings {
                         )
                         .at(key_span, "decided, not built")
                         .reason(format!(
-                            "Area 21 decides `{word}:`, and it comes with {chunk}; this compiler can't keep to it yet, so an application that gives it couldn't run as written."
+                            "The language decides `{word}:` (AI), and it comes with {chunk}; this compiler can't keep to it yet, so an application that gives it couldn't run as written."
                         ))
                         .next(format!("Leave `{word}:` out for now")),
                     );

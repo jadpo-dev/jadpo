@@ -281,7 +281,7 @@ pub fn field_key(db: &dyn Db, project: Project) -> Arc<FieldKeyRead> {
                 out.problems.push(
                     Diagnostic::new(&rule::DATA_FIELD_ENCRYPTION_KEY_INVALID, message)
                         .at(span, label)
-                        .reason("The key encrypted fields are sealed with comes only from secret configuration (area 10): an `EncryptionKey` setting, read as `config.<name>`.")
+                        .reason("The key encrypted fields are sealed with comes only from secret configuration (Configuration): an `EncryptionKey` setting, read as `config.<name>`.")
                         .next(declare),
                 );
                 continue;
@@ -296,7 +296,7 @@ pub fn field_key(db: &dyn Db, project: Project) -> Arc<FieldKeyRead> {
                             format!("`field_encryption_key:` reads `{read}`, which isn't an `EncryptionKey`"),
                         )
                         .at(span, format!("`{read}` is `{}`", setting.ty))
-                        .reason("Encrypted fields are sealed with an `EncryptionKey` setting: 32 random bytes, written as 43 Base64url characters, and replaced by moving the old value to the variable with `_PREVIOUS` after its name (area 10). A `SigningKey` is text of any length, so it isn't one.")
+                        .reason("Encrypted fields are sealed with an `EncryptionKey` setting: 32 random bytes, written as 43 Base64url characters, and replaced by moving the old value to the variable with `_PREVIOUS` after its name (Configuration). A `SigningKey` is text of any length, so it isn't one.")
                         .next(format!("Declare `{read}: EncryptionKey` in `config.jadpo`")),
                     );
                     continue;

@@ -1,4 +1,4 @@
-DosageInstruction: every form its examples take (area 19, "Changing a standard type's encoding")
+DosageInstruction: every form its examples take (Standard library, "Changing a standard type's encoding")
 encoding 1
 column dose_kind text
 column dose_amount numeric(38, 9) -- Mass in kilograms (kg) when kind is mass; Volume in cubic metres (m³) when kind is volume

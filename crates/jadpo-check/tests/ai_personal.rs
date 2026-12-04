@@ -393,7 +393,7 @@ fn the_categories_are_read() {
             ]
         ),
         [
-            "domains/clinic/entities/patient.jadpo type.setting_value: `personal` takes one of area 15's categories"
+            "domains/clinic/entities/patient.jadpo type.setting_value: `personal` takes one of the personal-data categories"
         ]
     );
     let unclear = PATIENT.1.replace("to_models: false", "to_models: 0");

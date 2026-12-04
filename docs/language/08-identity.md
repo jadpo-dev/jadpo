@@ -2741,7 +2741,7 @@ error: `passkey:` needs the browser session's `origin:`
    |
 12 |         passkey: {}
    |         ^^^^^^^ no origin to bind to
-  reason: A passkey works only on the site it was made for: every answer from a device is checked against the origin `browser_session:`'s `origin:` reads from configuration (area 10), never one the request names.
+  reason: A passkey works only on the site it was made for: every answer from a device is checked against the origin `browser_session:`'s `origin:` reads from configuration (Configuration), never one the request names.
   next: Add `origin: config.<name>` to `browser_session:`, reading a `Url` setting (agent)
   rule: semantic.auth_setting_required
   help: https://jadpo.dev/docs/errors/semantic.auth_setting_required

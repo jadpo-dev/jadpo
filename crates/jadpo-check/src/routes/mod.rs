@@ -46,7 +46,7 @@ use crate::tree::{self, node_span};
 use crate::types::{Def, FieldsBase, Prim, Ty, TypeRef, TypeView};
 
 /// Why a route sends only an `Output` (`route.output_not_output`).
-const OUTPUT_ONLY: &str = "A route returns only an `Output` type (area 2), a `List` or `Page` of one as a query gives them, a `FeatureCollection<G, P>` whose properties `P` hold only what an `Output` may (area 20), or an `AiStream`, a model's answer sent as it is written, so only fields declared for clients are ever sent.";
+const OUTPUT_ONLY: &str = "A route returns only an `Output` type (Values and types), a `List` or `Page` of one as a query gives them, a `FeatureCollection<G, P>` whose properties `P` hold only what an `Output` may (Geospatial), or an `AiStream`, a model's answer sent as it is written, so only fields declared for clients are ever sent.";
 
 /// What a route entry may hold, in the order `jadpo fmt` writes them
 /// (area 14, "Formatting").
@@ -2257,7 +2257,7 @@ impl Reader<'_> {
                 self.out.push(
                     Diagnostic::new(&rule::ROUTE_INPUT_NOT_INPUT, format!("`{other}` isn't an `Input`"))
                         .at(span, "not an `Input`")
-                        .reason("A route accepts only an `Input` type (area 2): the only objects that may leave fields out or fill them by default, and the ones a request's fields are checked against.")
+                        .reason("A route accepts only an `Input` type (Values and types): the only objects that may leave fields out or fill them by default, and the ones a request's fields are checked against.")
                         .next("Declare `type <Name> = Input { ... }` and take it here"),
                 );
                 return None;
@@ -3230,7 +3230,7 @@ impl Reader<'_> {
                     )
                     .at(self.span(expr), format!("`{actual}`"))
                     .reason(format!(
-                        "`{name}`'s parameter `{param}` is `{expected}`; a value of another type converts only by constructing (area 2), which a route leaves to what it runs."
+                        "`{name}`'s parameter `{param}` is `{expected}`; a value of another type converts only by constructing (Values and types), which a route leaves to what it runs."
                     ))
                     .next(format!("Pass a value of type `{expected}`")),
                 );

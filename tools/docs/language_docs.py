@@ -1474,6 +1474,38 @@ def numbered_references(page):
     return found
 
 
+AREA_NUMBER = re.compile(r'\bareas? \d+', re.IGNORECASE)
+
+
+def numbered_in_error_page(page):
+    """(line, text) for each area an error page names by number, its
+    examples' output included: that output is what the compiler prints."""
+    return [(i + page.offset + 1, match.group(0))
+            for i, line in enumerate(page.body.split('\n'))
+            for match in AREA_NUMBER.finditer(line)]
+
+
+def numbered_in_reference(help_data):
+    """(path, text) for each area the compiler's own reference names by
+    number: its commands, its rules and its type pages, as `jadpo help
+    --json` gives them (docs/writing.md, "Link by name, never by number")."""
+    found = []
+
+    def walk(value, path):
+        if isinstance(value, str):
+            found.extend((path, match.group(0)) for match in AREA_NUMBER.finditer(value))
+        elif isinstance(value, list):
+            for i, item in enumerate(value):
+                walk(item, f'{path}[{i}]')
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                walk(item, f'{path}.{key}' if path else key)
+
+    for key in ('commands', 'rules', 'type_pages'):
+        walk(help_data.get(key), key)
+    return found
+
+
 def body_lines(lines):
     """(index, line, inside a fence) for each line, fences as the block
     collector reads them: a line starting ``` opens one and the next closes
@@ -3117,6 +3149,13 @@ def main():
         for problem in page.problems:
             failed = True
             print(f'  FAIL {page.path.relative_to(ROOT)}: {problem}')
+    for page in errors:
+        for line, text in numbered_in_error_page(page):
+            failed = True
+            print(f'  FAIL {page.path.relative_to(ROOT)}: line {line}: "{text}": name the area instead')
+    for path, text in numbered_in_reference(help_data):
+        failed = True
+        print(f'  FAIL jadpo help --json {path}: "{text}": name the area instead')
     for page in learn + guides:
         if not compile_examples:
             page.collect_blocks()

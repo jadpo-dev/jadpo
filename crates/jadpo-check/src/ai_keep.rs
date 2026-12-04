@@ -315,7 +315,7 @@ pub fn keep_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     format!("Keeping a streamed prompt's calls isn't built yet: `{prompt}` is streamed"),
                 )
                 .at(listed.clone(), "decided, not built")
-                .reason("Area 21 keeps a listed prompt's messages and its answer; a streamed answer is read by the route after its action has ended, so this compiler can't keep it whole yet.")
+                .reason("A listed prompt's messages and its answer are kept (AI); a streamed answer is read by the route after its action has ended, so this compiler can't keep it whole yet.")
                 .next(format!("Leave `{prompt}` out of `keep_content:` for now")),
             );
         }

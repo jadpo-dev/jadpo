@@ -310,7 +310,7 @@ impl Body<'_> {
                 )
                 .at(span, "a store of files")
                 .reason(format!(
-                    "`{written}` {does}; a test reaches stored files through the application's actions, as it writes records through them (area 13)."
+                    "`{written}` {does}; a test reaches stored files through the application's actions, as it writes records through them (Testing)."
                 ))
                 .next("Call an action that does this"),
             );

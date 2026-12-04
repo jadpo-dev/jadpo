@@ -110,7 +110,7 @@ const SIGN_IN_WAYS: [&str; 3] = ["magic_link", "passkey", "providers"];
 /// later chunk.
 const LATER_BLOCKS: [(&str, &str); 1] = [(
     "oauth_provider",
-    "Acting as an OAuth provider comes after the first build (area 8, question 13)",
+    "Acting as an OAuth provider comes after the first build (Sign-in and identity)",
 )];
 
 /// One kind of caller, as `principal { }` declares it.
@@ -1020,7 +1020,7 @@ impl Reader<'_> {
                 )
                 .at(span.clone(), "not `user` or `service`")
                 .reason(format!(
-                    "A principal declares `user:`, a person, and `service:`, another system; a role or a tenant is a field of the user's entity, which policy reads (area 9).{}",
+                    "A principal declares `user:`, a person, and `service:`, another system; a role or a tenant is a field of the user's entity, which policy reads.{}",
                     near.map_or_else(String::new, |near| format!(" Did you mean `{near}`?"))
                 ));
                 self.out.problems.push(match near {
@@ -1450,7 +1450,7 @@ impl Reader<'_> {
                     .as_ref()
                     .and_then(|member| self.external_token(&path, &span, member)),
                 _ => {
-                    let why = "Acting as an OAuth provider comes after the first build (area 8, question 13)";
+                    let why = "Acting as an OAuth provider comes after the first build (Sign-in and identity)";
                     self.later(span.clone(), &format!("`{word}:`"), why);
                     Some(Method {
                         method,
@@ -1529,7 +1529,7 @@ impl Reader<'_> {
                             "`providers:` needs the browser session's `origin:`",
                         )
                         .at(span.clone(), "nowhere to come back to")
-                        .reason("The provider sends the browser back to `<origin>/auth/<name>/callback`, the address registered with it, so the origin comes from configuration (area 10), never from a request.")
+                        .reason("The provider sends the browser back to `<origin>/auth/<name>/callback`, the address registered with it, so the origin comes from configuration (Configuration), never from a request.")
                         .next("Add `origin: config.<name>` to `browser_session:`, reading a `Url` setting"),
                     );
                 }
@@ -1570,7 +1570,7 @@ impl Reader<'_> {
                         "`magic_link:` needs the browser session's `origin:`",
                     )
                     .at(span, "no origin to link to")
-                    .reason("The email's link opens the frontend's `link:` path at the origin `browser_session:`'s `origin:` reads from configuration (area 10), never one the request names.")
+                    .reason("The email's link opens the frontend's `link:` path at the origin `browser_session:`'s `origin:` reads from configuration (Configuration), never one the request names.")
                     .next("Add `origin: config.<name>` to `browser_session:`, reading a `Url` setting"),
                 ),
                 Some(true) => self.out.magic_link = Some(read),
@@ -1595,7 +1595,7 @@ impl Reader<'_> {
                         "`passkey:` needs the browser session's `origin:`",
                     )
                     .at(span, "no origin to bind to")
-                    .reason("A passkey works only on the site it was made for: every answer from a device is checked against the origin `browser_session:`'s `origin:` reads from configuration (area 10), never one the request names.")
+                    .reason("A passkey works only on the site it was made for: every answer from a device is checked against the origin `browser_session:`'s `origin:` reads from configuration (Configuration), never one the request names.")
                     .next("Add `origin: config.<name>` to `browser_session:`, reading a `Url` setting"),
                 ),
                 // A person with no passkey left gets back in with a
@@ -1629,7 +1629,7 @@ impl Reader<'_> {
                     )
                     .at(span, "no `signing_key:`")
                     .reason(format!(
-                        "With `revocation_delay:`, {what} is signed, so a request signs in without reading the database, with a key from secret configuration (area 10)."
+                        "With `revocation_delay:`, {what} is signed, so a request signs in without reading the database, with a key from secret configuration (Configuration)."
                     ))
                     .next("Add `signing_key: config.<name>`, reading a `SigningKey` setting"),
                 );
@@ -2071,22 +2071,22 @@ impl Reader<'_> {
                 (true, true) => (
                     "A signing key is written in the source".to_string(),
                     "a secret in source",
-                    "A signing key comes only from secret configuration (area 10), so it never lands in the repository, a log or a review.",
+                    "A signing key comes only from secret configuration (Configuration), so it never lands in the repository, a log or a review.",
                 ),
                 (false, true) => (
                     "A browser session's origin is written in the source".to_string(),
                     "written in source",
-                    "A browser session's origin is the address its pages are served from, which differs from one deployment to the next, so it is a `Url` setting (area 10).",
+                    "A browser session's origin is the address its pages are served from, which differs from one deployment to the next, so it is a `Url` setting (Configuration).",
                 ),
                 (true, false) => (
                     "`signing_key:` doesn't read a setting".to_string(),
                     "not `config.<name>`",
-                    "A signing key comes only from secret configuration (area 10): a `SigningKey` setting, read as `config.<name>`.",
+                    "A signing key comes only from secret configuration (Configuration): a `SigningKey` setting, read as `config.<name>`.",
                 ),
                 (false, false) => (
                     "`origin:` doesn't read a setting".to_string(),
                     "not `config.<name>`",
-                    "A browser session's origin is a `Url` setting (area 10), read as `config.<name>`.",
+                    "A browser session's origin is a `Url` setting (Configuration), read as `config.<name>`.",
                 ),
             };
             self.out.problems.push(
@@ -2104,7 +2104,7 @@ impl Reader<'_> {
                 let reason = if member == "issuer" || member == "audience" {
                     "An external token reads its issuer from a `Url` setting and its audience from a `Text` setting."
                 } else if signing {
-                    "A signing key is a `SigningKey` setting: secret, at least 32 characters, and rotates by moving the old value to the variable with `_PREVIOUS` after its name (area 10)."
+                    "A signing key is a `SigningKey` setting: secret, at least 32 characters, and rotates by moving the old value to the variable with `_PREVIOUS` after its name (Configuration)."
                 } else {
                     "A browser session's origin is a `Url` setting: the scheme, host and port its pages are served from, such as `https://app.example`, which a cookie write's `Origin` must be."
                 };

@@ -78,7 +78,7 @@ impl Body<'_> {
                 )
                 .at(span, "a provider's operation")
                 .reason(format!(
-                    "`{written}` calls a provider's API; a test reaches a provider through the application's actions, with the provider faked (area 13)."
+                    "`{written}` calls a provider's API; a test reaches a provider through the application's actions, with the provider faked (Testing)."
                 ))
                 .next("Call an action that makes this call"),
             );

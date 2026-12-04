@@ -236,7 +236,9 @@ fn keyless(table: &dyn TypeView, key: &Ty) -> Option<(String, String)> {
 /// What a type with fields that has no JSON form for `used` is.
 fn fields_base(base: FieldsBase, used: JsonUse) -> &'static str {
     match base {
-        FieldsBase::Failure => "a failure, which reaches a client only as area 4's envelope",
+        FieldsBase::Failure => {
+            "a failure, which reaches a client only as the failure envelope (Failures)"
+        }
         FieldsBase::Event => "an event, which is emitted, not written",
         FieldsBase::EmailMessage => "an email, which is sent, not written",
         FieldsBase::EmailPartial => {

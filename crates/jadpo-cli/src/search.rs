@@ -205,7 +205,7 @@ fn reindex(call: &Call, written: &str) -> Reply {
         Ok(None) => {
             return Reply::failed(arguments(
                 format!("`jadpo search reindex` needs the address of the database `{store}`"),
-                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (area 10), and `--url` names a database directly.".to_string(),
+                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (Configuration), and `--url` names a database directly.".to_string(),
                 "Run `jadpo config set <the connection's setting>`, or add `--url postgresql://…`".to_string(),
             ));
         }

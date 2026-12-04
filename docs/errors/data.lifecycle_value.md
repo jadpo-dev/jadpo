@@ -118,7 +118,7 @@ error: `label` is stored as JSON
    |
 17 |                     label: Label(line: "urgent")
    |                            ^^^^^^^^^^^^^^^^^^^^^ set as JSON
-  reason: `Todo.label` is stored whole as its JSON in one `jsonb` column (area 5, "Storage types"), so a lifecycle sets it only to `none`, which is the column's `NULL`; any other value is written by an action's write, through the route codec.
+  reason: `Todo.label` is stored whole as its JSON in one `jsonb` column (Entities, stores and migrations, "Storage types"), so a lifecycle sets it only to `none`, which is the column's `NULL`; any other value is written by an action's write, through the route codec.
   next: Set `label` to `none`, or in an action's write (agent)
   rule: data.lifecycle_value
   help: https://jadpo.dev/docs/errors/data.lifecycle_value

@@ -1,4 +1,4 @@
-Jwk: every form its examples take (area 19, "Changing a standard type's encoding")
+Jwk: every form its examples take (Standard library, "Changing a standard type's encoding")
 encoding 2
 column kty text
 column crv text

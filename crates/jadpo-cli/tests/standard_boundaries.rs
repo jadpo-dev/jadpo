@@ -774,7 +774,7 @@ const MAY_ENCODE: &[(&str, &str)] = &[
     ),
     (
         "crates/jadpo-sql/src/form.rs",
-        "chooses each operation's SQL form by the types it takes (area 19, SQL forms)",
+        "chooses each operation's SQL form by the types it takes (Standard library, SQL forms)",
     ),
     (
         "crates/jadpo-plan/src/types.rs",
@@ -858,7 +858,7 @@ const MAY_ENCODE: &[(&str, &str)] = &[
     ),
     (
         "crates/jadpo-runtime/src/email.rs",
-        "fills a privacy email's `Instant` fields, values in memory rendered through the contract's own formatting (area 16, level 5)",
+        "fills a privacy email's `Instant` fields, values in memory rendered through the contract's own formatting (Built-in services, level 5)",
     ),
     (
         "crates/jadpo-cli/src/privacy.rs",

@@ -543,7 +543,7 @@ fetches its own pinned Rust toolchain into its cache on first use.
 
 Every installed `jadpo` runs the release line a project's `app.jadpo`
 names, from 0.1.0 on, so one install serves projects on different lines
-(area 14, "Which jadpo runs"). In a project on another line, or one whose
+(Tools, "Which jadpo runs"). In a project on another line, or one whose
 `jadpo.lock` pins another release, it runs that release instead: one it
 keeps in `jadpo/releases/` in the user's cache folder, or the newest of
 the line on this repository's Releases, fetched once. It fetches the

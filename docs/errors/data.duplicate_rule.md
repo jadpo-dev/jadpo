@@ -36,7 +36,7 @@ error: The unique rule `handle_tenant` repeats `tenant_handle`
   |         ------------- first here
 8 |         handle_tenant: [handle, tenant]
   |         ^^^^^^^^^^^^^ same fields
-  reason: Both cover the same fields, in whatever order, so they are one rule; a write's conflict names one of them (area 6).
+  reason: Both cover the same fields, in whatever order, so they are one rule; a write's conflict names one of them (Reads and writes).
   next: Remove `handle_tenant` (agent)
   rule: data.duplicate_rule
   help: https://jadpo.dev/docs/errors/data.duplicate_rule
