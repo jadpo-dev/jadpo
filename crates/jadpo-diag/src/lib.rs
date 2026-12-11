@@ -216,9 +216,9 @@ rules! {
     CLI_CONFIG_PROMPT_FAILED: "cli.config_prompt_failed", area 14, Error, Human,
         "Nothing was typed at the prompt of `jadpo config set` or `jadpo config push`, or the terminal couldn't hide what you type there";
     CLI_CONFIG_PUSH_FAILED: "cli.config_push_failed", area 14, Error, Human,
-        "`jadpo config push` couldn't run Wrangler, or Wrangler couldn't list the Worker's secrets or store the values typed";
+        "Wrangler couldn't be run for `jadpo config push`, or couldn't list the Worker's secrets or store the values typed";
     CLI_CONFIG_RESET_REFUSED: "cli.config_reset_refused", area 14, Error, Human,
-        "`jadpo config push --reset` would replace the key sealed fields are read with while the Worker holds no `_PREVIOUS` key to read them by";
+        "A `jadpo config push --reset` would replace the key sealed fields are read with while the Worker holds no `_PREVIOUS` key to read them by";
     CLI_CONFIG_ROTATION_UNAVAILABLE: "cli.config_rotation_unavailable", area 14, Error, Human,
         "The sealed rows `jadpo config rotation` counts couldn't be counted, because their database can't be reached or has no table for them yet";
     CLI_CONFIG_TTY_REQUIRED: "cli.config_tty_required", area 14, Error, Human,

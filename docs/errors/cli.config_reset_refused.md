@@ -1,6 +1,6 @@
 # `cli.config_reset_refused`
 
-`jadpo config push --reset` would replace the key sealed fields are read with while the Worker holds no `_PREVIOUS` key to read them by.
+A `jadpo config push --reset` would replace the key sealed fields are read with while the Worker holds no `_PREVIOUS` key to read them by.
 
 ## Why Jadpo refuses it
 
@@ -28,6 +28,10 @@ error: `FIELD_ENCRYPTION_KEY` would be replaced with no `FIELD_ENCRYPTION_KEY_PR
   help: https://jadpo.dev/docs/errors/cli.config_reset_refused
 ```
 
+`(human)` at the end of the `next:` line tells your coding agent to stop
+and ask you which fix you want, because the choice is yours to make:
+only you know whether you have the current key.
+
 ## How to fix it
 
 **If you have the current key**, store it as the previous one, typing it at
@@ -43,9 +47,16 @@ key, and the hourly `field_encryption.reseal` schedule moves each row to the
 new one. Once `jadpo config rotation` says `FIELD_ENCRYPTION_KEY_PREVIOUS can
 go`, remove it with `npx wrangler secret delete`.
 
-**If nothing is sealed yet**, or you mean to lose what is, delete the key
-with `npx wrangler secret delete FIELD_ENCRYPTION_KEY --name books-web`, then
-run `jadpo config push --workers web`, which makes a new one.
+**If nothing is sealed yet**, or you mean to lose what is, delete the key,
+then push, which makes a new one:
+
+```sh
+npx wrangler secret delete FIELD_ENCRYPTION_KEY --name books-web
+jadpo config push --workers web
+```
+
+The Worker then holds a new key, which nobody has seen, and anything
+sealed under the old one can't be read.
 
 ## Related
 

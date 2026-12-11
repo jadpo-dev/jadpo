@@ -5013,8 +5013,8 @@ other commands replace.
 | `cli.config_arguments` | `config` | A `jadpo config` command names no action, an action it doesn't have, a setting `config.jadpo` doesn't declare, or a program `config push` can't store values for |
 | `cli.config_generate_refused` | `config` | A new key would be written where a person could read it, by `jadpo config generate`, or `--generate` would replace a key already set |
 | `cli.config_prompt_failed` | `config` | Nothing was typed at the prompt of `jadpo config set` or `jadpo config push`, or the terminal couldn't hide what you type there |
-| `cli.config_push_failed` | `config` | `jadpo config push` couldn't run Wrangler, or Wrangler couldn't list the Worker's secrets or store the values typed |
-| `cli.config_reset_refused` | `config` | `jadpo config push --reset` would replace the key sealed fields are read with while the Worker holds no `_PREVIOUS` key to read them by |
+| `cli.config_push_failed` | `config` | Wrangler couldn't be run for `jadpo config push`, or couldn't list the Worker's secrets or store the values typed |
+| `cli.config_reset_refused` | `config` | A `jadpo config push --reset` would replace the key sealed fields are read with while the Worker holds no `_PREVIOUS` key to read them by |
 | `cli.config_rotation_unavailable` | `config` | The sealed rows `jadpo config rotation` counts couldn't be counted, because their database can't be reached or has no table for them yet |
 | `cli.config_tty_required` | `config` | You ran `jadpo config set`, or `jadpo config push` with values to ask for, where there is no terminal to type them at, such as from a coding agent or a script |
 | `cli.declines_arguments` | `declines` | A `jadpo declines` command names no action, one it doesn't have, or a rule or path that isn't the project's |

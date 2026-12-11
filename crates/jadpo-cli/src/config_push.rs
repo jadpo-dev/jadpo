@@ -228,6 +228,9 @@ impl Wrangler {
         command
             .env_clear()
             .envs(self.variables.iter().map(|(key, value)| (key, value)))
+            // Wrangler's debug log leaves request bodies out unless this
+            // is `false`, so a value can't reach its log file.
+            .env("WRANGLER_LOG_SANITIZE", "true")
             .current_dir(&self.cwd)
             .stdin(if input.is_some() {
                 Stdio::piped()
@@ -667,7 +670,7 @@ pub(crate) fn push(call: &Call) -> Reply {
                 "`jadpo config push` needs a terminal",
             )
             .reason(format!(
-                "`{}` lacks {}, and each value is typed at a prompt, never given as an argument or piped in, so it can't land in shell history, a log or a chat. `jadpo config push --dry-run` works without a terminal.",
+                "`{}` needs {} typed at a prompt, never given as an argument or piped in, so no value can land in shell history, a log or a chat. `jadpo config push --dry-run` works without a terminal.",
                 args.target(),
                 both(&quoted(&variables))
             ))

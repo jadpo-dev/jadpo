@@ -140,6 +140,7 @@ routes Books {
 const FAKE: &str = r#"#!/bin/sh
 state="$FAKE_STATE"
 printf '%s\n' "$*" >> "$state/argv"
+printf '%s\n' "$WRANGLER_LOG_SANITIZE" > "$state/sanitize"
 case "$1 $2" in
   "secret list")
     if [ -f "$state/signed-out" ]; then
@@ -500,6 +501,8 @@ secret list --format json --name books-web
         assert!(!shown.contains(value), "{shown}");
         assert!(!prompts.contains(value), "{prompts}");
     }
+    // Wrangler's debug log is kept from writing request bodies.
+    assert_eq!(fixture.read("sanitize"), "true\n");
     // Nothing on Cloudflare is deleted: no `null` and no `secret delete`.
     assert!(!fixture.read("stdin").contains("null"));
     assert!(!argv.contains("delete"), "{argv}");

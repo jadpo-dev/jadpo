@@ -1,6 +1,6 @@
 # `cli.config_push_failed`
 
-`jadpo config push` couldn't run Wrangler, or Wrangler couldn't list the Worker's secrets or store the values typed.
+Wrangler couldn't be run for `jadpo config push`, or couldn't list the Worker's secrets or store the values typed.
 
 ## Why Jadpo refuses it
 
@@ -29,6 +29,10 @@ error: Wrangler couldn't list the Worker's secrets
   help: https://jadpo.dev/docs/errors/cli.config_push_failed
 ```
 
+`(human)` at the end of the `next:` line tells your coding agent to stop
+and ask you which fix you want, because the choice is yours to make:
+signing in to Cloudflare is yours to do.
+
 The same rule says when neither `wrangler` nor `npx` is on `PATH`, when
 `wrangler secret bulk` stops, and when a value isn't on the Worker after
 it ended without an error.
@@ -45,12 +49,27 @@ jadpo config push --workers web
 On a machine with no browser, set `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` in the environment instead.
 
-**If Wrangler isn't there**, install Node.js, which brings `npx`. Jadpo then
-runs the Wrangler release it is tested with through `npx`.
+**If Wrangler isn't there**, install Node.js, which brings `npx`, and check
+that it runs Wrangler. Jadpo then runs the Wrangler release it is tested
+with through `npx`:
 
-**If storing stopped part way**, fix what Wrangler says and run the command
-again. It asks only for what the Worker still lacks, and `jadpo config push
---workers web --dry-run` shows how each setting stands.
+```sh
+npx wrangler --version
+```
+
+Once it prints a version, sign in and run the push again.
+
+**If storing stopped part way**, fix what Wrangler says, see how each
+setting stands, and run the command again. It asks only for what the
+Worker still lacks:
+
+```sh
+jadpo config push --workers web --dry-run
+jadpo config push --workers web
+```
+
+The dry run lists what is already stored as `set`, so the push asks only
+for the rest.
 
 ## Related
 

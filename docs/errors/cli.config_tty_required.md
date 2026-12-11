@@ -81,8 +81,15 @@ its value, and the app reads it from the environment.
 
 **If it was `jadpo config push`**, the Worker lacks values only a person can
 type, and the error names them. Ask the person to run the command in a
-terminal. `jadpo config push --dry-run` lists how each setting stands
-without one, and a push with only keys to make needs none.
+terminal. A push with only keys to make needs none, and the dry run lists
+how each setting stands without one:
+
+```sh
+jadpo config push --workers web --dry-run
+```
+
+Once the person has run it, the dry run shows every setting as `set` or
+`default`.
 
 ## Related
 
