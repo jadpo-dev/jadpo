@@ -56,6 +56,7 @@ pub mod media;
 pub mod money;
 pub mod ops;
 pub mod order;
+pub mod phones;
 pub mod postal;
 pub mod present;
 pub mod prompt;
@@ -305,6 +306,11 @@ pub fn run(
         (Op::WebResolve, [base, relative]) => web::resolve(base, relative),
         (Op::WebWithQuery, [url, entries]) => web::with_query(url, entries),
         (Op::WebCidrContains | Op::WebResolve | Op::WebWithQuery, _) => Err(Fault::Shape),
+        // What a phone number is (area 19, "Phone numbers").
+        (Op::PhonesCallingCode, [number]) => phones::calling_code(number),
+        (Op::PhonesKind, [number]) => phones::kind(number),
+        (Op::PhonesRegion, [number]) => phones::region(number),
+        (Op::PhonesCallingCode | Op::PhonesKind | Op::PhonesRegion, _) => Err(Fault::Shape),
         // A UK postcode's parts (area 19, "A UK postcode's parts").
         (Op::PostalArea, [postcode]) => postal::area(postcode),
         (Op::PostalDistrict, [postcode]) => postal::district(postcode),
@@ -1133,6 +1139,9 @@ mod tests {
                 | Op::PostalSector
                 | Op::PostalSubDistrict
                 | Op::PostalUnit => vec![Value::text("SW1A 1AA")],
+                Op::PhonesCallingCode | Op::PhonesKind | Op::PhonesRegion => {
+                    vec![Value::text("+447400123456")]
+                }
                 Op::NamesRegistryPart => vec![Value::text("AcmeCouriers")],
                 Op::SemverSatisfies => vec![
                     semver::read_version("1.2.3").expect("a version"),

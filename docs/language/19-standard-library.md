@@ -725,7 +725,7 @@ The encodings each release writes, as its release notes list them:
 | Encoding | Release | What it changed |
 |---|---|---|
 | 1 | 0.1.0 | The first: every standard type's forms as its golden file holds them |
-| 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there |
+| 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there; `PhoneKind` is new, written as its variant's name |
 
 - **What a golden file pins.** For each valid example of the type: its
   canonical text (`none` for a type with no single text form, or for a
@@ -1010,12 +1010,14 @@ acceptances a person gives
 
 Each standard type records the release it ships in, as
 `major.minor.patch`. Every type built before Jadpo's first release
-carries `0.1.0`, the workspace's version. The names each release adds,
-as its release notes list them:
+carries `0.1.0`, the workspace's version. A type added since the last
+release carries the next minor release, the one that will ship it. The
+names each release adds, as its release notes list them:
 
 | Release | Standard types it adds |
 |---|---|
 | 0.1.0 | `AbaRoutingNumber`, `Allergen`, `AltText`, `Angle`, `ApiKey`, `Area`, `AspectRatio`, `AudioCodec`, `BankAccount`, `Barcode`, `BasisPoints`, `BearerToken`, `Bearing`, `Bic`, `Bitrate`, `BloodGlucose`, `BloodPressure`, `BloodType`, `BookingReference`, `BoundingBox`, `CabinClass`, `CalendarDate`, `CalendarEvent`, `CalendarPeriod`, `CallingCode`, `CardBin`, `CardBrand`, `CardExpiry`, `Carrier`, `CefrLevel`, `Certificate`, `ChatMessage`, `ChatRole`, `Cidr`, `Circle`, `ClothingSize`, `ClothingSizeSystem`, `Colour`, `Concentration`, `ContainerImage`, `ContainerNumber`, `ContentRating`, `ContentRatingScheme`, `Continent`, `Cookie`, `Country`, `CountrySubdivision`, `Crs`, `Currency`, `Current`, `Cve`, `DataSize`, `DateRange`, `Digest`, `Dimensions`, `Discount`, `Doi`, `DomainName`, `DosageInstruction`, `Dose`, `DrivingLicenceNumber`, `Duration`, `Ean13`, `EastingNorthing`, `Email`, `EmailWithName`, `Embedding`, `Emoji`, `EncryptedValue`, `Energy`, `EpcRating`, `ExchangeRate`, `ExifOrientation`, `FamilyName`, `Feature`, `FeatureCollection`, `FileName`, `FilePath`, `FileType`, `FlightNumber`, `Fraction`, `FrameRate`, `Frequency`, `Geohash`, `Geometry`, `GitRef`, `GivenName`, `H3Cell`, `Hash`, `HeartRate`, `Hmac`, `Hostname`, `HsCode`, `Html`, `HttpHeaderName`, `HttpMethod`, `HttpStatus`, `IataAirline`, `IataAirport`, `Iban`, `IcaoAirport`, `Icd10Code`, `IdempotencyKey`, `IdentityDocument`, `IdentityDocumentKind`, `Illuminance`, `ImageDimensions`, `Imei`, `Incoterm`, `Insets`, `Instant`, `InstantRange`, `InterestRate`, `InterestRateBasis`, `InvoiceNumber`, `IpAddress`, `Isbn`, `Isin`, `IsoWeek`, `JsonPointer`, `Jurisdiction`, `Jwk`, `Jwt`, `JwtClaims`, `Language`, `Latitude`, `LawfulBasis`, `Lei`, `Length`, `LineString`, `LocalDateTime`, `LocalTime`, `Locale`, `LocalisedText`, `LogLevel`, `Longitude`, `LotNumber`, `MacAddress`, `MapTile`, `Markdown`, `MaskedCardNumber`, `Mass`, `ModelId`, `Money`, `Month`, `Mpan`, `Mprn`, `MultiLineString`, `MultiPoint`, `MultiPolygon`, `Nationality`, `NetworkPort`, `NhsNumber`, `OAuthScope`, `OidcClaims`, `OneTimeCode`, `OpeningHours`, `Orcid`, `PackageUrl`, `PaperSize`, `PassportNumber`, `Password`, `PasswordCheck`, `PasswordHash`, `PasswordPolicy`, `PaymentCardNumber`, `PaymentReference`, `Percentage`, `PersonName`, `PhoneExtension`, `PhoneNumber`, `Point`, `Polygon`, `PostalAddress`, `PostalCode`, `Power`, `Pressure`, `Price`, `ProblemDetails`, `PublicKey`, `PushToken`, `Quarter`, `Range`, `Rating`, `Ratio`, `Rect`, `RecurrenceRule`, `RegularExpression`, `RelativeUrl`, `RichText`, `RichTextBlock`, `RichTextMark`, `RichTextSpan`, `RouteOfAdministration`, `SecretText`, `SemanticVersion`, `SerialNumber`, `ShoeSize`, `ShoeSizeSystem`, `Sku`, `Slug`, `SnomedConcept`, `SoundLevel`, `SpanId`, `SpdxLicence`, `Speed`, `Sscc`, `SubtitleCue`, `TaxId`, `TaxRate`, `Temperature`, `TemperatureDifference`, `Tenure`, `TextDirection`, `Timecode`, `TokenCount`, `TokenUsage`, `TotpSecret`, `TraceId`, `TraceParent`, `TrackingNumber`, `UkAccountNumber`, `UkCompanyNumber`, `UkNationalInsuranceNumber`, `UkSortCode`, `UkUtr`, `Ulid`, `UnLocode`, `UnNumber`, `UnitPrice`, `UnitQuantity`, `UpcA`, `Uprn`, `Url`, `UrlPath`, `UsEin`, `UsSsn`, `UserAgent`, `Username`, `UtcOffset`, `UtmParameters`, `Uuid`, `VatNumber`, `Vector`, `VehicleRegistration`, `VersionRange`, `VideoCodec`, `VideoResolution`, `Vin`, `Voltage`, `Volume`, `WebAuthnCredential`, `WebOrigin`, `Weekday`, `WritingScript`, `Year`, `YearMonth`, `Zone`, `ZonedTime` |
+| 0.8.0 | `PhoneKind` |
 
 The example of `type.standard_clash` is under [Errors](#errors). The
 editor's quick fix is titled "Swap for the standard ...". It is
@@ -12186,7 +12188,8 @@ region uses.
 
 Its data is libphonenumber's `PhoneNumberMetadata.xml`, release v9.0.41
 (2026-10-08, Apache-2.0), generated once into
-`jadpo_std::standard::phones_data`. A range a regulator opens later is
+`jadpo_std::standard::phones_data` with each pattern's number type, which
+`phones.kind` reads. A range a regulator opens later is
 refused until a release brings newer data, as a new currency is. A phone
 number is `contact` personal data.
 
@@ -12218,6 +12221,201 @@ A **`CallingCode`** is a code ITU-T assigned, with its `+`: `+44`, `+1`
 for the whole North American plan, `+800` and the other non-geographic
 codes. The list is the one libphonenumber's data holds. It isn't
 personal data.
+
+### A number's country and kind
+
+What a phone number is comes from the same libphonenumber data that
+checks it, and a type built on `PhoneNumber` can take only some numbers.
+Here a shop texts its customers only on UK mobiles, and calls any UK
+number:
+
+```jadpo check project=phone-kinds
+type TypedText = Text {}
+
+/// Any number in the UK and the Crown Dependencies.
+type UkPhone = PhoneNumber {
+    countries: [Country.gb, Country.je, Country.gg, Country.im]
+}
+
+/// A mobile in Great Britain and Northern Ireland, the only numbers the
+/// shop texts.
+type UkMobile = PhoneNumber {
+    countries: [Country.gb]
+    kinds: [PhoneKind.mobile]
+}
+
+type PhoneUnreadable = Failure {
+    kind: FailureKind.invalid_value
+}
+
+type NotAUkMobile = Failure {
+    kind: FailureKind.invalid_value
+}
+
+type NotAUkNumber = Failure {
+    kind: FailureKind.invalid_value
+}
+
+/// A mobile number as a customer typed it in the UK.
+function typed_mobile(raw: TypedText) fails PhoneUnreadable, NotAUkMobile -> UkMobile {
+    var texted: UkMobile = attempt text.parse(raw, as: UkMobile, country: Country.gb) {
+        malformed: PhoneUnreadable
+        countries: NotAUkMobile
+        kinds: NotAUkMobile
+    }
+    return texted
+}
+
+/// A number the shop already holds, as one it may call.
+function uk_number_of(number: PhoneNumber) fails NotAUkNumber -> UkPhone {
+    var uk: UkPhone = attempt UkPhone(number) {
+        countries: NotAUkNumber
+    }
+    return uk
+}
+```
+
+```jadpo check project=phone-kinds file=main.test.jadpo
+test "a number's calling code, country and kind" {
+    var island_number: PhoneNumber = PhoneNumber("+447797712345")
+    assert phones.calling_code(island_number) == CallingCode("+44")
+    assert phones.region(island_number) == Country.je
+    assert phones.kind(island_number) == PhoneKind.mobile
+    assert phones.region(PhoneNumber("+80012345678")) == none
+    assert phones.kind(PhoneNumber("+80012345678")) == PhoneKind.toll_free
+    assert phones.kind(PhoneNumber("+12015550123")) == PhoneKind.fixed_line_or_mobile
+}
+
+test "a narrowed type takes only its numbers" {
+    var texted: UkMobile = attempt typed_mobile("07400 123456")
+    assert texted == UkMobile("+447400123456")
+    assert typed_mobile("0121 234 5678") fails NotAUkMobile
+    assert typed_mobile("07797 712345") fails NotAUkMobile
+    assert typed_mobile("07400 12345") fails PhoneUnreadable
+    var island_number: UkPhone = attempt uk_number_of(PhoneNumber("+447797712345"))
+    assert island_number == UkPhone("+447797712345")
+    assert uk_number_of(PhoneNumber("+33612345678")) fails NotAUkNumber
+}
+```
+
+Three `phones` operations say what a number is. None fails, since a
+`PhoneNumber` is always valid:
+
+- **`phones.calling_code(number)`** gives its `CallingCode`, `+44`.
+- **`phones.region(number)`** gives the `Country?` libphonenumber assigns
+  it, as its `getRegionCodeForNumber` does: a Jersey number is
+  `Country.je`, though `+44` is the UK's. A number of a type every region
+  sharing a code uses is the code's main region's, so `+1 800 ...` is
+  `Country.us`. A non-geographic number, of `+800` or another code no
+  country has, is `none`. Ascension's and Tristan da Cunha's numbers are
+  `Country.sh`, the ISO 3166-1 country they belong to, and Kosovo's are
+  `none`, since `Country` has no variant for it.
+- **`phones.kind(number)`** gives its `PhoneKind`, as libphonenumber's
+  `getNumberType` does.
+
+A **`PhoneKind`** is one of libphonenumber's number types:
+`fixed_line`, `mobile`, `fixed_line_or_mobile`, `toll_free`,
+`premium_rate`, `shared_cost`, `voip`, `personal_number`, `pager`,
+`universal_access`, libphonenumber's UAN, a number a business uses across
+a country, and `voicemail`. A number is `fixed_line_or_mobile` where its
+region's patterns can't tell the two apart, as for every US and Canadian
+number, or where it fits both. It is a kind of its own, never also
+`mobile` or `fixed_line`. A `PhoneKind` is shown by its English name,
+"Toll-free", and isn't personal data.
+
+**A type built on `PhoneNumber` narrows which numbers it takes** with
+two constraints, as a `Money` type fixes its currency:
+
+- **`countries:`** lists one or more `Country` values, and holds a number
+  whose `phones.region` is one of them. No territory is implied: a
+  Jersey, Guernsey or Isle of Man number needs `Country.je`, `Country.gg`
+  or `Country.im` listed beside `Country.gb`. A non-geographic number has
+  no region, so no `countries:` holds it.
+- **`kinds:`** lists one or more `PhoneKind` values, and holds a number
+  whose `phones.kind` is one of them. A type for US mobiles lists
+  `PhoneKind.fixed_line_or_mobile`, since libphonenumber can't tell a US
+  mobile from a fixed line.
+
+Both are optional. An empty list, a value listed twice and a country
+libphonenumber has no numbers for, such as `Country.aq`, are
+`type.setting_value`. On a type not built on `PhoneNumber` they are
+`type.constraint_base`. A type built on one that lists countries or kinds
+lists only values it lists, or it is `type.constraint_loosened`.
+
+They are checked as every rule is:
+
+- **A literal is checked while compiling.** `UkMobile("+441212345678")`,
+  a fixed line, is `type.invalid_literal`.
+- **A value is checked as it is built.** From a request, `json.read` or
+  `text.parse(raw, as: UkMobile, country: Country.gb)`, which reads the
+  number and then checks the type, a number that breaks one fails the
+  type's usual `invalid_value`, naming the rule, `countries` or `kinds`,
+  and never the number, which is personal data.
+- **A wider number is narrowed by construction.** `UkPhone(number)` from a
+  plain `PhoneNumber` takes `attempt` with an arm for `countries` and for
+  `kinds` ([Construction failures by rule](02-values-and-types.md#construction-failures-by-rule)),
+  as `CakePrice(amount)` takes one for `currency`. Neither can break when
+  the number's own type lists no more than the target does. Unlike a
+  currency, a condition on `phones.region` or `phones.kind` isn't proof.
+- **OpenAPI and JSON Schema** say them in the field's description, "A
+  phone number whose region is GB, JE, GG or IM, as libphonenumber's data
+  says.", since no pattern can, and the API record writes them as the
+  type does.
+
+A literal that breaks a constraint:
+
+```jadpo check project=e-phone-literal expect=type.invalid_literal
+type UkMobile = PhoneNumber {
+    countries: [Country.gb]
+    kinds: [PhoneKind.mobile]
+}
+
+/// The shop's own number, which is a landline.
+function shop_number() -> UkMobile {
+    return UkMobile("+441212345678")
+}
+```
+
+```text output
+error: `"+441212345678"` isn't a valid `UkMobile`
+ --> main.jadpo:8:21
+  |
+8 |     return UkMobile("+441212345678")
+  |                     ^^^^^^^^^^^^^^^ breaks `kinds: [PhoneKind.mobile]`
+  reason: `UkMobile` declares `kinds: [PhoneKind.mobile]`, and the value is of a kind its type's `kinds:` doesn't list. A literal is checked against every rule while compiling.
+  next: Use a value that `UkMobile` allows (agent)
+  rule: type.invalid_literal
+  help: https://jadpo.dev/docs/errors/type.invalid_literal
+
+check failed: 1 error, 1 file
+```
+
+A country listed twice:
+
+```jadpo check project=e-phone-twice expect=type.setting_value
+type UkPhone = PhoneNumber {
+    countries: [Country.gb, Country.je, Country.gb]
+}
+```
+
+```text output
+error: `countries` takes each `Country` once; `Country.gb` is listed twice
+ --> main.jadpo:2:16
+  |
+2 |     countries: [Country.gb, Country.je, Country.gb]
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a list here
+  reason: `countries` is a constraint, and its value must be each `Country` once; `Country.gb` is listed twice.
+  next: Write `[Country.gb, Country.je]` (agent)
+  fix:
+    2 - countries: [Country.gb, Country.je, Country.gb]
+    2 + countries: [Country.gb, Country.je]
+  rule: type.setting_value
+  help: https://jadpo.dev/docs/errors/type.setting_value
+
+check failed: 1 error, 1 file
+
+next: jadpo fix  fixes this error for you, then checks again
+```
 
 ### Postal codes
 

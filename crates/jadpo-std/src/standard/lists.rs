@@ -197,6 +197,7 @@ pub const CLOSED_LISTS: &[ClosedList] = &[
     list(EPC_RATING, "UK EPC", &[]),
     list(TENURE, "HM Land Registry", &[]),
     list(LAWFUL_BASIS, "GDPR", &[]),
+    super::phones::PHONE_KIND_LIST,
 ];
 
 const fn list(

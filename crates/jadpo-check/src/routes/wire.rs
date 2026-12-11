@@ -72,6 +72,12 @@ pub fn merge<'r>(chain: impl IntoIterator<Item = &'r Rules>) -> Rules {
         out.rate_from = out.rate_from.or(rules.rate_from);
         out.rate_to = out.rate_to.or(rules.rate_to);
         out.dimensions = out.dimensions.or(rules.dimensions);
+        if out.countries.is_none() {
+            out.countries.clone_from(&rules.countries);
+        }
+        if out.kinds.is_none() {
+            out.kinds.clone_from(&rules.kinds);
+        }
         out.standard = out.standard.or(rules.standard);
     }
     out
@@ -997,6 +1003,12 @@ pub fn scalar_schema(builtin: Builtin, rules: &Rules) -> Value {
             if let Some(pattern) = rules.pattern.as_deref().or(standard) {
                 out.set("pattern", format!("^(?:{pattern})$"));
             }
+            // A `PhoneNumber` type's regions and kinds (chunk T10), which no
+            // pattern can say, are in its description, as rules across an
+            // object's fields are.
+            if let Some(described) = phone_rules(rules) {
+                out.set("description", described);
+            }
             // A secret value is only ever sent to the server, never back
             // (chunk 5.5r2), and a password is hidden as it is typed.
             if let Some(secret) = rules
@@ -1130,6 +1142,31 @@ fn parts_schema(
     );
     out.set("additionalProperties", false);
     out
+}
+
+/// A `PhoneNumber` type's `countries:` and `kinds:` in words (chunk
+/// T10): `A phone number whose region is GB or JE, and whose kind is
+/// mobile, as libphonenumber's data says.`
+fn phone_rules(rules: &Rules) -> Option<String> {
+    let or = |items: Vec<String>| match items.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    };
+    let mut parts = Vec::new();
+    if let Some(countries) = &rules.countries {
+        let codes = countries.iter().map(|c| c.to_ascii_uppercase()).collect();
+        parts.push(format!("whose region is {}", or(codes)));
+    }
+    if let Some(kinds) = &rules.kinds {
+        parts.push(format!("whose kind is {}", or(kinds.clone())));
+    }
+    (!parts.is_empty()).then(|| {
+        format!(
+            "A phone number {}, as libphonenumber's data says.",
+            parts.join(", and ")
+        )
+    })
 }
 
 fn describe_range(out: &mut Value, rules: &Rules) {

@@ -2289,6 +2289,7 @@ pub const STANDARD_TYPES: &[StandardType] = &[
     },
     contact::PERSON_NAME,
     contact::PHONE_EXTENSION,
+    phones::PHONE_KIND_ENTRY,
     phones::PHONE_NUMBER,
     geo::POINT_ENTRY,
     geo::POLYGON_ENTRY,
@@ -3250,7 +3251,7 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(names, sorted);
-        assert_eq!(names.len(), 259, "the 259 standard types built so far");
+        assert_eq!(names.len(), 260, "the 260 standard types built so far");
     }
 
     #[test]
@@ -3472,12 +3473,16 @@ mod tests {
     }
 
     #[test]
-    fn each_entry_names_a_release_no_later_than_this_one() {
+    fn each_entry_names_a_release_no_later_than_the_next_one() {
+        // A type added since the last release names the release that
+        // will ship it, the next minor one, since adding a type is a
+        // feature.
         let this = version(env!("CARGO_PKG_VERSION"));
+        let next = vec![this[0], this[1] + 1, 0];
         for entry in STANDARD_TYPES {
             let release = version(entry.release);
             assert_eq!(release.len(), 3, "{}: `major.minor.patch`", entry.name);
-            assert!(release <= this, "{} is from a later release", entry.name);
+            assert!(release <= next, "{} is from a later release", entry.name);
         }
         let all: usize = releases().iter().map(|(_, names)| names.len()).sum();
         assert_eq!(all, STANDARD_TYPES.len());

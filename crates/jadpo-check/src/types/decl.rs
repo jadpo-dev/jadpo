@@ -1725,6 +1725,7 @@ impl Decls<'_> {
                         Subject::Collection => "a collection".to_string(),
                         Subject::ExchangeRate => "an `ExchangeRate` type".to_string(),
                         Subject::Vector => "a `Vector` type".to_string(),
+                        Subject::PhoneNumber => "a `PhoneNumber` type".to_string(),
                         Subject::Other => "this type".to_string(),
                     };
                     self.out.push(
@@ -2474,6 +2475,60 @@ impl Decls<'_> {
         );
     }
 
+    /// A `PhoneNumber` type's `countries:` or `kinds:` listing a value the
+    /// type it builds on doesn't (chunk T10): a number must still follow
+    /// both lists, so the value would never apply. Whether one was found.
+    fn phone_lists_loosened(
+        &mut self,
+        seen: &BTreeMap<String, (Span, Const)>,
+        own: &Rules,
+        chain: &[(String, Rules)],
+    ) -> bool {
+        for (host, rules) in chain {
+            for (key, mine, theirs, list) in [
+                (
+                    "countries",
+                    &own.countries,
+                    &rules.countries,
+                    jadpo_std::standard::places::COUNTRY,
+                ),
+                (
+                    "kinds",
+                    &own.kinds,
+                    &rules.kinds,
+                    jadpo_std::standard::phones::PHONE_KIND,
+                ),
+            ] {
+                let (Some(mine), Some(theirs)) = (mine, theirs) else {
+                    continue;
+                };
+                let Some(extra) = mine.iter().find(|v| !theirs.contains(v)) else {
+                    continue;
+                };
+                let Some((span, _)) = seen.get(key) else {
+                    return false;
+                };
+                let listed: Vec<String> = theirs.iter().map(|v| format!("{list}.{v}")).collect();
+                let listed = format!("[{}]", listed.join(", "));
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::TYPE_CONSTRAINT_LOOSENED,
+                        format!("`{key}:` lists `{list}.{extra}`, which `{host}`'s `{key}: {listed}` doesn't"),
+                    )
+                    .at(span.clone(), format!("looser than `{key}: {listed}`"))
+                    .reason(format!(
+                        "A refinement only adds to the rules of the type it builds on, and every rule along the way still holds, so a number still needs `{key}: {listed}` and `{list}.{extra}` would never apply."
+                    ))
+                    .next(format!(
+                        "List only values of `{host}`'s `{key}:`, or remove `{key}:`"
+                    )),
+                );
+                return true;
+            }
+        }
+        false
+    }
+
     /// A refinement's bound looser than one it inherits (area 2: a
     /// refinement can only add to the rules of the type it builds on).
     /// Every rule along the chain still holds, so the looser one would
@@ -2484,6 +2539,9 @@ impl Decls<'_> {
         own: &Rules,
         chain: &[(String, Rules)],
     ) {
+        if self.phone_lists_loosened(seen, own, chain) {
+            return;
+        }
         for (host, rules) in chain {
             let show_duration = |d: Option<jadpo_std::Dur>| d.map(|d| d.to_string());
             let pairs: [(&str, bool, Option<String>, &str); 6] = [
