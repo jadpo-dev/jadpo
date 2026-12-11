@@ -10,7 +10,7 @@
 # releases, and the build then fails naming it: bump it here.
 FROM postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
 
-ARG PGVECTOR_VERSION=0.8.7-1.pgdg12+1
+ARG PGVECTOR_VERSION=0.8.7-2.pgdg12+1
 ARG POSTGIS_VERSION=3.7.0+dfsg-2.pgdg12+1
 
 RUN set -eux; \
