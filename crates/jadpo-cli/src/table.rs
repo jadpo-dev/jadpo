@@ -3575,7 +3575,11 @@ pub static COMMANDS: &[Command] = &[
                       `set <key> --generate` stores a new key, 32 random bytes, in `.env.local` and \
                       prints nothing; `generate <key>` writes a new key into a pipe and refuses a \
                       terminal. `rotation` counts the sealed rows still under \
-                      `FIELD_ENCRYPTION_KEY_PREVIOUS`, so you know when it can go.",
+                      `FIELD_ENCRYPTION_KEY_PREVIOUS`, so you know when it can go. `push \
+                      --workers <program>` asks Cloudflare, through Wrangler, which of a Workers \
+                      program's settings it already holds, asks at a prompt for each one it \
+                      lacks, checks them and stores them all as the Worker's secrets; it never \
+                      deletes anything there, and `--dry-run` shows how each stands.",
         arguments: &[
             Argument {
                 name: "action",
@@ -3603,11 +3607,45 @@ pub static COMMANDS: &[Command] = &[
                 description: "With `rotation`, the database to read",
                 values: &[],
             },
+            Flag {
+                name: "--workers",
+                value: Some("program"),
+                description: "With `push`, the Workers program whose values to store",
+                values: &[],
+            },
+            Flag {
+                name: "--env",
+                value: Some("name"),
+                description: "With `push`, the Wrangler environment, as `wrangler deploy --env`",
+                values: &[],
+            },
+            Flag {
+                name: "--set",
+                value: Some("setting"),
+                description: "With `push`, ask for a setting with a default too; may be repeated",
+                values: &[],
+            },
+            Flag {
+                name: "--reset",
+                value: Some("setting"),
+                description: "With `push`, ask for a setting again and replace it; may be repeated",
+                values: &[],
+            },
+            Flag {
+                name: "--dry-run",
+                value: None,
+                description: "With `push`, show how each setting stands, asking nothing",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
                 description: "See which settings still need a value",
                 command: "jadpo config check",
+            },
+            Example {
+                description: "Store the values a Worker lacks on Cloudflare, typed at a prompt",
+                command: "jadpo config push --workers web",
             },
             Example {
                 description: "Make the key encrypted fields are sealed with, seen by no one",
@@ -3644,6 +3682,8 @@ pub static COMMANDS: &[Command] = &[
             &rule::CONFIGURATION_VALUE_INVALID,
             &rule::CLI_CONFIG_TTY_REQUIRED,
             &rule::CLI_CONFIG_PROMPT_FAILED,
+            &rule::CLI_CONFIG_PUSH_FAILED,
+            &rule::CLI_CONFIG_RESET_REFUSED,
             &rule::CONFIGURATION_LOCAL_READ_FAILED,
             &rule::CONFIGURATION_LOCAL_INVALID_ENCODING,
             &rule::CONFIGURATION_LOCAL_SYNTAX,

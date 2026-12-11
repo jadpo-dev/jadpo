@@ -1,6 +1,6 @@
 # `cli.config_arguments`
 
-A `jadpo config` command names no action, an action it doesn't have, or a setting `config.jadpo` doesn't declare.
+A `jadpo config` command names no action, an action it doesn't have, a setting `config.jadpo` doesn't declare, or a program `config push` can't store values for.
 
 ## Why Jadpo refuses it
 

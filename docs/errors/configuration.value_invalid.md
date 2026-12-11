@@ -1,6 +1,6 @@
 # `configuration.value_invalid`
 
-A setting's value on this machine, from the environment or `.env.local`, doesn't fit the type `config.jadpo` gives it.
+A setting's value on this machine, from the environment or `.env.local`, or one typed for `jadpo config push`, doesn't fit the type `config.jadpo` gives it.
 
 ## Why Jadpo refuses it
 

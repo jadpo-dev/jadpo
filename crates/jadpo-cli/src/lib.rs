@@ -24,6 +24,7 @@ mod commands;
 mod completion;
 mod compose;
 pub mod config;
+pub mod config_push;
 mod conform_fake;
 mod conform_suites;
 pub mod crash;

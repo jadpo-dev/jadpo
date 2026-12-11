@@ -1,6 +1,6 @@
 # `cli.config_tty_required`
 
-You ran `jadpo config set` where there is no terminal to type the value at, such as from a coding agent or a script.
+You ran `jadpo config set`, or `jadpo config push` with values to ask for, where there is no terminal to type them at, such as from a coding agent or a script.
 
 ## Why Jadpo refuses it
 
@@ -79,8 +79,14 @@ jadpo config check
 `jadpo config check` reports `MAIL_API_KEY` as `set` or `missing`, never
 its value, and the app reads it from the environment.
 
+**If it was `jadpo config push`**, the Worker lacks values only a person can
+type, and the error names them. Ask the person to run the command in a
+terminal. `jadpo config push --dry-run` lists how each setting stands
+without one, and a push with only keys to make needs none.
+
 ## Related
 
 - [Setting a value: `jadpo config set`](../language/10-configuration-and-time.md#setting-a-value-jadpo-config-set)
 - [Checking values: `jadpo config check`](../language/10-configuration-and-time.md#checking-values-jadpo-config-check)
 - [Secrets](../language/10-configuration-and-time.md#secrets)
+- [Values on Workers: `jadpo config push`](../language/10-configuration-and-time.md#values-on-workers-jadpo-config-push)

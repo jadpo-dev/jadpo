@@ -48,6 +48,10 @@ fn main() -> ExitCode {
         Some(Session::ConfigSet(args)) => {
             ExitCode::from(jadpo_cli::config::set(&args, &Environment::from_process()))
         }
+        Some(Session::ConfigPush(args)) => ExitCode::from(jadpo_cli::config_push::serve(
+            &args,
+            &Environment::from_process(),
+        )),
         Some(Session::PackageNew(args)) => ExitCode::from(jadpo_cli::package_new::serve(
             &args,
             &Environment::from_process(),
