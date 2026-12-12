@@ -349,23 +349,25 @@ impl<'d> Writer<'d> {
         let mut headers = Vec::new();
         let mut options = Vec::new();
         let mut cursor = None;
-        let idempotency = operation.get("x-jadpo-idempotency").map(|said| Idempotency {
-            header: said
-                .get("header")
-                .and_then(Value::as_str)
-                .unwrap_or("Idempotency-Key")
-                .to_string(),
-            keeps: said
-                .get("keeps")
-                .and_then(Value::as_str)
-                .unwrap_or("request")
-                .to_string(),
-            in_use: said
-                .get("in_use")
-                .and_then(Value::as_str)
-                .unwrap_or("conflict")
-                .to_string(),
-        });
+        let idempotency = operation
+            .get("x-jadpo-idempotency")
+            .map(|said| Idempotency {
+                header: said
+                    .get("header")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Idempotency-Key")
+                    .to_string(),
+                keeps: said
+                    .get("keeps")
+                    .and_then(Value::as_str)
+                    .unwrap_or("request")
+                    .to_string(),
+                in_use: said
+                    .get("in_use")
+                    .and_then(Value::as_str)
+                    .unwrap_or("conflict")
+                    .to_string(),
+            });
         for at in &order {
             let parameter = &parameters[at];
             let (place, name) = (at.0.as_str(), at.1.as_str());
@@ -425,9 +427,7 @@ impl<'d> Writer<'d> {
                         None => {
                             let name = self.unique(format!("{stem}Input"));
                             let shape = self.ts(schema, None, Some(&key), 0);
-                            self.made.push(format!(
-                                "export type {name} = {shape};\n"
-                            ));
+                            self.made.push(format!("export type {name} = {shape};\n"));
                             name
                         }
                     };
@@ -442,9 +442,9 @@ impl<'d> Writer<'d> {
                 any_required |= *required;
                 let hint = constraint(schema);
                 let ty = self.ts(schema, hint.as_ref(), Some(&key), 2);
-                if let Some(text) = described.as_deref().or(schema
-                    .get("description")
-                    .and_then(Value::as_str))
+                if let Some(text) = described
+                    .as_deref()
+                    .or(schema.get("description").and_then(Value::as_str))
                 {
                     lines.push(doc_comment(text, 2));
                 }
@@ -494,7 +494,9 @@ impl<'d> Writer<'d> {
             },
         };
         let cursor = match result {
-            Answer::Page(_) => cursor.or_else(|| Some("after".to_string())).filter(|_| query),
+            Answer::Page(_) => cursor
+                .or_else(|| Some("after".to_string()))
+                .filter(|_| query),
             _ => None,
         };
         // What it fails with.
@@ -513,10 +515,9 @@ impl<'d> Writer<'d> {
         }
         let mut stream_failures = Vec::new();
         let mut stream_codes = Vec::new();
-        if let Some(error) = success
-            .as_ref()
-            .and_then(|response| response.pointer("/content/text~1event-stream/x-jadpo-stream/events/error"))
-        {
+        if let Some(error) = success.as_ref().and_then(|response| {
+            response.pointer("/content/text~1event-stream/x-jadpo-stream/events/error")
+        }) {
             self.failures_of(error, &mut stream_failures, &mut stream_codes);
         }
         Some(Route {
@@ -708,7 +709,11 @@ impl<'d> Writer<'d> {
                     "{}{}{}: {ty};\n",
                     " ".repeat(inner),
                     property(name),
-                    if required.contains(name.as_str()) { "" } else { "?" }
+                    if required.contains(name.as_str()) {
+                        ""
+                    } else {
+                        "?"
+                    }
                 ));
             }
         }
@@ -761,12 +766,18 @@ impl<'d> Writer<'d> {
                 .pointer("/properties/error/properties/code/const")
                 .is_some();
             let declared = if failure {
-                format!("export interface {name} {}\n", self.failure_shape(schema, 0))
+                format!(
+                    "export interface {name} {}\n",
+                    self.failure_shape(schema, 0)
+                )
             } else if schema.get("properties").is_some()
                 && schema.get("oneOf").is_none()
                 && schema.get("anyOf").is_none()
             {
-                format!("export interface {name} {}\n", self.object(schema, None, None, 0))
+                format!(
+                    "export interface {name} {}\n",
+                    self.object(schema, None, None, 0)
+                )
             } else {
                 format!("export type {name} = {};\n", self.ts(schema, None, None, 0))
             };
@@ -780,7 +791,9 @@ impl<'d> Writer<'d> {
     fn declarations(&mut self, routes: &[Route], contract: &str) -> String {
         let schemas = self.components();
         let mut out = String::new();
-        out.push_str(&format!("\nimport type * as {RT} from \"./runtime.js\";\n\n"));
+        out.push_str(&format!(
+            "\nimport type * as {RT} from \"./runtime.js\";\n\n"
+        ));
         let reexported: Vec<&str> = RUNTIME_TYPES
             .iter()
             .copied()
@@ -924,10 +937,13 @@ impl<'d> Writer<'d> {
             .and_then(|scheme| scheme.get("name"))
             .cloned()
             .unwrap_or(Value::Null);
-        let bearer = schemes.into_iter().flat_map(|schemes| schemes.values()).any(|scheme| {
-            scheme.get("type").and_then(Value::as_str) == Some("http")
-                && scheme.get("scheme").and_then(Value::as_str) == Some("bearer")
-        });
+        let bearer = schemes
+            .into_iter()
+            .flat_map(|schemes| schemes.values())
+            .any(|scheme| {
+                scheme.get("type").and_then(Value::as_str) == Some("http")
+                    && scheme.get("scheme").and_then(Value::as_str) == Some("bearer")
+            });
         let api = json!({
             "sessionCookie": cookie,
             "bearer": bearer,
@@ -1046,7 +1062,11 @@ fn types_of(schema: &Value) -> Vec<&str> {
 }
 
 fn ref_name(reference: &str) -> String {
-    reference.rsplit('/').next().unwrap_or(reference).to_string()
+    reference
+        .rsplit('/')
+        .next()
+        .unwrap_or(reference)
+        .to_string()
 }
 
 /// The option a required header is: `X-Jadpo-Confirmation` is
@@ -1057,7 +1077,11 @@ fn option_name(header: &str) -> String {
         .or_else(|| header.strip_prefix("X-"))
         .unwrap_or(header);
     let mut out = String::new();
-    for (i, word) in header.split('-').filter(|word| !word.is_empty()).enumerate() {
+    for (i, word) in header
+        .split('-')
+        .filter(|word| !word.is_empty())
+        .enumerate()
+    {
         let lower = word.to_ascii_lowercase();
         if i == 0 {
             out.push_str(&lower);

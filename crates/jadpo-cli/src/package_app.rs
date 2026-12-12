@@ -404,7 +404,8 @@ pub(crate) fn read_document(
 ) -> Result<serde_json::Value, Reply> {
     let document: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| {
         let message = format!("`{written}`'s document isn't JSON");
-        let reason = "Another Jadpo app's API is read from the OpenAPI document it serves, which is JSON.";
+        let reason =
+            "Another Jadpo app's API is read from the OpenAPI document it serves, which is JSON.";
         let next = "Give the address of a Jadpo app's API";
         Reply::failed(match asked {
             Asked::Package(_) => Diagnostic::new(&rule::CLI_PACKAGE_UNREADABLE, message)

@@ -83,7 +83,10 @@ fn files(folder: &Path) -> Vec<(String, String)> {
 /// The market, checked, in a folder of its own.
 fn market(dir: &tempdir::Dir) -> PathBuf {
     let root = dir.path().join("market");
-    copy_folder(&manifest_dir().join("tests/fixtures/client-ts-market"), &root);
+    copy_folder(
+        &manifest_dir().join("tests/fixtures/client-ts-market"),
+        &root,
+    );
     for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
         let done = jadpo(&root, args);
         assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
@@ -145,7 +148,9 @@ fn the_markets_client_is_its_golden_copy() {
         written.stdout
     );
     assert!(
-        written.stdout.contains("client written: 19 routes, 7 files"),
+        written
+            .stdout
+            .contains("client written: 19 routes, 7 files"),
         "{}",
         written.stdout
     );
@@ -160,7 +165,11 @@ fn the_markets_client_is_its_golden_copy() {
     }
     let names = |list: &[(String, String)]| list.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
     let saved = files(&golden);
-    assert_eq!(names(&made), names(&saved), "the client's files changed; JADPO_BLESS=1 rewrites them");
+    assert_eq!(
+        names(&made),
+        names(&saved),
+        "the client's files changed; JADPO_BLESS=1 rewrites them"
+    );
     for ((name, text), (_, kept)) in made.iter().zip(&saved) {
         assert_eq!(
             text, kept,
@@ -178,7 +187,10 @@ fn the_markets_client_runs_on_node_and_bun_with_an_injected_fetch() {
 fn writing_again_replaces_only_its_own_files_and_says_so_as_json() {
     let dir = tempdir::Dir::new("client-ts-again");
     let root = market(&dir);
-    assert_eq!(jadpo(&root, &["client", "ts", ".", "--out", "web/api"]).code, 0);
+    assert_eq!(
+        jadpo(&root, &["client", "ts", ".", "--out", "web/api"]).code,
+        0
+    );
     // A file the client used to write and no longer does is removed; one of
     // the frontend's own beside it isn't there to remove, since the folder
     // is the client's.
@@ -188,7 +200,12 @@ fn writing_again_replaces_only_its_own_files_and_says_so_as_json() {
     said["files"]["old.js"] = serde_json::Value::from("sha256:00");
     fs::write(&manifest, said.to_string()).expect("written");
     write(&root, "web/api/old.js", "export {};\n");
-    let again = jadpo(&root, &["client", "ts", ".", "--api", "main", "--out", "web/api", "--json"]);
+    let again = jadpo(
+        &root,
+        &[
+            "client", "ts", ".", "--api", "main", "--out", "web/api", "--json",
+        ],
+    );
     assert_eq!(again.code, 0, "{}{}", again.stdout, again.stderr);
     assert!(!root.join("web/api/old.js").exists());
     let document: serde_json::Value = serde_json::from_str(&again.stdout).expect("json");
@@ -288,22 +305,48 @@ fn a_client_command_with_something_missing_is_refused_with_its_rule() {
     write(&root, "a-file", "not a folder\n");
     for (args, says) in [
         (&["client"][..], "language"),
-        (&["client", "py", ".", "--out", "web/api"], "`py` isn't a language"),
-        (&["client", "ts", "--out", "web/api"], "needs the app to read"),
-        (&["client", "ts", ".", "extra", "--out", "web/api"], "takes 2 arguments"),
+        (
+            &["client", "py", ".", "--out", "web/api"],
+            "`py` isn't a language",
+        ),
+        (
+            &["client", "ts", "--out", "web/api"],
+            "needs the app to read",
+        ),
+        (
+            &["client", "ts", ".", "extra", "--out", "web/api"],
+            "takes 2 arguments",
+        ),
         (&["client", "ts", "."], "needs `--out`"),
-        (&["client", "ts", ".", "--out", "a-file"], "`a-file` is a file"),
-        (&["client", "ts", ".", "--out", "web"], "`web` holds files no client wrote"),
-        (&["client", "ts", "nowhere", "--out", "web/api"], "`nowhere` isn't a Jadpo app's folder"),
+        (
+            &["client", "ts", ".", "--out", "a-file"],
+            "`a-file` is a file",
+        ),
+        (
+            &["client", "ts", ".", "--out", "web"],
+            "`web` holds files no client wrote",
+        ),
+        (
+            &["client", "ts", "nowhere", "--out", "web/api"],
+            "`nowhere` isn't a Jadpo app's folder",
+        ),
     ] {
         let refused = jadpo(&root, args);
-        assert_eq!(refused.code, 2, "{args:?}: {}{}", refused.stdout, refused.stderr);
+        assert_eq!(
+            refused.code, 2,
+            "{args:?}: {}{}",
+            refused.stdout, refused.stderr
+        );
         assert!(
             refused.stderr.contains("rule: cli.client_arguments"),
             "{args:?}: {}",
             refused.stderr
         );
-        assert!(refused.stderr.contains(says), "{args:?} should say {says:?}: {}", refused.stderr);
+        assert!(
+            refused.stderr.contains(says),
+            "{args:?} should say {says:?}: {}",
+            refused.stderr
+        );
     }
     assert!(!root.join("web/api").exists());
     assert_eq!(
@@ -321,7 +364,11 @@ fn git(root: &Path, args: &[&str]) {
         .args(args)
         .output()
         .expect("git");
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
@@ -329,7 +376,10 @@ fn in_a_repository_check_finds_a_client_edited_by_hand_or_left_behind() {
     let dir = tempdir::Dir::new("client-ts-repository");
     let repository = dir.path().join("shop");
     let root = repository.join("market");
-    copy_folder(&manifest_dir().join("tests/fixtures/client-ts-market"), &root);
+    copy_folder(
+        &manifest_dir().join("tests/fixtures/client-ts-market"),
+        &root,
+    );
     git(&repository, &["init", "-q"]);
     for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
         assert_eq!(jadpo(&root, args).code, 0);
@@ -371,7 +421,19 @@ fn in_a_repository_check_finds_a_client_edited_by_hand_or_left_behind() {
 
     // Written again, it is current; edited by hand, it is an error.
     assert_eq!(
-        jadpo(&root, &["client", "ts", ".", "--api", "main", "--out", "../web/src/api"]).code,
+        jadpo(
+            &root,
+            &[
+                "client",
+                "ts",
+                ".",
+                "--api",
+                "main",
+                "--out",
+                "../web/src/api"
+            ]
+        )
+        .code,
         0
     );
     let index = repository.join("web/src/api/index.js");

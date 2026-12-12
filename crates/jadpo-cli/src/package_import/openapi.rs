@@ -296,12 +296,8 @@ pub fn client_operations(document: &Value) -> Vec<Named> {
     let exact = all
         .iter()
         .any(|(_, read)| read.operation.get("x-jadpo-changes").is_some());
-    let (kept, left): (Vec<usize>, Vec<usize>) =
-        (0..all.len()).partition(|&i| imported(&all[i].1));
-    let subset: Vec<(String, Read)> = kept
-        .iter()
-        .map(|&i| all[i].clone())
-        .collect();
+    let (kept, left): (Vec<usize>, Vec<usize>) = (0..all.len()).partition(|&i| imported(&all[i].1));
+    let subset: Vec<(String, Read)> = kept.iter().map(|&i| all[i].clone()).collect();
     let mut chosen: Vec<Option<String>> = vec![None; all.len()];
     for (&i, name) in kept.iter().zip(names(&subset, exact)) {
         chosen[i] = Some(name);

@@ -769,9 +769,11 @@ pub(crate) fn broken_elsewhere(loaded: &jadpo_db::Loaded) -> Vec<Broken> {
                         continue;
                     }
                     let version = crate::install::version_of(&line.source).unwrap_or("1.0.0");
-                    let Ok(json) =
-                        package_app::read_document(&bytes, &shown, &package_app::Asked::Package(None))
-                    else {
+                    let Ok(json) = package_app::read_document(
+                        &bytes,
+                        &shown,
+                        &package_app::Asked::Package(None),
+                    ) else {
                         continue;
                     };
                     let Ok(made) = package_app::made_as(

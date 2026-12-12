@@ -86,11 +86,13 @@ pub fn client(call: &Call) -> Reply {
         package_app::folder_api(&app, written, call.value("--api"), &asked).and_then(|found| {
             serde_json::from_str(&found.document.to_document())
                 .map(|document| (document, found.wording, Some((app, found.api))))
-                .map_err(|_| Reply::failed(arguments(
-                    format!("`{written}`'s document can't be read"),
-                    "Its OpenAPI document isn't JSON, which is Jadpo's own fault.",
-                    "Report it, with the app".to_string(),
-                )))
+                .map_err(|_| {
+                    Reply::failed(arguments(
+                        format!("`{written}`'s document can't be read"),
+                        "Its OpenAPI document isn't JSON, which is Jadpo's own fault.",
+                        "Report it, with the app".to_string(),
+                    ))
+                })
         })
     };
     let (document, wording, app) = match read {
@@ -104,18 +106,14 @@ pub fn client(call: &Call) -> Reply {
     let (from, api) = match &app {
         Some((app, api)) => {
             let app = std::fs::canonicalize(app).unwrap_or(app.clone());
-            (crate::app_changes::relative_to(&here, &app), Some(api.as_str()))
+            (
+                crate::app_changes::relative_to(&here, &app),
+                Some(api.as_str()),
+            )
         }
         None => (written.to_string(), None),
     };
-    let files = emit::files(
-        &document,
-        &wording,
-        &emit::Source {
-            from: &from,
-            api,
-        },
-    );
+    let files = emit::files(&document, &wording, &emit::Source { from: &from, api });
     let before = manifest_files(&folder);
     for (path, text) in &files {
         let target = folder.join(path);
@@ -157,7 +155,10 @@ fn writable(folder: &Path, out: &str) -> Result<(), Reply> {
         return Err(Reply::failed(arguments(
             format!("`{out}` holds files no client wrote"),
             "Writing a client replaces what its folder holds, so it goes only in a new folder or in one a client was written into before, which has `jadpo-client.json`.",
-            format!("Give `--out` a folder of its own, such as `{}`", Path::new(out).join("api").display()),
+            format!(
+                "Give `--out` a folder of its own, such as `{}`",
+                Path::new(out).join("api").display()
+            ),
         )));
     }
     Ok(())
@@ -241,7 +242,10 @@ fn screen(
             "files",
             Json::array(files.iter().map(|(path, _)| Json::from(path.as_str()))),
         ),
-        ("wording", Json::array(locales.iter().map(|l| Json::from(l.as_str())))),
+        (
+            "wording",
+            Json::array(locales.iter().map(|l| Json::from(l.as_str()))),
+        ),
     ]);
     Reply::screen(screen, data)
 }
@@ -320,29 +324,39 @@ pub(crate) fn in_repository(
         if !intact || !clean {
             continue;
         }
-        let documents = documents.get_or_insert_with(|| {
-            package_app::documents(&loaded.db, loaded.project)
-        });
+        let documents =
+            documents.get_or_insert_with(|| package_app::documents(&loaded.db, loaded.project));
         let Some((_, document)) = documents.iter().find(|(name, _)| name == api) else {
             continue;
         };
         let Ok(document) = serde_json::from_str::<Value>(&document.to_document()) else {
             continue;
         };
-        let wording: Vec<(String, Value)> = crate::failure_text::documents(&loaded.db, loaded.project)
-            .into_iter()
-            .filter_map(|(name, words)| {
-                let locale = name.strip_prefix(&format!("{api}.failures."))?.to_string();
-                Some((locale, serde_json::from_str(&words.to_document()).ok()?))
-            })
-            .collect();
-        let now = emit::files(&document, &wording, &emit::Source { from, api: Some(api) });
+        let wording: Vec<(String, Value)> =
+            crate::failure_text::documents(&loaded.db, loaded.project)
+                .into_iter()
+                .filter_map(|(name, words)| {
+                    let locale = name.strip_prefix(&format!("{api}.failures."))?.to_string();
+                    Some((locale, serde_json::from_str(&words.to_document()).ok()?))
+                })
+                .collect();
+        let now = emit::files(
+            &document,
+            &wording,
+            &emit::Source {
+                from,
+                api: Some(api),
+            },
+        );
         let same = now.len() == recorded.len() + 1
-            && now.iter().filter(|(path, _)| path != MANIFEST).all(|(path, text)| {
-                recorded
-                    .iter()
-                    .any(|(file, digest)| file == path && *digest == emit::digest(text))
-            });
+            && now
+                .iter()
+                .filter(|(path, _)| path != MANIFEST)
+                .all(|(path, text)| {
+                    recorded
+                        .iter()
+                        .any(|(file, digest)| file == path && *digest == emit::digest(text))
+                });
         if !same {
             stale.push(Stale {
                 folder: shown.clone(),
