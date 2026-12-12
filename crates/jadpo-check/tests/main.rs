@@ -38,6 +38,7 @@ mod constants;
 mod copies;
 mod credential_fields;
 mod crypto;
+mod d1_write_order;
 mod data_formats;
 mod declines;
 mod decode_problems;

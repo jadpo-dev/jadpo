@@ -452,18 +452,39 @@ A batch counts as one query against D1's limit per invocation, but each
 statement in it keeps D1's own limits: 100 bound parameters and 100 KB of
 SQL. The whole batch has 30 seconds.
 
-Not built yet: an action's writes as one checked batch, and `jadpo check`
-refusing an action that can't be written that way. Until then each
-statement is sent as the action runs it, so an action that makes one
-write runs as it does on PostgreSQL, but for the response kept for its
-request's `Idempotency-Key`, which is written after that write rather
-than with it, so a crash between the two runs a retry's action again. A
-second write in the same action is a fault that says so. Also not built: `jadpo check` refusing a
-statement SQLite has no form of, which the driver refuses before sending
-it; a migration that makes a table again, runs a backfill, or checks a
-rule across fields or a decimal's bounds in a D1 store's database; and
-applying migrations to a D1 database on Cloudflare, which `jadpo
-migrate` does only on your machine.
+**How each write is checked.** The driver reads what each write would
+do before it joins the batch: the rows it would change, with their
+versions, what its `RETURNING` would give, and whether it would break a
+unique rule, a reference or a restricted delete. A refusal is given back
+then, as PostgreSQL would give it, and what the write returns is known
+as the action runs. In the batch each write follows a guard that reads
+the same again and fails the batch unless it is unchanged, so a row
+another request changed, or a refusal it brought, is a concurrent
+change. A write to a row the action loaded is held to the version it
+was loaded at. A write that would change no row joins the batch as its
+guard alone.
+
+**What it refuses.** [`data.d1_write_order`](../errors/data.d1_write_order.md)
+is the action whose writes can't all wait. A statement SQLite has no
+form of yet, such as ordering by an enum's declared order, is
+[`data.d1_unsupported`](../errors/data.d1_unsupported.md) at the query or
+write that needs it, once the project has no other error.
+
+**Fixtures.** A fixture only sets up a test's database, so on D1 its
+writes are sent as they come, each committed on its own, and it may
+create records that refer to one another.
+
+**On Cloudflare.** `jadpo migrate apply --remote` applies a D1 store's
+migrations to its database on Cloudflare
+([`jadpo migrate`](14-tooling.md#jadpo-migrate)).
+
+Not built yet: delivering events and running schedules on D1. An
+action's outbox and delivery records go in its batch, but the runtime's
+statements that deliver them, claim a schedule's run or sweep its system
+tables don't all have a SQLite form yet, so a test that delivers an
+event or runs a schedule on a D1 store fails. Also not built: a
+migration that makes a table again, runs a backfill, or checks a rule
+across fields or a decimal's bounds in a D1 store's database.
 
 ## Entities and the `id`
 <!-- topic: entities-and-the-id -->
@@ -4597,7 +4618,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Entities, their fields, references, unique rules, indexes and stores | Built. |
 | Migrations, computed backfills and the test database | Built. |
 | PostgreSQL over TLS and through Hyperdrive | Partly built: both connect. Not built yet: checking a Hyperdrive configuration's caching on a real deploy. |
-| D1, and actions on it as reads first and one checked batch of writes | Partly built: a D1 store's reads and single writes, on Cloudflare and on workerd's local D1, with its migrations in SQLite ([Actions on D1](#actions-on-d1)). Not built yet: an action's writes as one checked batch, a migration that makes a table again or runs a backfill, and applying migrations on Cloudflare. |
+| D1, and actions on it as reads first and one checked batch of writes | Partly built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare ([Actions on D1](#actions-on-d1)). Not built yet: delivering events and running schedules on D1, and a migration that makes a table again, runs a backfill or checks a rule across fields or a decimal's bounds. |
 | Lifecycles | Built. |
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |

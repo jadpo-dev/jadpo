@@ -379,7 +379,7 @@ pub fn d1_order_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagn
     out
 }
 
-const REASON: &str = "D1 has no transaction an action can hold open, so an action on it reads first and sends all its writes together at its end, as one batch that commits whole or not at all";
+const REASON: &str = "D1 has no transaction an action can hold open, so an action on it sends all its writes together at its end, after its reads";
 
 fn problem(
     names: &Names<'_>,
@@ -399,7 +399,7 @@ fn problem(
         .at(names.span(body, at), "reads here")
         .also(names.span(body, write), "the write it follows")
         .reason(format!(
-            "{REASON}; run as written, `{here}` would read the store before `{written}` changed it."
+            "{REASON}: `{here}` would read the store before `{written}` changed it."
         ))
         .next(format!("Move `{here}` before `{written}`")),
         Wrong::Uses => Diagnostic::new(
@@ -409,7 +409,7 @@ fn problem(
         .at(names.span(body, at), "uses the earlier write")
         .also(names.span(body, write), "the write it uses")
         .reason(format!(
-            "{REASON}; each write is worked out from what the action read, and `{here}` needs what `{written}` gives back."
+            "{REASON}, each worked out from what it read: `{here}` needs what `{written}` gives back."
         ))
         .next(format!(
             "Work out `{here}` from what `{action}` read, or move it to an action of its own"
@@ -420,7 +420,7 @@ fn problem(
         )
         .at(names.span(body, at), "its refusal is caught here")
         .reason(format!(
-            "{REASON}; when one of its writes is refused, the batch can only roll back whole."
+            "{REASON}, as one batch that commits whole or not at all: nothing of `{action}` can be kept once `{here}` is refused."
         ))
         .next(format!(
             "Pass the failure on with `attempt {here}`, or `reject` in each of its failure arms"

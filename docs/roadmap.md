@@ -528,24 +528,17 @@ work below (Richard, 2026-11-08).
      under policy.
      Rows: area 7, "Actions as tools for agents".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
-   - [ ] **Q20b Actions on D1** `opus · xhigh` **needs a maintainer** to
-     decide how `jadpo migrate apply` reaches a D1 database on Cloudflare.
-     Recommended: through Cloudflare's D1 HTTP API, with the account and
-     token Wrangler reads (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`)
-     and the database id `JADPO_D1_<binding>` gives `jadpo build`.
-     Area 5, "Actions
-     on D1"; area 6, "All-or-nothing actions and concurrent changes". An
-     action's reads first, then its writes, its callees', its outbox and its
-     deliveries as one batch, each write checked against the row version it
-     read and a mismatch failing the batch whole, a conflict rerunning the
-     action within its three attempts, and `jadpo check` refusing, for D1
-     only, an action whose writes can't all wait until the end. Also what
-     Q20 left: the response kept for a request's `Idempotency-Key` in the
-     same batch, `jadpo check` refusing a statement SQLite has no form of,
-     a migration on D1 that makes a table again, runs a backfill or checks
-     a rule across fields or a decimal's bounds, and `jadpo migrate apply`
-     and `status` against Cloudflare's D1. Done when
-     the golden todo passes on D1 under workerd.
+   - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.d1_write_order.md and data.d1_unsupported.md; docs/compiler-runtime.md, "D1".
+   - [ ] **Q20c Events, schedules and table rebuilds on D1** `opus · xhigh`
+     Area 5, "Actions on D1"; area 12, "Events" and "Schedules". What Q20b
+     left: the runtime's statements that deliver an event, claim a
+     schedule's run, hold a circuit breaker and sweep the system tables
+     given a SQLite form (a write inside a `WITH`, an interval, `extract`,
+     a lateral join), so a test that delivers an event or runs a schedule
+     passes on a D1 store; and a migration on D1 that makes a table again,
+     runs a backfill, or checks a rule across fields or a decimal's
+     bounds. Done when the golden todo's schedule and subscribers run on D1
+     under workerd.
      Rows: area 5, "D1".
 7. A versioned application contract for frontend clients: a public contract
    derived by the compiler, client consumption declarations and generated
