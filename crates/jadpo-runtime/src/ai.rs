@@ -774,9 +774,8 @@ async fn generated(
             prompt: &site.prompt,
             model: &asked.model,
             messages: &messages,
-            answer: answer.as_deref(),
         };
-        match crate::ai_keep::keep(ctx, keep, call).await {
+        match crate::ai_keep::keep(ctx, keep, call, answer.as_deref()).await {
             Ok(()) => {}
             Err(crate::ai_keep::Unkept::Unavailable) => {
                 return Done::Failed(Box::new(crate::unavailable()));

@@ -4384,7 +4384,8 @@ can't turn back into the secret.
   sign-in ([A person the app has not seen](08-identity.md#a-person-the-app-has-not-seen)).
   Only in the store the principal's user entity lives in.
 - `jadpo_ai_content`: each model call `ai: { keep_content: }` keeps, by
-  the caller it was made for, with its messages and answer sealed
+  the caller it was made for, with its messages and answer sealed and
+  whether a streamed answer was given up before its end
   ([Keeping prompts and answers](21-ai.md#keeping-prompts-and-answers)).
   Beside the sessions, so it goes with them.
 

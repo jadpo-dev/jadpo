@@ -22,6 +22,14 @@
 //! Dropping it, as the host does when the client goes away, stops reading
 //! and closes the provider's connection.
 //!
+//! A prompt `ai: { keep_content: }` lists is kept as `ai.generate`'s is
+//! (chunk K14; [`crate::ai_keep`]): sealed as the stream opens, with the
+//! answer's text added up as it is read, and written once the stream
+//! ends, before its last event, which is `unavailable` if the row can't be
+//! written. A stream whose end never comes (the client gone, the time
+//! run out, the connection broken, or its action failing before the
+//! route sends it) is kept with what was received, marked partial.
+//!
 //! A test's `ai` fake answers in the same form ([`faked`]): its scripted
 //! text cut into pieces of a few words ([`pieces`]), so what a test
 //! scripts runs through the real reading. Prompts and answers appear in
@@ -382,6 +390,37 @@ struct Reply {
     /// earlier.
     ends_at: Option<u64>,
     over: bool,
+    /// The call `keep_content:` keeps once the stream ends, with the text
+    /// received so far (chunk K14).
+    keeping: Option<Keeping>,
+}
+
+/// A streamed call waiting to be kept.
+struct Keeping {
+    pending: crate::ai_keep::Pending,
+    received: String,
+}
+
+impl Keeping {
+    /// Keeps the call on `host`, with the text received; `partial` when
+    /// its end never came. A row that can't be written ends the stream
+    /// `unavailable`, or, with no one left to tell, is logged by the
+    /// prompt's name.
+    async fn write(self, host: Option<&dyn Host>, partial: bool) -> bool {
+        let Some(host) = host else {
+            return false;
+        };
+        let prompt = self.pending.prompt().to_string();
+        let answer = (!self.received.is_empty()).then_some(self.received.as_str());
+        let kept = self.pending.write(host, answer, partial).await.is_ok();
+        if !kept {
+            let mut fields = serde_json::Map::new();
+            fields.insert("prompt".into(), prompt.into());
+            fields.insert("partial".into(), partial.into());
+            host.log("ai.content_unkept", fields);
+        }
+        kept
+    }
 }
 
 impl Reply {
@@ -395,6 +434,18 @@ impl Reply {
             said: VecDeque::new(),
             ends_at,
             over: false,
+            keeping: None,
+        }
+    }
+
+    /// Adds the pieces said from `from` on to the text kept.
+    fn received(&mut self, from: usize) {
+        if let Some(keeping) = &mut self.keeping {
+            for said in self.said.iter().skip(from) {
+                if let Said::Piece(text) = said {
+                    keeping.received.push_str(text);
+                }
+            }
         }
     }
 
@@ -420,9 +471,16 @@ impl Reply {
                 },
                 _ => self.body.next().await,
             };
+            let from = self.said.len();
             match chunk {
-                Chunk::Bytes(bytes) => self.reader.feed(&bytes, &mut self.said),
-                Chunk::End => self.reader.end(&mut self.said),
+                Chunk::Bytes(bytes) => {
+                    self.reader.feed(&bytes, &mut self.said);
+                    self.received(from);
+                }
+                Chunk::End => {
+                    self.reader.end(&mut self.said);
+                    self.received(from);
+                }
                 Chunk::TimedOut => {
                     self.reader.ended = true;
                     return Said::TimedOut;
@@ -506,6 +564,14 @@ pub trait Events {
     /// Ends it by `at` on the host's monotonic clock, if that is earlier:
     /// the route's deadline.
     fn end_by(&mut self, at: Option<u64>);
+
+    /// Gives it up before its last event, on `host`: a model's answer
+    /// `keep_content:` keeps is kept with what was received, marked
+    /// partial (chunk K14). Nothing for any other stream.
+    fn abandon<'a>(&'a mut self, host: &'a dyn Host) -> LocalFuture<'a, ()> {
+        let _ = host;
+        Box::pin(async {})
+    }
 }
 
 impl Events for Reply {
@@ -515,16 +581,36 @@ impl Events for Reply {
                 return None;
             }
             let said = self.next_said(host).await;
-            let event = match said {
+            // Only an answer whose end came is whole: the model finishing,
+            // declining to go on or cut off at `max_output:`, as a whole
+            // answer's refusal or cut-off is kept.
+            let partial = matches!(said, Said::TimedOut | Said::Broken);
+            let unavailable = || {
+                let (_, code, message) = crate::http::UNAVAILABLE;
+                ServerEvent::Failed { code, message }
+            };
+            let mut event = match said {
                 Said::Piece(text) => ServerEvent::Piece(text),
                 Said::Whole => ServerEvent::Done,
-                Said::Refused | Said::CutOff | Said::TimedOut | Said::Broken => {
-                    let (_, code, message) = crate::http::UNAVAILABLE;
-                    ServerEvent::Failed { code, message }
-                }
+                Said::Refused | Said::CutOff | Said::TimedOut | Said::Broken => unavailable(),
             };
             self.over = event.ends();
+            if self.over
+                && let Some(keeping) = self.keeping.take()
+                && !keeping.write(host, partial).await
+            {
+                event = unavailable();
+            }
             Some(event)
+        })
+    }
+
+    fn abandon<'a>(&'a mut self, host: &'a dyn Host) -> LocalFuture<'a, ()> {
+        Box::pin(async move {
+            self.over = true;
+            if let Some(keeping) = self.keeping.take() {
+                keeping.write(Some(host), true).await;
+            }
         })
     }
 
@@ -644,14 +730,71 @@ impl EventStream {
         Some(event.written(&self.0.request_id))
     }
 
-    /// The next event, read on `host`; `None` after the last.
+    /// The next event, read on `host`; `None` after the last. Dropped
+    /// unfinished, as a host does when the client goes away, it leaves the
+    /// stream to be given up ([`EventStream::abandon`]).
     pub async fn next_on(&self, host: Option<&dyn Host>) -> Option<ServerEvent> {
-        let mut events = self.0.events.borrow_mut().take()?;
+        let mut held = Held {
+            events: Some(self.0.events.borrow_mut().take()?),
+            sent: &self.0,
+        };
+        let events = held.events.as_mut()?;
         let event = events.next(host).await;
-        if event.as_ref().is_some_and(|event| !event.ends()) {
-            *self.0.events.borrow_mut() = Some(events);
+        if event.as_ref().is_some_and(ServerEvent::ends) {
+            held.events = None;
         }
         event
+    }
+
+    /// Gives it up before its last event, on the host it was given: what
+    /// a host does once the client has gone, so a model's answer
+    /// `keep_content:` keeps is kept with what was received, marked
+    /// partial (chunk K14). Nothing once its last event has been read.
+    pub async fn abandon(&self) {
+        let events = self.0.events.borrow_mut().take();
+        let host = self.0.host.borrow().clone();
+        if let (Some(mut events), Some(host)) = (events, host) {
+            events.abandon(host.as_ref()).await;
+        }
+    }
+}
+
+/// A stream's events while one is read, put back if the read is dropped
+/// unfinished.
+struct Held<'s> {
+    events: Option<Box<dyn Events>>,
+    sent: &'s Sent,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        if let Some(events) = self.events.take() {
+            *self.sent.events.borrow_mut() = Some(events);
+        }
+    }
+}
+
+impl Drop for Sent {
+    /// A stream let go before its last event and not given up, as Workers
+    /// lets go of one whose client went away: given up after the
+    /// response, in the host's deferred work, so what it keeps is kept.
+    fn drop(&mut self) {
+        let events = self.events.get_mut().take();
+        let host = self.host.get_mut().take();
+        if let (Some(mut events), Some(host)) = (events, host) {
+            let deferred = Rc::clone(&host);
+            deferred.defer(Box::pin(async move {
+                events.abandon(host.as_ref()).await;
+            }));
+        }
+    }
+}
+
+/// Gives up each stream `ctx`'s invocation opened that its route didn't
+/// take to send: an action that failed after opening one (chunk K14).
+pub async fn abandon_left(ctx: &mut Ctx<'_>) {
+    for mut events in ctx.take_open_streams() {
+        events.abandon(ctx.host()).await;
     }
 }
 
@@ -951,7 +1094,41 @@ async fn streamed(
         },
     };
     let mut reply = Reply::new(coming, ends_at, mapped);
-    match reply.first(host).await {
+    let first = reply.first(host).await;
+    // A call a model answered is kept where `keep_content:` lists its
+    // prompt, as `ai.generate`'s is (chunk K14): once its stream ends, or,
+    // refused or cut off before any text, now.
+    if let Some(keep) = &ai.plan.keep
+        && matches!(first, None | Some(Said::Refused | Said::CutOff))
+    {
+        let call = crate::ai_keep::Call {
+            prompt: &site.prompt,
+            model: &model,
+            messages: &messages,
+        };
+        match crate::ai_keep::pending(ctx, keep, call) {
+            Ok(None) => {}
+            Ok(Some(pending)) if first.is_none() => {
+                // What was read before the first piece came is received
+                // too, and still waits to be sent.
+                reply.keeping = Some(Keeping {
+                    pending,
+                    received: String::new(),
+                });
+                reply.received(0);
+            }
+            Ok(Some(pending)) => {
+                if pending.write(ctx.host(), None, false).await.is_err() {
+                    return Done::Failed(Box::new(crate::unavailable()));
+                }
+            }
+            Err(crate::ai_keep::Unkept::Unavailable) => {
+                return Done::Failed(Box::new(crate::unavailable()));
+            }
+            Err(crate::ai_keep::Unkept::Defect(what)) => return defect(what),
+        }
+    }
+    match first {
         None => {}
         Some(Said::Refused) => return broke(RuleKey::Refused),
         Some(Said::CutOff) => return broke(RuleKey::OverBudget),

@@ -12,6 +12,9 @@
 //!   reaches the client before the model has finished, a stream that
 //!   breaks part-way ends with an `error` event, and a client that goes
 //!   away closes the model's connection.
+//! - **Kept, given up.** A client that goes away part-way leaves what was
+//!   received kept, marked partial, where `keep_content:` lists the
+//!   prompt (chunk K14).
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -46,16 +49,31 @@ fn jadpo(cwd: &Path, args: &[&str]) -> Output {
 /// The desk: a prompt, an action that streams its answer and maps every
 /// failure before the first piece, and a route that sends it.
 fn desk(name: &str) -> PathBuf {
+    desk_keeping(name, false)
+}
+
+/// The desk, its answers kept for 30 days when `kept`, sealed with the
+/// field key (chunk K14).
+fn desk_keeping(name: &str, kept: bool) -> PathBuf {
     let root = folder(name);
+    let (key, keep, setting) = if kept {
+        (
+            "    field_encryption_key: config.field_encryption_key\n",
+            "        keep_content: {\n            prompts: [answer_question]\n            keep: 30d\n        }\n",
+            "    field_encryption_key: EncryptionKey\n",
+        )
+    } else {
+        ("", "", "")
+    };
     write(
         &root,
         "app.jadpo",
-        "application {\n    connections: {\n        local_model: {\n            driver: Driver.openai_compatible\n            url: config.model_url\n        }\n    }\n    ai: {\n        connection: local_model\n        models: {\n            default: config.drafting_model\n        }\n        limits: {\n            per_day: {\n                tokens: 2000000\n            }\n        }\n    }\n}\n",
+        &format!("application {{\n    connections: {{\n        local_model: {{\n            driver: Driver.openai_compatible\n            url: config.model_url\n        }}\n    }}\n{key}    ai: {{\n        connection: local_model\n        models: {{\n            default: config.drafting_model\n        }}\n        limits: {{\n            per_day: {{\n                tokens: 2000000\n            }}\n        }}\n{keep}    }}\n}}\n"),
     );
     write(
         &root,
         "config.jadpo",
-        "config {\n    model_url: Url {\n        default: \"http://localhost:11434/v1\"\n    }\n    drafting_model: ModelId {\n        default: \"local/llama3.2\"\n    }\n}\n",
+        &format!("config {{\n    model_url: Url {{\n        default: \"http://localhost:11434/v1\"\n    }}\n    drafting_model: ModelId {{\n        default: \"local/llama3.2\"\n    }}\n{setting}}}\n"),
     );
     write(
         &root,
@@ -454,6 +472,82 @@ fn jadpo_dev_streams_a_local_models_answer_as_it_comes() {
     assert!(
         model.join().expect("the model's thread"),
         "the model's connection stayed open"
+    );
+    drop(dev);
+}
+
+/// A client that goes away part-way through a streamed answer the desk
+/// keeps: `jadpo dev` gives the stream up, and what was received is kept,
+/// sealed, marked partial (chunk K14).
+#[test]
+fn a_client_that_goes_away_leaves_what_was_received_kept_partial() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("address").port();
+    let model = std::thread::spawn(move || {
+        // A piece, then it waits until the client has gone and the
+        // connection closes.
+        let (mut stream, _) = listener.accept().expect("a request");
+        read_request(&stream);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n")
+            .expect("head");
+        send_chunk(&mut stream, &chunk("Our spelt ", None)).expect("a piece");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("timeout");
+        let mut rest = [0u8; 16];
+        let _ = stream.read(&mut rest);
+    });
+
+    let root = desk_keeping("dev-kept", true);
+    write(
+        &root,
+        ".env.local",
+        &format!(
+            "MODEL_URL=http://127.0.0.1:{port}/v1\nFIELD_ENCRYPTION_KEY={}\n",
+            crate::encrypted_fields::FIRST_KEY
+        ),
+    );
+    let dev = Dev::start(&root);
+    wait_for(&dev, "\"listening\"");
+
+    let mut client = Client::ask(dev.port, "Spelt?");
+    client.head();
+    assert_eq!(
+        client.event(),
+        "event: piece\ndata: {\"text\":\"Our spelt \"}\n\n"
+    );
+    drop(client);
+    model.join().expect("the model's thread");
+
+    let kept = || {
+        crate::http::query(
+            dev.url(),
+            "SELECT \"prompt\", \"partial\", \"answer\" IS NOT NULL, \"principal_id\" IS NULL FROM \"jadpo_ai_content\"",
+            Vec::new(),
+        )
+    };
+    let started = std::time::Instant::now();
+    let rows = loop {
+        let rows = kept();
+        if !rows.is_empty() || started.elapsed() > Duration::from_secs(20) {
+            break rows;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    use jadpo_runtime::SqlValue;
+    assert_eq!(
+        rows.iter().map(|row| row.to_vec()).collect::<Vec<_>>(),
+        [vec![
+            SqlValue::Text("answer_question".into()),
+            SqlValue::Bool(true),
+            SqlValue::Bool(true),
+            SqlValue::Bool(true),
+        ]],
+        "the call kept for the client who went away"
     );
     drop(dev);
 }

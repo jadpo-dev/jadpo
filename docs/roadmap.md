@@ -413,19 +413,7 @@ work below (Richard, 2026-11-08).
      when a run walks a provider's list for an organisation through its
      grant on both executors.
      Rows: area 11, "OAuth grants".
-   - [ ] **K14 Keeping a streamed prompt's calls** `opus · high`
-     **needs a maintainer** to decide when a stream's call is written, since
-     the route reads the stream after its action has ended: area 21,
-     "Keeping prompts and answers" and the notes' "A streamed prompt in
-     `keep_content:`". `keep_content:` listing a prompt `ai.stream` asks.
-     Done when a streamed answer is kept as a whole one is, on both
-     executors.
-     Recommended: write the kept call in a transaction of its own once the
-     stream ends, holding what was streamed and how it ended (finished, cut
-     off by the client, failed), retried as a delivery is, and leave the
-     budget charged when the stream opens, as now.
-     Rows: area 21, "Keeping a streamed prompt's calls"; area 19, "The rest
-     of geospatial and AI".
+   - [x] **K14 Keeping a streamed prompt's calls**: [Keeping prompts and answers](language/21-ai.md#keeping-prompts-and-answers), the decision of 2026-12-12 in [area 21's notes](language/notes/21-ai.md), and compiler-runtime, "Kept prompts and answers".
    - [ ] **C7 Image variants** `opus · high`, when an app needs them: area
      16, "Image variants and scanning". `variants: { thumb: 200x200 }` on a
      `File` field, made by the runtime over any store, an image's pixel
