@@ -394,6 +394,7 @@ pub(crate) async fn authenticate(
         settings: started.auth(),
         route,
         json: app.json,
+        listed: started.origins().of_api(route.api),
     };
     if let Some(token) = found.cookies.first().copied() {
         let invalid = Refused {
@@ -641,6 +642,9 @@ struct Signing<'a> {
     route: &'a RoutePlan,
     /// The codecs a subject kept whole as its JSON is read with.
     json: crate::JsonCodecs<'a>,
+    /// The origins the route's API lists (`allowed_origins:`, area 7), a
+    /// cookie write may come from beside the browser session's own.
+    listed: &'a [String],
 }
 
 impl Signing<'_> {
@@ -718,7 +722,15 @@ async fn user_credential(
     if let Some(claims) = &claims
         && !signing.fresh()
     {
-        if cookie && writes && !csrf_holds(request, claims.csrf.as_deref(), signing.settings) {
+        if cookie
+            && writes
+            && !csrf_holds(
+                request,
+                claims.csrf.as_deref(),
+                signing.settings,
+                signing.listed,
+            )
+        {
             return Err(Refused::new(CSRF_REJECTED));
         }
         let caller = caller_of(
@@ -763,7 +775,7 @@ async fn user_credential(
     if !*active {
         return Err(Refused::new(USER_DISABLED));
     }
-    if cookie && writes && !csrf_holds(request, csrf.as_deref(), signing.settings) {
+    if cookie && writes && !csrf_holds(request, csrf.as_deref(), signing.settings, signing.listed) {
         return Err(Refused::new(CSRF_REJECTED));
     }
     let caller = caller_of(
@@ -1072,22 +1084,29 @@ pub fn caller_from_record(
 /// token, whose verifier is `csrf`. The application's origin is the one
 /// a browser session's `origin:` configures, exactly (area 8, chosen in
 /// chunk 5.1b); without one, the server's own, the one its `Host` header
-/// names.
-fn csrf_holds(request: &Request, csrf: Option<&str>, settings: &AuthSettings) -> bool {
+/// names; or one the route's API lists, `listed` (area 7, "Calls from
+/// another origin"; chunk F1).
+fn csrf_holds(
+    request: &Request,
+    csrf: Option<&str>,
+    settings: &AuthSettings,
+    listed: &[String],
+) -> bool {
     let Some(origin) = request.header("origin") else {
         return false;
     };
-    let from_here = match settings.origin() {
-        Some(configured) => signed::origin_of(origin).is_some_and(|sent| sent == configured),
-        None => {
-            let Some(host) = request.header("host") else {
-                return false;
-            };
-            origin
-                .split_once("://")
-                .is_some_and(|(_, authority)| authority.eq_ignore_ascii_case(host.trim()))
-        }
-    };
+    let from_here = super::cors::Origins::holds(listed, origin)
+        || match settings.origin() {
+            Some(configured) => signed::origin_of(origin).is_some_and(|sent| sent == configured),
+            None => {
+                let Some(host) = request.header("host") else {
+                    return false;
+                };
+                origin
+                    .split_once("://")
+                    .is_some_and(|(_, authority)| authority.eq_ignore_ascii_case(host.trim()))
+            }
+        };
     if !from_here {
         return false;
     }
@@ -2006,21 +2025,21 @@ mod tests {
             ("origin", "https://app.test"),
             ("x-jadpo-csrf", &token),
         ]);
-        assert!(csrf_holds(&good, kept, none));
+        assert!(csrf_holds(&good, kept, none, &[]));
         let elsewhere = request(&[
             ("host", "app.test"),
             ("origin", "https://evil.test"),
             ("x-jadpo-csrf", &token),
         ]);
-        assert!(!csrf_holds(&elsewhere, kept, none));
+        assert!(!csrf_holds(&elsewhere, kept, none, &[]));
         let no_token = request(&[("host", "app.test"), ("origin", "https://app.test")]);
-        assert!(!csrf_holds(&no_token, kept, none));
+        assert!(!csrf_holds(&no_token, kept, none, &[]));
         let wrong = request(&[
             ("host", "app.test"),
             ("origin", "https://app.test"),
             ("x-jadpo-csrf", &"b".repeat(64)),
         ]);
-        assert!(!csrf_holds(&wrong, kept, none));
+        assert!(!csrf_holds(&wrong, kept, none, &[]));
     }
 
     #[test]
@@ -2043,19 +2062,35 @@ mod tests {
             ("origin", "https://app.example"),
             ("x-jadpo-csrf", &token),
         ]);
-        assert!(csrf_holds(&configured, kept, &settings));
+        assert!(csrf_holds(&configured, kept, &settings, &[]));
         let host_only = request(&[
             ("host", "10.0.0.5:8080"),
             ("origin", "http://10.0.0.5:8080"),
             ("x-jadpo-csrf", &token),
         ]);
-        assert!(!csrf_holds(&host_only, kept, &settings));
+        assert!(!csrf_holds(&host_only, kept, &settings, &[]));
         let foreign = request(&[
             ("host", "app.example"),
             ("origin", "https://evil.example"),
             ("x-jadpo-csrf", &token),
         ]);
-        assert!(!csrf_holds(&foreign, kept, &settings));
+        assert!(!csrf_holds(&foreign, kept, &settings, &[]));
+        // An origin the route's API lists may write too (area 7, "Calls
+        // from another origin"), with the session's token as ever.
+        let listed = ["https://admin.app.example".to_string()];
+        let sibling = request(&[
+            ("host", "api.app.example"),
+            ("origin", "https://admin.app.example"),
+            ("x-jadpo-csrf", &token),
+        ]);
+        assert!(csrf_holds(&sibling, kept, &settings, &listed));
+        assert!(!csrf_holds(&sibling, kept, &settings, &[]));
+        assert!(!csrf_holds(&foreign, kept, &settings, &listed));
+        let tokenless = request(&[
+            ("host", "api.app.example"),
+            ("origin", "https://admin.app.example"),
+        ]);
+        assert!(!csrf_holds(&tokenless, kept, &settings, &listed));
     }
 
     fn plan() -> IdentityPlan {

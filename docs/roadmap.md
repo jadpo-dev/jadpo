@@ -572,24 +572,17 @@ work below (Richard, 2026-11-08).
      under policy.
      Rows: area 7, "Actions as tools for agents".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
-   - [ ] **Q20b Actions on D1** `opus · xhigh` **needs a maintainer** to
-     decide how `jadpo migrate apply` reaches a D1 database on Cloudflare.
-     Recommended: through Cloudflare's D1 HTTP API, with the account and
-     token Wrangler reads (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`)
-     and the database id `JADPO_D1_<binding>` gives `jadpo build`.
-     Area 5, "Actions
-     on D1"; area 6, "All-or-nothing actions and concurrent changes". An
-     action's reads first, then its writes, its callees', its outbox and its
-     deliveries as one batch, each write checked against the row version it
-     read and a mismatch failing the batch whole, a conflict rerunning the
-     action within its three attempts, and `jadpo check` refusing, for D1
-     only, an action whose writes can't all wait until the end. Also what
-     Q20 left: the response kept for a request's `Idempotency-Key` in the
-     same batch, `jadpo check` refusing a statement SQLite has no form of,
-     a migration on D1 that makes a table again, runs a backfill or checks
-     a rule across fields or a decimal's bounds, and `jadpo migrate apply`
-     and `status` against Cloudflare's D1. Done when
-     the golden todo passes on D1 under workerd.
+   - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
+   - [ ] **Q20c Events, schedules and table rebuilds on D1** `opus · xhigh`
+     Area 5, "Actions on D1"; area 12, "Events" and "Schedules". What Q20b
+     left: the runtime's statements that deliver an event, claim a
+     schedule's run, hold a circuit breaker and sweep the system tables
+     given a SQLite form (a write inside a `WITH`, an interval, `extract`,
+     a lateral join), so a test that delivers an event or runs a schedule
+     passes on a D1 store; and a migration on D1 that makes a table again,
+     runs a backfill, or checks a rule across fields or a decimal's
+     bounds. Done when the golden todo's schedule and subscribers run on D1
+     under workerd.
      Rows: area 5, "D1".
 7. A versioned application contract for frontend clients: a public contract
    derived by the compiler, client consumption declarations and generated
@@ -663,21 +656,7 @@ work below (Richard, 2026-11-08).
     - [x] **W3 What a failed test reports**: area 13, "What a failed test reports" and its notes; compiler-runtime §2.5, "What a failed test reports".
     - [x] **J5 Publishing to Cloudflare Queues**: area 12, "Publishing events outward", and its notes; area 11, "The Cloudflare Queues driver"; area 14, "The Wrangler file"; compiler-runtime, "Publishing to Cloudflare Queues".
     - [x] **J5b Publishing through a package**: area 12, "Publishing events outward", and its notes, "Publishing through a package: the connection" and "How a package's send ends a delivery"; area 11, "How a package provides a capability" and "Proving a package works", and its notes, "`provide publishing`"; compiler-runtime, "Publishing through a package".
-    - [ ] **J6 A provider's list walked by an action that calls out**
-      `opus · xhigh` **needs a maintainer** to decide how one item at a time
-      is read from a list that comes a page at a time: area 12, "Items that
-      make outside calls" and "Walking records or a provider's list:
-      `batches.each`"; area 11, "Pages of results". A `batches.each` over a
-      provider's list operation whose `each:` action makes outside calls,
-      each item a batch of its own with its calls keyed from the run and its
-      place. Done when such a run resumes after a crash at each item
-      boundary with no call sent twice under a new key.
-      Recommended: keep the page being walked in the run's saved state, take
-      its items one batch each at the place (the page's cursor and the
-      item's position) their keys are made from, and fetch the next page
-      only once its last item commits.
-      Rows: area 12, "`batches.each`"; area 11, "Walking a list operation's
-      pages".
+    - [x] **J6 A provider's list walked by an action that calls out**: area 12, "Walking records or a provider's list: `batches.each`" and "Items that make outside calls", and its notes; area 11, "Pages of results"; `docs/errors/type.batch_from_invalid.md`; compiler-runtime, "A batch's items that make calls".
 12. Sign-in and scopes (areas 8, 9 and 19), added by the audit of
     2026-11-08.
     - [x] **N1 GitHub sign-in**: area 8, "GitHub" and its notes; compiler-runtime, "Sign-in providers".
@@ -731,6 +710,7 @@ work below (Richard, 2026-11-08).
     - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
     - [x] **O7 Background work in telemetry**: area 16, "What is sent" and its notes, "Background work in telemetry, as built"; area 12, "Watching schedules" and "How a delivery runs"; compiler-runtime §2.6, "Background work in telemetry".
     - [x] **O8 Trace context on Jadpo's own calls**: area 16, "Jadpo's own calls to the apps it trusts" and its notes' decisions of 2026-12-12; area 11, "How provider calls are made"; compiler-runtime §2.6, "Trace context on Jadpo's own calls".
+    - [x] **O9 Trace context on published events, and `trusted_apps:`**: area 16, "Jadpo's own calls to the apps it trusts", "Outgoing webhooks" and its notes' decisions of 2026-12-12; area 12, "Publishing events outward"; `telemetry.settings_invalid`; compiler-runtime §2.6, "Trace context on Jadpo's own calls".
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
     - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".

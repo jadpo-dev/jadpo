@@ -50,6 +50,7 @@ pub mod address;
 #[cfg(test)]
 mod blank_body;
 pub(crate) mod confirmation;
+pub mod cors;
 pub mod downloads;
 mod erasure_log;
 pub mod external_token;
@@ -578,16 +579,22 @@ async fn answer_request(
     // Its trace is its own, which what it emits carries to each subscriber
     // (area 12, question 17): the trace context a `traceparent` names is
     // linked from it, and continued only once the caller signs in as a
-    // service `telemetry: { trusted_callers: }` lists (area 16, "Trace
+    // service `telemetry: { trusted_apps: }` lists (area 16, "Trace
     // context and request IDs from outside"; chunk O2). Its external IDs
     // are kept on its root span.
     let trace = trace_started(ctx, request);
+    // Which origins its answer is for (area 7, "Calls from another
+    // origin"; chunk F1), found before the route runs.
+    let scope = cors::scope(app, ctx.started().origins(), request);
     let mut response =
         crate::boxed(|| respond(app, executor, ctx, request, request_id, ready)).await;
     trace_answered(ctx, &mut response, trace);
     path_answered(ctx, &mut response);
     response.client = ctx.client().map(str::to_string);
     response.refused = ctx.take_sign_in_refused();
+    if scope != cors::Scope::None {
+        cors::finish(app, ctx.started().origins(), request, scope, &mut response);
+    }
     response
         .headers
         .push(("x-request-id".to_string(), request_id.to_string()));
@@ -692,7 +699,7 @@ fn path_answered(ctx: &mut Ctx<'_>, response: &mut Response) {
 }
 
 /// Continues the trace context the request named when `caller` is one
-/// `trusted_callers:` lists.
+/// `trusted_apps:` lists.
 #[inline(never)]
 fn continue_trusted(executor: &dyn Executor, ctx: &mut Ctx<'_>, caller: &crate::Caller) {
     ctx.continue_trusted(executor.plan().telemetry, caller);
@@ -1370,7 +1377,7 @@ async fn run_route(
         None
     };
     let was_counted = caller.is_none() && identity::carries_credential(app.table, request);
-    // A service of the same installation, as `trusted_callers:` lists it,
+    // A service of the same installation, as `trusted_apps:` lists it,
     // has the trace context it named continued (chunk O2).
     if let Some(caller) = &caller {
         continue_trusted(executor, ctx, caller);

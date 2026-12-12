@@ -38,13 +38,7 @@ use crate::types::{Const, Prim, TypeView};
 pub const SECTION: &str = "telemetry";
 
 /// What `telemetry:` holds.
-const KEYS: [&str; 5] = [
-    "endpoint",
-    "credential",
-    "send",
-    "detail",
-    "trusted_callers",
-];
+const KEYS: [&str; 5] = ["endpoint", "credential", "send", "detail", "trusted_apps"];
 const CREDENTIAL_KEYS: [&str; 2] = ["header", "value"];
 const SEND_KEYS: [&str; 3] = ["traces", "metrics", "logs"];
 const DETAIL_KEYS: [&str; 2] = ["full_traces", "samples"];
@@ -58,9 +52,9 @@ pub const FILE: &str = crate::thresholds::FILE;
 
 const SECTION_REASON: &str = "`telemetry:` sends the app's traces, metrics and logs over OpenTelemetry's protocol: `endpoint:` is a `Url` setting, `credential:` a header's name and a secret setting, `send:` which signals go out and `detail:` how much of each request. Leave `endpoint:` and `credential:` out to read `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`.";
 
-const TRUSTED_REASON: &str = "`trusted_callers:` lists the other apps of the same installation: each a service, by its `subject:`, or a connection, by its name. A request a listed service signs in with its key continues the trace its `traceparent` names, and a call through a listed connection sends `traceparent` for the call's span. Any other caller's request starts a trace of its own, linked to the one it named, and any other connection is sent no trace context, since a header anyone can send would otherwise decide which trace a request joins, and a provider has no use for your trace.";
+const TRUSTED_REASON: &str = "`trusted_apps:` lists the other apps of the same installation: each a service, by its `subject:`, or a connection, by its name. A request a listed service signs in with its key continues the trace its `traceparent` names, and a call or a published event through a listed connection sends `traceparent` for its own span. Any other caller's request starts a trace of its own, linked to the one it named, and any other connection is sent no trace context, since a header anyone can send would otherwise decide which trace a request joins, and a provider has no use for your trace.";
 
-/// The longest subject `trusted_callers:` lists, in bytes.
+/// The longest subject `trusted_apps:` lists, in bytes.
 const MOST_TRUSTED_SUBJECT: usize = 255;
 
 const METRIC_REASON: &str = "A metric is declared in a domain's `monitoring.jadpo` as `metric name = Counter { by: [label] }`: a `Counter`, a count that only rises, a `Measure`, a distribution, or a `Gauge`, a value at a moment. `by:` names its labels, which code gives as enums or `Bool`, so the number of series stays bounded.";
@@ -76,10 +70,11 @@ pub struct Section {
     pub credential: Option<(String, String)>,
     pub send: Send,
     pub detail: Detail,
-    /// `trusted_callers:`, the subjects of the services whose
+    /// `trusted_apps:`, the subjects of the services whose
     /// `traceparent` is continued (chunk O2), and the names of the
-    /// connections sent one (chunk O8), each once, as written.
-    pub trusted_callers: Vec<String>,
+    /// connections sent one, by a call (chunk O8) or a published event
+    /// (chunk O9), each once, as written.
+    pub trusted_apps: Vec<String>,
     /// Where it is written.
     pub at: Option<Span>,
     pub problems: Vec<Diagnostic>,
@@ -102,7 +97,7 @@ impl Section {
             }),
             send: self.send,
             detail: self.detail.clone(),
-            trusted_callers: self.trusted_callers.clone(),
+            trusted_apps: self.trusted_apps.clone(),
         })
     }
 }
@@ -198,7 +193,8 @@ impl Reader<'_, '_, '_> {
                 Some("credential") => self.credential(&option),
                 Some("send") => self.send(&option),
                 Some("detail") => self.detail(&option),
-                Some("trusted_callers") => self.trusted_callers(&option),
+                Some("trusted_apps") => self.trusted_apps(&option),
+                Some("trusted_callers") => self.renamed(&key),
                 _ => self.unknown(&key, "telemetry:", &KEYS),
             }
         }
@@ -394,11 +390,29 @@ impl Reader<'_, '_, '_> {
         }
     }
 
-    /// `trusted_callers:` (chunk O2): the services, by their `subject:`,
-    /// another app of the same installation signs in as, whose
-    /// `traceparent` a request continues. Each is text, and the app must
-    /// sign services in with a key, or nothing could match.
-    fn trusted_callers(&mut self, member: &ast::Member) {
+    /// `trusted_callers:`, the list's old name, which is refused with the
+    /// edit to `trusted_apps:` (area 16; chunk O9), since it names the apps
+    /// this one calls and publishes to as well as its callers.
+    fn renamed(&mut self, key: &ast::Name) {
+        let at = self.span(key.syntax());
+        self.out.problems.push(
+            Diagnostic::new(
+                &rule::TELEMETRY_SETTINGS_INVALID,
+                "`trusted_callers:` is now `trusted_apps:`",
+            )
+            .at(at.clone(), "renamed")
+            .reason(TRUSTED_REASON)
+            .next("Rename `trusted_callers:` to `trusted_apps:`")
+            .edit(at, "trusted_apps"),
+        );
+    }
+
+    /// `trusted_apps:` (chunks O2, O8 and O9): the services, by their
+    /// `subject:`, another app of the same installation signs in as, whose
+    /// `traceparent` a request continues, and the connections to such apps
+    /// a call or a published event sends one through. Each is text, and in
+    /// an app that signs no service in, each names a connection.
+    fn trusted_apps(&mut self, member: &ast::Member) {
         let at = self.value_span(member);
         let listed = match member.value().map(|v| Const::from_expr(&v)) {
             Some(Const::List(items)) => items
@@ -420,32 +434,38 @@ impl Reader<'_, '_, '_> {
             self.out.problems.push(
                 Diagnostic::new(
                     &rule::TELEMETRY_SETTINGS_INVALID,
-                    "`telemetry:`'s `trusted_callers:` must list services and connections by name",
+                    "`telemetry:`'s `trusted_apps:` must list services and connections by name",
                 )
                 .at(at, "not a list of text")
                 .reason(TRUSTED_REASON)
-                .next("Write each trusted service's `subject:`, or connection's name, as text, such as `trusted_callers: [\"orders\"]`"),
+                .next("Write each trusted service's `subject:`, or connection's name, as text, such as `trusted_apps: [\"orders\"]`"),
             );
             return;
         };
         // A name is a service's subject, or a connection's to another app
-        // (chunk O8); with no service signing in, only a connection's.
+        // (chunk O8), called or published to (chunk O9); with no service
+        // signing in, only a connection's.
         if crate::identity::identity(self.db, self.project)
             .keys_store()
             .is_none()
         {
             let connections = crate::connections::package_connections(self.db, self.project);
+            let publishing = crate::published::publishing(self.db, self.project);
             let unnamed = listed.iter().find(|name| {
                 !connections
                     .connections
                     .iter()
                     .any(|connection| &connection.name == *name)
+                    && !publishing
+                        .list
+                        .iter()
+                        .any(|published| &published.connection == *name)
             });
             if let Some(unnamed) = unnamed {
                 self.out.problems.push(
                     Diagnostic::new(
                         &rule::TELEMETRY_SETTINGS_INVALID,
-                        format!("`trusted_callers:` names `{unnamed}`, but no service signs in and no connection is called that"),
+                        format!("`trusted_apps:` names `{unnamed}`, but no service signs in and no connection is called that"),
                     )
                     .at(at, "neither a service nor a connection")
                     .reason(TRUSTED_REASON)
@@ -455,7 +475,7 @@ impl Reader<'_, '_, '_> {
             }
         }
         let mut seen = std::collections::BTreeSet::new();
-        self.out.trusted_callers = listed
+        self.out.trusted_apps = listed
             .into_iter()
             .filter(|subject| seen.insert(subject.clone()))
             .collect();
