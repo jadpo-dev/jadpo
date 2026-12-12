@@ -497,21 +497,22 @@ pub(crate) fn event_field(
             let field = stored(&mut purging, &found.field);
             let since = stored(&mut purging, &found.retention.since);
             let cutoff = purging.param(PurgeSource::Cutoff, SqlType::Timestamp);
-            let at = |json: &str| {
-                format!(
-                    "(CASE WHEN pg_input_is_valid({json} ->> {since}::text, 'timestamptz') THEN ({json} ->> {since}::text)::timestamptz END) < {cutoff}"
-                )
-            };
             let sql = match kind {
-                PurgeKind::EventField(_) => format!(
-                    "UPDATE \"{outbox}\" SET \"payload\" = jsonb_set(\"payload\", ARRAY[{field}::text], 'null'::jsonb) WHERE \"id\" IN (SELECT \"id\" FROM \"{outbox}\" WHERE \"event\" = {event} AND jsonb_typeof(\"payload\" -> {field}::text) <> 'null' AND {when} ORDER BY \"emitted_at\", \"id\" LIMIT {PURGE_BATCH} FOR UPDATE SKIP LOCKED) RETURNING \"id\"",
-                    outbox = jadpo_std::system::OUTBOX.table,
-                    when = at("\"payload\""),
+                PurgeKind::EventField(_) => text::outbox_field_expiry(
+                    jadpo_std::system::OUTBOX.table,
+                    &event,
+                    &field,
+                    &since,
+                    &cutoff,
+                    PURGE_BATCH,
                 ),
-                _ => format!(
-                    "UPDATE \"{parked}\" SET \"body\" = jsonb_set(\"body\"::jsonb, ARRAY[{field}::text], 'null'::jsonb)::text WHERE \"id\" IN (SELECT \"m\".\"id\" FROM \"{parked}\" AS \"m\" CROSS JOIN LATERAL (SELECT CASE WHEN pg_input_is_valid(\"m\".\"body\", 'jsonb') THEN \"m\".\"body\"::jsonb END AS \"j\") AS \"b\" WHERE \"m\".\"event\" = {event} AND jsonb_typeof(\"b\".\"j\") = 'object' AND jsonb_typeof(\"b\".\"j\" -> {field}::text) <> 'null' AND {when} ORDER BY \"m\".\"parked_at\", \"m\".\"id\" LIMIT {PURGE_BATCH} FOR UPDATE OF \"m\" SKIP LOCKED) RETURNING \"id\"",
-                    parked = jadpo_std::system::PARKED_MESSAGES.table,
-                    when = at("\"b\".\"j\""),
+                _ => text::parked_field_expiry(
+                    jadpo_std::system::PARKED_MESSAGES.table,
+                    &event,
+                    &field,
+                    &since,
+                    &cutoff,
+                    PURGE_BATCH,
                 ),
             };
             out.push(PurgePlan {
