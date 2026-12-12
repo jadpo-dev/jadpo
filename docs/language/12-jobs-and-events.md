@@ -4209,7 +4209,7 @@ records and checks every part of a schedule's life, so you find out.
   place is the schedule's declaration, or its doc comment's line when it
   has one. Other alerts follow. The answer is the runtime's, as data (the
   answer, the alerts that hold, a standing request), which the CLI says
-  in words, and the console and the MCP server read too.
+  in words, and the console reads too.
 - **Metrics.** Each run's lateness (its start minus its due time) and
   duration, measured on the monotonic clock from the run's own time, are
   carried by the tick's result and `jadpo dev`'s `--json` lines, and by
