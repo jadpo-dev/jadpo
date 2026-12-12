@@ -587,10 +587,20 @@ A browser session is a cookie your app's pages send with every request.
 
 `origin:` reads a `Url` setting: the scheme, host and port your app's
 pages are served from, such as `https://notes.example`. A write that comes
-with the cookie must carry exactly that `Origin` header. Jadpo compares it
-with the setting, not with the request's `Host`, so a proxy in front of
-your server changes nothing. Leave `origin:` out and a write's `Origin`
-must name the server its `Host` header gives.
+with the cookie must carry exactly that `Origin` header, or one its API
+lists in `allowed_origins:`. Jadpo compares it with the setting, not with
+the request's `Host`, so a proxy in front of your server changes nothing.
+Leave `origin:` out and a write's `Origin` must name the server its `Host`
+header gives, or an origin its API lists.
+
+The cookie stays `SameSite=Strict` when your pages and your API are on
+different origins. A page on the same site, such as
+`https://app.example.com` calling `https://api.example.com`, sends it, and
+reads the CSRF token from the `X-Jadpo-CSRF` header Jadpo sends it. A page
+or a desktop app on another site never sends it, and signs in with an API
+token instead ([Calls from another origin](07-http.md#calls-from-another-origin)).
+Signing in by magic link, passkey or provider still happens on the
+browser session's own origin.
 
 [Magic links](#magic-links) and [passkeys](#passkeys), the two ways a
 person signs in to start a browser session, need `origin:`.
