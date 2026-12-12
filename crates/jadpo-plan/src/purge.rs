@@ -17,6 +17,7 @@
 //! `FOR UPDATE SKIP LOCKED`, so a purge never waits on, or undoes, a
 //! request changing one of them.
 
+use jadpo_check::data::event_retention::EventRetention;
 use jadpo_check::data::retention::RetentionModel;
 use jadpo_check::data::{DataModel, EntityModel, FieldModel};
 use jadpo_sql::statement::{self as text, Cascade, Hold};
@@ -454,6 +455,78 @@ fn cleared(
         after: 0,
         after_setting: Some(setting(&retention.setting)?),
     })
+}
+
+/// What a field's `retention:` on an event or an email clears (area 15,
+/// "On a field"; chunk P13), in each of `stores`, the stores whose schema
+/// holds the runtime's outbox, each with whether it holds parked queue
+/// messages too: the field's value, replaced with JSON `null` in the
+/// payload of each outbox row of the event whose `since:` field is older
+/// than the cutoff, and in the body of each message parked as the event
+/// that is a JSON object whose `since:` reads as a time. The rows stay,
+/// with their deliveries, so a delivery still waiting reads `none`. The
+/// field's and `since:`'s names are bound, as the payload's keys, and a
+/// `since:` that isn't a time leaves its row alone rather than failing the
+/// batch.
+pub(crate) fn event_field(
+    found: &EventRetention,
+    stores: &[(String, bool)],
+    setting: &dyn Fn(&str) -> Option<u32>,
+) -> Vec<PurgePlan> {
+    let Some(after_setting) = setting(&found.retention.setting) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (store, parked) in stores {
+        let tables = [
+            (PurgeKind::EventField(found.field.clone()), true),
+            (PurgeKind::ParkedField(found.field.clone()), *parked),
+        ];
+        for (kind, held) in tables {
+            if !held {
+                continue;
+            }
+            let mut purging = Purging::default();
+            let stored = |purging: &mut Purging, text: &str| {
+                purging.param(
+                    PurgeSource::Stored(jadpo_std::SqlValue::Text(text.to_string())),
+                    SqlType::Text,
+                )
+            };
+            let event = stored(&mut purging, found.key.as_str());
+            let field = stored(&mut purging, &found.field);
+            let since = stored(&mut purging, &found.retention.since);
+            let cutoff = purging.param(PurgeSource::Cutoff, SqlType::Timestamp);
+            let at = |json: &str| {
+                format!(
+                    "(CASE WHEN pg_input_is_valid({json} ->> {since}::text, 'timestamptz') THEN ({json} ->> {since}::text)::timestamptz END) < {cutoff}"
+                )
+            };
+            let sql = match kind {
+                PurgeKind::EventField(_) => format!(
+                    "UPDATE \"{outbox}\" SET \"payload\" = jsonb_set(\"payload\", ARRAY[{field}::text], 'null'::jsonb) WHERE \"id\" IN (SELECT \"id\" FROM \"{outbox}\" WHERE \"event\" = {event} AND jsonb_typeof(\"payload\" -> {field}::text) <> 'null' AND {when} ORDER BY \"emitted_at\", \"id\" LIMIT {PURGE_BATCH} FOR UPDATE SKIP LOCKED) RETURNING \"id\"",
+                    outbox = jadpo_std::system::OUTBOX.table,
+                    when = at("\"payload\""),
+                ),
+                _ => format!(
+                    "UPDATE \"{parked}\" SET \"body\" = jsonb_set(\"body\"::jsonb, ARRAY[{field}::text], 'null'::jsonb)::text WHERE \"id\" IN (SELECT \"m\".\"id\" FROM \"{parked}\" AS \"m\" CROSS JOIN LATERAL (SELECT CASE WHEN pg_input_is_valid(\"m\".\"body\", 'jsonb') THEN \"m\".\"body\"::jsonb END AS \"j\") AS \"b\" WHERE \"m\".\"event\" = {event} AND jsonb_typeof(\"b\".\"j\") = 'object' AND jsonb_typeof(\"b\".\"j\" -> {field}::text) <> 'null' AND {when} ORDER BY \"m\".\"parked_at\", \"m\".\"id\" LIMIT {PURGE_BATCH} FOR UPDATE OF \"m\" SKIP LOCKED) RETURNING \"id\"",
+                    parked = jadpo_std::system::PARKED_MESSAGES.table,
+                    when = at("\"b\".\"j\""),
+                ),
+            };
+            out.push(PurgePlan {
+                clears: Vec::new(),
+                entity: found.target().to_string(),
+                kind,
+                store: store.clone(),
+                sql,
+                params: purging.params,
+                after: 0,
+                after_setting: Some(after_setting),
+            });
+        }
+    }
+    out
 }
 
 /// `entity`'s purge, when its lifecycle has one.

@@ -308,19 +308,7 @@ work below (Richard, 2026-11-08).
      Done when each is checked against its standard's known answers on
      both executors and built for WebAssembly.
      Rows: area 19, "What keys held as data allow".
-   - [ ] **P13 Retention on an event's or an email's field** `opus · high`
-     **needs a maintainer** to decide what clearing a value inside an event
-     or an email means: area 15, "On a field" and "Retention"; area 12,
-     "Where the event is kept"; area 16, "Email". `retention:` on an event's
-     or an email's field, `toolchain.not_built_yet` where it is written
-     today. Done when such a value is gone from every row Jadpo keeps it in
-     once its time is up, on both executors.
-     Recommended: the purge schedule clears it in every row that holds it
-     (the event's outbox row and its deliveries' and steps' records, an
-     email's delivery), as it clears an entity's field; a delivery still
-     waiting then carries `none`, so the field must be optional, as
-     `data.retention_field_required` already asks of an entity's.
-     Rows: area 15, "`personal:`", "`retention:` on a field or an entity".
+   - [x] **P13 Retention on an event's or an email's field**: area 15, "On an event's or an email's field" and "When it runs", and its notes, "Retention on an event's or an email's field (chunk P13)"; area 12, "Where the event is kept" and "The purge schedule"; area 16, "Email and personal data".
 2. Remaining built-in services (area 16): files, flags, audit, search
    and monitoring thresholds, with the `ThresholdChange` acceptance for a
    threshold raised or removed: split by size (2026-10-31) into B1 to

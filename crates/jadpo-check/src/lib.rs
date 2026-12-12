@@ -351,6 +351,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .iter()
                     .cloned(),
             );
+            out.extend(
+                data::event_retention::event_retention_problems(db, project, file)
+                    .iter()
+                    .cloned(),
+            );
             out.extend(erasure::erasure_problems(db, project, file).iter().cloned());
             out.extend(
                 data::audit::audit_problems(db, project, file)
