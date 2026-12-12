@@ -1,0 +1,1657 @@
+//! PostgreSQL's text, as Jadpo writes it, rewritten for SQLite.
+//!
+//! What changes, each where it is written:
+//!
+//! - a parameter `$3` is `?3`, so the values bind in the same order;
+//! - a cast to text or a whole number is SQLite's `CAST(… AS TEXT)` or
+//!   `CAST(… AS INTEGER)`, and any other is left out, since a D1 column
+//!   holds a value in the form its type is written in ([`super::value`]);
+//! - `xmin`, PostgreSQL's row version, is the table's own
+//!   [`super::VERSION`], which an `UPDATE` of an entity's table moves on;
+//! - `= ANY($1)` and `<> ALL($1)` test the parameter's JSON array, and
+//!   `unnest($1) AS "key"("id")` reads it, through `json_each`;
+//! - an include's `CROSS JOIN LATERAL`, the first few related records of
+//!   each key, is a join on the related records numbered within each key
+//!   by `row_number()`, since SQLite has no lateral join, and one that
+//!   only filters a table by the row before it, as an identity's user is
+//!   found beside its session, is a join whose `ON` holds those terms;
+//! - `IS [NOT] DISTINCT FROM` is `IS [NOT]`, `now()` the time as D1 holds
+//!   an instant, `greatest` and `least` SQLite's `max` and `min`, and
+//!   `ON CONFLICT ON CONSTRAINT` names the constraint's columns;
+//! - a row lock (`FOR UPDATE`) and `LOCK TABLE` are left out: D1 runs one
+//!   statement at a time.
+//!
+//! Anything else PostgreSQL has and SQLite doesn't is refused, naming it:
+//! a function this module doesn't know, `ILIKE` and the regular expression
+//! operators, `DISTINCT ON`, intervals, arrays written out, and a common
+//! table expression that writes.
+
+#[cfg(test)]
+use super::Source;
+use super::lex::{self, Node, Tok};
+use super::{Statement, Tables, Untranslatable, VERSION};
+
+/// Functions SQLite has, which mean what they mean in PostgreSQL for the
+/// values Jadpo gives them.
+const FUNCTIONS: [&str; 31] = [
+    "pragma_table_info",
+    "count",
+    "sum",
+    "min",
+    "max",
+    "avg",
+    "total",
+    "coalesce",
+    "nullif",
+    "ifnull",
+    "lower",
+    "upper",
+    "abs",
+    "length",
+    "substr",
+    "replace",
+    "trim",
+    "instr",
+    "json_each",
+    "json_extract",
+    "json_object",
+    "json_array",
+    "json_group_array",
+    "json",
+    "row_number",
+    "strftime",
+    "typeof",
+    "group_concat",
+    "hex",
+    "random",
+    "round",
+];
+
+/// Keywords a bracket may follow without being a function's arguments.
+const BEFORE_A_BRACKET: [&str; 40] = [
+    "IN",
+    "EXISTS",
+    "VALUES",
+    "AS",
+    "ON",
+    "AND",
+    "OR",
+    "NOT",
+    "FROM",
+    "JOIN",
+    "WHERE",
+    "SELECT",
+    "OVER",
+    "FILTER",
+    "USING",
+    "INTO",
+    "TABLE",
+    "SET",
+    "BY",
+    "WHEN",
+    "THEN",
+    "ELSE",
+    "CASE",
+    "RETURNING",
+    "LIMIT",
+    "OFFSET",
+    "HAVING",
+    "IS",
+    "ALL",
+    "ANY",
+    "CONFLICT",
+    "REFERENCES",
+    "CHECK",
+    "KEY",
+    "UNIQUE",
+    "WITH",
+    "BETWEEN",
+    "DO",
+    "END",
+    "DISTINCT",
+];
+
+/// `sql`, PostgreSQL's text as Jadpo writes it, for SQLite, reading
+/// `tables` for the columns it gives back and names.
+pub fn translate(sql: &str, tables: &Tables) -> Result<Statement, Untranslatable> {
+    let mut nodes = lex::parse(sql)?;
+    // A table lock, or a session setting, has nothing to do on D1.
+    let first = nodes
+        .iter()
+        .find(|node| !matches!(node, Node::Tok { tok: Tok::Op(op), .. } if op.is_empty()));
+    if first.is_some_and(|node| node.is("LOCK")) {
+        return Ok(Statement {
+            sql: String::new(),
+            columns: Vec::new(),
+            writes: None,
+        });
+    }
+    if first.is_some_and(|node| node.is("SET")) {
+        return Err(refused("a session setting (`SET`)"));
+    }
+    let mut renames: Vec<Rename> = Vec::new();
+    let mut each: Vec<(String, usize)> = Vec::new();
+    rewrite(&mut nodes, &mut renames, &mut each)?;
+    rename(&mut nodes, &renames);
+    let writes = statement_writes(&nodes);
+    if let Some(table) = &writes {
+        on_constraint(&mut nodes, tables, table)?;
+        if tables.table(table).is_some_and(|t| t.versioned) {
+            bump_version(&mut nodes);
+        }
+        insert_select_where(&mut nodes);
+    }
+    let columns = super::columns::of(&nodes, tables, &each, writes.as_deref());
+    Ok(Statement {
+        sql: lex::write(&nodes).trim_end().to_string(),
+        columns,
+        writes,
+    })
+}
+
+fn refused(what: &str) -> Untranslatable {
+    Untranslatable(format!("{what} has no SQLite form yet"))
+}
+
+/// A column of a set `json_each` reads, renamed: `"key"."id"` is
+/// `"key"."value"`.
+struct Rename {
+    alias: String,
+    from: String,
+}
+
+/// Every rewrite but the statement's own, in `nodes` and every group in
+/// them; `each` gathers each `json_each` alias and the parameter it reads.
+fn rewrite(
+    nodes: &mut Vec<Node>,
+    renames: &mut Vec<Rename>,
+    each: &mut Vec<(String, usize)>,
+) -> Result<(), Untranslatable> {
+    refuse_unknown(nodes)?;
+    lateral(nodes, renames, each)?;
+    unnest(nodes, renames, each)?;
+    casts(nodes)?;
+    any_all(nodes);
+    distinct_from(nodes);
+    locks(nodes);
+    collate(nodes);
+    let mut at = 0;
+    while at < nodes.len() {
+        // A function: renamed, or refused when SQLite has none.
+        let call = match (nodes.get(at), nodes.get(at + 1)) {
+            (
+                Some(Node::Tok {
+                    tok: Tok::Word(name),
+                    ..
+                }),
+                Some(Node::Group { .. }),
+            ) if is_function(nodes, at, name) => Some(name.to_ascii_lowercase()),
+            _ => None,
+        };
+        if let Some(name) = call {
+            match name.as_str() {
+                "now" => {
+                    let pre = nodes
+                        .get(at)
+                        .map(|n| n.pre().to_string())
+                        .unwrap_or_default();
+                    let replacement = vec![
+                        Node::Tok {
+                            pre,
+                            tok: Tok::Word("strftime".into()),
+                        },
+                        Node::Group {
+                            pre: String::new(),
+                            inner: vec![
+                                Node::bare(Tok::Str("'%Y-%m-%dT%H:%M:%fZ'".into())),
+                                Node::bare(Tok::Op(",".into())),
+                                Node::tok(Tok::Str("'now'".into())),
+                            ],
+                            close: String::new(),
+                        },
+                    ];
+                    nodes.splice(at..at + 2, replacement);
+                }
+                // Whether a table exists: SQLite's schema names it.
+                "to_regclass" => {
+                    let Some(Node::Group { inner, .. }) = nodes.get(at + 1).cloned() else {
+                        return Err(refused("`to_regclass` without its argument"));
+                    };
+                    let pre = nodes
+                        .get(at)
+                        .map(|n| n.pre().to_string())
+                        .unwrap_or_default();
+                    let mut name = inner;
+                    if let Some(first) = name.first_mut() {
+                        first.set_pre(" ");
+                    }
+                    let mut lookup = vec![
+                        Node::bare(Tok::Word("SELECT".into())),
+                        Node::tok(Tok::Quoted("name".into())),
+                        Node::word("FROM"),
+                        Node::word("sqlite_master"),
+                        Node::word("WHERE"),
+                        Node::tok(Tok::Quoted("name".into())),
+                        Node::tok(Tok::Op("=".into())),
+                    ];
+                    lookup.extend(name);
+                    nodes.splice(
+                        at..at + 2,
+                        [Node::Group {
+                            pre,
+                            inner: lookup,
+                            close: String::new(),
+                        }],
+                    );
+                }
+                "greatest" | "least" | "char_length" | "jsonb_build_object" => {
+                    let to = match name.as_str() {
+                        "greatest" => "max",
+                        "least" => "min",
+                        "char_length" => "length",
+                        _ => "json_object",
+                    };
+                    if let Some(Node::Tok { tok, .. }) = nodes.get_mut(at) {
+                        *tok = Tok::Word(to.into());
+                    }
+                }
+                known if FUNCTIONS.contains(&known) => {}
+                other => return Err(refused(&format!("the function `{other}`"))),
+            }
+        }
+        if let Some(Node::Tok { tok, .. }) = nodes.get_mut(at)
+            && matches!(tok, Tok::Quoted(name) | Tok::Word(name) if name == "xmin")
+        {
+            *tok = Tok::Quoted(VERSION.into());
+        }
+        if let Some(Node::Group { inner, .. }) = nodes.get_mut(at) {
+            rewrite(inner, renames, each)?;
+        }
+        at += 1;
+    }
+    Ok(())
+}
+
+/// Whether the word at `at`, followed by a bracket, names a function
+/// rather than a table or a keyword.
+fn is_function(nodes: &[Node], at: usize, name: &str) -> bool {
+    if BEFORE_A_BRACKET
+        .iter()
+        .any(|keyword| name.eq_ignore_ascii_case(keyword))
+    {
+        return false;
+    }
+    if name.eq_ignore_ascii_case("CAST") {
+        return false;
+    }
+    // A table's name: `INSERT INTO t (…)`, `CREATE TABLE t (…)`.
+    let before = at.checked_sub(1).and_then(|b| nodes.get(b));
+    !before.is_some_and(|node| {
+        ["INTO", "TABLE", "EXISTS", "REFERENCES", "ON", "UPDATE"]
+            .iter()
+            .any(|keyword| node.is(keyword))
+    })
+}
+
+/// What SQLite has no form of, refused before anything else is rewritten.
+fn refuse_unknown(nodes: &[Node]) -> Result<(), Untranslatable> {
+    for (at, node) in nodes.iter().enumerate() {
+        let Some(tok) = node.as_tok() else { continue };
+        let next = nodes.get(at + 1);
+        match tok {
+            Tok::Word(word) => {
+                let upper = word.to_ascii_uppercase();
+                match upper.as_str() {
+                    "ILIKE" | "SIMILAR" => return Err(refused(&format!("`{upper}`"))),
+                    "INTERVAL" => return Err(refused("an interval")),
+                    "ARRAY" => return Err(refused("an array written out")),
+                    "DISTINCT" if next.is_some_and(|n| n.is("ON")) => {
+                        return Err(refused("`DISTINCT ON`"));
+                    }
+                    _ => {}
+                }
+            }
+            Tok::Op(op)
+                if matches!(
+                    op.as_str(),
+                    "~" | "~*"
+                        | "!~"
+                        | "@@"
+                        | "<->"
+                        | "@>"
+                        | "<@"
+                        | "&&"
+                        | "#>"
+                        | "#>>"
+                        | "?"
+                        | "["
+                        | "]"
+                ) =>
+            {
+                return Err(refused(&format!("the operator `{op}`")));
+            }
+            _ => {}
+        }
+    }
+    // A common table expression that writes: `WITH x AS (UPDATE …)`.
+    if nodes.first().is_some_and(|n| n.is("WITH")) {
+        for (at, node) in nodes.iter().enumerate() {
+            if node.is("AS")
+                && let Some(Node::Group { inner, .. }) = nodes.get(at + 1)
+                && inner
+                    .iter()
+                    .find(|n| !n.pre().is_empty() || n.as_tok().is_some())
+                    .is_some_and(|n| n.is("INSERT") || n.is("UPDATE") || n.is("DELETE"))
+            {
+                return Err(refused("a common table expression that writes"));
+            }
+        }
+    }
+    if nodes.first().is_some_and(|n| n.is("DELETE")) && nodes.iter().any(|n| n.is("USING")) {
+        return Err(refused("`DELETE … USING`"));
+    }
+    Ok(())
+}
+
+/// `x::type`: `CAST(x AS TEXT)` or `CAST(x AS INTEGER)` for text and whole
+/// numbers, and `x` for anything else, which a D1 column already holds in
+/// its type's form.
+fn casts(nodes: &mut Vec<Node>) -> Result<(), Untranslatable> {
+    while let Some(at) = nodes.iter().position(|node| node.is_op("::")) {
+        // The type's words, its modifier and `[]`.
+        let mut end = at + 1;
+        let mut words: Vec<String> = Vec::new();
+        while let Some(Node::Tok {
+            tok: Tok::Word(word),
+            ..
+        }) = nodes.get(end)
+        {
+            let lower = word.to_ascii_lowercase();
+            let takes_more = words.is_empty()
+                || matches!(
+                    (words.last().map(String::as_str), lower.as_str()),
+                    (Some("double"), "precision")
+                        | (Some("character"), "varying")
+                        | (Some("timestamp" | "time"), "with" | "without")
+                        | (Some("with" | "without"), "time")
+                        | (Some("time"), "zone")
+                );
+            if !takes_more {
+                break;
+            }
+            words.push(lower);
+            end += 1;
+        }
+        if words.is_empty() {
+            return Err(refused("a cast to a quoted type"));
+        }
+        if matches!(nodes.get(end), Some(Node::Group { .. })) {
+            end += 1;
+        }
+        let ty = words.join(" ");
+        if ty.ends_with("vector") || ty == "halfvec" || ty.starts_with("geo") {
+            return Err(refused(&format!("a cast to `{ty}`")));
+        }
+        let target = match ty.as_str() {
+            "text" | "varchar" | "character varying" => Some("TEXT"),
+            "int" | "int2" | "int4" | "int8" | "integer" | "bigint" | "smallint" => Some("INTEGER"),
+            _ => None,
+        };
+        nodes.drain(at..end);
+        if let Some(target) = target {
+            let start = operand_start(nodes, at);
+            let operand: Vec<Node> = nodes.drain(start..at).collect();
+            let pre = operand
+                .first()
+                .map(|n| n.pre().to_string())
+                .unwrap_or_default();
+            let mut inner = operand;
+            if let Some(first) = inner.first_mut() {
+                first.set_pre("");
+            }
+            inner.push(Node::word("AS"));
+            inner.push(Node::word(target));
+            nodes.splice(
+                start..start,
+                [
+                    Node::Tok {
+                        pre,
+                        tok: Tok::Word("CAST".into()),
+                    },
+                    Node::Group {
+                        pre: String::new(),
+                        inner,
+                        close: String::new(),
+                    },
+                ],
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Where the operand that ends just before `end` starts: a bracket with
+/// the function before it, or a name with its table's before it.
+fn operand_start(nodes: &[Node], end: usize) -> usize {
+    let Some(last) = end.checked_sub(1) else {
+        return end;
+    };
+    match nodes.get(last) {
+        Some(Node::Group { .. }) => match last.checked_sub(1).and_then(|b| nodes.get(b)) {
+            Some(Node::Tok {
+                tok: Tok::Word(name),
+                ..
+            }) if is_function(nodes, last - 1, name) || name.eq_ignore_ascii_case("CAST") => {
+                last - 1
+            }
+            _ => last,
+        },
+        Some(Node::Tok {
+            tok: Tok::Quoted(_) | Tok::Word(_),
+            ..
+        }) if last >= 2
+            && nodes.get(last - 1).is_some_and(|n| n.is_op("."))
+            && matches!(
+                nodes.get(last - 2),
+                Some(Node::Tok {
+                    tok: Tok::Quoted(_) | Tok::Word(_),
+                    ..
+                })
+            ) =>
+        {
+            last - 2
+        }
+        _ => last,
+    }
+}
+
+/// `x = ANY(a)` is `x IN (SELECT "value" FROM json_each(a))`, and
+/// `x <> ALL(a)` its `NOT IN`; a subquery stays one.
+fn any_all(nodes: &mut Vec<Node>) {
+    let mut at = 0;
+    while at + 2 < nodes.len() {
+        let negated = match (nodes.get(at), nodes.get(at + 1)) {
+            (Some(op), Some(word)) if op.is_op("=") && word.is("ANY") => Some(false),
+            (Some(op), Some(word)) if (op.is_op("<>") || op.is_op("!=")) && word.is("ALL") => {
+                Some(true)
+            }
+            _ => None,
+        };
+        let Some(negated) = negated else {
+            at += 1;
+            continue;
+        };
+        let Some(Node::Group { inner, .. }) = nodes.get(at + 2).cloned() else {
+            at += 1;
+            continue;
+        };
+        let pre = nodes
+            .get(at)
+            .map(|n| n.pre().to_string())
+            .unwrap_or_default();
+        let subquery = inner
+            .iter()
+            .find(|n| n.as_tok().is_some() || matches!(n, Node::Group { .. }))
+            .is_some_and(|n| n.is("SELECT"));
+        let set = if subquery {
+            inner
+        } else {
+            let mut set = vec![
+                Node::bare(Tok::Word("SELECT".into())),
+                Node::tok(Tok::Quoted("value".into())),
+                Node::word("FROM"),
+                Node::word("json_each"),
+            ];
+            let mut argument = inner;
+            if let Some(first) = argument.first_mut() {
+                first.set_pre("");
+            }
+            set.push(Node::Group {
+                pre: String::new(),
+                inner: argument,
+                close: String::new(),
+            });
+            set
+        };
+        let mut replacement = Vec::new();
+        if negated {
+            replacement.push(Node::Tok {
+                pre: pre.clone(),
+                tok: Tok::Word("NOT".into()),
+            });
+            replacement.push(Node::word("IN"));
+        } else {
+            replacement.push(Node::Tok {
+                pre,
+                tok: Tok::Word("IN".into()),
+            });
+        }
+        replacement.push(Node::group(set));
+        let len = replacement.len();
+        nodes.splice(at..at + 3, replacement);
+        at += len;
+    }
+}
+
+/// `IS NOT DISTINCT FROM` is SQLite's `IS`, and `IS DISTINCT FROM` its
+/// `IS NOT`: both compare `NULL` as a value.
+fn distinct_from(nodes: &mut Vec<Node>) {
+    let mut at = 0;
+    while at < nodes.len() {
+        let is = nodes.get(at).is_some_and(|n| n.is("IS"));
+        let not = nodes.get(at + 1).is_some_and(|n| n.is("NOT"));
+        let skip = usize::from(not);
+        if is
+            && nodes.get(at + 1 + skip).is_some_and(|n| n.is("DISTINCT"))
+            && nodes.get(at + 2 + skip).is_some_and(|n| n.is("FROM"))
+        {
+            let replacement = if not {
+                Vec::new()
+            } else {
+                vec![Node::word("NOT")]
+            };
+            nodes.splice(at + 1..at + 3 + skip, replacement);
+        }
+        at += 1;
+    }
+}
+
+/// A row lock, `FOR UPDATE [OF …] [SKIP LOCKED | NOWAIT]` or `FOR SHARE`,
+/// left out.
+fn locks(nodes: &mut Vec<Node>) {
+    while let Some(at) = nodes.iter().enumerate().position(|(at, node)| {
+        node.is("FOR")
+            && nodes
+                .get(at + 1)
+                .is_some_and(|n| n.is("UPDATE") || n.is("SHARE") || n.is("NO") || n.is("KEY"))
+    }) {
+        let mut end = at + 1;
+        while let Some(node) = nodes.get(end) {
+            let keeps = [
+                "UPDATE", "SHARE", "NO", "KEY", "OF", "NOWAIT", "SKIP", "LOCKED",
+            ]
+            .iter()
+            .any(|word| node.is(word))
+                || node.is_op(",")
+                || matches!(
+                    node,
+                    Node::Tok {
+                        tok: Tok::Quoted(_),
+                        ..
+                    }
+                )
+                || node.is_op(".");
+            if !keeps {
+                break;
+            }
+            end += 1;
+        }
+        nodes.drain(at..end);
+    }
+}
+
+/// `COLLATE "C"`, bytewise, is SQLite's `BINARY`.
+fn collate(nodes: &mut [Node]) {
+    for at in 0..nodes.len() {
+        if nodes.get(at).is_some_and(|n| n.is("COLLATE"))
+            && let Some(Node::Tok { tok, .. }) = nodes.get_mut(at + 1)
+            && matches!(tok, Tok::Quoted(name) if name == "C")
+        {
+            *tok = Tok::Word("BINARY".into());
+        }
+    }
+}
+
+/// `unnest(a) AS "key"("id")` reads `a`, a parameter's JSON array, through
+/// `json_each(a) AS "key"`, its items `"key"."value"`.
+fn unnest(
+    nodes: &mut Vec<Node>,
+    renames: &mut Vec<Rename>,
+    each: &mut Vec<(String, usize)>,
+) -> Result<(), Untranslatable> {
+    while let Some(at) = nodes.iter().position(|n| n.is("unnest")) {
+        let (
+            Some(Node::Group {
+                inner: argument, ..
+            }),
+            Some(as_word),
+        ) = (nodes.get(at + 1), nodes.get(at + 2))
+        else {
+            return Err(refused("`unnest` without its argument"));
+        };
+        if !as_word.is("AS") {
+            return Err(refused("`unnest` without an alias"));
+        }
+        let param = match argument.as_slice() {
+            [
+                Node::Tok {
+                    tok: Tok::Param(n), ..
+                },
+            ] => *n,
+            _ => return Err(refused("`unnest` of anything but one parameter")),
+        };
+        let alias = match nodes.get(at + 3) {
+            Some(Node::Tok {
+                tok: Tok::Quoted(alias),
+                ..
+            }) => alias.clone(),
+            _ => return Err(refused("`unnest` without a quoted alias")),
+        };
+        let column = match nodes.get(at + 4) {
+            Some(Node::Group { inner, .. }) => match inner.as_slice() {
+                [
+                    Node::Tok {
+                        tok: Tok::Quoted(column),
+                        ..
+                    },
+                ] => column.clone(),
+                _ => return Err(refused("`unnest` naming more than one column")),
+            },
+            _ => return Err(refused("`unnest` naming no column")),
+        };
+        if let Some(Node::Tok { tok, .. }) = nodes.get_mut(at) {
+            *tok = Tok::Word("json_each".into());
+        }
+        nodes.remove(at + 4);
+        renames.push(Rename {
+            alias: alias.clone(),
+            from: column,
+        });
+        each.push((alias, param));
+    }
+    Ok(())
+}
+
+/// `"key"."id"` read as `"key"."value"`, for each set `json_each` reads.
+fn rename(nodes: &mut [Node], renames: &[Rename]) {
+    for at in 0..nodes.len() {
+        if let Some(Node::Group { inner, .. }) = nodes.get_mut(at) {
+            rename(inner, renames);
+            continue;
+        }
+        let qualified = match (nodes.get(at), nodes.get(at + 1), nodes.get(at + 2)) {
+            (
+                Some(Node::Tok {
+                    tok: Tok::Quoted(alias),
+                    ..
+                }),
+                Some(dot),
+                Some(Node::Tok {
+                    tok: Tok::Quoted(column),
+                    ..
+                }),
+            ) if dot.is_op(".") => renames
+                .iter()
+                .any(|r| &r.alias == alias && &r.from == column),
+            _ => false,
+        };
+        if qualified && let Some(Node::Tok { tok, .. }) = nodes.get_mut(at + 2) {
+            *tok = Tok::Quoted("value".into());
+        }
+    }
+}
+
+/// An include's lateral join, the first records of each key:
+///
+/// ```text
+/// FROM unnest($1) AS "key"("id")
+/// CROSS JOIN LATERAL (
+///   SELECT "owner_id", … FROM "todo" WHERE "owner_id" = "key"."id" AND …
+///   ORDER BY … LIMIT 100
+/// ) AS "row"
+/// ```
+///
+/// is a join on the related records whose key is one of the parameter's,
+/// numbered within each key in the include's order, the first 100 kept:
+///
+/// ```text
+/// FROM json_each(?1) AS "key"
+/// JOIN (
+///   SELECT "owner_id", …, row_number() OVER (PARTITION BY "owner_id" ORDER BY …) AS "jadpo_n"
+///   FROM "todo" WHERE "owner_id" IN (SELECT "value" FROM json_each(?1)) AND …
+/// ) AS "row" ON "row"."owner_id" = "key"."value" AND "row"."jadpo_n" <= 100
+/// ```
+fn lateral(
+    nodes: &mut Vec<Node>,
+    renames: &mut Vec<Rename>,
+    each: &mut Vec<(String, usize)>,
+) -> Result<(), Untranslatable> {
+    let Some(at) = nodes.iter().position(|n| n.is("LATERAL")) else {
+        return Ok(());
+    };
+    // `unnest(…) AS "key"("id") CROSS JOIN LATERAL (…) AS "row"`.
+    let Some(start) = at
+        .checked_sub(7)
+        .filter(|start| nodes.get(*start).is_some_and(|n| n.is("unnest")))
+    else {
+        return filtering_lateral(nodes, at);
+    };
+    let pattern_holds = nodes.get(at - 2).is_some_and(|n| n.is("CROSS"))
+        && nodes.get(at - 1).is_some_and(|n| n.is("JOIN"))
+        && nodes.get(at + 2).is_some_and(|n| n.is("AS"));
+    if !pattern_holds {
+        return Err(refused("a lateral join"));
+    }
+    let param = match nodes.get(start + 1) {
+        Some(Node::Group { inner, .. }) => match inner.as_slice() {
+            [
+                Node::Tok {
+                    tok: Tok::Param(n), ..
+                },
+            ] => *n,
+            _ => return Err(refused("a lateral join over anything but one parameter")),
+        },
+        _ => return Err(refused("a lateral join")),
+    };
+    let (key, key_column) = match (nodes.get(start + 3), nodes.get(start + 4)) {
+        (
+            Some(Node::Tok {
+                tok: Tok::Quoted(key),
+                ..
+            }),
+            Some(Node::Group { inner, .. }),
+        ) => match inner.as_slice() {
+            [
+                Node::Tok {
+                    tok: Tok::Quoted(column),
+                    ..
+                },
+            ] => (key.clone(), column.clone()),
+            _ => return Err(refused("a lateral join")),
+        },
+        _ => return Err(refused("a lateral join")),
+    };
+    let row = match nodes.get(at + 3) {
+        Some(Node::Tok {
+            tok: Tok::Quoted(row),
+            ..
+        }) => row.clone(),
+        _ => return Err(refused("a lateral join without its alias")),
+    };
+    let Some(Node::Group {
+        pre: sub_pre,
+        inner: sub,
+        close: sub_close,
+    }) = nodes.get(at + 1).cloned()
+    else {
+        return Err(refused("a lateral join"));
+    };
+    let mut sub = sub;
+    // The term joining the related records to their key.
+    let (where_at, where_end) =
+        clause(&sub, "WHERE").ok_or_else(|| refused("a lateral join with no key"))?;
+    let terms = and_terms(&sub, where_at + 1, where_end);
+    let mut found: Option<(usize, usize, String)> = None;
+    for (term_start, term_end) in &terms {
+        let term: Vec<&Node> = sub
+            .get(*term_start..*term_end)
+            .unwrap_or_default()
+            .iter()
+            .collect();
+        if let [
+            Node::Tok {
+                tok: Tok::Quoted(column),
+                ..
+            },
+            eq,
+            Node::Tok {
+                tok: Tok::Quoted(k),
+                ..
+            },
+            dot,
+            Node::Tok {
+                tok: Tok::Quoted(c),
+                ..
+            },
+        ] = term.as_slice()
+            && eq.is_op("=")
+            && dot.is_op(".")
+            && *k == key
+            && *c == key_column
+        {
+            found = Some((*term_start, *term_end, column.clone()));
+        }
+    }
+    let Some((term_start, term_end, fk)) = found else {
+        return Err(refused("a lateral join with no key"));
+    };
+    // The term goes for a test that the key is one of the parameter's.
+    let pre = sub
+        .get(term_start)
+        .map(|n| n.pre().to_string())
+        .unwrap_or_default();
+    let test = vec![
+        Node::Tok {
+            pre,
+            tok: Tok::Quoted(fk.clone()),
+        },
+        Node::word("IN"),
+        Node::group(vec![
+            Node::bare(Tok::Word("SELECT".into())),
+            Node::tok(Tok::Quoted("value".into())),
+            Node::word("FROM"),
+            Node::word("json_each"),
+            Node::Group {
+                pre: String::new(),
+                inner: vec![Node::bare(Tok::Param(param))],
+                close: String::new(),
+            },
+        ]),
+    ];
+    sub.splice(term_start..term_end, test);
+    // Its order and limit become the numbering within each key.
+    let limit = clause(&sub, "LIMIT").map(|(start, end)| {
+        let value: Vec<Node> = sub.get(start + 1..end).unwrap_or_default().to_vec();
+        (start, end, value)
+    });
+    if let Some((start, end, _)) = &limit {
+        sub.drain(*start..*end);
+    }
+    let order = clause(&sub, "ORDER").map(|(start, end)| {
+        let value: Vec<Node> = sub.get(start + 2..end).unwrap_or_default().to_vec();
+        (start, end, value)
+    });
+    if let Some((start, end, _)) = &order {
+        sub.drain(*start..*end);
+    }
+    // Trailing whitespace stays with the bracket.
+    let numbered = limit.is_some();
+    if numbered {
+        let (from_at, _) = clause(&sub, "FROM").ok_or_else(|| refused("a lateral join"))?;
+        let mut window = vec![
+            Node::bare(Tok::Op(",".into())),
+            Node::word("row_number"),
+            Node::Group {
+                pre: String::new(),
+                inner: Vec::new(),
+                close: String::new(),
+            },
+            Node::word("OVER"),
+        ];
+        let mut over = vec![
+            Node::bare(Tok::Word("PARTITION".into())),
+            Node::word("BY"),
+            Node::tok(Tok::Quoted(fk.clone())),
+        ];
+        if let Some((_, _, value)) = &order {
+            over.push(Node::word("ORDER"));
+            over.push(Node::word("BY"));
+            let mut value = value.clone();
+            if let Some(first) = value.first_mut() {
+                first.set_pre(" ");
+            }
+            over.extend(value);
+        }
+        window.push(Node::group(over));
+        window.push(Node::word("AS"));
+        window.push(Node::tok(Tok::Quoted("jadpo_n".into())));
+        sub.splice(from_at..from_at, window);
+    }
+    // `CROSS JOIN LATERAL (…) AS "row"` is `JOIN (…) AS "row" ON …`.
+    let mut on = vec![
+        Node::word("ON"),
+        Node::tok(Tok::Quoted(row.clone())),
+        Node::bare(Tok::Op(".".into())),
+        Node::bare(Tok::Quoted(fk.clone())),
+        Node::tok(Tok::Op("=".into())),
+        Node::tok(Tok::Quoted(key.clone())),
+        Node::bare(Tok::Op(".".into())),
+        Node::bare(Tok::Quoted("value".into())),
+    ];
+    if let Some((_, _, value)) = limit {
+        on.extend([
+            Node::word("AND"),
+            Node::tok(Tok::Quoted(row.clone())),
+            Node::bare(Tok::Op(".".into())),
+            Node::bare(Tok::Quoted("jadpo_n".into())),
+            Node::tok(Tok::Op("<=".into())),
+        ]);
+        let mut value = value;
+        if let Some(first) = value.first_mut() {
+            first.set_pre(" ");
+        }
+        on.extend(value);
+    }
+    let cross_pre = nodes
+        .get(at - 2)
+        .map(|n| n.pre().to_string())
+        .unwrap_or_default();
+    let mut replacement = vec![
+        Node::Tok {
+            pre: cross_pre,
+            tok: Tok::Word("JOIN".into()),
+        },
+        Node::Group {
+            pre: sub_pre,
+            inner: sub,
+            close: sub_close,
+        },
+    ];
+    replacement.extend(
+        nodes
+            .get(at + 2..at + 4)
+            .unwrap_or_default()
+            .iter()
+            .cloned(),
+    );
+    replacement.extend(on);
+    nodes.splice(at - 2..at + 4, replacement);
+    // The set itself: `json_each(?1) AS "key"`.
+    if let Some(Node::Tok { tok, .. }) = nodes.get_mut(start) {
+        *tok = Tok::Word("json_each".into());
+    }
+    nodes.remove(start + 4);
+    renames.push(Rename {
+        alias: key.clone(),
+        from: key_column,
+    });
+    each.push((key, param));
+    Ok(())
+}
+
+/// A lateral join that only filters one table's records by the row
+/// before it, as an identity's user is found beside its session:
+///
+/// ```text
+/// FROM "jadpo_sessions" AS s
+/// CROSS JOIN LATERAL (
+///   SELECT "id", … FROM "user" WHERE "id" = s."principal_id" AND …
+/// ) AS u
+/// ```
+///
+/// is a join on the table's records, each term naming the row before
+/// moved to its `ON`, the column it compares read through the join:
+///
+/// ```text
+/// JOIN (SELECT "id", … FROM "user" WHERE …) AS u ON u."id" = s."principal_id"
+/// ```
+///
+/// One whose records are grouped, ordered, limited or counted, or that
+/// compares a column it doesn't give, is refused.
+fn filtering_lateral(nodes: &mut Vec<Node>, at: usize) -> Result<(), Untranslatable> {
+    const AGGREGATES: [&str; 9] = [
+        "count",
+        "sum",
+        "avg",
+        "min",
+        "max",
+        "array_agg",
+        "json_agg",
+        "string_agg",
+        "every",
+    ];
+    let joined = at >= 2
+        && nodes.get(at - 2).is_some_and(|n| n.is("CROSS"))
+        && nodes.get(at - 1).is_some_and(|n| n.is("JOIN"))
+        && nodes.get(at + 2).is_some_and(|n| n.is("AS"));
+    if !joined {
+        return Err(refused("a lateral join"));
+    }
+    let alias = match nodes.get(at + 3).and_then(Node::as_tok) {
+        Some(tok @ (Tok::Quoted(_) | Tok::Word(_))) => tok.clone(),
+        _ => return Err(refused("a lateral join without its alias")),
+    };
+    let Some(Node::Group {
+        pre: sub_pre,
+        inner: mut sub,
+        close: sub_close,
+    }) = nodes.get(at + 1).cloned()
+    else {
+        return Err(refused("a lateral join"));
+    };
+    let filters_only = sub.first().is_some_and(|n| n.is("SELECT"))
+        && !sub.iter().any(|n| {
+            [
+                "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "UNION", "DISTINCT", "JOIN",
+            ]
+            .iter()
+            .chain(AGGREGATES.iter())
+            .any(|w| n.is(w))
+        });
+    if !filters_only {
+        return Err(refused(
+            "a lateral join whose records are grouped, ordered or limited",
+        ));
+    }
+    let (from_at, from_end) = clause(&sub, "FROM").ok_or_else(|| refused("a lateral join"))?;
+    let table = match sub.get(from_at + 1..from_end) {
+        Some([table]) => match table.as_tok() {
+            Some(Tok::Quoted(name) | Tok::Word(name)) => name.clone(),
+            _ => return Err(refused("a lateral join on more than one table")),
+        },
+        _ => return Err(refused("a lateral join on more than one table")),
+    };
+    // The columns the join gives by their own names.
+    let given: Vec<String> = sub
+        .get(1..from_at)
+        .unwrap_or_default()
+        .split(|n| n.is_op(","))
+        .filter_map(|item| {
+            let item: Vec<&Node> = item.iter().filter(|n| !n.is_op("")).collect();
+            match item.as_slice() {
+                [column] => match column.as_tok() {
+                    Some(Tok::Quoted(column)) => Some(column.clone()),
+                    _ => None,
+                },
+                [column, as_, name] if as_.is("AS") => match (column.as_tok(), name.as_tok()) {
+                    (Some(Tok::Quoted(column)), Some(Tok::Quoted(name))) if column == name => {
+                        Some(column.clone())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
+        })
+        .collect();
+    let mut on: Vec<Node> = Vec::new();
+    if let Some((where_at, where_end)) = clause(&sub, "WHERE") {
+        let mut kept: Vec<Vec<Node>> = Vec::new();
+        for (term_start, term_end) in and_terms(&sub, where_at + 1, where_end) {
+            let term = sub.get(term_start..term_end).unwrap_or_default();
+            if !names_a_row(term) {
+                kept.push(term.to_vec());
+                continue;
+            }
+            on.push(Node::word(if on.is_empty() { "ON" } else { "AND" }));
+            on.extend(moved_term(term, &alias, &table, &given)?);
+        }
+        let mut terms = Vec::new();
+        for term in kept {
+            if !terms.is_empty() {
+                terms.push(Node::word("AND"));
+            }
+            terms.extend(term);
+        }
+        if terms.is_empty() {
+            sub.drain(where_at..where_end);
+        } else {
+            sub.splice(where_at + 1..where_end, terms);
+        }
+    }
+    // `CROSS JOIN LATERAL (…) AS u` is `JOIN (…) AS u ON …`, or a
+    // `CROSS JOIN` when nothing names the row before.
+    let cross_pre = nodes
+        .get(at - 2)
+        .map(|n| n.pre().to_string())
+        .unwrap_or_default();
+    let mut replacement = if on.is_empty() {
+        vec![
+            Node::Tok {
+                pre: cross_pre,
+                tok: Tok::Word("CROSS".into()),
+            },
+            Node::word("JOIN"),
+        ]
+    } else {
+        vec![Node::Tok {
+            pre: cross_pre,
+            tok: Tok::Word("JOIN".into()),
+        }]
+    };
+    replacement.push(Node::Group {
+        pre: sub_pre,
+        inner: sub,
+        close: sub_close,
+    });
+    replacement.extend(
+        nodes
+            .get(at + 2..at + 4)
+            .unwrap_or_default()
+            .iter()
+            .cloned(),
+    );
+    replacement.extend(on);
+    nodes.splice(at - 2..at + 4, replacement);
+    Ok(())
+}
+
+/// A lateral join's term that names the row before, its own columns read
+/// through the join's `alias`: `"id" = s."principal_id"` is
+/// `u."id" = s."principal_id"`.
+fn moved_term(
+    term: &[Node],
+    alias: &Tok,
+    table: &str,
+    given: &[String],
+) -> Result<Vec<Node>, Untranslatable> {
+    let mut moved = Vec::new();
+    for (i, node) in term.iter().enumerate() {
+        let qualified = (i > 0 && term.get(i - 1).is_some_and(|n| n.is_op(".")))
+            || term.get(i + 1).is_some_and(|n| n.is_op("."));
+        match node {
+            Node::Group { .. } => return Err(refused("a lateral join on a key it works out")),
+            Node::Tok {
+                tok: Tok::Quoted(name) | Tok::Word(name),
+                ..
+            } if qualified && name == table => {
+                return Err(refused("a lateral join on a key it works out"));
+            }
+            Node::Tok {
+                pre,
+                tok: Tok::Quoted(column),
+            } if !qualified => {
+                if !given.contains(column) {
+                    return Err(refused("a lateral join on a column it doesn't give"));
+                }
+                moved.push(Node::Tok {
+                    pre: pre.clone(),
+                    tok: alias.clone(),
+                });
+                moved.push(Node::bare(Tok::Op(".".into())));
+                moved.push(Node::bare(Tok::Quoted(column.clone())));
+            }
+            node => moved.push(node.clone()),
+        }
+    }
+    if let Some(first) = moved.first_mut() {
+        first.set_pre(" ");
+    }
+    Ok(moved)
+}
+
+/// Whether `nodes` name a column of another table, `s."principal_id"`.
+fn names_a_row(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Tok { tok, .. } => tok.is_op("."),
+        Node::Group { inner, .. } => names_a_row(inner),
+    })
+}
+
+/// The clause starting with `keyword` at the top of `nodes`, up to the
+/// next clause or the end: its keyword's place and the end.
+fn clause(nodes: &[Node], keyword: &str) -> Option<(usize, usize)> {
+    const CLAUSES: [&str; 13] = [
+        "SELECT",
+        "FROM",
+        "WHERE",
+        "GROUP",
+        "HAVING",
+        "ORDER",
+        "LIMIT",
+        "OFFSET",
+        "RETURNING",
+        "UNION",
+        "WINDOW",
+        "SET",
+        "VALUES",
+    ];
+    let start = nodes.iter().position(|n| n.is(keyword))?;
+    let end = nodes
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, n)| CLAUSES.iter().any(|c| n.is(c)) || n.is_op(";"))
+        .map(|(at, _)| at)
+        .unwrap_or(nodes.len());
+    // Trailing whitespace kept as a token of its own isn't the clause's.
+    let end = if nodes
+        .get(end.saturating_sub(1))
+        .is_some_and(|n| matches!(n, Node::Tok { tok: Tok::Op(op), .. } if op.is_empty()))
+        && end == nodes.len()
+    {
+        end - 1
+    } else {
+        end
+    };
+    Some((start, end))
+}
+
+/// The terms of `nodes[start..end]` joined by a top-level `AND`.
+fn and_terms(nodes: &[Node], start: usize, end: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut from = start;
+    let mut between = false;
+    for at in start..end {
+        let Some(node) = nodes.get(at) else { break };
+        if node.is("BETWEEN") {
+            between = true;
+        }
+        if node.is("AND") {
+            if between {
+                between = false;
+                continue;
+            }
+            out.push((from, at));
+            from = at + 1;
+        }
+    }
+    out.push((from, end));
+    out
+}
+
+/// The table an `INSERT`, `UPDATE` or `DELETE` writes.
+fn statement_writes(nodes: &[Node]) -> Option<String> {
+    let mut tokens = nodes
+        .iter()
+        .filter(|n| n.as_tok().is_some_and(|t| !t.is_op("")));
+    let first = tokens.next()?;
+    // A `WITH` before the statement: the first writing keyword at the top.
+    let verb_at = if first.is("WITH") {
+        nodes
+            .iter()
+            .position(|n| n.is("INSERT") || n.is("UPDATE") || n.is("DELETE"))?
+    } else if first.is("INSERT") || first.is("UPDATE") || first.is("DELETE") {
+        nodes.iter().position(|n| std::ptr::eq(n, first))?
+    } else {
+        return None;
+    };
+    nodes
+        .iter()
+        .skip(verb_at + 1)
+        .find_map(|node| match node.as_tok() {
+            Some(Tok::Quoted(name)) => Some(name.clone()),
+            Some(Tok::Word(word))
+                if !["INTO", "FROM", "OR", "REPLACE", "IGNORE", "ONLY"]
+                    .iter()
+                    .any(|k| word.eq_ignore_ascii_case(k)) =>
+            {
+                Some(word.clone())
+            }
+            _ => None,
+        })
+}
+
+/// `ON CONFLICT ON CONSTRAINT "name"` names the constraint's columns:
+/// `ON CONFLICT ("a", "b")`.
+fn on_constraint(
+    nodes: &mut Vec<Node>,
+    tables: &Tables,
+    table: &str,
+) -> Result<(), Untranslatable> {
+    let Some(at) = nodes.iter().enumerate().position(|(at, n)| {
+        n.is("CONFLICT")
+            && nodes.get(at + 1).is_some_and(|n| n.is("ON"))
+            && nodes.get(at + 2).is_some_and(|n| n.is("CONSTRAINT"))
+    }) else {
+        return Ok(());
+    };
+    let name = match nodes.get(at + 3) {
+        Some(Node::Tok {
+            tok: Tok::Quoted(name) | Tok::Word(name),
+            ..
+        }) => name.clone(),
+        _ => return Err(refused("`ON CONSTRAINT` without its name")),
+    };
+    let columns = tables
+        .table(table)
+        .and_then(|t| t.unique.iter().find(|c| c.name == name))
+        .map(|c| c.columns.clone())
+        .ok_or_else(|| Untranslatable(format!("`{table}` has no constraint `{name}`")))?;
+    let mut inner = Vec::new();
+    for (place, column) in columns.iter().enumerate() {
+        if place > 0 {
+            inner.push(Node::bare(Tok::Op(",".into())));
+            inner.push(Node::tok(Tok::Quoted(column.clone())));
+        } else {
+            inner.push(Node::bare(Tok::Quoted(column.clone())));
+        }
+    }
+    nodes.splice(at + 1..at + 4, [Node::group(inner)]);
+    Ok(())
+}
+
+/// An `UPDATE` of an entity's table, and an insert's `DO UPDATE`, moves
+/// its row version on.
+fn bump_version(nodes: &mut Vec<Node>) {
+    let mut at = 0;
+    while at < nodes.len() {
+        let is_set = nodes.get(at).is_some_and(|n| n.is("SET"))
+            && at
+                .checked_sub(1)
+                .and_then(|b| nodes.get(b))
+                .is_some_and(|n| {
+                    // `UPDATE "t" SET`, or `DO UPDATE SET`.
+                    matches!(n.as_tok(), Some(Tok::Quoted(_) | Tok::Word(_)))
+                });
+        if !is_set {
+            at += 1;
+            continue;
+        }
+        let end = nodes
+            .iter()
+            .enumerate()
+            .skip(at + 1)
+            .find(|(_, n)| {
+                n.is("WHERE")
+                    || n.is("FROM")
+                    || n.is("RETURNING")
+                    || n.is_op(";")
+                    || matches!(n, Node::Tok { tok: Tok::Op(op), .. } if op.is_empty())
+            })
+            .map(|(end, _)| end)
+            .unwrap_or(nodes.len());
+        let sets_it = nodes
+            .get(at..end)
+            .unwrap_or_default()
+            .iter()
+            .any(|n| matches!(n.as_tok(), Some(Tok::Quoted(name)) if name == VERSION));
+        if !sets_it {
+            let bump = [
+                Node::bare(Tok::Op(",".into())),
+                Node::tok(Tok::Quoted(VERSION.into())),
+                Node::tok(Tok::Op("=".into())),
+                Node::tok(Tok::Quoted(VERSION.into())),
+                Node::tok(Tok::Op("+".into())),
+                Node::tok(Tok::Num("1".into())),
+            ];
+            nodes.splice(end..end, bump);
+        }
+        at = end + 1;
+    }
+}
+
+/// SQLite reads an `ON CONFLICT` after `INSERT … SELECT` as the select's
+/// join unless the select has a `WHERE`: `WHERE true` is added.
+fn insert_select_where(nodes: &mut Vec<Node>) {
+    let first = nodes
+        .iter()
+        .position(|n| n.as_tok().is_some_and(|t| !t.is_op("")));
+    if !first
+        .and_then(|at| nodes.get(at))
+        .is_some_and(|n| n.is("INSERT"))
+    {
+        return;
+    }
+    let Some(select) = nodes.iter().position(|n| n.is("SELECT")) else {
+        return;
+    };
+    let Some(on) = nodes
+        .iter()
+        .enumerate()
+        .skip(select)
+        .position(|(at, n)| n.is("ON") && nodes.get(at + 1).is_some_and(|n| n.is("CONFLICT")))
+        .map(|p| p + select)
+    else {
+        return;
+    };
+    if nodes
+        .get(select..on)
+        .unwrap_or_default()
+        .iter()
+        .any(|n| n.is("WHERE"))
+    {
+        return;
+    }
+    nodes.splice(on..on, [Node::word("WHERE"), Node::word("true")]);
+}
+
+/// The source of a parameter-holding column, for a test's eyes.
+#[cfg(test)]
+pub(crate) fn sources(statement: &Statement) -> Vec<Source> {
+    statement.columns.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SqlType;
+    use crate::sqlite::{Column, Constraint, Table};
+
+    fn tables() -> Tables {
+        let column = |name: &str, ty| Column {
+            name: name.into(),
+            ty,
+        };
+        Tables {
+            tables: vec![
+                Table {
+                    name: "todo".into(),
+                    columns: vec![
+                        column("id", SqlType::Uuid),
+                        column("owner_id", SqlType::Uuid),
+                        column("title", SqlType::Text),
+                        column("status", SqlType::Text),
+                        column("due_at", SqlType::Timestamp),
+                        column("reminder_revision", SqlType::Int8),
+                        column("deleted_at", SqlType::Timestamp),
+                        column("created_at", SqlType::Timestamp),
+                        column("updated_at", SqlType::Timestamp),
+                    ],
+                    versioned: true,
+                    unique: vec![Constraint {
+                        name: "todo_pkey".into(),
+                        columns: vec!["id".into()],
+                        table: None,
+                    }],
+                    references: vec![Constraint {
+                        name: "todo_owner_id_fkey".into(),
+                        columns: vec!["owner_id".into()],
+                        table: Some("user".into()),
+                    }],
+                },
+                Table {
+                    name: "user".into(),
+                    columns: vec![
+                        column("id", SqlType::Uuid),
+                        column("authentication_subject", SqlType::Text),
+                    ],
+                    versioned: true,
+                    unique: vec![Constraint {
+                        name: "user_authentication_subject_key".into(),
+                        columns: vec!["authentication_subject".into()],
+                        table: None,
+                    }],
+                    references: Vec::new(),
+                },
+                Table {
+                    name: "jadpo_sessions".into(),
+                    columns: vec![
+                        column("id", SqlType::Uuid),
+                        column("ends_at", SqlType::Timestamp),
+                    ],
+                    versioned: false,
+                    unique: Vec::new(),
+                    references: Vec::new(),
+                },
+            ],
+        }
+    }
+
+    fn sql(text: &str) -> String {
+        translate(text, &tables()).unwrap().sql
+    }
+
+    #[test]
+    fn a_page_s_read_keeps_its_text_but_its_parameters() {
+        let read = translate(
+            "SELECT \"id\", \"title\", \"due_at\"\n  FROM \"todo\"\n  WHERE ($1 IS NULL OR \"status\" = $1)\n    AND ($5 IS NULL OR (\"created_at\", \"id\") < ($5, $6))\n    AND (\"todo\".\"owner_id\" = $3 OR $4)\n  ORDER BY \"created_at\" DESC, \"id\" DESC\n  LIMIT $7",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            read.sql,
+            "SELECT \"id\", \"title\", \"due_at\"\n  FROM \"todo\"\n  WHERE (?1 IS NULL OR \"status\" = ?1)\n    AND (?5 IS NULL OR (\"created_at\", \"id\") < (?5, ?6))\n    AND (\"todo\".\"owner_id\" = ?3 OR ?4)\n  ORDER BY \"created_at\" DESC, \"id\" DESC\n  LIMIT ?7"
+        );
+        assert_eq!(
+            sources(&read),
+            vec![
+                Source::Type(SqlType::Uuid),
+                Source::Type(SqlType::Text),
+                Source::Type(SqlType::Timestamp)
+            ]
+        );
+        assert_eq!(read.writes, None);
+    }
+
+    #[test]
+    fn an_update_compares_and_moves_the_row_version() {
+        let update = translate(
+            "UPDATE \"todo\"\n  SET \"deleted_at\" = $1,\n      \"updated_at\" = $1\n  WHERE \"id\" = $2\n    AND ($4::text IS NULL OR \"xmin\"::text = $4)\n  RETURNING \"id\", \"deleted_at\"",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            update.sql,
+            "UPDATE \"todo\"\n  SET \"deleted_at\" = ?1,\n      \"updated_at\" = ?1, \"jadpo_version\" = \"jadpo_version\" + 1\n  WHERE \"id\" = ?2\n    AND (CAST(?4 AS TEXT) IS NULL OR CAST(\"jadpo_version\" AS TEXT) = ?4)\n  RETURNING \"id\", \"deleted_at\""
+        );
+        assert_eq!(update.writes.as_deref(), Some("todo"));
+        assert_eq!(
+            update.columns,
+            vec![
+                Source::Type(SqlType::Uuid),
+                Source::Type(SqlType::Timestamp)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_permission_column_is_read_as_a_boolean() {
+        let read = translate(
+            "SELECT \"id\", (\"todo\".\"owner_id\" = $2 OR $3) IS TRUE AS \"jadpo_permitted\"\n  FROM \"todo\"\n  WHERE \"id\" = $1",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            read.columns,
+            vec![Source::Type(SqlType::Uuid), Source::Type(SqlType::Bool)]
+        );
+    }
+
+    #[test]
+    fn an_include_s_lateral_join_numbers_each_key_s_records() {
+        let include = translate(
+            "SELECT \"key\".\"id\", \"row\".\"id\", \"row\".\"title\"\n  FROM unnest($1) AS \"key\"(\"id\")\n  CROSS JOIN LATERAL (\n    SELECT \"owner_id\", \"id\", \"title\"\n    FROM \"todo\"\n    WHERE \"owner_id\" = \"key\".\"id\"\n      AND \"deleted_at\" IS NULL\n    ORDER BY \"created_at\" ASC, \"id\" ASC\n    LIMIT 100\n  ) AS \"row\"\n  ORDER BY \"key\".\"id\", \"row\".\"created_at\" ASC, \"row\".\"id\" ASC",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            include.sql,
+            "SELECT \"key\".\"value\", \"row\".\"id\", \"row\".\"title\"\n  FROM json_each(?1) AS \"key\"\n  JOIN (\n    SELECT \"owner_id\", \"id\", \"title\", row_number() OVER (PARTITION BY \"owner_id\" ORDER BY \"created_at\" ASC, \"id\" ASC) AS \"jadpo_n\"\n    FROM \"todo\"\n    WHERE \"owner_id\" IN (SELECT \"value\" FROM json_each(?1))\n      AND \"deleted_at\" IS NULL\n  ) AS \"row\" ON \"row\".\"owner_id\" = \"key\".\"value\" AND \"row\".\"jadpo_n\" <= 100\n  ORDER BY \"key\".\"value\", \"row\".\"created_at\" ASC, \"row\".\"id\" ASC"
+        );
+        assert_eq!(
+            include.columns,
+            vec![
+                Source::Element(1),
+                Source::Type(SqlType::Uuid),
+                Source::Type(SqlType::Text)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_lateral_join_that_only_filters_is_a_join_on_its_key() {
+        let lookup = translate(
+            "SELECT s.\"id\", u.\"id\", u.\"active\", s.\"ends_at\", u.\"subject\" FROM \"jadpo_sessions\" AS s CROSS JOIN LATERAL (SELECT \"id\", (\"status\" = 'active') IS TRUE AS \"active\", \"authentication_subject\" AS \"subject\" FROM \"user\" WHERE \"id\" = s.\"principal_id\" AND \"deleted_at\" IS NULL) AS u WHERE s.\"verifier\" = $1 AND s.\"ends_at\" > $2",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            lookup.sql,
+            "SELECT s.\"id\", u.\"id\", u.\"active\", s.\"ends_at\", u.\"subject\" FROM \"jadpo_sessions\" AS s JOIN (SELECT \"id\", (\"status\" = 'active') IS TRUE AS \"active\", \"authentication_subject\" AS \"subject\" FROM \"user\" WHERE \"deleted_at\" IS NULL) AS u ON u.\"id\" = s.\"principal_id\" WHERE s.\"verifier\" = ?1 AND s.\"ends_at\" > ?2"
+        );
+        assert_eq!(
+            lookup.columns,
+            vec![
+                Source::Type(SqlType::Uuid),
+                Source::Type(SqlType::Uuid),
+                Source::Type(SqlType::Bool),
+                Source::Type(SqlType::Timestamp),
+                Source::Type(SqlType::Text)
+            ]
+        );
+        // A key the join's records don't give can't be moved out.
+        assert!(
+            translate(
+                "SELECT u.\"id\" FROM \"jadpo_sessions\" AS s CROSS JOIN LATERAL (SELECT \"id\" FROM \"user\" WHERE \"authentication_subject\" = s.\"subject\") AS u",
+                &tables(),
+            )
+            .is_err()
+        );
+        // Nor one whose records are limited.
+        assert!(
+            translate(
+                "SELECT u.\"id\" FROM \"jadpo_sessions\" AS s CROSS JOIN LATERAL (SELECT \"id\" FROM \"user\" WHERE \"id\" = s.\"principal_id\" LIMIT 1) AS u",
+                &tables(),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn any_tests_a_parameter_s_json_array() {
+        assert_eq!(
+            sql("DELETE FROM \"jadpo_sessions\" WHERE \"id\" = ANY($1)"),
+            "DELETE FROM \"jadpo_sessions\" WHERE \"id\" IN (SELECT \"value\" FROM json_each(?1))"
+        );
+        assert_eq!(
+            sql("SELECT 1 FROM \"todo\" WHERE \"id\" <> ALL($1)"),
+            "SELECT 1 FROM \"todo\" WHERE \"id\" NOT IN (SELECT \"value\" FROM json_each(?1))"
+        );
+    }
+
+    #[test]
+    fn locks_go_and_distinct_from_becomes_is() {
+        assert_eq!(
+            sql(
+                "SELECT \"id\" FROM \"todo\" WHERE \"due_at\" IS DISTINCT FROM $1 FOR UPDATE SKIP LOCKED"
+            ),
+            "SELECT \"id\" FROM \"todo\" WHERE \"due_at\" IS NOT $1".replace("$1", "?1")
+        );
+        assert_eq!(
+            sql("SELECT \"id\" FROM \"todo\" WHERE \"due_at\" IS NOT DISTINCT FROM $1"),
+            "SELECT \"id\" FROM \"todo\" WHERE \"due_at\" IS ?1"
+        );
+        assert_eq!(sql("LOCK TABLE jadpo_migrations IN EXCLUSIVE MODE"), "");
+    }
+
+    #[test]
+    fn a_conflict_on_a_constraint_names_its_columns() {
+        assert_eq!(
+            sql(
+                "INSERT INTO \"user\" (\"id\", \"authentication_subject\") SELECT $1, $2 ON CONFLICT ON CONSTRAINT \"user_authentication_subject_key\" DO NOTHING"
+            ),
+            "INSERT INTO \"user\" (\"id\", \"authentication_subject\") SELECT ?1, ?2 WHERE true ON CONFLICT (\"authentication_subject\") DO NOTHING"
+        );
+    }
+
+    #[test]
+    fn what_sqlite_has_no_form_of_is_refused() {
+        for (text, what) in [
+            (
+                "SELECT \"id\" FROM \"todo\" WHERE \"title\" ILIKE $1",
+                "`ILIKE`",
+            ),
+            ("SELECT gen_random_uuid()", "the function `gen_random_uuid`"),
+            (
+                "SELECT \"id\" FROM \"todo\" WHERE \"due_at\" < now() - INTERVAL '1 day'",
+                "an interval",
+            ),
+            (
+                "SELECT DISTINCT ON (\"id\") \"id\" FROM \"todo\"",
+                "`DISTINCT ON`",
+            ),
+            (
+                "SET LOCAL hnsw.ef_search = 100",
+                "a session setting (`SET`)",
+            ),
+        ] {
+            assert_eq!(
+                translate(text, &tables()).unwrap_err().0,
+                format!("{what} has no SQLite form yet"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn whether_a_table_exists_is_asked_of_sqlite_s_schema() {
+        let exists = translate(
+            "SELECT to_regclass('jadpo_migrations') IS NOT NULL",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            exists.sql,
+            "SELECT (SELECT \"name\" FROM sqlite_master WHERE \"name\" = 'jadpo_migrations') IS NOT NULL"
+        );
+        assert_eq!(exists.columns, vec![Source::Type(SqlType::Bool)]);
+    }
+
+    #[test]
+    fn now_is_the_time_as_d1_holds_an_instant() {
+        assert_eq!(
+            sql("UPDATE \"jadpo_sessions\" SET \"ends_at\" = now() WHERE \"id\" = $1"),
+            "UPDATE \"jadpo_sessions\" SET \"ends_at\" = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE \"id\" = ?1"
+        );
+    }
+}

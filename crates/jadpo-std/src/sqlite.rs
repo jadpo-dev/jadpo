@@ -1,0 +1,305 @@
+//! SQLite, as a D1 store speaks it (area 5, "Actions on D1"; chunk Q20):
+//! the PostgreSQL text Jadpo writes, translated, the columns a D1 store's
+//! tables hold and the type each is read as, and how a value is written to
+//! SQLite and read back.
+//!
+//! Every statement Jadpo sends has one author, `jadpo-sql` or the
+//! runtime's own system statements, and is written in a small part of
+//! PostgreSQL's language. A D1 store runs the same text translated here,
+//! in one place, so a query reads and writes the same on PostgreSQL and on
+//! D1, and `jadpo sql` prints what D1 is sent. What the translation can't
+//! write for SQLite is refused ([`Untranslatable`]): `jadpo check` refuses
+//! a query or a write of an entity in a D1 store whose statement is, and
+//! the D1 driver refuses a system statement that is, before it is sent.
+//!
+//! - [`translate`]: a statement, its parameters as SQLite numbers them
+//!   (`$3` is `?3`), and the type of each column it gives back, which
+//!   SQLite's rows don't say.
+//! - [`Tables`]: a D1 store's tables, each column with the type it is
+//!   read as, its unique constraints and its foreign keys, which the D1
+//!   driver names a refusal by.
+//! - [`column_type`] and [`declared`]: a column type as PostgreSQL writes
+//!   it, the type it is read as, and the type SQLite declares it with.
+//! - [`value`]: a value as SQLite holds it, and back.
+
+use serde::{Deserialize, Serialize};
+
+use crate::SqlType;
+
+mod columns;
+mod lex;
+mod translate;
+pub mod value;
+
+pub use translate::translate;
+
+/// The column each entity's table on D1 keeps its row version in (area 5,
+/// "Actions on D1"): SQLite has no `xmin`, so every write to the row moves
+/// it on, and a statement that compares PostgreSQL's `xmin` compares it.
+pub const VERSION: &str = "jadpo_version";
+
+/// A statement the translation can't write for SQLite, saying what.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Untranslatable(pub String);
+
+impl std::fmt::Display for Untranslatable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A statement as SQLite runs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Statement {
+    /// Its SQLite text, its parameters numbered as PostgreSQL's were:
+    /// empty for one SQLite has no need of, such as `LOCK TABLE`.
+    pub sql: String,
+    /// The type of each column it gives back, in order.
+    pub columns: Vec<Source>,
+    /// The table it writes, for an `INSERT`, `UPDATE` or `DELETE`.
+    pub writes: Option<String>,
+}
+
+/// Where a column's type comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    Type(SqlType),
+    /// The parameter it gives back, numbered from 1: its type is the
+    /// value's.
+    Param(usize),
+    /// An item of the array parameter `json_each` reads, numbered from 1:
+    /// its type is the array's items'.
+    Element(usize),
+    /// Not known: read as the value SQLite gives (an integer, a real,
+    /// text, a blob).
+    Unknown,
+}
+
+/// A D1 store's tables, as the D1 driver reads and names them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tables {
+    pub tables: Vec<Table>,
+}
+
+/// One table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Table {
+    pub name: String,
+    /// Its columns, in the order they are declared.
+    pub columns: Vec<Column>,
+    /// Whether it keeps a row version ([`VERSION`]): an entity's table.
+    pub versioned: bool,
+    /// Its primary key and unique constraints, by name, with their columns.
+    pub unique: Vec<Constraint>,
+    /// Its foreign keys, by name, with their columns.
+    pub references: Vec<Constraint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    pub ty: SqlType,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Constraint {
+    pub name: String,
+    pub columns: Vec<String>,
+    /// For a foreign key, the table it refers to.
+    pub table: Option<String>,
+}
+
+impl Tables {
+    pub fn table(&self, name: &str) -> Option<&Table> {
+        self.tables.iter().find(|table| table.name == name)
+    }
+
+    /// These tables, with the runtime's own bookkeeping, which no
+    /// migration holds: `jadpo_migrations` and `jadpo_migration_steps`.
+    pub fn with_runtime(mut self) -> Tables {
+        let column = |name: &str, ty: SqlType| Column {
+            name: name.into(),
+            ty,
+        };
+        for (name, columns) in [
+            (
+                "jadpo_migrations",
+                vec![
+                    column("name", SqlType::Text),
+                    column("digest", SqlType::Text),
+                    column("applied_at", SqlType::Timestamp),
+                ],
+            ),
+            (
+                "jadpo_migration_steps",
+                vec![
+                    column("name", SqlType::Text),
+                    column("digest", SqlType::Text),
+                    column("step", SqlType::Int4),
+                    column("after", SqlType::Uuid),
+                ],
+            ),
+        ] {
+            if self.table(name).is_none() {
+                self.tables.push(Table {
+                    name: name.into(),
+                    columns,
+                    versioned: false,
+                    unique: vec![Constraint {
+                        name: format!("{name}_pkey"),
+                        columns: vec!["name".into()],
+                        table: None,
+                    }],
+                    references: Vec::new(),
+                });
+            }
+        }
+        self
+    }
+}
+
+impl Table {
+    /// The type column `name` is read as.
+    pub fn column(&self, name: &str) -> Option<SqlType> {
+        if self.versioned && name == VERSION {
+            return Some(SqlType::Int8);
+        }
+        self.columns
+            .iter()
+            .find(|column| column.name == name)
+            .map(|column| column.ty)
+    }
+}
+
+/// The type a column PostgreSQL declares as `sql_type` (`uuid`,
+/// `timestamptz(3)`, `numeric(10, 2)`, `uuid[]`) is read as on D1; `None`
+/// for one D1 doesn't hold yet: a range, a vector, a geography, an array
+/// of floats.
+pub fn column_type(sql_type: &str) -> Option<SqlType> {
+    let base = sql_type
+        .split('(')
+        .next()
+        .unwrap_or(sql_type)
+        .trim()
+        .to_ascii_lowercase();
+    if let Some(element) = base.strip_suffix("[]") {
+        return match column_type(element)? {
+            SqlType::Float8 => None,
+            element => Some(element.array()),
+        };
+    }
+    Some(match base.as_str() {
+        "uuid" => SqlType::Uuid,
+        "text" | "varchar" | "character varying" | "char" | "character" | "citext" => SqlType::Text,
+        "boolean" | "bool" => SqlType::Bool,
+        "smallint" | "int2" => SqlType::Int2,
+        "integer" | "int" | "int4" => SqlType::Int4,
+        "bigint" | "int8" => SqlType::Int8,
+        "numeric" | "decimal" => SqlType::Numeric,
+        "bytea" => SqlType::Bytes,
+        "timestamptz" | "timestamp with time zone" => SqlType::Timestamp,
+        "timestamp" | "timestamp without time zone" => SqlType::LocalTimestamp,
+        "date" => SqlType::Date,
+        "time" | "time without time zone" => SqlType::Time,
+        "jsonb" | "json" => SqlType::Json,
+        "double precision" | "float8" => SqlType::Float8,
+        _ => return None,
+    })
+}
+
+/// The type SQLite declares a column read as `ty` with, which gives the
+/// column the affinity its values keep: a number `INTEGER` (a `Bool` too,
+/// as 0 or 1), raw bytes `BLOB`, a double `REAL`, and everything else
+/// `TEXT`, an instant as UTC text to the millisecond
+/// (`2026-01-15T12:00:00.000Z`), which sorts as it compares.
+pub fn declared(ty: SqlType) -> &'static str {
+    match ty {
+        SqlType::Bool | SqlType::Int2 | SqlType::Int4 | SqlType::Int8 => "INTEGER",
+        SqlType::Bytes => "BLOB",
+        SqlType::Float8 => "REAL",
+        _ => "TEXT",
+    }
+}
+
+/// The statements of `sql`, SQL written for SQLite such as a migration's,
+/// each without its `;`: split where a `;` ends one, outside strings,
+/// quoted names and comments.
+pub fn split(sql: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                current.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    current.push(c);
+                }
+                '-' if chars.peek() == Some(&'-') => {
+                    for c in chars.by_ref() {
+                        if c == '\n' {
+                            current.push('\n');
+                            break;
+                        }
+                    }
+                }
+                ';' => {
+                    let statement = current.trim();
+                    if !statement.is_empty() {
+                        out.push(statement.to_string());
+                    }
+                    current.clear();
+                }
+                _ => current.push(c),
+            },
+        }
+    }
+    let statement = current.trim();
+    if !statement.is_empty() {
+        out.push(statement.to_string());
+    }
+    out
+}
+
+/// `name` quoted as an identifier.
+pub fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sql_splits_where_a_statement_ends() {
+        assert_eq!(
+            split(
+                "-- a comment; not a statement\nCREATE TABLE \"a;b\" (\"x\" TEXT CHECK (\"x\" <> ';'));\nCREATE INDEX \"i\" ON \"a;b\" (\"x\");\n"
+            ),
+            vec![
+                "CREATE TABLE \"a;b\" (\"x\" TEXT CHECK (\"x\" <> ';'))".to_string(),
+                "CREATE INDEX \"i\" ON \"a;b\" (\"x\")".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_column_is_read_as_its_postgresql_type_says() {
+        assert_eq!(column_type("uuid"), Some(SqlType::Uuid));
+        assert_eq!(column_type("timestamptz(3)"), Some(SqlType::Timestamp));
+        assert_eq!(column_type("numeric(10, 2)"), Some(SqlType::Numeric));
+        assert_eq!(column_type("bigint"), Some(SqlType::Int8));
+        assert_eq!(column_type("uuid[]"), Some(SqlType::Uuid.array()));
+        assert_eq!(column_type("float8[]"), None);
+        assert_eq!(column_type("geography(Point, 4326)"), None);
+        assert_eq!(declared(SqlType::Bool), "INTEGER");
+        assert_eq!(declared(SqlType::Timestamp), "TEXT");
+    }
+}

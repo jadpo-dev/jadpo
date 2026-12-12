@@ -1009,7 +1009,11 @@ fn uuid(text: &str) -> [u8; 16] {
 }
 
 /// Runs `sql` with `params` on a connection of its own, giving the rows.
-fn query(url: &str, sql: &str, params: Vec<jadpo_runtime::SqlValue>) -> Vec<jadpo_runtime::Row> {
+pub(super) fn query(
+    url: &str,
+    sql: &str,
+    params: Vec<jadpo_runtime::SqlValue>,
+) -> Vec<jadpo_runtime::Row> {
     use jadpo_runtime::Database as _;
     let runtime = jadpo_host_native::Runtime::new().expect("a runtime");
     let store = jadpo_host_native::postgres(url).expect("a store");

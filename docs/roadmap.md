@@ -387,19 +387,7 @@ work below (Richard, 2026-11-08).
      when a run walks a provider's list for an organisation through its
      grant on both executors.
      Rows: area 11, "OAuth grants".
-   - [ ] **K14 Keeping a streamed prompt's calls** `opus · high`
-     **needs a maintainer** to decide when a stream's call is written, since
-     the route reads the stream after its action has ended: area 21,
-     "Keeping prompts and answers" and the notes' "A streamed prompt in
-     `keep_content:`". `keep_content:` listing a prompt `ai.stream` asks.
-     Done when a streamed answer is kept as a whole one is, on both
-     executors.
-     Recommended: write the kept call in a transaction of its own once the
-     stream ends, holding what was streamed and how it ended (finished, cut
-     off by the client, failed), retried as a delivery is, and leave the
-     budget charged when the stream opens, as now.
-     Rows: area 21, "Keeping a streamed prompt's calls"; area 19, "The rest
-     of geospatial and AI".
+   - [x] **K14 Keeping a streamed prompt's calls**: [Keeping prompts and answers](language/21-ai.md#keeping-prompts-and-answers), the decision of 2026-12-12 in [area 21's notes](language/notes/21-ai.md), and compiler-runtime, "Kept prompts and answers".
    - [ ] **C7 Image variants** `opus · high`, when an app needs them: area
      16, "Image variants and scanning". `variants: { thumb: 200x200 }` on a
      `File` field, made by the runtime over any store, an image's pixel
@@ -513,25 +501,24 @@ work below (Richard, 2026-11-08).
      tools. Done when an agent calls a golden todo action as an MCP tool,
      under policy.
      Rows: area 7, "Actions as tools for agents".
-   - [ ] **Q20 The D1 driver** `opus · xhigh` **needs a maintainer** to
-     decide how D1 runs off Cloudflare: area 5, "Stores" and "Actions on
-     D1"; area 14, "`jadpo sql`" and "`jadpo migrate`". `Driver.d1`,
-     SQLite's SQL and migrations, the row version column each entity's table
-     keeps, and `jadpo sql` for SQLite. Done when the golden todo's reads
-     and single writes run on D1 under workerd and on the local form.
-     Recommended: `Driver.d1` names a Workers D1 binding and runs only in a
-     Workers deployable; `jadpo dev`, `jadpo test` and the interpreter run
-     it on a local SQLite file with the same SQL and migrations, as
-     Wrangler's local D1 does; a native deployable naming one is refused
-     when compiling.
-     Rows: area 5, "D1"; area 14, "Commands".
-   - [ ] **Q20b Actions on D1** `opus · xhigh` after Q20: area 5, "Actions
+   - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
+   - [ ] **Q20b Actions on D1** `opus · xhigh` **needs a maintainer** to
+     decide how `jadpo migrate apply` reaches a D1 database on Cloudflare.
+     Recommended: through Cloudflare's D1 HTTP API, with the account and
+     token Wrangler reads (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`)
+     and the database id `JADPO_D1_<binding>` gives `jadpo build`.
+     Area 5, "Actions
      on D1"; area 6, "All-or-nothing actions and concurrent changes". An
      action's reads first, then its writes, its callees', its outbox and its
      deliveries as one batch, each write checked against the row version it
      read and a mismatch failing the batch whole, a conflict rerunning the
      action within its three attempts, and `jadpo check` refusing, for D1
-     only, an action whose writes can't all wait until the end. Done when
+     only, an action whose writes can't all wait until the end. Also what
+     Q20 left: the response kept for a request's `Idempotency-Key` in the
+     same batch, `jadpo check` refusing a statement SQLite has no form of,
+     a migration on D1 that makes a table again, runs a backfill or checks
+     a rule across fields or a decimal's bounds, and `jadpo migrate apply`
+     and `status` against Cloudflare's D1. Done when
      the golden todo passes on D1 under workerd.
      Rows: area 5, "D1".
 7. A versioned application contract for frontend clients: a public contract
