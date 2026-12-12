@@ -201,6 +201,84 @@ Not scheduled: a way to write a query the language can't express. Richard
 will work through it and other solutions later; don't design or build one
 until then.
 
+## What building an app on 0.7.0 found
+
+Richard, 2026-12-12: gaps found while building an offline-first app with
+web, iOS, Android and desktop clients. Taken in this order, before the
+chunks below.
+
+- [ ] **F5 Two small fixes** `sonnet · high`: a sign-in send limit
+  (area 8, the magic-link table's `resend_after:` and `codes_per_hour:`)
+  follows `jadpo test`'s clock (area 13, "Controlling time"), so a test
+  that signs in twice advances the clock instead of waiting; and `order:`
+  by a `Uuid` is allowed, as `query.order_field` and area 6, "Order and
+  pages", already say (`<` and `>` on a `Uuid` stay refused). Done when a
+  test signs in twice with no wait and a query ordered by a `Uuid` field
+  runs on both executors and PostgreSQL.
+- [ ] **F1 Calls from another origin** `opus · high`: area 7 and area 8,
+  "`browser_session`". An API's `allowed_origins:` lists the origins a
+  browser may call it from; Jadpo answers preflight requests and sends
+  the CORS headers, with `Vary: Origin`, only to a listed origin, and
+  never a wildcard with credentials. The `browser_session` cookie stays
+  `SameSite=Strict`: an origin on the same site (`app.example.com` calling
+  `api.example.com`) sends it; an origin on another site (a desktop
+  webview's `tauri://localhost`) signs in with a token instead, and
+  `jadpo check` says so when it lists one with `browser_session` as the
+  only sign-in. Record the setting's exact shape on area 7. Done when a
+  same-site page signed in by cookie, and a cross-site origin with a
+  token, each call the API from a browser test, and an unlisted origin
+  gets no CORS headers.
+- [ ] **F2 An id the caller supplies** `opus · xhigh`: reopens area 5's
+  notes, "Identity" question 1, for offline-first clients that must know
+  a new record's id before they reach the server. An entity opts in; the
+  id is a UUID v7, refused when its time is far in the future (record the
+  window); a taken id fails as a conflict, the same failure whether the
+  row is in this tenant or another, so it reveals nothing; generated ids
+  stay the default. Update area 5, area 6 and their notes. Done when a
+  record created with a supplied id is then updated by that id, and a
+  second create with the same id is refused, on both executors.
+- [ ] **F3 Joining by an invitation** `opus · high`: decided by Richard
+  on 2026-12-12, since no area page said how someone who isn't a member
+  joins a tenant: an `invitation:` section on an app-written entity, as
+  `membership:` is, naming its scope, a unique hashed token, a role and an
+  expiry, and a generated `<Entity>.redeem(token)` that deletes the
+  matching unexpired invitation and lets the caller's membership with its
+  role join, with the same failure for a wrong, used or expired token.
+  Record it on area 9, "Founding a tenant", and area 8, "Starting and
+  ending a session". The entity, its routes, the link or code and the
+  email stay the app's, written in a guide. Done when the guide's code
+  passes `jadpo test` on both executors, including an expired, a used and
+  a wrong-tenant invitation.
+- [ ] **F4 A generated TypeScript client** `opus · xhigh` **needs a
+  maintainer** to approve the design first: the first chunk of item 7
+  below. The app's public contract as the compiler derives it, and a
+  TypeScript client generated from it (types for inputs, outputs and
+  failures, one function per route, sign-in by cookie or token), with a
+  React example. Done when the golden todo's web client is written
+  against the generated client and its tests pass.
+- [ ] **F6 Readers chosen per record** `opus · xhigh` **needs a
+  maintainer** to approve the design first: area 9, "Grants" and "How
+  roles combine". Grants only add up, so an app can't say "everyone in
+  the household, unless this list is private, then only the people it
+  names", nor give an item that sits on several lists the readers of all
+  of them. Design, for approval: a role grant that holds only when the
+  record's own fields say so; a grant naming a list of accounts the record
+  holds; and readers reached through a link to other records (an item's
+  lists), without copying readers onto each record. Proved as every grant
+  is (what reaches an output, a stored copy, a query's `where:`), on both
+  executors and in the SQL a read becomes. Done when a list shared with
+  chosen people, and an item on two such lists, are read only by the
+  people they name, in a test on PostgreSQL.
+- [ ] **F7 Pointing to the right name** `sonnet · high`: when a name isn't
+  declared but a standard operation means the same (`list.length` for
+  `list.count`), `semantic.unknown_name` says which, from a list of the
+  common names from other languages kept beside the standard library
+  (area 19), and Jadpo keeps one name per operation. And the warning that
+  a driver connection keeps a person's data after erasure (area 15,
+  "Erasure at providers") names the acceptance that allows it,
+  `ErasureNotPossible.data_stays`. Done when both show in `jadpo check`'s
+  output and their error pages' examples.
+
 ## The public registry
 
 The registry at jadpo.dev ([External services](language/11-integrations.md#the-public-registry)).
