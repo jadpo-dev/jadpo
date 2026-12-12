@@ -363,6 +363,8 @@ async fn embedded(
                 input: sent_input,
             }),
             log: Some(logged),
+            // A model's provider is never sent trace context.
+            trace_context: false,
         };
         let sent = crate::outside::send(ctx, &call.clone().with_request(request), sending)
             .await

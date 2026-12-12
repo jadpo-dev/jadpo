@@ -172,7 +172,8 @@ fn named(span: &Span, invocation: &Invocation<'_>) -> (&'static str, String, u8)
 }
 
 /// `invocation`'s trace: its root span, then a span for each of its
-/// spans, nested as they ran, each with an id from `id`.
+/// spans, nested as they ran, each with an id from `id`, or the one its
+/// call's `traceparent` named it by.
 pub fn traces(
     resource_of: &Resource,
     invocation: &Invocation<'_>,
@@ -233,7 +234,13 @@ pub fn traces(
             _ => start,
         }
     };
-    let ids: Vec<String> = invocation.spans.iter().map(|_| hex(&id())).collect();
+    // A call that sent `traceparent` keeps the id it named itself by
+    // (chunk O8), so the trusted host's spans nest under it.
+    let ids: Vec<String> = invocation
+        .spans
+        .iter()
+        .map(|span| hex(&span.sent_as.unwrap_or_else(&mut *id)))
+        .collect();
     for (place, span) in invocation.spans.iter().enumerate() {
         let (kind, name, span_kind) = named(span, invocation);
         let parent = span
