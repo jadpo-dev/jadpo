@@ -45,6 +45,13 @@ pub struct Rules {
     /// how its vectors are compared, by `ai.distance` and its index;
     /// cosine when no type in its chain says.
     pub distance: Option<VectorDistance>,
+    /// `countries:` on a `PhoneNumber` type (area 19, "Phone numbers";
+    /// chunk T10): the regions its numbers may be from, each a `Country`
+    /// variant as written (`gb`), matched on `phones.region`.
+    pub countries: Option<Vec<String>>,
+    /// `kinds:` on a `PhoneNumber` type: the `PhoneKind` variants its
+    /// numbers may be, matched on `phones.kind`.
+    pub kinds: Option<Vec<String>>,
     /// The standard type held as text whose own check the text passes
     /// (area 19, "Groups with the baseline only"): its pattern and its
     /// named validator, an IBAN's mod-97, broken as `format`, as an
@@ -86,6 +93,11 @@ pub enum RuleKey {
     /// A vector of another length than its type's `dimensions:` (area
     /// 19, chunk 5.5s2).
     Dimensions,
+    /// A phone number from a region its type's `countries:` doesn't list
+    /// (area 19, "Phone numbers"; chunk T10).
+    Countries,
+    /// A phone number of a kind its type's `kinds:` doesn't list.
+    Kinds,
     /// A vector of zeros of a type compared by cosine, which has no
     /// direction to compare (area 21, chunk 5.8c): named for `distance:`,
     /// whose default is cosine.
@@ -194,7 +206,7 @@ impl RuleKey {
     /// Every key: a type's rules in the order its block lists them, then
     /// the conditions a temporal operation can fail on, each named by the
     /// option that would settle it.
-    pub const ALL: [RuleKey; 34] = [
+    pub const ALL: [RuleKey; 36] = [
         RuleKey::Min,
         RuleKey::Max,
         RuleKey::MinLength,
@@ -207,6 +219,8 @@ impl RuleKey {
         RuleKey::From,
         RuleKey::To,
         RuleKey::Dimensions,
+        RuleKey::Countries,
+        RuleKey::Kinds,
         RuleKey::Distance,
         RuleKey::Dst,
         RuleKey::InvalidDay,
@@ -246,6 +260,8 @@ impl RuleKey {
             RuleKey::From => "from",
             RuleKey::To => "to",
             RuleKey::Dimensions => "dimensions",
+            RuleKey::Countries => "countries",
+            RuleKey::Kinds => "kinds",
             RuleKey::Distance => "distance",
             RuleKey::Dst => "dst",
             RuleKey::InvalidDay => "invalid_day",
@@ -621,6 +637,46 @@ impl Rules {
                 format!("isn't a valid `{name}`")
             };
             return broken(RuleKey::Format, name.to_string(), why);
+        }
+        self.check_phone(text)
+    }
+
+    /// A phone number against its type's `countries:` and `kinds:` (area
+    /// 19, "Phone numbers"; chunk T10). What is broken names the rule,
+    /// never the number or what was found in it, since a number is
+    /// personal data. Text that isn't a valid number breaks neither: the
+    /// number's own check refuses it as `format` first.
+    pub fn check_phone(&self, text: &str) -> Result<(), Broken> {
+        use crate::standard::phones;
+        let listed = |values: &[String], host: &str| {
+            let written: Vec<String> = values.iter().map(|v| format!("{host}.{v}")).collect();
+            format!("[{}]", written.join(", "))
+        };
+        if self.countries.is_none() && self.kinds.is_none() || !phones::is_valid(text) {
+            return Ok(());
+        }
+        if let Some(countries) = &self.countries {
+            let region = phones::region_code(text).map(str::to_ascii_lowercase);
+            if !region.is_some_and(|region| countries.contains(&region)) {
+                return broken(
+                    RuleKey::Countries,
+                    format!(
+                        "countries: {}",
+                        listed(countries, crate::standard::places::COUNTRY)
+                    ),
+                    "is from a region its type's `countries:` doesn't list".into(),
+                );
+            }
+        }
+        if let Some(kinds) = &self.kinds {
+            let kind = phones::kind(text);
+            if !kind.is_some_and(|kind| kinds.iter().any(|listed| listed == kind)) {
+                return broken(
+                    RuleKey::Kinds,
+                    format!("kinds: {}", listed(kinds, phones::PHONE_KIND)),
+                    "is of a kind its type's `kinds:` doesn't list".into(),
+                );
+            }
         }
         Ok(())
     }

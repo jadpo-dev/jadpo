@@ -17,8 +17,7 @@ to see what it does to your app, such as who can now read which data,
 before you read it line by line. This page covers both: where errors
 point, how to see what a request did and why, and how to review a change.
 
-The command line, the developer console and the agent tools (MCP) all show
-the same evidence. The compiler and the runtime record that evidence, and
+The command line and the developer console show the same evidence. The compiler and the runtime record that evidence, and
 each view only displays it. If the console shows why a caller was refused,
 that's because the compiler and the runtime recorded the reason, not
 because the console worked it out.
@@ -26,7 +25,7 @@ because the console worked it out.
 | Tool | What it does |
 |---|---|
 | Errors point at `.jadpo` | Always a `.jadpo` file and line, in development and production |
-| Production incidents | `jadpo incident` names the line in the build that failed, then where that code is now |
+| Production incidents | `jadpo incident` names the line in the build that failed, then where that code is now; `jadpo incidents` lists a deployment's recent failures (not built yet) |
 | Breakpoints | Not offered |
 | Why the language decided something | `jadpo why` |
 | What a request did | The request timeline in `jadpo dev`; `jadpo trace <request id>` |
@@ -35,7 +34,7 @@ because the console worked it out.
 | Traces, metrics and logs in development | `jadpo traces`, `jadpo metrics`, `jadpo logs`, with filters, `--follow` and `--json` |
 | Failing request to test | `jadpo test new --from <request id>` |
 | Run a query or action | `jadpo call <name> --as <user>` |
-| Developer console and MCP | A local web page and read-only agent tools over the same evidence |
+| Developer console | A local web page over the same evidence |
 | Reviewing a change | A report with behaviour first, and a static web view of it |
 | JSON for agents | Every command and view ([Tools for agents](14-tooling.md#tools-for-agents)) |
 | Coverage by path | Tests and production compared path by path |
@@ -265,6 +264,31 @@ The log text comes from production, so `jadpo incident` reads it as
 untrusted: nothing in it is run or followed, and only values of the form
 the runtime writes, such as a build id, a commit or a `.jadpo` file and
 line, are kept from it.
+
+### A deployment's recent failures: `jadpo incidents`
+
+Not built yet. Today you copy an event out of your platform's logs and give
+it to `jadpo incident`.
+
+`jadpo incidents` fetches a deployment's recent failures for you:
+
+```text
+jadpo incidents --workers <program> [--since <duration>]
+```
+
+It reads the deployment's `operation.failed` and `failure.rejected` events
+from the last `--since` (an hour unless you say), and lists them grouped by
+where they happened, as `jadpo incident` groups the events it is given. Each
+group names the `jadpo incident` command that explains it and the
+`jadpo test new --from-event` command that captures it as a test. `--json`
+writes the same as one document.
+
+On Workers it reads Cloudflare's Workers Logs through Cloudflare's API,
+`POST /accounts/{account_id}/workers/observability/telemetry/query`, with
+an API token you create that can only read them (Workers Observability
+Read) and give it as a setting. The events come from production, so they
+are read as untrusted, as `jadpo incident` reads them. Where a native
+deployment's failures are read from is still to be decided.
 
 ## Breakpoints and stepping
 <!-- topic: breakpoints-and-stepping -->
@@ -909,15 +933,15 @@ Every call is recorded in the timeline, under a request id of its own,
 so `jadpo trace` and `jadpo why` work on it. What a committed action
 emits is delivered before the command ends.
 
-## The developer console and MCP
-<!-- topic: the-developer-console-and-mcp -->
+## The developer console and the application graph
+<!-- topic: the-developer-console (was the-developer-console-and-mcp) -->
 
-The same evidence is also there as a web page, and as tools for an agent
-that can't run commands. An agent that can run commands, such as Claude
-Code, Codex or Cursor, uses `jadpo` with `--json`, and `jadpo help --json`
-for the command reference. That is enough for building an app.
+The same evidence is also there as a web page. Your coding agent, such as
+Claude Code, Codex or Cursor, uses `jadpo` with `--json`, and `jadpo help
+--json` for the command reference, so it reads exactly what the page
+shows. Jadpo has no MCP server for its own tools.
 
-### The developer console
+### What the console shows
 
 `jadpo dev` serves a local page on its own port. It shows recent requests
 and their timelines, errors grouped by place, slow routes and queries,
@@ -938,19 +962,6 @@ The application graph is the compiler's call graph: route → action → query
 level at a time, with each node linked to its source and its `///`
 description. In `jadpo dev`, nodes are coloured by recent traffic, failures
 and time spent, and a request you select lights up its path.
-
-### The MCP server
-
-`jadpo mcp`, not built yet, gives an agent the same evidence as read-only
-tools: `trace`,
-`why`, `incident`, `impact`, `sql`, `routes`, the reports and the graph.
-It is for agents with no shell, mostly investigating production from a
-chat or a hosted tool.
-
-It can't write data, retry deliveries or edit code; a person or an agent
-runs commands for those, deliberately. It is generated from the same
-command reference as `jadpo`, so the two always match. It is protected by
-your app's own OAuth ([Sign-in and identity](08-identity.md)).
 
 ### Production monitoring
 
@@ -1342,14 +1353,13 @@ counts, a route's `requests`.
 Every command on this page takes `--json`
 ([Tools for agents](14-tooling.md#tools-for-agents)), and each kind of
 evidence has one versioned schema: the fault event, the request timeline,
-`why` answers, the graph and the review report. The console and the MCP
-server read those same files, so an agent never has to scrape text meant
-for people.
+`why` answers, the graph and the review report. The console reads those
+same files, so an agent never has to scrape text meant for people.
 
 That evidence is what other tools can rely on: `.jadpo` locations, the
 build and commit on every event, these schemas, and the commands `why`,
-`trace`, `call` and `test new --from`. The console, the MCP server and the
-review web view are built on top of it.
+`trace`, `call` and `test new --from`. The console and the review web
+view are built on top of it.
 
 ### Values in reports
 
@@ -1382,7 +1392,8 @@ personal value in a report follows the rules for
 | Mapped `.jadpo` stacks and `jadpo incident` | Built: every fault a request logs names its `.jadpo` frames and its route's, on native and WebAssembly, the runtime's own as `runtime: <component>`, and a panic is `runtime.panicked`, never its message; `jadpo incident`, given a file, `-` or pasted text, finds the events in log text, rebuilds each commit once into `build/incident/<commit>.json`, with the release of Jadpo that made the build, fetched and checked as the launcher fetches a pinned release, checks the build id, shows the line and the lines around it, follows the declaration by its stable identity, or says it changed, was removed or was split, and draws the event's path against the build as `jadpo path` draws it. |
 | `jadpo test new --from` and `--from-event` | Built: `jadpo dev` keeps each request a route ran whole in `build/dev/requests.jsonl`, the last 500, readable by its owner alone; `jadpo test new --from <request id>` writes a route test beside the route with its clock, the caller and the records its reads gave as fixtures made through their builders, the fields a read left out filled from the local database, personal fields given generated values, its provider calls' answers as `fakes:`, and its observed status and code asserted; `--from-event <file>` writes the same from a `failure.rejected` or `operation.failed` event, without fixtures. |
 | `jadpo dev grants add` | Built: a fake OAuth grant for an owner in the database a running `jadpo dev` serves, sealed with the grants' key, acting only with faked calls ("Fake OAuth grants"). |
-| The developer console, MCP (`jadpo mcp`) and the review web view | Not built yet. |
+| The developer console and the review web view | Not built yet. |
+| `jadpo incidents` | Not built yet: listing a deployment's recent failures, read from its platform's logs ([A deployment's recent failures](#a-deployments-recent-failures-jadpo-incidents)). |
 | `jadpo traces`, `metrics` and `logs` | Built: what `jadpo dev` keeps of each request's telemetry, filtered by route, action, domain, failure, slowness, request and path, and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). |
 | Path coverage in `jadpo test` | Built: the footer counts the paths the run's tests took, `--full` lists each under its route with how it was answered, the tests that took it and its key, and `--json` gives the same; with `--production`, production path counts as an input, the paths production took that no test takes and those it hasn't used for 90 days. |
 | Recording failing requests and `jadpo replay` | Built: `JADPO_RECORD_FAILING_REQUESTS=true` logs each failing request as `request.recorded`, its personal data as keyed hashes, from either executor on a native server or on Workers; `jadpo replay` reads it from a log file or standard input and runs it as a route test it never saves, on a throwaway database with fakes, its clock and random bytes, and compares the status, code and path. |

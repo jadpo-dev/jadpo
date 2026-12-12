@@ -415,6 +415,8 @@ fn every_query_shape_matches_its_golden_sql() {
             PurgeKind::FieldRetention(field) => format!("{entity}_{field}_retention"),
             PurgeKind::Audit => format!("{entity}_audit_retention"),
             PurgeKind::AuditField(field) => format!("{entity}_{field}_audit_retention"),
+            PurgeKind::EventField(field) => format!("{entity}_{field}_outbox_retention"),
+            PurgeKind::ParkedField(field) => format!("{entity}_{field}_parked_retention"),
         };
         written.push((name, purge(plan)));
     }

@@ -19,6 +19,7 @@ pub mod audit;
 pub mod backfill;
 mod columns;
 pub mod entity_rules;
+pub mod event_retention;
 pub mod held;
 
 pub use columns::system_table;
@@ -1665,6 +1666,7 @@ impl Reader<'_> {
     ) {
         let lookup = self.lookup;
         let settings = |name: &str| lookup.setting(name).cloned();
+        let holder = retention::Holder::entity(entity);
         for (field, key_span, member) in std::mem::take(&mut self.retentions) {
             let Some(at) = entity.fields.iter().position(|f| f.name == field) else {
                 continue;
@@ -1673,7 +1675,7 @@ impl Reader<'_> {
                 lookup,
                 &settings,
                 path,
-                entity,
+                &holder,
                 retention::On::Field(&field),
                 &member,
                 &key_span,
@@ -1696,7 +1698,7 @@ impl Reader<'_> {
                 lookup,
                 &settings,
                 path,
-                entity,
+                &holder,
                 retention::On::Entity,
                 &member,
                 &key_span,

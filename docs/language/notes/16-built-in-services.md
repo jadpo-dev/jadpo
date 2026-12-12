@@ -256,7 +256,7 @@ decided 2026-11-11, Richard accepting the recommendation to keep each.
 | Loop and recursion rule for path numbering | 3 | Path IDs |
 | Stable identity for branches as well as declarations | 5 | Path IDs |
 | Loosened thresholds need an acceptance: `ThresholdChange.raised`, `removed` and `lowered` | 18 | Monitoring thresholds |
-| `jadpo path`; path IDs in `jadpo trace` and `incident`; agent-proposed thresholds through MCP | 17 | Path IDs; Monitoring thresholds |
+| `jadpo path`; path IDs in `jadpo trace` and `incident`; agent-proposed thresholds through the command line's JSON | 17 | Path IDs; Monitoring thresholds |
 | `FileContents`, `Document` and the batch types; `store.read`; `5%` in `free_space_floor:` | 2 | Files; Documents |
 | The batch helpers (`csv.read`, `csv.write` ...), the outbox feeding search engines, `receiving` and `publishing` | 12 | Files; Search; Outgoing webhooks |
 | Faked capabilities: `bot_check_failed`, the documents placeholder PDF, PostgreSQL search in tests | 13 | Search; Bot protection; Documents |

@@ -461,6 +461,16 @@ pub enum PurgeKind {
     /// history, blanked where the `since:` each was kept under is older
     /// than its `after:`.
     AuditField(String),
+    /// A field's `retention:` on an event or an email, the field by name
+    /// (area 15, "On a field"; chunk P13): its value, replaced with JSON
+    /// `null`, which a delivery reads as `none`, in each outbox row of the
+    /// event whose `since:` field is older than its `after:`; the row
+    /// stays.
+    EventField(String),
+    /// The same field in the queue messages parked for an operator as that
+    /// event (area 12, "Queues, through `receiving`"), where the body is a
+    /// JSON object whose `since:` reads as a time.
+    ParkedField(String),
 }
 
 /// How many rows one batch of the field key's re-seal rewrites (area 15,
@@ -512,7 +522,7 @@ pub const KEY_PROBE: u32 = 1_000;
 /// runs (area 12).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PurgePlan {
-    /// The entity's name.
+    /// The entity's name, or an event's or an email's identity (chunk P13).
     pub entity: String,
     pub kind: PurgeKind,
     pub store: String,
@@ -522,6 +532,10 @@ pub struct PurgePlan {
     /// no `restricted` reference holds; for [`PurgeKind::Retention`], a
     /// `DELETE` of records whose `since:` is before the cutoff, with the
     /// sign-in state of someone who signs in; for
+    /// [`PurgeKind::EventField`] and [`PurgeKind::ParkedField`], an
+    /// `UPDATE` replacing the field's value with JSON `null` in the outbox
+    /// rows, or the parked messages, of the event whose `since:` is before
+    /// the cutoff; for
     /// [`PurgeKind::FieldRetention`], an `UPDATE` clearing the field where
     /// it holds a value and `since:` is before the cutoff, setting every
     /// `Generated.on_change` field to the run's time, and on an audited
@@ -558,6 +572,15 @@ impl PurgePlan {
             PurgeKind::Audit => format!("the retention of `{}`'s history", self.entity),
             PurgeKind::AuditField(field) => {
                 format!("the retention of `{}.{field}` in its history", self.entity)
+            }
+            PurgeKind::EventField(field) => {
+                format!("the retention of `{}.{field}` in the outbox", self.entity)
+            }
+            PurgeKind::ParkedField(field) => {
+                format!(
+                    "the retention of `{}.{field}` in parked messages",
+                    self.entity
+                )
             }
         }
     }

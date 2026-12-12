@@ -2749,7 +2749,7 @@ reference to Ada reads `<erased>`, as her name's hash does in a deployed app;
 its stars stay as they were.
 
 A copy of an entry already sent as `AuditEntryRecorded` keeps what it held,
-as every event does
+as an event does whose field has no retention of its own
 ([When it runs](15-personal-data.md#when-it-runs)).
 
 ## Telemetry
@@ -4079,8 +4079,8 @@ value's way through the code has its own series ([Where path IDs
 go](#where-path-ids-go)).
 
 Not built yet: starting values worked out from production, and an agent
-proposing changes from what it observes through the MCP
-server ([The developer console and MCP](17-debugging-and-review.md#the-developer-console-and-mcp)).
+proposing changes from production's values through `jadpo`'s `--json`
+commands.
 
 ## Email
 <!-- topic: email -->
@@ -4709,6 +4709,12 @@ The personal-data report lists the mail connection as receiving every
 marked field a mail carries. A mail package that declares an `erasure:`
 operation is called when a person is erased
 ([Erasure at providers](15-personal-data.md#erasure-at-providers)).
+
+An email's field may have a `retention:` of its own, `since:` naming one
+of the email's `Instant` fields. Once its time is up the value is
+replaced with `none` in the email's outbox row, which still says the
+email was sent or is waiting, so a send after that renders without it
+([On an event's or an email's field](15-personal-data.md#on-an-events-or-an-emails-field)).
 
 ## The SMTP driver
 <!-- topic: the-smtp-driver -->
@@ -7684,7 +7690,7 @@ call log never sees it.
 or on one the system chooses when that is taken. Its address is on the
 ready screen once the app sends mail, and it answers only requests
 addressed to `localhost`. The page is read-only, as the console is
-([The developer console and MCP](17-debugging-and-review.md#the-developer-console-and-mcp)).
+([The developer console](17-debugging-and-review.md#the-developer-console-and-the-application-graph)).
 
 It lists the mail newest first. The mail you choose is shown with its
 HTML in a sandboxed frame on white, its links opening a new tab, then
@@ -9018,7 +9024,7 @@ The errors this page describes are built with the feature they belong to.
 | Outgoing webhooks | Built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on each entity whose `webhooks:` lists them, the records of any number of entities each receiving only their own events, each address with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). |
 | The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, and from a Worker's cron, which tests run under workerd; schedule runs and deliveries as spans of their own, with their durations, failures and lateness, the tick's metrics of skipped ticks, the queue of deliveries waiting and unfinished records, and the alerts' log events, natively and from a Worker; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). A `traceparent` on each call through a connection `trusted_callers:` names, naming the call's span, so one Jadpo app's request continues as one trace through another that trusts it, and none to any other provider ([Jadpo's own calls to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts)). Not built yet: telemetry in the developer console. |
 | Path IDs | Built: each request a route or a webhook answers carries its `path` and `path_key`, on its root span, its duration's metric, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)); path coverage and production path counts in `jadpo test`, and production counts and query cost in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |
-| Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through MCP. |
+| Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through the command line's JSON. |
 
 ## Errors
 

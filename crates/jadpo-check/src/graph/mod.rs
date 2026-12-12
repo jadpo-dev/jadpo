@@ -398,7 +398,14 @@ pub fn graph(db: &dyn Db, project: Project) -> Arc<Graph> {
             model.key.as_str(),
             &model.every_ms.to_string(),
         ]));
-        let entity = registry.key(Kind::Entity, entity, None);
+        // An event's or an email's is under its type (chunk P13).
+        let entity = match crate::data::event_retention::event_retentions(db, project)
+            .iter()
+            .find(|found| found.target() == entity)
+        {
+            Some(found) => found.key.clone(),
+            None => registry.key(Kind::Entity, entity, None),
+        };
         node.parent = Some(entity.clone());
         node.detail = jadpo_graph::Detail::Schedule {
             every_ms: model.every_ms,
@@ -647,6 +654,58 @@ pub fn retention_nodes(db: &dyn Db, project: Project) -> Vec<Node> {
             node.detail = jadpo_graph::Detail::Audit { kept };
             out.push(node);
         }
+    }
+    // Each event's or email's field's (chunk P13), under its field, keyed
+    // by the type's and the field's born names.
+    for found in crate::data::event_retention::event_retentions(db, project).iter() {
+        let Some(file) = crate::lookups::file_at(
+            db,
+            project,
+            crate::lookups::Name::new(db, found.path.clone()),
+        ) else {
+            continue;
+        };
+        let lines = LineIndex::new(file.text(db));
+        let field_born = found
+            .field_key
+            .name()
+            .rsplit('.')
+            .next()
+            .unwrap_or(&found.field)
+            .to_string();
+        let key = Key::new(
+            Kind::Retention,
+            &format!("{}.{field_born}", found.key.name()),
+        );
+        let mut node = Node::new(
+            key.clone(),
+            Kind::Retention,
+            format!("{}.{}", found.host, found.field),
+        );
+        let span = &found.span;
+        let last = span.end.saturating_sub(1).max(span.start);
+        node.place = Some(jadpo_graph::Place {
+            file: span.path.clone(),
+            start: span.start,
+            end: span.end,
+            lines: (lines.line(span.start), lines.line(last)),
+        });
+        node.domain = jadpo_db::location(db, project, file)
+            .ownership
+            .domain()
+            .map(str::to_string);
+        let shown = found.retention.shown();
+        node.digest = Some(jadpo_graph::Digest::of([
+            key.as_str(),
+            shown.as_str(),
+            "clears",
+        ]));
+        node.parent = Some(found.field_key.clone());
+        node.detail = jadpo_graph::Detail::Retention {
+            retention: shown,
+            clears: true,
+        };
+        out.push(node);
     }
     out
 }

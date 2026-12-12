@@ -77,7 +77,7 @@ PRIMER_NOT_BUILT = (
     ('04-failures', 'Logging', 'failure logging'),
     ('08-identity', '`Driver.apple`', 'sign-in with Apple or your own OAuth provider'),
     ('08-identity', 'OAuth grants', 'OAuth grants'),
-    ('17-debugging-and-review', 'The developer console', 'the developer console and MCP'),
+    ('17-debugging-and-review', 'The developer console', 'the developer console'),
     ('13-testing', 'Data builders', 'data builders and `assert emitted` in tests'),
     ('16-built-in-services', 'Documents', 'documents'),
 )

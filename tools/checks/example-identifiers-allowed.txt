@@ -712,3 +712,8 @@ data
 # `cast_sign_loss` lints
 restarted
 loss
+
+# Ordinary English, and libphonenumber's number type `MOBILE`, which
+# `PhoneKind` names, beside area 19's phone example, whose customer typed a
+# mobile number (chunk T10)
+mobile
