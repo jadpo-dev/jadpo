@@ -505,8 +505,7 @@ pub(crate) fn connection_plan(
         // in `telemetry: { trusted_callers: }` (area 16; chunk O8).
         trace_context: jadpo_check::telemetry::section(db, project)
             .trusted_callers
-            .iter()
-            .any(|trusted| *trusted == connection.name),
+            .contains(&connection.name),
         headers: reach.headers.clone(),
         protocol: match reach.protocol.as_deref() {
             Some("aws_json") => Protocol::AwsJson,

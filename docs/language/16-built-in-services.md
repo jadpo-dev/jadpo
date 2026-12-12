@@ -3059,8 +3059,8 @@ type ServiceTaken = Failure {
 
 ```jadpo check project=trace-context file=domains/accounts/actions/add_service.jadpo hidden
 use accounts/entities { Service }
-use accounts/failures { ServiceTaken }
 use accounts/types { ServiceName, ServiceStatus }
+use accounts/failures { ServiceTaken }
 
 /// Adds another app of the installation, and gives it its first key.
 action add_service(name: ServiceName) fails ServiceTaken -> ServiceKey {
@@ -3117,36 +3117,36 @@ continues the trace beneath it once it trusts the caller in turn. One
 list says both: which apps' calls this app continues, and which apps it
 calls with its trace.
 
-Here the `orders` app calls the accounts app above, through a package
-made from its API ([Packages from other Jadpo apps](11-integrations.md#packages-from-other-jadpo-apps)),
-signed in with the key the accounts app gave it. Each list names the
-other app, so an `orders` request's trace continues through the accounts
-app as one trace:
+Here the `orders` app calls the app above, `invoicing`, through a
+package made from its API ([Packages from other Jadpo apps](11-integrations.md#packages-from-other-jadpo-apps)),
+signed in with the key `invoicing` gave it. Each list names the other
+app, so an `orders` request's trace continues through `invoicing` as one
+trace:
 
 ```jadpo check project=trace-orders file=app.jadpo
 application {
     connections: {
-        accounts: {
-            package: Accounts.v1
+        invoicing: {
+            package: Invoicing.v1
             domains: [ordering]
-            host: config.accounts_url
-            credential: config.accounts_service_key
+            host: config.invoicing_url
+            credential: config.invoicing_service_key
         }
     }
     telemetry: {
-        trusted_callers: ["accounts"]
+        trusted_callers: ["invoicing"]
     }
 }
 ```
 
 ```jadpo check project=trace-orders file=config.jadpo hidden
 config {
-    /// Where the accounts app's API is.
-    accounts_url: Url
-    /// The key the accounts app gave this one.
-    accounts_service_key: Text {
+    /// The key the invoicing app gave this one.
+    invoicing_service_key: Text {
         secret: true
     }
+    /// Where the invoicing app's API is.
+    invoicing_url: Url
 }
 ```
 
@@ -3161,19 +3161,19 @@ policy {
 ```
 
 ```jadpo check project=trace-orders file=domains/ordering/failures/account_missing.jadpo hidden
-/// The accounts app doesn't know this one.
+/// The invoicing app doesn't know this one.
 type AccountMissing = Failure {
     kind: FailureKind.not_found
 }
 ```
 
 ```jadpo check project=trace-orders file=domains/ordering/actions/check_account.jadpo hidden
-use app { accounts }
+use app { invoicing }
 use ordering/failures { AccountMissing }
 
-/// Asks the accounts app whether it knows this one.
+/// Asks the invoicing app whether it knows this one.
 action check_account() fails AccountMissing -> Unit {
-    attempt accounts.me.list() {
+    attempt invoicing.me.list() {
         service_not_found: AccountMissing
     }
 }
@@ -3186,7 +3186,7 @@ use ordering/actions { check_account }
 routes AccountChecks {
     prefix: /account-checks
 
-    /// Asks the accounts app what it knows of this one.
+    /// Asks the invoicing app what it knows of this one.
     POST / {
         authentication: RouteAuthentication.none
         status: SuccessStatus.no_content
@@ -3195,28 +3195,28 @@ routes AccountChecks {
 }
 ```
 
-```jadpo check project=trace-orders file=packages/accounts/v1/package.jadpo hidden
-/// accounts, imported from its OpenAPI document.
-package Accounts.v1 {
+```jadpo check project=trace-orders file=packages/invoicing/v1/package.jadpo hidden
+/// invoicing, imported from its OpenAPI document.
+package Invoicing.v1 {
     licence: Licence.proprietary
     jadpo: "1.0"
 }
 ```
 
-```jadpo check project=trace-orders file=packages/accounts/v1/provider.jadpo hidden
-/// How accounts is reached and called.
+```jadpo check project=trace-orders file=packages/invoicing/v1/provider.jadpo hidden
+/// How invoicing is reached and called.
 provider {
     protocol: Protocol.json_http
     credential: CredentialScheme.bearer
     error_code: "error.code"
     imported: {
-        file: "../accounts"
-        digest: "sha256:57f12d1872cd4f0f81a80449ddb36bfeda46d5a462548eaf4430ef7c4b683bd5"
+        file: "../invoicing"
+        digest: "sha256:fcea4fc63b72d7cd6727a98d2146845736b5277f2661d6edb9f213073741183c"
     }
 }
 ```
 
-```jadpo check project=trace-orders file=packages/accounts/v1/resources/me.jadpo hidden
+```jadpo check project=trace-orders file=packages/invoicing/v1/resources/me.jadpo hidden
 /// What another app of the installation reads of itself.
 public resource me {
     /// The calling app, as this one knows it.
@@ -3231,7 +3231,7 @@ public resource me {
 }
 ```
 
-```jadpo check project=trace-orders file=packages/accounts/v1/types/service_view.jadpo hidden
+```jadpo check project=trace-orders file=packages/invoicing/v1/types/service_view.jadpo hidden
 /// What another app reads of itself.
 public type ServiceView = Object {
     name: Text {
@@ -3241,18 +3241,18 @@ public type ServiceView = Object {
 }
 ```
 
-```jadpo check project=trace-orders file=packages/accounts/v1/failures/service_not_found.jadpo hidden
+```jadpo check project=trace-orders file=packages/invoicing/v1/failures/service_not_found.jadpo hidden
 public type ServiceNotFound = Failure {
     kind: FailureKind.not_found
 }
 ```
 
-```jadpo check project=trace-orders file=packages/accounts/v1/surface.jadpo_record hidden
+```jadpo check project=trace-orders file=packages/invoicing/v1/surface.jadpo_record hidden
 // Generated by Jadpo from this package's code; update it with `jadpo package check`, never by hand.
 record surface 1
 
-package Accounts.v1
-    /// accounts, imported from its OpenAPI document.
+package Invoicing.v1
+    /// invoicing, imported from its OpenAPI document.
     file package.jadpo
     kind provider
     version 1.0.0
@@ -3260,7 +3260,7 @@ package Accounts.v1
     jadpo 1.0
 
 provider
-    /// How accounts is reached and called.
+    /// How invoicing is reached and called.
     file provider.jadpo
     protocol json_http
     credential bearer
@@ -3288,7 +3288,7 @@ failure ServiceNotFound
 // Generated by Jadpo from the installed packages; update it with `jadpo package add`, `update` or `remove`, never by hand.
 record lock 1
 
-package Accounts.v1 version 1.0.0 app ../accounts digest sha256:475a19c86cf5f91e195f64b929e8361cd526be20e2900945fd7109029c38936e
+package Invoicing.v1 version 1.0.0 app ../invoicing digest sha256:be8c519edc889942b94ec81ea74c7c69ebcf5217dc77aefd30bf5328f4175929
 ```
 
 - **Only to an app you trust.** A provider's connection isn't named in

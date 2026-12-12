@@ -1,18 +1,18 @@
 //! One trace across two apps (area 16, "Jadpo's own calls to the apps it
-//! trusts"; chunk O8). The accounts app is area 16's from "Trace context
+//! trusts"; chunk O8). The invoicing app is area 16's from "Trace context
 //! and request IDs from outside", which trusts the `orders` app's calls;
-//! the orders app is the one beside it, which calls the accounts app
+//! the orders app is the one beside it, which calls the invoicing app
 //! through a package made from its API and names that connection in its
-//! own `trusted_callers:`. A request to the orders app calls the accounts
+//! own `trusted_callers:`. A request to the orders app calls the invoicing
 //! app, its request carrying `traceparent` for the call's span, and the
-//! accounts app's request, signed in with the key it gave `orders`,
+//! invoicing app's request, signed in with the key it gave `orders`,
 //! continues that trace beneath the call: one trace, as each app sends it
 //! over OTLP. With the connection left out of the list, nothing about the
-//! trace is sent, and the accounts app keeps a trace of its own.
+//! trace is sent, and the invoicing app keeps a trace of its own.
 //!
 //! The orders app's package driver is the real one; only its transport is
-//! the accounts app's HTTP component, run in the same process, so nothing
-//! reaches a network. The accounts app's database is the one
+//! the invoicing app's HTTP component, run in the same process, so nothing
+//! reaches a network. The invoicing app's database is the one
 //! `JADPO_TEST_DATABASE_URL` names or started from the machine's
 //! PostgreSQL tools; `JADPO_SKIP_POSTGRES=1` skips it.
 
@@ -41,15 +41,15 @@ const AREA_16: &str = include_str!("../../../docs/language/16-built-in-services.
 /// When the test starts: 2026-12-12T09:00:00Z.
 const T0: i64 = 1_797_066_000_000;
 
-/// Where the orders app's settings say the accounts app is.
-const ACCOUNTS_URL: &str = "https://accounts.example";
+/// Where the orders app's settings say the invoicing app is.
+const INVOICING_URL: &str = "https://invoicing.example";
 
-/// The orders app's `telemetry:` section, which names the accounts app.
-const TRUSTING: &str = "    telemetry: {\n        trusted_callers: [\"accounts\"]\n    }\n";
+/// The orders app's `telemetry:` section, which names the invoicing app.
+const TRUSTING: &str = "    telemetry: {\n        trusted_callers: [\"invoicing\"]\n    }\n";
 
-/// The accounts app, area 16's, in `<dir>/accounts`, migrated.
-fn accounts(dir: &Path) -> PathBuf {
-    let root = dir.join("accounts");
+/// The invoicing app, area 16's, in `<dir>/invoicing`, migrated.
+fn invoicing(dir: &Path) -> PathBuf {
+    let root = dir.join("invoicing");
     for (path, text) in page_project(AREA_16, "trace-context") {
         write(&root, &path, &text);
     }
@@ -59,7 +59,7 @@ fn accounts(dir: &Path) -> PathBuf {
 }
 
 /// The orders app beside it, in `<dir>/<name>`, as the page shows it, the
-/// package made from the accounts app's API among its files; without its
+/// package made from the invoicing app's API among its files; without its
 /// `telemetry:` section unless `trusting`.
 fn orders(dir: &Path, name: &str, trusting: bool) -> PathBuf {
     let root = dir.join(name);
@@ -96,16 +96,16 @@ fn program(root: &Path, variables: &dyn Fn(&str) -> Option<String>) -> Program {
     Program::new(prepared).with_config(&values)
 }
 
-/// The accounts app as the orders app's package driver reaches it: each
+/// The invoicing app as the orders app's package driver reaches it: each
 /// request handed to its HTTP component, and what it answered kept with
 /// the request as it arrived.
-struct Accounts {
+struct Invoicing {
     program: Program,
     harness: Harness<jadpo_host_native::Postgres>,
     answered: RefCell<Vec<(Request, Response)>>,
 }
 
-impl Fetch for Accounts {
+impl Fetch for Invoicing {
     fn fetch<'a>(
         &'a self,
         request: &'a jadpo_runtime::provider::Request,
@@ -113,8 +113,8 @@ impl Fetch for Accounts {
         Box::pin(async move {
             let path = request
                 .url
-                .strip_prefix(ACCOUNTS_URL)
-                .expect("sent to the accounts app's address");
+                .strip_prefix(INVOICING_URL)
+                .expect("sent to the invoicing app's address");
             let arrived = Request {
                 method: request.method.word().to_string(),
                 path: path.to_string(),
@@ -130,7 +130,7 @@ impl Fetch for Accounts {
             let app = self.program.app();
             let mut ctx = self.harness.ctx(&self.program);
             let mut response =
-                handle(&app, &self.program, &mut ctx, &arrived, "req_accounts").await;
+                handle(&app, &self.program, &mut ctx, &arrived, "req_invoicing").await;
             // What a host hands its telemetry, as a deployable does.
             response.spans = ctx.take_spans();
             drop(ctx);
@@ -195,23 +195,23 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The done condition, and the same two apps without the orders app's
-/// trust: each orders request calls the accounts app, signed in with the
+/// trust: each orders request calls the invoicing app, signed in with the
 /// key it gave `orders`.
 #[test]
 fn a_trace_crosses_from_one_app_into_another_that_trusts_it() {
     let dir = tempdir::Dir::new("trace-across-apps");
-    let accounts_root = accounts(dir.path());
+    let invoicing_root = invoicing(dir.path());
     let trusting_root = orders(dir.path(), "orders", true);
     let untrusting_root = orders(dir.path(), "orders-untrusting", false);
     // Checked before the databases, so a page that no longer checks fails
     // here even where live tests are skipped.
-    for root in [&accounts_root, &trusting_root, &untrusting_root] {
+    for root in [&invoicing_root, &trusting_root, &untrusting_root] {
         ok(root, &["check"]);
     }
     if !jadpo_test::live() {
         return;
     }
-    let loaded = jadpo_db::load(&accounts_root);
+    let loaded = jadpo_db::load(&invoicing_root);
     let steps = jadpo_check::data::migrations::store_steps(
         jadpo_check::data::migrations::migrations(&loaded.db, loaded.project),
     );
@@ -219,19 +219,19 @@ fn a_trace_crosses_from_one_app_into_another_that_trusts_it() {
     let copy = databases.acquire().expect("a test database");
     let (_, url) = copy.stores.values().next().expect("one store").clone();
     let database = crate::deployable::as_url(&url);
-    let accounts_program = program(&accounts_root, &|_| Some(database.clone()));
+    let invoicing_program = program(&invoicing_root, &|_| Some(database.clone()));
     let runtime = Runtime::new().expect("runtime");
     runtime.block_on(async {
-        // The accounts app gives `orders` its key.
+        // The invoicing app gives `orders` its key.
         let harness = Harness::postgres(&url).at(T0).random_from(0);
-        let id = accounts_program
+        let id = invoicing_program
             .plan()
             .find("add_service")
             .expect("the action");
-        let mut ctx = harness.ctx(&accounts_program);
+        let mut ctx = harness.ctx(&invoicing_program);
         // As a seed would, with no caller.
         ctx.set_unpoliced();
-        let key = match accounts_program
+        let key = match invoicing_program
             .run(&mut ctx, id, vec![Value::text("orders")])
             .await
         {
@@ -239,25 +239,25 @@ fn a_trace_crosses_from_one_app_into_another_that_trusts_it() {
             other => panic!("the key is issued: {other:?}"),
         };
         drop(ctx);
-        let accounts = Rc::new(Accounts {
-            program: accounts_program,
+        let invoicing = Rc::new(Invoicing {
+            program: invoicing_program,
             harness: Harness::postgres(&url).at(T0 + 1_000).random_from(1),
             answered: RefCell::new(Vec::new()),
         });
 
-        // One request to the orders app, its call to the accounts app
+        // One request to the orders app, its call to the invoicing app
         // sent through the package driver.
         let cross = async |root: &Path| {
             let key = key.clone();
             let orders = program(root, &move |name| match name {
-                "ACCOUNTS_URL" => Some(ACCOUNTS_URL.to_string()),
-                "ACCOUNTS_SERVICE_KEY" => Some(key.clone()),
+                "INVOICING_URL" => Some(INVOICING_URL.to_string()),
+                "INVOICING_SERVICE_KEY" => Some(key.clone()),
                 _ => None,
             });
             let harness = Harness::new(NoStore).at(T0 + 1_000).random_from(2);
             let driver: Rc<dyn Capability> =
-                Rc::new(JsonHttp::new(Rc::clone(&accounts) as Rc<dyn Fetch>));
-            let host = Faked::new(&harness).with("accounts", driver);
+                Rc::new(JsonHttp::new(Rc::clone(&invoicing) as Rc<dyn Fetch>));
+            let host = Faked::new(&harness).with("invoicing", driver);
             let request = Request {
                 method: "POST".into(),
                 path: "/account-checks".into(),
@@ -276,11 +276,11 @@ fn a_trace_crosses_from_one_app_into_another_that_trusts_it() {
                 String::from_utf8_lossy(&response.body)
             );
             let spans = sent_spans(&orders, &request, &response);
-            let (arrived, answered) = accounts
+            let (arrived, answered) = invoicing
                 .answered
                 .borrow_mut()
                 .pop()
-                .expect("the accounts app was called");
+                .expect("the invoicing app was called");
             assert_eq!(
                 (answered.status, answered.route.as_deref()),
                 (200, Some("GET /me")),
@@ -291,7 +291,7 @@ fn a_trace_crosses_from_one_app_into_another_that_trusts_it() {
         };
 
         // Trusting it, the orders app's call names its span to the
-        // accounts app, which continues the trace beneath it.
+        // invoicing app, which continues the trace beneath it.
         let (response, spans, arrived, answered) = cross(&trusting_root).await;
         let trace = response.trace.expect("the orders request's trace");
         let named_by = Trace::parse(arrived.header("traceparent").expect("a traceparent"))
@@ -307,7 +307,7 @@ fn a_trace_crosses_from_one_app_into_another_that_trusts_it() {
             .find(|span| {
                 span.kind
                     == Kind::Call {
-                        connection: "accounts".into(),
+                        connection: "invoicing".into(),
                         operation: "me.list".into(),
                     }
             })
@@ -317,7 +317,7 @@ fn a_trace_crosses_from_one_app_into_another_that_trusts_it() {
             Some(named_by.span_id),
             "named by its own span"
         );
-        let continued = answered.trace.expect("the accounts request's trace");
+        let continued = answered.trace.expect("the invoicing request's trace");
         assert_eq!(continued.trace_id, trace.trace_id, "one trace");
         assert_eq!(
             answered.outside.as_ref().and_then(|outside| outside.parent),
@@ -325,11 +325,11 @@ fn a_trace_crosses_from_one_app_into_another_that_trusts_it() {
             "beneath the orders app's call"
         );
         // As each app sends it: the call's span under the id it named,
-        // and the accounts app's request its child, in the same trace.
-        let sent_call = named(&spans, "accounts.me.list");
+        // and the invoicing app's request its child, in the same trace.
+        let sent_call = named(&spans, "invoicing.me.list");
         assert_eq!(sent_call["traceId"], hex(&trace.trace_id));
         assert_eq!(sent_call["spanId"], hex(&named_by.span_id));
-        let program = &accounts.program;
+        let program = &invoicing.program;
         let theirs = sent_spans(program, &arrived, &answered);
         let root = named(&theirs, "GET /me");
         assert_eq!(root["traceId"], hex(&trace.trace_id));
@@ -337,7 +337,7 @@ fn a_trace_crosses_from_one_app_into_another_that_trusts_it() {
         assert!(root.get("links").is_none(), "{root}");
 
         // Not trusting it, nothing about the trace leaves the orders app:
-        // its call still has its span, and the accounts app's request a
+        // its call still has its span, and the invoicing app's request a
         // trace of its own.
         let (response, spans, arrived, answered) = cross(&untrusting_root).await;
         let trace = response.trace.expect("the orders request's trace");
@@ -347,10 +347,10 @@ fn a_trace_crosses_from_one_app_into_another_that_trusts_it() {
             arrived.headers
         );
         assert_eq!(
-            named(&spans, "accounts.me.list")["traceId"],
+            named(&spans, "invoicing.me.list")["traceId"],
             hex(&trace.trace_id)
         );
-        let own = answered.trace.expect("the accounts request's trace");
+        let own = answered.trace.expect("the invoicing request's trace");
         assert_ne!(own.trace_id, trace.trace_id, "a trace of its own");
         assert_eq!(
             answered.outside.as_ref().and_then(|outside| outside.parent),
