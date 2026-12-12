@@ -165,10 +165,14 @@ rules! {
         "The application's `ai:` holds a setting it doesn't take, or leaves out one it needs";
     AI_USAGE_UNAVAILABLE: "ai.usage_unavailable", area 14, Error, Human,
         "The app's AI usage couldn't be read from its database, because it can't be reached or has no table for it yet";
+    API_ALLOWED_ORIGINS_INVALID: "api.allowed_origins_invalid", area 7, Error, Agent,
+        "An API's `allowed_origins:` isn't a list of origins, each a `Url` setting or a fixed origin of another scheme written as text";
     API_AUTHENTICATION_INVALID: "api.authentication_invalid", area 7, Error, Agent,
         "An API's `authentication:` isn't a list of sign-in methods the application declares";
     API_IDEMPOTENCY_INVALID: "api.idempotency_invalid", area 7, Error, Agent,
         "An API's `idempotency:` holds something other than `Idempotency.required` or `Idempotency.optional`";
+    API_ORIGIN_COOKIE_ONLY: "api.origin_cookie_only", area 7, Declinable, Agent,
+        "An API lists an origin on another site, but its only way in for people is the browser session, whose cookie a browser never sends there";
     API_PREFIX_OVERLAP: "api.prefix_overlap", area 7, Error, Agent,
         "Two APIs share a prefix";
     API_PREFIX_REQUIRED: "api.prefix_required", area 7, Error, Agent,

@@ -50,6 +50,7 @@ pub mod address;
 #[cfg(test)]
 mod blank_body;
 pub(crate) mod confirmation;
+pub mod cors;
 pub mod downloads;
 mod erasure_log;
 pub mod external_token;
@@ -579,12 +580,18 @@ async fn answer_request(
     // context and request IDs from outside"; chunk O2). Its external IDs
     // are kept on its root span.
     let trace = trace_started(ctx, request);
+    // Which origins its answer is for (area 7, "Calls from another
+    // origin"; chunk F1), found before the route runs.
+    let scope = cors::scope(app, ctx.started().origins(), request);
     let mut response =
         crate::boxed(|| respond(app, executor, ctx, request, request_id, ready)).await;
     trace_answered(ctx, &mut response, trace);
     path_answered(ctx, &mut response);
     response.client = ctx.client().map(str::to_string);
     response.refused = ctx.take_sign_in_refused();
+    if scope != cors::Scope::None {
+        cors::finish(app, ctx.started().origins(), request, scope, &mut response);
+    }
     response
         .headers
         .push(("x-request-id".to_string(), request_id.to_string()));

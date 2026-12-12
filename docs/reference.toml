@@ -452,6 +452,7 @@ topics = [
   "generated-routes",
   "health",
   "apis-and-versions",
+  "calls-from-another-origin",
   "openapi",
   "the-public-api-record",
   "write-revisions",

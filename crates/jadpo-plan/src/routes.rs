@@ -117,6 +117,7 @@ pub(crate) fn table(
                 prefix: api.prefix.clone(),
                 idempotency: api.idempotency,
                 methods: jadpo_check::routes::apis::accepted_methods(db, project, &api.name),
+                origins: api.origins.clone(),
             })
             .collect(),
         ..RouteTable::default()

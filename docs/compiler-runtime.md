@@ -3238,7 +3238,14 @@ runtime's action boundary, or the query through `store`, and writes the
 output, or the failure envelope with the client fields' codecs, the status
 the failure's kind sets and `request_id`, which `x-request-id` repeats; a
 fault is 500 `internal_fault` and travels on the response for the host's
-log. The component is the same for both executors and every host; route
+log. An API that lists origins (`allowed_origins:`, area 7) gets its CORS
+headers from `http::cors` as the answer leaves the component: the
+request's scope (its route's API, else the longest prefix's; a store of
+files' address any API's; none for the runtime's own paths) is found before
+it runs, each API's origins are read from their settings once as the
+program starts (`Started::origins`), and a listed origin's preflight is the
+`OPTIONS` answer with the CORS headers added from its `Allow`. The
+component is the same for both executors and every host; route
 tests (§2.5) drive it with a request built from typed values.
 `jadpo-host-native` serves it (`http::serve`): one listener whose thread
 hands each connection to a worker, and one current-thread tokio runtime

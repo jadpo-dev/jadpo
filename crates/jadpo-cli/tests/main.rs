@@ -66,6 +66,7 @@ mod contract_reports;
 mod contract_runs;
 mod conversions;
 mod crate_graph;
+mod cross_origin;
 mod d1;
 mod declines;
 mod decode_problems;

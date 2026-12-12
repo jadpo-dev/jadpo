@@ -1685,6 +1685,131 @@ A new major version is another API, `v2: { prefix: /v2 }`. Declare one only
 when a breaking change must live beside the old version. When you delete
 `v1`, the compiler reports every group and type left unused.
 
+## Calls from another origin
+<!-- topic: calls-from-another-origin -->
+
+A browser lets a page read answers only from the server the page came
+from, unless that server says the page's origin may call it. An origin is
+a page's scheme, host and port: `https://app.example.com`, or
+`http://localhost:5173` for a development server on your machine. When
+your web app is served from one origin and your API from another, or a
+desktop app's webview calls your API, list those origins in the API's
+`allowed_origins:`.
+
+`app.jadpo`:
+
+```jadpo check project=allowed-origins file=app.jadpo
+application {
+    apis: {
+        main: {
+            prefix: /
+            allowed_origins: [config.web_origin, "tauri://localhost"]
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo check project=allowed-origins file=config.jadpo
+config {
+    web_origin: Url
+}
+```
+
+`apis:` declares the app's one API, `main`, at `/`, so it can take a
+setting ([APIs and versions](#apis-and-versions)). `allowed_origins:` is a
+list, and each entry is one of two things:
+
+- **A `Url` setting, `config.<name>`,** for a web app's origin, which
+  differs between deployments: `WEB_ORIGIN=https://app.example.com` in
+  production, and `http://localhost:5173` on your machine
+  ([Values on your machine and in production](10-configuration-and-time.md#values-on-your-machine-and-in-production)).
+  Jadpo uses the value's scheme, host and port, and ignores a path.
+- **An origin written as text,** for a desktop or mobile shell whose
+  origin is fixed and isn't `http` or `https`: `"tauri://localhost"`, or
+  `"capacitor://localhost"`. It is the scheme, `://` and the host, with a
+  port if it has one, in lower case.
+
+An `http` or `https` origin written in source is refused, because it
+differs between deployments, so it is a setting. So are `"*"`, which would
+let every site call the API as a signed-in person, and `"null"`, the
+origin a sandboxed frame or a local file sends, which any page can make
+([`api.allowed_origins_invalid`](../errors/api.allowed_origins_invalid.md)).
+
+### What Jadpo sends
+
+The headers that let a page read an answer are CORS headers (Cross-Origin
+Resource Sharing). Jadpo sends them on every route of the API, the routes
+Jadpo writes for you included, and on every target, natively and on
+Workers alike:
+
+- **To a request from a listed origin,** `Access-Control-Allow-Origin`
+  naming that origin, never `*`. When the API accepts browser sessions, it
+  adds `Access-Control-Allow-Credentials: true`, so the page may send the
+  session's cookie. `Access-Control-Expose-Headers` lets the page read the
+  headers Jadpo sends: `x-request-id`, `x-jadpo-token`, `x-jadpo-csrf`,
+  `jadpo-revision`, `retry-after`, `ratelimit`, `ratelimit-policy` and
+  `location`.
+- **To a preflight from a listed origin,** the `OPTIONS` request a browser
+  sends before a write, or before a request with an `Authorization`
+  header, Jadpo answers 204 when a route at that path answers the method
+  the browser asks about. It adds `Access-Control-Allow-Methods`, the
+  methods the path answers; `Access-Control-Allow-Headers`, the headers
+  the browser asked to send; and `Access-Control-Max-Age: 600`, so the
+  browser asks again after ten minutes.
+- **To any other origin,** no CORS headers, so the browser keeps the
+  answer from the page. Jadpo still answers the request as usual: the
+  check is the browser's, and sign-in and policy still decide what any
+  caller may do.
+- **Every response of an API that lists origins** carries `Vary: Origin`,
+  so a cache in between never hands one origin's answer to another.
+
+A file's signed address, for an upload or a download
+([Uploading](16-built-in-services.md#uploading)), answers to an origin any
+of the app's APIs lists. Health checks and webhooks send no CORS headers.
+
+An API with no `allowed_origins:` sends none, and is called only by pages
+on its own origin, or by clients that aren't browsers, which CORS never
+limits.
+
+### Signing in from another origin
+
+The browser session's cookie is `SameSite=Strict`
+([`browser_session`](08-identity.md#browser_session)), so a browser sends
+it only on a request from the same site: the same scheme and domain,
+whatever the subdomain or port. A page at `https://app.example.com`
+calling `https://api.example.com` is on the same site. So is a page at
+`http://localhost:5173` calling `jadpo dev` at `http://localhost:3000`.
+Such a page signs in with the browser session, and calls with
+`credentials: "include"` so the cookie goes with each request:
+
+```js
+const answer = await fetch("https://api.example.com/notes", {
+    method: "POST",
+    credentials: "include",
+    headers: { "content-type": "application/json", "x-jadpo-csrf": csrf },
+    body: JSON.stringify({ text: "Buy milk" }),
+});
+```
+
+A write with the cookie needs an `Origin` naming the browser session's own
+origin or one its API lists, and the session's CSRF token in
+`X-Jadpo-CSRF`. A page on another origin can't read the API's CSRF cookie,
+so each response to a listed origin carries the token in its own
+`X-Jadpo-CSRF` header: the new token on the response that starts the
+session, and after that the one the request's cookie holds. The page
+keeps it, as `csrf` above, and sends it back on each write.
+
+A page on another site never gets the cookie, whatever it lists. A desktop
+app's webview, at `tauri://localhost`, is always on another site. It signs
+in with an API token, `Authorization: Bearer`, so its API must accept
+`api_token` or `external_token`
+([Ways to sign in](08-identity.md#ways-to-sign-in)). `jadpo check` refuses
+an origin written as text on an API whose only way in for people is the
+browser session
+([`api.origin_cookie_only`](../errors/api.origin_cookie_only.md)).
+
 ## Webhooks
 <!-- topic: webhooks -->
 
@@ -2374,6 +2499,7 @@ where an app uses it.
 | Conditional headers | Built: `If-Match` and `If-Unmodified-Since` answered 412 `precondition_failed` by the runtime's HTTP component once the route is found, before anything runs, on any method; `If-None-Match` and `If-Modified-Since` change nothing ([Conditional headers](#conditional-headers)). |
 | A `HEAD` keeping no events | Built: a `HEAD` of a `GET` that runs an action runs it and sends its head, keeping none of the events it emits ([A `GET` that runs an action](#a-get-that-runs-an-action)). |
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
+| Calls from another origin | Built: an API's `allowed_origins:` lists `Url` settings and fixed origins of other schemes; the runtime answers a listed origin's requests and preflights with CORS headers, never `*`, sends `Vary: Origin` on every response of such an API, accepts a listed origin's cookie writes and sends it the session's CSRF token, natively and on Workers ([Calls from another origin](#calls-from-another-origin)). |
 | Actions as tools for agents | Not built yet: an app serving chosen actions as an MCP server ([Actions as tools for agents](#actions-as-tools-for-agents)). |
 
 ## Errors
@@ -2421,5 +2547,7 @@ what it runs; in a project each lives in its own folder.
 - [`api.authentication_invalid`](../errors/api.authentication_invalid.md)
 - [`api.route_needs_sign_in`](../errors/api.route_needs_sign_in.md)
 - [`api.serve_openapi_invalid`](../errors/api.serve_openapi_invalid.md)
+- [`api.allowed_origins_invalid`](../errors/api.allowed_origins_invalid.md)
+- [`api.origin_cookie_only`](../errors/api.origin_cookie_only.md)
 - [`api.setting_unknown`](../errors/api.setting_unknown.md)
 

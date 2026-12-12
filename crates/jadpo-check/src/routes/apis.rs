@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
+use jadpo_std::http::{AllowedOrigin, FixedOriginProblem};
 use jadpo_std::{AuthenticationMethod, Idempotency};
 use jadpo_syntax::ast::{self, AstNode, Decl, Expr};
 
@@ -21,12 +22,13 @@ use crate::tree::{self, node_span};
 pub const MAIN: &str = "main";
 
 /// What an API's entry may hold.
-pub const API_SETTINGS: [&str; 5] = [
+pub const API_SETTINGS: [&str; 6] = [
     "prefix",
     "authentication",
     "idempotency",
     "serve_openapi",
     "rate_limit",
+    "allowed_origins",
 ];
 
 /// One API.
@@ -48,6 +50,9 @@ pub struct Api {
     /// limits (`rate_limit:`, area 16, "Rate limits"), sharing one count,
     /// or `rate_limit: none`, which turns theirs off.
     pub rate_limit: Option<super::limit::Written>,
+    /// The origins a browser may call it from (`allowed_origins:`, area 7,
+    /// "Calls from another origin"), in written order.
+    pub origins: Vec<AllowedOrigin>,
 }
 
 impl Api {
@@ -114,6 +119,7 @@ pub fn api_table(db: &dyn Db, project: Project) -> Apis {
                         methods,
                         serve_openapi,
                         rate_limit,
+                        origins,
                     }) = read_api(
                         db,
                         project,
@@ -134,7 +140,9 @@ pub fn api_table(db: &dyn Db, project: Project) -> Apis {
                             methods,
                             serve_openapi,
                             rate_limit: rate_limit.as_ref().map(|(written, _)| *written),
+                            origins: origins.iter().map(|(origin, _)| origin.clone()).collect(),
                         };
+                        cookie_only(db, project, &made, &origins, &mut out.problems);
                         if let Some((written, Some(within))) = rate_limit
                             && let Some(limit) = written.limit()
                         {
@@ -167,6 +175,7 @@ pub fn api_table(db: &dyn Db, project: Project) -> Apis {
             methods: None,
             serve_openapi: true,
             rate_limit: None,
+            origins: Vec::new(),
         }]
     };
     out
@@ -184,6 +193,8 @@ struct Read {
     methods: Option<Vec<AuthenticationMethod>>,
     serve_openapi: bool,
     rate_limit: Option<(super::limit::Written, Option<Span>)>,
+    /// Each origin `allowed_origins:` lists, with where it is written.
+    origins: Vec<(AllowedOrigin, Span)>,
 }
 
 fn read_api(
@@ -200,6 +211,7 @@ fn read_api(
     let mut methods = None;
     let mut serve_openapi = true;
     let mut rate_limit = None;
+    let mut origins = Vec::new();
     for (key, member) in tree::members(list) {
         let Some(setting) = tree::name_text(&key) else {
             continue;
@@ -282,6 +294,7 @@ fn read_api(
                 }
             }
             "rate_limit" => rate_limit = super::limit::read(path, &member, out),
+            "allowed_origins" => origins = read_origins(db, project, path, api, &member, out),
             other => {
                 let near = nearest(other, API_SETTINGS.iter().copied());
                 let mut problem = Diagnostic::new(
@@ -290,7 +303,7 @@ fn read_api(
                 )
                 .at(key_span.clone(), "unknown setting")
                 .reason(format!(
-                    "An API in `apis:` holds its `prefix:`, `idempotency:`, `authentication:`, `serve_openapi:` and `rate_limit:`.{}",
+                    "An API in `apis:` holds its `prefix:`, `idempotency:`, `authentication:`, `serve_openapi:`, `rate_limit:` and `allowed_origins:`.{}",
                     near.map_or_else(String::new, |near| format!(" Did you mean `{near}`?"))
                 ));
                 problem = match near {
@@ -317,6 +330,7 @@ fn read_api(
         methods,
         serve_openapi,
         rate_limit,
+        origins,
     })
 }
 
@@ -410,6 +424,173 @@ fn read_methods(
         methods.push(method);
     }
     methods
+}
+
+/// An API's `allowed_origins:` (area 7, "Calls from another origin"): a
+/// list whose entries are each a `config.<name>` reading a `Url` setting,
+/// or a fixed origin of a scheme other than `http` or `https` written as
+/// text, each once.
+fn read_origins(
+    db: &dyn Db,
+    project: Project,
+    path: &str,
+    api: &str,
+    member: &ast::Member,
+    out: &mut Vec<Diagnostic>,
+) -> Vec<(AllowedOrigin, Span)> {
+    const NEXT: &str = "Read a web app's origin from a `Url` setting, `config.<name>`, and write a desktop or mobile shell's as text, such as `\"tauri://localhost\"`";
+    let invalid = |at: Span, message: String, label: &str, reason: &str| {
+        Diagnostic::new(&rule::API_ALLOWED_ORIGINS_INVALID, message)
+            .at(at, label.to_string())
+            .reason(reason.to_string())
+            .next(NEXT)
+    };
+    let value = member.value();
+    let Some(Expr::ListExpr(list)) = &value else {
+        let span = value.as_ref().map_or_else(
+            || node_span(path, member.syntax()),
+            |v| node_span(path, v.syntax()),
+        );
+        out.push(invalid(
+            span,
+            format!("API `{api}`'s `allowed_origins:` isn't a list"),
+            "not a list",
+            "An API lists the origins a browser may call it from, such as `[config.web_origin, \"tauri://localhost\"]`.",
+        ));
+        return Vec::new();
+    };
+    use crate::types::TypeView as _;
+    let config = crate::config::config(db, project);
+    let lookup = crate::lookups::Lookup::new(db, project);
+    let mut origins: Vec<(AllowedOrigin, Span)> = Vec::new();
+    for item in list.exprs() {
+        let span = node_span(path, item.syntax());
+        let written = tree::written(item.syntax());
+        let setting = tree::dotted(&item).and_then(|(first, rest)| {
+            let [name] = rest.as_slice() else {
+                return None;
+            };
+            (tree::name_ref_text(&first)? == "config").then_some(())?;
+            tree::name_ref_text(name)
+        });
+        let origin = if let Some(name) = setting {
+            match config.setting(&name) {
+                // `configuration.field_unknown` names it.
+                None => continue,
+                Some(found) if lookup.base_prim(&found.ty) != Some(jadpo_std::Builtin::Url) => {
+                    out.push(invalid(
+                        span,
+                        format!("`{written}` isn't a `Url` setting"),
+                        &format!("`{name}` is `{}`", found.ty),
+                        "An origin read from configuration is a `Url` setting, such as `https://app.example.com`: Jadpo uses its scheme, host and port, as a browser's `Origin` header writes them.",
+                    ));
+                    continue;
+                }
+                Some(_) => AllowedOrigin::Setting(name),
+            }
+        } else if let crate::types::Const::Str(text) = crate::types::Const::from_expr(&item) {
+            match jadpo_std::http::fixed_origin(&text) {
+                Ok(()) => AllowedOrigin::Fixed(text),
+                Err(FixedOriginProblem::Any) => {
+                    out.push(invalid(
+                        span,
+                        format!("`{written}` would let any page call API `{api}`"),
+                        "any origin",
+                        "`*` would let every site call the API as the person signed in, and `null` is the origin a sandboxed frame or a local file sends, which any page can make. List each origin that may call it.",
+                    ));
+                    continue;
+                }
+                Err(FixedOriginProblem::Web) => {
+                    out.push(invalid(
+                        span,
+                        format!("`{written}` is written in the source"),
+                        "written in source",
+                        "A web app's origin differs between deployments, so it is a `Url` setting (Configuration), read as `config.<name>`; only a shell's fixed origin of another scheme is written as text.",
+                    ));
+                    continue;
+                }
+                Err(FixedOriginProblem::NotOrigin) => {
+                    out.push(invalid(
+                        span,
+                        format!("`{written}` isn't an origin"),
+                        "not an origin",
+                        "An origin is a scheme, `://` and a host, with a port if it has one, in lower case and with no path: `\"tauri://localhost\"`.",
+                    ));
+                    continue;
+                }
+            }
+        } else {
+            out.push(invalid(
+                span,
+                format!("`{written}` isn't an origin"),
+                "not an origin",
+                "Each entry is a `Url` setting, `config.<name>`, or a fixed origin written as text, such as `\"tauri://localhost\"`.",
+            ));
+            continue;
+        };
+        if origins.iter().any(|(listed, _)| *listed == origin) {
+            out.push(invalid(
+                span,
+                format!("`{written}` is listed twice"),
+                "listed again",
+                "An API lists each origin once.",
+            ));
+            continue;
+        }
+        origins.push((origin, span));
+    }
+    origins
+}
+
+/// `api.origin_cookie_only`: an origin written as text, which is never
+/// `http` or `https` and so is on another site than any page, listed by
+/// an API whose only way in for people is the browser session, whose
+/// cookie a browser never sends across sites. An origin a setting gives
+/// isn't known until the app runs.
+fn cookie_only(
+    db: &dyn Db,
+    project: Project,
+    api: &Api,
+    origins: &[(AllowedOrigin, Span)],
+    out: &mut Vec<Diagnostic>,
+) {
+    let accepts: Vec<AuthenticationMethod> = match &api.methods {
+        Some(listed) => listed.clone(),
+        None => crate::identity::identity(db, project)
+            .methods
+            .iter()
+            .map(|method| method.method)
+            .collect(),
+    };
+    let by_token = accepts.iter().any(|method| {
+        matches!(
+            method,
+            AuthenticationMethod::ApiToken | AuthenticationMethod::ExternalToken
+        )
+    });
+    if by_token || !accepts.contains(&AuthenticationMethod::BrowserSession) {
+        return;
+    }
+    for (origin, span) in origins {
+        let AllowedOrigin::Fixed(origin) = origin else {
+            continue;
+        };
+        out.push(
+            Diagnostic::new(
+                &rule::API_ORIGIN_COOKIE_ONLY,
+                format!("A page at `{origin}` can't sign in to API `{}`", api.name),
+            )
+            .at(span.clone(), "on another site")
+            .reason(format!(
+                "`{origin}` is on another site than the API, so a browser never sends it the session's cookie, which is `SameSite=Strict`, and API `{}` accepts no other way in for people. It can call only the routes anyone may call.",
+                api.name
+            ))
+            .next(format!(
+                "Accept `AuthenticationMethod.api_token` on API `{}`, which the page signs in with",
+                api.name
+            )),
+        );
+    }
 }
 
 /// An `idempotency:` value: `Idempotency.required` or `.optional`, or
