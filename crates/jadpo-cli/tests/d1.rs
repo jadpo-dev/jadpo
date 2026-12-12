@@ -377,7 +377,10 @@ impl Cloudflare {
                     let posted: serde_json::Value =
                         serde_json::from_str(&body).expect("a JSON body");
                     let sql = posted["sql"].as_str().unwrap_or_default();
-                    let params = posted.get("params").cloned().unwrap_or(serde_json::json!([]));
+                    let params = posted
+                        .get("params")
+                        .cloned()
+                        .unwrap_or(serde_json::json!([]));
                     // Several statements in one text run as one batch.
                     let statements = jadpo_std::sqlite::split(sql);
                     let forwarded = if statements.len() > 1 {
@@ -448,7 +451,12 @@ fn migrate_apply_remote_reaches_d1_through_cloudflare_s_api() {
         "{}",
         applied.stdout
     );
-    let status = remote(&root, &["migrate", "status", "--remote"], &cloudflare, TOKEN);
+    let status = remote(
+        &root,
+        &["migrate", "status", "--remote"],
+        &cloudflare,
+        TOKEN,
+    );
     assert_eq!(status.code, 0, "{}{}", status.stdout, status.stderr);
     assert!(
         status
@@ -460,7 +468,10 @@ fn migrate_apply_remote_reaches_d1_through_cloudflare_s_api() {
     // The account the token reaches was asked for once a run, and every
     // statement went to the database's `raw` endpoint.
     let seen = cloudflare.seen.lock().expect("the requests").clone();
-    assert!(seen.contains(&"GET /client/v4/accounts".to_string()), "{seen:?}");
+    assert!(
+        seen.contains(&"GET /client/v4/accounts".to_string()),
+        "{seen:?}"
+    );
     assert!(
         seen.iter().all(|line| line == "GET /client/v4/accounts"
             || line == "POST /client/v4/accounts/acc-1/d1/database/db-1/raw"),

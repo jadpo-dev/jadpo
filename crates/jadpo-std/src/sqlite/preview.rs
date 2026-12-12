@@ -24,7 +24,7 @@
 use std::collections::BTreeSet;
 
 use super::lex::{self, Node, Tok};
-use super::{Tables, Untranslatable, VERSION, quoted};
+use super::{Table, Tables, Untranslatable, VERSION, quoted};
 
 /// The name every guard's failure carries, with the write's number:
 /// `jadpo_concurrent_change_3`. SQLite names a path that isn't one in its
@@ -110,7 +110,9 @@ pub fn guard_failed(message: &str) -> Option<usize> {
 }
 
 fn refused(what: &str) -> Untranslatable {
-    Untranslatable(format!("{what} can't be read before it is written on D1 yet"))
+    Untranslatable(format!(
+        "{what} can't be read before it is written on D1 yet"
+    ))
 }
 
 /// The preview of `nodes`, a translated write to `table`.
@@ -289,15 +291,18 @@ fn replace(
                         at += 3;
                         continue;
                     }
-                } else if !before_dot && !before_as && !dot_after && columns.contains(name) {
-                    if let Some(mut replaced) = with(name) {
-                        if let Some(first) = replaced.first_mut() {
-                            first.set_pre(pre);
-                        }
-                        out.extend(replaced);
-                        at += 1;
-                        continue;
+                } else if !before_dot
+                    && !before_as
+                    && !dot_after
+                    && columns.contains(name)
+                    && let Some(mut replaced) = with(name)
+                {
+                    if let Some(first) = replaced.first_mut() {
+                        first.set_pre(pre);
                     }
+                    out.extend(replaced);
+                    at += 1;
+                    continue;
                 }
                 out.push(node.clone());
             }
@@ -309,7 +314,10 @@ fn replace(
 }
 
 /// The columns `table` has, its row version among them when it keeps one.
-fn columns_of(tables: &Tables, table: &str) -> Result<BTreeSet<String>, Untranslatable> {
+fn columns_of<'t>(
+    tables: &'t Tables,
+    table: &str,
+) -> Result<(&'t Table, BTreeSet<String>), Untranslatable> {
     let found = tables
         .table(table)
         .ok_or_else(|| Untranslatable(format!("`{table}` isn't one of the store's tables")))?;
@@ -317,7 +325,7 @@ fn columns_of(tables: &Tables, table: &str) -> Result<BTreeSet<String>, Untransl
     if found.versioned {
         out.insert(VERSION.to_string());
     }
-    Ok(out)
+    Ok((found, out))
 }
 
 /// A select list's items, each named `jadpo_<n>` from `first`.
@@ -343,8 +351,7 @@ fn returning(nodes: &[Node]) -> Result<Vec<Vec<Node>>, Untranslatable> {
 
 /// `UPDATE "t" SET … [FROM …] [WHERE …] [RETURNING …]`.
 fn update(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untranslatable> {
-    let columns = columns_of(tables, table)?;
-    let found = tables.table(table).expect("columns_of found it");
+    let (found, columns) = columns_of(tables, table)?;
     let set = top(nodes, 0, &["SET"]).ok_or_else(|| refused("an `UPDATE` without `SET`"))?;
     if !matches!(nodes.get(1).and_then(Node::as_tok), Some(Tok::Quoted(name)) if name == table)
         || set != 2
@@ -396,7 +403,9 @@ fn update(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
     let mut items: Vec<String> = Vec::new();
     for item in returning(nodes)? {
         let replaced = replace(&item, table, &columns, &|column| {
-            sets.iter().any(|(c, _)| c == column).then(|| new_value(column))
+            sets.iter()
+                .any(|(c, _)| c == column)
+                .then(|| new_value(column))
         });
         items.push(text(&qualify(&replaced, table, &columns, table)));
     }
@@ -452,7 +461,11 @@ fn update(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
     if items.is_empty() {
         items.push("1".to_string());
     }
-    let mut inner = format!("SELECT {} FROM {}", named(&items, 1).join(", "), quoted(table));
+    let mut inner = format!(
+        "SELECT {} FROM {}",
+        named(&items, 1).join(", "),
+        quoted(table)
+    );
     if let Some(from) = from {
         let end = [where_at, returning_at]
             .into_iter()
@@ -486,8 +499,7 @@ fn update(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
 
 /// `DELETE FROM "t" [WHERE …] [RETURNING …]`.
 fn delete(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untranslatable> {
-    let columns = columns_of(tables, table)?;
-    let found = tables.table(table).expect("columns_of found it");
+    let (found, columns) = columns_of(tables, table)?;
     if !nodes.get(1).is_some_and(|n| n.is("FROM"))
         || !matches!(nodes.get(2).and_then(Node::as_tok), Some(Tok::Quoted(name)) if name == table)
     {
@@ -495,7 +507,10 @@ fn delete(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
     }
     let where_at = top(nodes, 3, &["WHERE"]);
     let returning_at = top(nodes, 3, &["RETURNING"]);
-    if where_at.unwrap_or(nodes.len()).min(returning_at.unwrap_or(nodes.len())) != 3
+    if where_at
+        .unwrap_or(nodes.len())
+        .min(returning_at.unwrap_or(nodes.len()))
+        != 3
         && nodes.len() > 3
     {
         return Err(refused("a `DELETE` with more than a `WHERE`"));
@@ -535,7 +550,11 @@ fn delete(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
     if items.is_empty() {
         items.push("1".to_string());
     }
-    let mut inner = format!("SELECT {} FROM {}", named(&items, 1).join(", "), quoted(table));
+    let mut inner = format!(
+        "SELECT {} FROM {}",
+        named(&items, 1).join(", "),
+        quoted(table)
+    );
     if let Some(where_at) = where_at {
         let end = returning_at.unwrap_or(nodes.len());
         inner.push_str(&format!(
@@ -559,8 +578,7 @@ fn delete(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
 /// `INSERT INTO "t" ("a", …) VALUES … | SELECT … [ON CONFLICT [(…)] DO
 /// NOTHING] [RETURNING …]`.
 fn insert(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untranslatable> {
-    let all = columns_of(tables, table)?;
-    let found = tables.table(table).expect("columns_of found it");
+    let (found, all) = columns_of(tables, table)?;
     if !nodes.get(1).is_some_and(|n| n.is("INTO"))
         || !matches!(nodes.get(2).and_then(Node::as_tok), Some(Tok::Quoted(name)) if name == table)
     {
@@ -597,7 +615,9 @@ fn insert(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
         .unwrap_or(nodes.len());
     let source = text(nodes.get(4..source_end).unwrap_or_default());
     if !(source.starts_with("VALUES") || source.starts_with("SELECT")) {
-        return Err(refused("an `INSERT` of anything but `VALUES` or a `SELECT`"));
+        return Err(refused(
+            "an `INSERT` of anything but `VALUES` or a `SELECT`",
+        ));
     }
     // `ON CONFLICT [("a", …)] DO NOTHING`: the target, or every unique
     // constraint when it names none.
@@ -624,8 +644,11 @@ fn insert(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
             }
             _ => (None, clause),
         };
-        let rest: Vec<&Node> = rest.iter().filter(|n| !n.is("WHERE") && !n.is("true")).collect();
-        if !(rest.len() == 2 && rest[0].is("DO") && rest[1].is("NOTHING")) {
+        let rest: Vec<&Node> = rest
+            .iter()
+            .filter(|n| !n.is("WHERE") && !n.is("true"))
+            .collect();
+        if !matches!(rest.as_slice(), [first, second] if first.is("DO") && second.is("NOTHING")) {
             return Err(refused("an insert that updates the row it conflicts with"));
         }
         target = columns;
@@ -715,19 +738,29 @@ fn insert(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
     }
     if skips {
         if absorbed.is_empty() {
-            return Err(refused("an `ON CONFLICT` naming no constraint the insert gives"));
+            return Err(refused(
+                "an `ON CONFLICT` naming no constraint the insert gives",
+            ));
         }
         items.push(format!("({})", absorbed.join(" OR ")));
     }
     let with = format!(
         "WITH {}({}) AS ({source}) ",
         quoted(new),
-        given.iter().map(|c| quoted(c)).collect::<Vec<_>>().join(", ")
+        given
+            .iter()
+            .map(|c| quoted(c))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     if items.is_empty() {
         items.push("1".to_string());
     }
-    let inner = format!("SELECT {} FROM {}", named(&items, 1).join(", "), quoted(new));
+    let inner = format!(
+        "SELECT {} FROM {}",
+        named(&items, 1).join(", "),
+        quoted(new)
+    );
     Ok(Preview {
         with,
         inner,
@@ -804,18 +837,25 @@ mod tests {
             "SELECT \"jadpo_1\", \"jadpo_2\", \"jadpo_3\", \"jadpo_4\", \"jadpo_5\", \"jadpo_6\", json_group_array(json_array(quote(\"jadpo_1\"), quote(\"jadpo_2\"), quote(\"jadpo_3\"), quote(\"jadpo_4\"), quote(\"jadpo_5\"), quote(\"jadpo_6\"))) OVER () FROM (SELECT \"todo\".\"id\" AS \"jadpo_1\", (?1) AS \"jadpo_2\", (\"todo\".\"revision\" + 1) AS \"jadpo_3\", CAST((\"todo\".\"jadpo_version\" + 1) AS TEXT) AS \"jadpo_4\", \"todo\".\"id\" AS \"jadpo_5\", \"todo\".\"jadpo_version\" AS \"jadpo_6\" FROM \"todo\" WHERE \"id\" = ?2 AND (CAST(?3 AS TEXT) IS NULL OR CAST(\"jadpo_version\" AS TEXT) = ?3))"
         );
         assert_eq!(
-            (preview.returning, preview.id, preview.version, preview.params),
+            (
+                preview.returning,
+                preview.id,
+                preview.version,
+                preview.params
+            ),
             (4, true, true, 3)
         );
         assert!(preview.refusals.is_empty());
-        assert!(preview.guard(2).ends_with("IS ?4 THEN '$' ELSE 'jadpo_concurrent_change_2' END)"));
+        assert!(
+            preview
+                .guard(2)
+                .ends_with("IS ?4 THEN '$' ELSE 'jadpo_concurrent_change_2' END)")
+        );
     }
 
     #[test]
     fn a_reference_set_to_a_row_that_isn_t_there_is_its_refusal() {
-        let preview = previewed(
-            "UPDATE \"todo\" SET \"owner_id\" = $1 WHERE \"id\" = $2",
-        );
+        let preview = previewed("UPDATE \"todo\" SET \"owner_id\" = $1 WHERE \"id\" = $2");
         assert_eq!(preview.refusals, vec!["todo_owner_id_fkey".to_string()]);
         assert!(preview.sql().contains(
             "((?1) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM \"user\" WHERE \"id\" = (?1)))"
@@ -864,7 +904,11 @@ mod tests {
     fn a_parameter_the_preview_has_no_use_for_is_still_read() {
         let preview = previewed("UPDATE \"todo\" SET \"title\" = $2 WHERE \"id\" = $1");
         assert_eq!(preview.params, 2);
-        assert!(preview.sql().contains("(typeof(?1) || typeof(?2)) IS NOT NULL"));
+        assert!(
+            preview
+                .sql()
+                .contains("(typeof(?1) || typeof(?2)) IS NOT NULL")
+        );
     }
 
     #[test]

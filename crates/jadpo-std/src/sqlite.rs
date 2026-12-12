@@ -106,7 +106,7 @@ pub struct Column {
     pub ty: SqlType,
     /// The value a row written without it starts with, as SQLite writes
     /// it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub default: Option<String>,
 }
 
@@ -118,7 +118,7 @@ pub struct Constraint {
     pub table: Option<String>,
     /// For a foreign key, whether a row it refers to can't be deleted
     /// while it does (`ON DELETE RESTRICT`).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
     pub restricts: bool,
 }
 
@@ -323,5 +323,33 @@ mod tests {
         assert_eq!(column_type("geography(Point, 4326)"), None);
         assert_eq!(declared(SqlType::Bool), "INTEGER");
         assert_eq!(declared(SqlType::Timestamp), "TEXT");
+    }
+
+    /// A D1 store's tables are in the plan, whose canonical bytes leave no
+    /// field out, so a column without a default and a reference that
+    /// doesn't restrict are written too.
+    #[test]
+    fn tables_have_canonical_bytes() {
+        let tables = Tables {
+            tables: vec![Table {
+                name: "todo".to_string(),
+                columns: vec![Column {
+                    name: "id".to_string(),
+                    ty: SqlType::Uuid,
+                    default: None,
+                }],
+                versioned: true,
+                unique: vec![Constraint::unique("todo_pkey", &["id"])],
+                references: vec![Constraint {
+                    name: "todo_list_id_fkey".to_string(),
+                    columns: vec!["list_id".to_string()],
+                    table: Some("list".to_string()),
+                    restricts: false,
+                }],
+            }],
+        };
+        let bytes = crate::canonical::to_bytes(&tables).expect("canonical bytes");
+        let back: Tables = crate::canonical::from_bytes(&bytes).expect("read back");
+        assert_eq!(back, tables);
     }
 }

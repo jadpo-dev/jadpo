@@ -1251,7 +1251,9 @@ pub(crate) fn d1_unsupported(
             let Decoded::Write { plan: Some(id), .. } = &site.decoded else {
                 continue;
             };
-            let Some(write) = plan.write(*id) else { continue };
+            let Some(write) = plan.write(*id) else {
+                continue;
+            };
             if write.plan.redis.is_some() {
                 continue;
             }

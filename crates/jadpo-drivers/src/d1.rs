@@ -110,7 +110,9 @@ impl Database for D1 {
         _isolation: Isolation,
     ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
         let inner = self.inner.clone();
-        Box::pin(async move { Ok(Box::new(D1Transaction::new(inner, true)) as Box<dyn Transaction>) })
+        Box::pin(
+            async move { Ok(Box::new(D1Transaction::new(inner, true)) as Box<dyn Transaction>) },
+        )
     }
 
     /// A transaction that only reads holds no row versions.
@@ -119,7 +121,9 @@ impl Database for D1 {
         _isolation: Isolation,
     ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
         let inner = self.inner.clone();
-        Box::pin(async move { Ok(Box::new(D1Transaction::new(inner, false)) as Box<dyn Transaction>) })
+        Box::pin(
+            async move { Ok(Box::new(D1Transaction::new(inner, false)) as Box<dyn Transaction>) },
+        )
     }
 
     /// A fixture's writes are sent as they come, each committed on its
@@ -226,15 +230,14 @@ impl D1Transaction {
 
     /// The tables its held writes change.
     fn tables_written(&self) -> HashSet<&str> {
-        self.queued.iter().filter_map(|q| q.table.as_deref()).collect()
+        self.queued
+            .iter()
+            .filter_map(|q| q.table.as_deref())
+            .collect()
     }
 
     /// Runs `sql`: a read now, a write held for the commit.
-    async fn run(
-        &mut self,
-        sql: &str,
-        params: &[SqlValue],
-    ) -> Result<(Vec<Row>, u64), StoreError> {
+    async fn run(&mut self, sql: &str, params: &[SqlValue]) -> Result<(Vec<Row>, u64), StoreError> {
         let statement = self.inner.statement(sql)?;
         if statement.sql.is_empty() {
             return Ok((Vec::new(), 0));
@@ -302,7 +305,8 @@ impl D1Transaction {
             })
             .unwrap_or_else(|| Preview::NONE.to_string());
         let flags_at = preview.returning + usize::from(preview.id) + usize::from(preview.version);
-        let truthy = |row: &[Stored], at: usize| matches!(row.get(at), Some(Stored::Integer(n)) if *n != 0);
+        let truthy =
+            |row: &[Stored], at: usize| matches!(row.get(at), Some(Stored::Integer(n)) if *n != 0);
         // What it would break, as PostgreSQL would refuse it.
         for (place, constraint) in preview.refusals.iter().enumerate() {
             if ran.rows.iter().any(|row| {
@@ -334,7 +338,11 @@ impl D1Transaction {
                 if preview.version {
                     let found = match row.get(preview.returning + 1) {
                         Some(Stored::Integer(version)) => *version,
-                        _ => return Err(StoreError::Fault("a preview's row with no version".into())),
+                        _ => {
+                            return Err(StoreError::Fault(
+                                "a preview's row with no version".into(),
+                            ));
+                        }
                     };
                     if self.read.get(&key).is_some_and(|loaded| *loaded != found) {
                         return Err(StoreError::ConcurrentChange);
@@ -386,11 +394,7 @@ impl D1Transaction {
         id: u32,
     ) -> Result<Vec<Row>, StoreError> {
         let statement = self.inner.statement(sql)?;
-        let versioned = self
-            .inner
-            .tables
-            .table(table)
-            .is_some_and(|t| t.versioned);
+        let versioned = self.inner.tables.table(table).is_some_and(|t| t.versioned);
         if !self.writes
             || self.alone
             || !versioned
@@ -464,13 +468,14 @@ fn read_row(
                 .checked_sub(1)
                 .and_then(|at| params.get(at))
                 .map(SqlValue::ty),
-            Some(Source::Element(n)) => n
-                .checked_sub(1)
-                .and_then(|at| params.get(at))
-                .and_then(|param| match param.ty() {
-                    SqlType::Array(inner) => Some(*inner),
-                    _ => None,
-                }),
+            Some(Source::Element(n)) => {
+                n.checked_sub(1)
+                    .and_then(|at| params.get(at))
+                    .and_then(|param| match param.ty() {
+                        SqlType::Array(inner) => Some(*inner),
+                        _ => None,
+                    })
+            }
             Some(Source::Unknown) | None => None,
         };
         row.push(
@@ -644,15 +649,13 @@ impl Transaction for D1Transaction {
             let now = self.inner.client.run(&failed.preview).await;
             match now {
                 Ok(ran)
-                    if ran
-                        .rows
-                        .first()
-                        .and_then(|row| row.last())
-                        .map_or(Preview::NONE.to_string(), |last| match last {
+                    if ran.rows.first().and_then(|row| row.last()).map_or(
+                        Preview::NONE.to_string(),
+                        |last| match last {
                             Stored::Text(text) => text.clone(),
                             _ => String::new(),
-                        })
-                        == failed.fingerprint =>
+                        },
+                    ) == failed.fingerprint =>
                 {
                     Err(StoreError::Fault(DEPENDENT_WRITES.into()))
                 }
@@ -1014,7 +1017,9 @@ impl Cloudflare {
         .await?;
         match answer {
             serde_json::Value::Array(results) => Ok(results),
-            _ => Err(D1Error::Unavailable("D1 on Cloudflare answered with no results".into())),
+            _ => Err(D1Error::Unavailable(
+                "D1 on Cloudflare answered with no results".into(),
+            )),
         }
     }
 }
@@ -1047,7 +1052,10 @@ async fn send(
         .await
         .map_err(|error| D1Error::Unavailable(format!("{error:?}")))?;
     let answer: serde_json::Value = serde_json::from_slice(&response.body).map_err(|_| {
-        D1Error::Unavailable(format!("Cloudflare answered {} with no JSON", response.status))
+        D1Error::Unavailable(format!(
+            "Cloudflare answered {} with no JSON",
+            response.status
+        ))
     })?;
     let said: Vec<String> = answer
         .get("errors")
@@ -1067,13 +1075,18 @@ async fn send(
             said.join("; ")
         };
         // The token or the account refused is no statement's fault.
-        return Err(if matches!(response.status, 401 | 403 | 404) || response.status >= 500 {
-            D1Error::Unavailable(said)
-        } else {
-            D1Error::Refused(said)
-        });
+        return Err(
+            if matches!(response.status, 401 | 403 | 404) || response.status >= 500 {
+                D1Error::Unavailable(said)
+            } else {
+                D1Error::Refused(said)
+            },
+        );
     }
-    Ok(answer.get("result").cloned().unwrap_or(serde_json::Value::Null))
+    Ok(answer
+        .get("result")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null))
 }
 
 impl Client for Cloudflare {
@@ -1283,7 +1296,10 @@ mod tests {
                 .await
                 .unwrap();
             assert!(
-                sent.run.borrow().iter().all(|sql| sql.contains("json_group_array")),
+                sent.run
+                    .borrow()
+                    .iter()
+                    .all(|sql| sql.contains("json_group_array")),
                 "only previews are sent before the commit"
             );
             transaction.commit().await
@@ -1359,9 +1375,13 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            transaction.query("SELECT \"owner_id\" FROM \"todo\"", &[]).await
+            transaction
+                .query("SELECT \"owner_id\" FROM \"todo\"", &[])
+                .await
         });
-        assert!(matches!(read, Err(StoreError::Fault(why)) if why.contains("read `todo` after writing it")));
+        assert!(
+            matches!(read, Err(StoreError::Fault(why)) if why.contains("read `todo` after writing it"))
+        );
     }
 
     #[test]

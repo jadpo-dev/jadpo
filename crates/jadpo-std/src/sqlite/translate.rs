@@ -321,9 +321,14 @@ fn refuse_unknown(nodes: &[Node]) -> Result<(), Untranslatable> {
             }
             // `::uuid[]`, a cast to an array, which `casts` leaves out.
             Tok::Op(op)
-                if (op == "[" && next.is_some_and(|n| n.is_op("]")) && cast_type_before(nodes, at))
+                if (op == "["
+                    && next.is_some_and(|n| n.is_op("]"))
+                    && cast_type_before(nodes, at))
                     || (op == "]"
-                        && at.checked_sub(1).and_then(|b| nodes.get(b)).is_some_and(|n| n.is_op("["))
+                        && at
+                            .checked_sub(1)
+                            .and_then(|b| nodes.get(b))
+                            .is_some_and(|n| n.is_op("["))
                         && cast_type_before(nodes, at - 1)) => {}
             Tok::Op(op)
                 if matches!(
@@ -706,9 +711,14 @@ fn unnest(
             _ => return Err(refused("`unnest` naming no column")),
         };
         if columns.len() != params.len() {
-            return Err(refused("`unnest` naming as many columns as it reads arrays"));
+            return Err(refused(
+                "`unnest` naming as many columns as it reads arrays",
+            ));
         }
-        let pre = nodes.get(at).map(|n| n.pre().to_string()).unwrap_or_default();
+        let pre = nodes
+            .get(at)
+            .map(|n| n.pre().to_string())
+            .unwrap_or_default();
         let each_of = |param: usize, pre: &str| {
             vec![
                 Node::Tok {
@@ -722,15 +732,18 @@ fn unnest(
                 },
             ]
         };
-        let mut replacement = each_of(params[0], &pre);
+        let (Some(&first_param), Some(first_column)) = (params.first(), columns.first()) else {
+            return Err(refused("`unnest` reading no array"));
+        };
+        let mut replacement = each_of(first_param, &pre);
         replacement.push(Node::word("AS"));
         replacement.push(Node::tok(Tok::Quoted(alias.clone())));
         renames.push(Rename {
             alias: alias.clone(),
-            from: columns[0].clone(),
+            from: first_column.clone(),
             to: None,
         });
-        each.push((alias.clone(), params[0]));
+        each.push((alias.clone(), first_param));
         for (place, (param, column)) in params.iter().zip(&columns).enumerate().skip(1) {
             let other = format!("{alias}_{}", place + 1);
             replacement.push(Node::word("JOIN"));

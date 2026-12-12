@@ -1686,7 +1686,8 @@ fn cloudflare(
             } else {
                 "`jadpo migrate` reaches a D1 database on Cloudflare with the API token Wrangler reads, `CLOUDFLARE_API_TOKEN`, from the environment or `.env.local`.".to_string()
             },
-            "Create an API token with D1 Edit permission, then set `CLOUDFLARE_API_TOKEN`".to_string(),
+            "Create an API token with D1 Edit permission, then set `CLOUDFLARE_API_TOKEN`"
+                .to_string(),
         )));
     };
     let Some(database) = layered.variable(&database_variable) else {
@@ -1815,7 +1816,10 @@ fn target(
             let Where::LocalD1 { tables, .. } = local else {
                 unreachable!("a D1 store's database");
             };
-            return Ok(Some((store.clone(), cloudflare(call, loaded, &store, tables)?)));
+            return Ok(Some((
+                store.clone(),
+                cloudflare(call, loaded, &store, tables)?,
+            )));
         }
         if url.is_some() {
             return Err(Reply::failed(arguments(

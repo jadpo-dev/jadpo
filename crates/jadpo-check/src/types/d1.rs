@@ -159,13 +159,12 @@ impl Walk<'_> {
     }
 
     fn reads(&self, node: &Node) -> bool {
-        reads(node)
-            || matches!(does(node), Does::Joins(callee) if (self.reads)(callee))
+        reads(node) || matches!(does(node), Does::Joins(callee) if (self.reads)(callee))
     }
 
     /// The write the value at `id` was worked out from, if any: a write
     /// inside it, or a local holding what one gave back.
-    fn from_write(&self, id: SiteId, way: &Way) -> Option<SiteId> {
+    fn worked_out_from(&self, id: SiteId, way: &Way) -> Option<SiteId> {
         let mut queue = vec![id];
         let mut seen = BTreeSet::new();
         while let Some(at) = queue.pop() {
@@ -224,7 +223,7 @@ impl Walk<'_> {
             Node::Stmt(Stmt::Var { local, value } | Stmt::Assign { local, value }) => {
                 let mut way = self.all(*value, way);
                 if let (Some(local), Some(value)) = (local, value) {
-                    match self.from_write(*value, &way) {
+                    match self.worked_out_from(*value, &way) {
                         Some(write) => {
                             way.holds.insert(*local, write);
                         }
@@ -249,7 +248,7 @@ impl Walk<'_> {
             Node::Stmt(Stmt::For { item, list, body }) => {
                 let mut entry = self.all(*list, way);
                 if let (Some(item), Some(list)) = (item, list)
-                    && let Some(write) = self.from_write(*list, &entry)
+                    && let Some(write) = self.worked_out_from(*list, &entry)
                 {
                     entry.holds.insert(*item, write);
                 }
@@ -263,15 +262,16 @@ impl Walk<'_> {
                 outcome,
             }) if !arms.is_empty() => {
                 let way = self.all(*subject, way);
-                let from = subject.and_then(|subject| self.from_write(subject, &way));
+                let from = subject.and_then(|subject| self.worked_out_from(subject, &way));
                 // An outcome `match` on a call that writes, one of whose
                 // failure arms carries on.
                 if *outcome
                     && let Some(subject) = subject
                     && self.writes(&body.site(*subject).node)
-                    && arms
-                        .iter()
-                        .any(|arm| matches!(arm.pattern, Pattern::Failure(_) | Pattern::Wildcard) && self.carries_on(&arm.body))
+                    && arms.iter().any(|arm| {
+                        matches!(arm.pattern, Pattern::Failure(_) | Pattern::Wildcard)
+                            && self.carries_on(&arm.body)
+                    })
                 {
                     self.wrong(*subject, Wrong::CarriesOn, *subject);
                 }
@@ -302,7 +302,9 @@ impl Walk<'_> {
                     self.wrong(id, Wrong::ReadsAfter, *write);
                 }
                 if self.writes(node) {
-                    if let Some(write) = kids.iter().find_map(|kid| self.from_write(*kid, &way)) {
+                    if let Some(write) =
+                        kids.iter().find_map(|kid| self.worked_out_from(*kid, &way))
+                    {
                         self.wrong(id, Wrong::Uses, write);
                     }
                     way.written.insert(id);
@@ -391,7 +393,7 @@ fn problem(
 ) -> Diagnostic {
     let here = names.name(body, at);
     let written = names.name(body, write);
-    let diagnostic = match how {
+    match how {
         Wrong::ReadsAfter => Diagnostic::new(
             &rule::DATA_D1_WRITE_ORDER,
             format!("`{here}` reads after `{written}` writes, in an action on D1"),
@@ -425,6 +427,5 @@ fn problem(
         .next(format!(
             "Pass the failure on with `attempt {here}`, or `reject` in each of its failure arms"
         )),
-    };
-    diagnostic
+    }
 }
