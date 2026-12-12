@@ -482,36 +482,20 @@ migrations to its database on Cloudflare
 
 **Events and schedules.** A D1 store delivers its events and runs its
 schedules as a PostgreSQL store does
-([Events](12-jobs-and-events.md#events),
-[Schedules](12-jobs-and-events.md#schedules)). An action's events and
-their deliveries go in its batch. Between a test's steps, and on the
-tick, each due delivery is claimed and run, its subscriber's handled
-record going in its action's batch. The tick claims a schedule's run
-under its lease, holds and releases a connection's deliveries by its
-circuit breaker, raises its alerts, and sweeps the runtime's own tables.
-Where PostgreSQL does one of those steps in one statement that writes
-inside a `WITH`, which SQLite can't run, D1 does it in two or three, each
-as conditional as the one:
+([Delivery](12-jobs-and-events.md#delivery-at-least-once-safe-to-repeat),
+[Schedules](12-jobs-and-events.md#schedules)): an action's events and
+their deliveries go in its batch, and the tick claims a schedule's run,
+holds and releases a connection's deliveries by its circuit breaker,
+raises its alerts and sweeps the runtime's tables. Where PostgreSQL takes
+one of those steps in a single statement that writes inside a `WITH`,
+which SQLite can't run, D1 takes it in two or three, each as conditional
+as the one.
 
-- A delivery's claim, then its connections' breakers.
-- A breaker closed, then the deliveries it held released. Should the
-  second not run, the tick's sweep releases them.
-- An event every subscriber has had, deleted with its deliveries, and
-  their handled records, in one batch.
-- The record of an action's changing calls
-  ([Several changing calls through a package](11-integrations.md#several-changing-calls-through-a-package))
-  taken over by the run, then each step written only while the run
-  still holds it.
-
-Not built yet on D1:
-
-- A migration that makes a table again, runs a backfill, or checks a
-  rule across fields or a decimal's bounds.
-- The runtime's other statements that write inside a `WITH`, read
-  through a lateral join or call a function SQLite lacks. These are the
-  operator's commands on deliveries, runs and batches, a batch's run, a
-  feature flag's change, AI budgets, renaming a passkey, and privacy
-  requests.
+Not built yet on D1: a migration that makes a table again, runs a
+backfill, or checks a rule across fields or a decimal's bounds; and the
+operator's commands on deliveries, runs and batches, a batch's run, a
+feature flag's change, AI budgets, renaming a passkey and privacy
+requests, whose statements SQLite can't run yet.
 
 ## Entities and the `id`
 <!-- topic: entities-and-the-id -->
