@@ -890,7 +890,7 @@ async fn d1(env: &JsValue) -> String {
         let rows = read
             .query(
                 "SELECT \"id\", \"body\", \"xmin\" FROM \"note\" WHERE \"id\" = $1",
-                &[id.clone()],
+                std::slice::from_ref(&id),
             )
             .await?;
         read.commit().await?;
