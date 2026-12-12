@@ -1249,6 +1249,23 @@ environment and then `.env.local`. A D1 store has no address: `apply` and
 `.jadpo/d1/`, which `jadpo dev` runs too, and refuse `--url` for it
 ([Actions on D1](05-data.md#actions-on-d1)).
 
+With `--remote`, `apply` and `status` use a D1 store's database on
+Cloudflare instead, through Cloudflare's D1 HTTP API, with what Wrangler
+reads from the environment: the API token in `CLOUDFLARE_API_TOKEN`, the
+account in `CLOUDFLARE_ACCOUNT_ID`, and `CLOUDFLARE_API_BASE_URL` when
+the API is elsewhere. The database is the one `JADPO_D1_<binding>` names,
+as `jadpo build` writes it into the Wrangler file. Each is read from the
+environment and then `.env.local`, and the token is never shown. Without
+an account, Jadpo asks Cloudflare which accounts the token reaches and
+uses the only one, refusing when there are several. A global API key,
+`CLOUDFLARE_API_KEY`, is refused: a token can be limited to D1. Each
+migration goes as one request, its statements and its record together,
+which D1 runs as one batch.
+
+```sh
+CLOUDFLARE_API_TOKEN=… JADPO_D1_MAIN=… jadpo migrate apply --remote
+```
+
 `new <purpose> --drop <name>` also removes for good a retired field or
 entity, named as `changes.jadpo` names it, `Todo.legacy_flag` or `Todo`,
 one to a migration ([Removing data](05-data.md#removing-data)), or the

@@ -63,6 +63,7 @@ pub fn tables(store: &Store) -> Tables {
                 Some(sqlite::Column {
                     name: column.clone(),
                     ty: sqlite::column_type(&def.sql_type)?,
+                    default: def.default.clone(),
                 })
             })
             .collect();
@@ -70,11 +71,13 @@ pub fn tables(store: &Store) -> Tables {
             name: table.primary_key.name.clone(),
             columns: table.primary_key.columns.clone(),
             table: None,
+            restricts: false,
         }];
         unique.extend(table.unique.iter().map(|(name, key)| Constraint {
             name: name.clone(),
             columns: key.columns.clone(),
             table: None,
+            restricts: false,
         }));
         let references = table
             .foreign_keys
@@ -83,6 +86,7 @@ pub fn tables(store: &Store) -> Tables {
                 name: name.clone(),
                 columns: key.columns.clone(),
                 table: Some(key.table.clone()),
+                restricts: key.on_delete == OnDelete::Restrict,
             })
             .collect();
         tables.push(sqlite::Table {

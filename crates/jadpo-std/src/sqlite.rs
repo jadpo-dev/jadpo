@@ -28,9 +28,11 @@ use crate::SqlType;
 
 mod columns;
 mod lex;
+pub mod preview;
 mod translate;
 pub mod value;
 
+pub use preview::Preview;
 pub use translate::translate;
 
 /// The column each entity's table on D1 keeps its row version in (area 5,
@@ -58,6 +60,9 @@ pub struct Statement {
     pub columns: Vec<Source>,
     /// The table it writes, for an `INSERT`, `UPDATE` or `DELETE`.
     pub writes: Option<String>,
+    /// For a write, what it would do, read before it is sent in an
+    /// action's batch ([`preview`]), or why that can't be read yet.
+    pub preview: Option<Result<Preview, Untranslatable>>,
 }
 
 /// Where a column's type comes from.
@@ -99,6 +104,10 @@ pub struct Table {
 pub struct Column {
     pub name: String,
     pub ty: SqlType,
+    /// The value a row written without it starts with, as SQLite writes
+    /// it.
+    #[serde(default)]
+    pub default: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +116,22 @@ pub struct Constraint {
     pub columns: Vec<String>,
     /// For a foreign key, the table it refers to.
     pub table: Option<String>,
+    /// For a foreign key, whether a row it refers to can't be deleted
+    /// while it does (`ON DELETE RESTRICT`).
+    #[serde(default)]
+    pub restricts: bool,
+}
+
+impl Constraint {
+    /// A primary key or unique constraint `name` on `columns`.
+    pub fn unique(name: &str, columns: &[&str]) -> Constraint {
+        Constraint {
+            name: name.to_string(),
+            columns: columns.iter().map(|c| c.to_string()).collect(),
+            table: None,
+            restricts: false,
+        }
+    }
 }
 
 impl Tables {
@@ -120,6 +145,7 @@ impl Tables {
         let column = |name: &str, ty: SqlType| Column {
             name: name.into(),
             ty,
+            default: None,
         };
         for (name, columns) in [
             (
@@ -145,11 +171,7 @@ impl Tables {
                     name: name.into(),
                     columns,
                     versioned: false,
-                    unique: vec![Constraint {
-                        name: format!("{name}_pkey"),
-                        columns: vec!["name".into()],
-                        table: None,
-                    }],
+                    unique: vec![Constraint::unique(&format!("{name}_pkey"), &["name"])],
                     references: Vec::new(),
                 });
             }
@@ -301,5 +323,33 @@ mod tests {
         assert_eq!(column_type("geography(Point, 4326)"), None);
         assert_eq!(declared(SqlType::Bool), "INTEGER");
         assert_eq!(declared(SqlType::Timestamp), "TEXT");
+    }
+
+    /// A D1 store's tables are in the plan, whose canonical bytes leave no
+    /// field out, so a column without a default and a reference that
+    /// doesn't restrict are written too.
+    #[test]
+    fn tables_have_canonical_bytes() {
+        let tables = Tables {
+            tables: vec![Table {
+                name: "todo".to_string(),
+                columns: vec![Column {
+                    name: "id".to_string(),
+                    ty: SqlType::Uuid,
+                    default: None,
+                }],
+                versioned: true,
+                unique: vec![Constraint::unique("todo_pkey", &["id"])],
+                references: vec![Constraint {
+                    name: "todo_list_id_fkey".to_string(),
+                    columns: vec!["list_id".to_string()],
+                    table: Some("list".to_string()),
+                    restricts: false,
+                }],
+            }],
+        };
+        let bytes = crate::canonical::to_bytes(&tables).expect("canonical bytes");
+        let back: Tables = crate::canonical::from_bytes(&bytes).expect("read back");
+        assert_eq!(back, tables);
     }
 }

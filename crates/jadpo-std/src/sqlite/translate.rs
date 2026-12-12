@@ -124,6 +124,7 @@ pub fn translate(sql: &str, tables: &Tables) -> Result<Statement, Untranslatable
             sql: String::new(),
             columns: Vec::new(),
             writes: None,
+            preview: None,
         });
     }
     if first.is_some_and(|node| node.is("SET")) {
@@ -142,10 +143,14 @@ pub fn translate(sql: &str, tables: &Tables) -> Result<Statement, Untranslatable
         insert_select_where(&mut nodes);
     }
     let columns = super::columns::of(&nodes, tables, &each, writes.as_deref());
+    let preview = writes
+        .as_deref()
+        .map(|table| super::preview::preview(&nodes, tables, table));
     Ok(Statement {
         sql: lex::write(&nodes).trim_end().to_string(),
         columns,
         writes,
+        preview,
     })
 }
 
@@ -158,6 +163,9 @@ fn refused(what: &str) -> Untranslatable {
 struct Rename {
     alias: String,
     from: String,
+    /// The set it is read from, when another than `alias`: the second
+    /// and later arrays of an `unnest` of several.
+    to: Option<String>,
 }
 
 /// Every rewrite but the statement's own, in `nodes` and every group in
@@ -311,6 +319,17 @@ fn refuse_unknown(nodes: &[Node]) -> Result<(), Untranslatable> {
                     _ => {}
                 }
             }
+            // `::uuid[]`, a cast to an array, which `casts` leaves out.
+            Tok::Op(op)
+                if (op == "["
+                    && next.is_some_and(|n| n.is_op("]"))
+                    && cast_type_before(nodes, at))
+                    || (op == "]"
+                        && at
+                            .checked_sub(1)
+                            .and_then(|b| nodes.get(b))
+                            .is_some_and(|n| n.is_op("["))
+                        && cast_type_before(nodes, at - 1)) => {}
             Tok::Op(op)
                 if matches!(
                     op.as_str(),
@@ -353,6 +372,19 @@ fn refuse_unknown(nodes: &[Node]) -> Result<(), Untranslatable> {
     Ok(())
 }
 
+/// Whether the word before `at` is a cast's type: `::uuid` before `[`.
+fn cast_type_before(nodes: &[Node], at: usize) -> bool {
+    at >= 2
+        && matches!(
+            nodes.get(at - 1),
+            Some(Node::Tok {
+                tok: Tok::Word(_),
+                ..
+            })
+        )
+        && nodes.get(at - 2).is_some_and(|n| n.is_op("::"))
+}
+
 /// `x::type`: `CAST(x AS TEXT)` or `CAST(x AS INTEGER)` for text and whole
 /// numbers, and `x` for anything else, which a D1 column already holds in
 /// its type's form.
@@ -388,7 +420,14 @@ fn casts(nodes: &mut Vec<Node>) -> Result<(), Untranslatable> {
         if matches!(nodes.get(end), Some(Node::Group { .. })) {
             end += 1;
         }
-        let ty = words.join(" ");
+        let mut ty = words.join(" ");
+        // An array of the type, which a D1 column holds as JSON text.
+        if nodes.get(end).is_some_and(|n| n.is_op("["))
+            && nodes.get(end + 1).is_some_and(|n| n.is_op("]"))
+        {
+            end += 2;
+            ty.push_str("[]");
+        }
         if ty.ends_with("vector") || ty == "halfvec" || ty.starts_with("geo") {
             return Err(refused(&format!("a cast to `{ty}`")));
         }
@@ -603,7 +642,12 @@ fn collate(nodes: &mut [Node]) {
 }
 
 /// `unnest(a) AS "key"("id")` reads `a`, a parameter's JSON array, through
-/// `json_each(a) AS "key"`, its items `"key"."value"`.
+/// `json_each(a) AS "key"`, its items `"key"."value"`. An `unnest` of
+/// several arrays reads them side by side, each after the first joined to
+/// it by position: `unnest(a, b) AS "o"("id", "event")` is `json_each(a)
+/// AS "o" JOIN json_each(b) AS "o_2" ON "o_2"."key" = "o"."key"`, its
+/// `"o"."event"` read as `"o_2"."value"`. A cast of a parameter to an
+/// array is left out, as every cast to a type a column holds is.
 fn unnest(
     nodes: &mut Vec<Node>,
     renames: &mut Vec<Rename>,
@@ -622,14 +666,25 @@ fn unnest(
         if !as_word.is("AS") {
             return Err(refused("`unnest` without an alias"));
         }
-        let param = match argument.as_slice() {
-            [
-                Node::Tok {
-                    tok: Tok::Param(n), ..
-                },
-            ] => *n,
-            _ => return Err(refused("`unnest` of anything but one parameter")),
-        };
+        let mut params = Vec::new();
+        for part in argument.split(|n| n.is_op(",")) {
+            let mut part = part.iter().filter(|n| !n.is_op(""));
+            match (part.next(), part.next()) {
+                (
+                    Some(Node::Tok {
+                        tok: Tok::Param(n), ..
+                    }),
+                    None,
+                ) => params.push(*n),
+                (
+                    Some(Node::Tok {
+                        tok: Tok::Param(n), ..
+                    }),
+                    Some(cast),
+                ) if cast.is_op("::") => params.push(*n),
+                _ => return Err(refused("`unnest` of anything but parameters")),
+            }
+        }
         let alias = match nodes.get(at + 3) {
             Some(Node::Tok {
                 tok: Tok::Quoted(alias),
@@ -637,39 +692,95 @@ fn unnest(
             }) => alias.clone(),
             _ => return Err(refused("`unnest` without a quoted alias")),
         };
-        let column = match nodes.get(at + 4) {
-            Some(Node::Group { inner, .. }) => match inner.as_slice() {
-                [
-                    Node::Tok {
-                        tok: Tok::Quoted(column),
-                        ..
-                    },
-                ] => column.clone(),
-                _ => return Err(refused("`unnest` naming more than one column")),
-            },
+        let columns: Vec<String> = match nodes.get(at + 4) {
+            Some(Node::Group { inner, .. }) => {
+                let mut columns = Vec::new();
+                for part in inner.split(|n| n.is_op(",")) {
+                    match part {
+                        [
+                            Node::Tok {
+                                tok: Tok::Quoted(column),
+                                ..
+                            },
+                        ] => columns.push(column.clone()),
+                        _ => return Err(refused("`unnest` naming a column other than plainly")),
+                    }
+                }
+                columns
+            }
             _ => return Err(refused("`unnest` naming no column")),
         };
-        if let Some(Node::Tok { tok, .. }) = nodes.get_mut(at) {
-            *tok = Tok::Word("json_each".into());
+        if columns.len() != params.len() {
+            return Err(refused(
+                "`unnest` naming as many columns as it reads arrays",
+            ));
         }
-        nodes.remove(at + 4);
+        let pre = nodes
+            .get(at)
+            .map(|n| n.pre().to_string())
+            .unwrap_or_default();
+        let each_of = |param: usize, pre: &str| {
+            vec![
+                Node::Tok {
+                    pre: pre.to_string(),
+                    tok: Tok::Word("json_each".into()),
+                },
+                Node::Group {
+                    pre: String::new(),
+                    inner: vec![Node::bare(Tok::Param(param))],
+                    close: String::new(),
+                },
+            ]
+        };
+        let (Some(&first_param), Some(first_column)) = (params.first(), columns.first()) else {
+            return Err(refused("`unnest` reading no array"));
+        };
+        let mut replacement = each_of(first_param, &pre);
+        replacement.push(Node::word("AS"));
+        replacement.push(Node::tok(Tok::Quoted(alias.clone())));
         renames.push(Rename {
             alias: alias.clone(),
-            from: column,
+            from: first_column.clone(),
+            to: None,
         });
-        each.push((alias, param));
+        each.push((alias.clone(), first_param));
+        for (place, (param, column)) in params.iter().zip(&columns).enumerate().skip(1) {
+            let other = format!("{alias}_{}", place + 1);
+            replacement.push(Node::word("JOIN"));
+            replacement.extend(each_of(*param, " "));
+            replacement.extend([
+                Node::word("AS"),
+                Node::tok(Tok::Quoted(other.clone())),
+                Node::word("ON"),
+                Node::tok(Tok::Quoted(other.clone())),
+                Node::bare(Tok::Op(".".into())),
+                Node::bare(Tok::Quoted("key".into())),
+                Node::tok(Tok::Op("=".into())),
+                Node::tok(Tok::Quoted(alias.clone())),
+                Node::bare(Tok::Op(".".into())),
+                Node::bare(Tok::Quoted("key".into())),
+            ]);
+            renames.push(Rename {
+                alias: alias.clone(),
+                from: column.clone(),
+                to: Some(other.clone()),
+            });
+            each.push((other, *param));
+        }
+        nodes.splice(at..at + 5, replacement);
     }
     Ok(())
 }
 
-/// `"key"."id"` read as `"key"."value"`, for each set `json_each` reads.
+/// `"key"."id"` read as `"key"."value"`, for each set `json_each` reads,
+/// or as `"key_2"."value"` for the second array of an `unnest` of several.
 fn rename(nodes: &mut [Node], renames: &[Rename]) {
     for at in 0..nodes.len() {
         if let Some(Node::Group { inner, .. }) = nodes.get_mut(at) {
             rename(inner, renames);
             continue;
         }
-        let qualified = match (nodes.get(at), nodes.get(at + 1), nodes.get(at + 2)) {
+        let found = match (nodes.get(at), nodes.get(at + 1), nodes.get(at + 2)) {
             (
                 Some(Node::Tok {
                     tok: Tok::Quoted(alias),
@@ -682,10 +793,17 @@ fn rename(nodes: &mut [Node], renames: &[Rename]) {
                 }),
             ) if dot.is_op(".") => renames
                 .iter()
-                .any(|r| &r.alias == alias && &r.from == column),
-            _ => false,
+                .find(|r| &r.alias == alias && &r.from == column)
+                .map(|r| r.to.clone()),
+            _ => None,
         };
-        if qualified && let Some(Node::Tok { tok, .. }) = nodes.get_mut(at + 2) {
+        let Some(to) = found else { continue };
+        if let Some(to) = to
+            && let Some(Node::Tok { tok, .. }) = nodes.get_mut(at)
+        {
+            *tok = Tok::Quoted(to);
+        }
+        if let Some(Node::Tok { tok, .. }) = nodes.get_mut(at + 2) {
             *tok = Tok::Quoted("value".into());
         }
     }
@@ -944,6 +1062,7 @@ fn lateral(
     renames.push(Rename {
         alias: key.clone(),
         from: key_column,
+        to: None,
     });
     each.push((key, param));
     Ok(())
@@ -1391,6 +1510,7 @@ mod tests {
         let column = |name: &str, ty| Column {
             name: name.into(),
             ty,
+            default: None,
         };
         Tables {
             tables: vec![
@@ -1412,11 +1532,13 @@ mod tests {
                         name: "todo_pkey".into(),
                         columns: vec!["id".into()],
                         table: None,
+                        restricts: false,
                     }],
                     references: vec![Constraint {
                         name: "todo_owner_id_fkey".into(),
                         columns: vec!["owner_id".into()],
                         table: Some("user".into()),
+                        restricts: false,
                     }],
                 },
                 Table {
@@ -1430,6 +1552,7 @@ mod tests {
                         name: "user_authentication_subject_key".into(),
                         columns: vec!["authentication_subject".into()],
                         table: None,
+                        restricts: false,
                     }],
                     references: Vec::new(),
                 },
@@ -1631,6 +1754,19 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn an_unnest_of_several_arrays_reads_them_side_by_side() {
+        let insert = translate(
+            "INSERT INTO \"jadpo_outbox\" (\"id\", \"event\", \"payload\", \"emitted_at\") SELECT \"o\".\"id\", \"o\".\"event\", \"o\".\"payload\"::jsonb, $4 FROM unnest($1::uuid[], $2::text[], $3::text[]) AS \"o\"(\"id\", \"event\", \"payload\")",
+            &tables(),
+        )
+        .expect("translated");
+        assert_eq!(
+            insert.sql,
+            "INSERT INTO \"jadpo_outbox\" (\"id\", \"event\", \"payload\", \"emitted_at\") SELECT \"o\".\"value\", \"o_2\".\"value\", \"o_3\".\"value\", ?4 FROM json_each(?1) AS \"o\" JOIN json_each(?2) AS \"o_2\" ON \"o_2\".\"key\" = \"o\".\"key\" JOIN json_each(?3) AS \"o_3\" ON \"o_3\".\"key\" = \"o\".\"key\""
+        );
     }
 
     #[test]

@@ -19,6 +19,7 @@ mod ai_stream;
 mod application_sections;
 mod at_the_cause;
 mod audit;
+mod batch_write_order;
 mod batches;
 mod bodies;
 mod bot_check;

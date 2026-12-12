@@ -5938,12 +5938,29 @@ talks to a `Client`: on Workers the D1 binding named after the connection
 posts (`Http`). It names a refusal as PostgreSQL's driver does, a unique
 constraint by its columns, a check by its name and a reference by the one
 the statement could break, and a busy or unreachable database as
-unavailable. D1 has no interactive transaction, so `begin` holds nothing:
-each statement is sent as it runs, commit and rollback do nothing, and a
-second write in one transaction is refused as a fault (`SECOND_WRITE`)
-until an action's writes go as one checked batch (chunk Q20b); a write to
-a system table, such as the response kept for an idempotency key, isn't
-counted, and goes after the action's own. On a store that
+unavailable. D1 has no interactive transaction, so a transaction sends
+each read as it runs and holds each write for its commit, which sends them
+all, the runtime's own among them (the outbox, its deliveries, the
+response kept for an idempotency key), as one `batch()` (chunk Q20b).
+`translate` gives each write its `Preview` (`jadpo_std::sqlite::preview`):
+a `SELECT` worked out from the write's own text that gives the rows it
+would change, each column of its `RETURNING` as the write would give it,
+each row's `id` and version, a flag per unique rule, reference or
+restricted delete it would break, and a fingerprint of it all
+(`json_group_array` of each column's `quote`). The driver runs it as the
+write comes: a flag is the refusal PostgreSQL would give, a version that
+isn't the one the row was loaded at is a concurrent change, and the rows
+are what the write gives back. In the batch each write follows its guard,
+the preview again compared with its fingerprint, which names an invalid
+JSON path when they differ, so SQLite fails the batch and rolls it back;
+the driver reads the preview again on its own to tell another request's
+change (a concurrent change) from one by the action's own earlier write (a
+fault). A row's version is read with the read that loads it
+(`Transaction::query_loading`) and kept for its writes and for an outside
+call (`Transaction::version_read`). A read of a table a held write
+changes, or a second write to one row, is a fault that `data.batch_write_order`
+rules out before it runs. A fixture's transaction (`Database::begin_each_alone`)
+sends each write as it comes. On a store that
 `speaks_sqlite`, which runs no write inside a `WITH`, an idempotency key
 is claimed by its upsert alone (`CLAIM_ALONE`) and, only for a key another
 request holds, a read of what it is kept with (`KEPT`), where
@@ -5951,7 +5968,12 @@ PostgreSQL's claim is one statement. Migrations are
 written per store engine (`jadpo_graph::sqlite::migration_sql`, the
 section `sqlite.sql` holds), and `jadpo_runtime::migrate` applies each to
 a store that `speaks_sqlite` as one D1 batch with its row in
-`jadpo_migrations`. Off Cloudflare D1 runs on workerd's local D1
+`jadpo_migrations`; with `--remote`, through Cloudflare's D1 HTTP API
+(`jadpo_drivers::d1::Cloudflare`, posting to the database's `raw`
+endpoint with the API token, a batch as one `sql` text). What a D1
+store's queries and writes would send is translated by `jadpo check`
+once the project has no other error (`data.sqlite_unsupported`), from the
+plan. Off Cloudflare D1 runs on workerd's local D1
 (`jadpo_test::local_d1`): a workerd with `local_d1.mjs`, each database a
 SQLite-backed Durable Object answering D1's HTTP protocol, kept under
 `.jadpo/d1/` for `jadpo dev` and `jadpo migrate`, and for a run of tests
