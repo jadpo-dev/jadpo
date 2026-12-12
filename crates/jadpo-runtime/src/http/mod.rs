@@ -503,6 +503,7 @@ async fn served(
     let mut response =
         crate::boxed(|| answer_request(app, executor, &mut ctx, request, &id, Some(&worker.ready)))
             .await;
+    crate::stream::abandon_left(&mut ctx).await;
     response.deferred = ctx.take_deferred();
     response.calls = ctx.take_calls();
     response.steps = ctx.take_steps(0);
@@ -545,7 +546,9 @@ pub async fn handle(
     request: &Request,
     request_id: &str,
 ) -> Response {
-    answer_request(app, executor, ctx, request, request_id, None).await
+    let response = answer_request(app, executor, ctx, request, request_id, None).await;
+    crate::stream::abandon_left(ctx).await;
+    response
 }
 
 async fn answer_request(

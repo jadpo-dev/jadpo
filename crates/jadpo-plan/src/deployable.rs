@@ -126,7 +126,10 @@ impl<'k> Pruning<'k> {
     pub(crate) fn keeps_connection(&self, name: &str, kind: &ConnectionKind) -> bool {
         matches!(
             kind,
-            ConnectionKind::Postgres | ConnectionKind::Redis | ConnectionKind::Memory
+            ConnectionKind::Postgres
+                | ConnectionKind::D1
+                | ConnectionKind::Redis
+                | ConnectionKind::Memory
         ) || self.keep.connections.contains(name)
     }
 

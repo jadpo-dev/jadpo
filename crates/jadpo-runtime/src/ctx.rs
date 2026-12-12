@@ -704,6 +704,14 @@ impl<'p> Ctx<'p> {
         self.streams.get_mut(number as usize)?.take()
     }
 
+    /// Every open stream not taken to be sent, taken to be given up.
+    pub(crate) fn take_open_streams(&mut self) -> Vec<Box<dyn crate::stream::Events>> {
+        self.streams
+            .iter_mut()
+            .filter_map(|slot| slot.take())
+            .collect()
+    }
+
     /// How many keyed calls it has made.
     pub(crate) fn steps(&self) -> u32 {
         self.steps

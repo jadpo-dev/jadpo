@@ -76,6 +76,13 @@ impl Connection {
     }
 }
 
+/// The name of the Worker's D1 binding a `Driver.d1` connection is reached
+/// through (area 14, "The Wrangler file"; chunk Q20): its name in capitals,
+/// `MAIN` for `main`.
+pub fn d1_binding(connection: &str) -> String {
+    connection.to_ascii_uppercase()
+}
+
 /// A connection's driver (area 11, "Capabilities"): a built-in one,
 /// `driver: Driver.x`, or the package driver, `package: X.vN`, each with
 /// the settings it is built from, settings by their numbers in the plan's
@@ -88,6 +95,11 @@ pub enum ConnectionDriver {
     /// development and tests give a database. `tls` is how it is secured
     /// (area 5, "PostgreSQL over TLS"; chunk 8.1n).
     Postgres { url: Option<u32>, tls: DatabaseTls },
+    /// `Driver.d1`, a store on Cloudflare's D1, SQLite (area 5, "Actions
+    /// on D1"; chunk Q20): the Worker's D1 binding named after the
+    /// connection ([`d1_binding`]), and the store's tables as the driver
+    /// reads them. It takes no setting.
+    D1 { tables: crate::sqlite::Tables },
     /// `Driver.redis`, a cache and a store rate limits are counted in
     /// (area 16): its `url:` setting.
     Redis { url: Option<u32> },
@@ -146,6 +158,10 @@ impl ConnectionDriver {
             ConnectionDriver::CloudflareQueues(_)
             | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => vec![Target::Workers],
+            // A Worker's binding in a deployable, which `jadpo check`
+            // refuses natively; natively, `jadpo dev` and tests run it on
+            // workerd's local D1, which their hosts give (chunk Q20).
+            ConnectionDriver::D1 { .. } => EVERY_TARGET.to_vec(),
             ConnectionDriver::Package(plan)
                 if matches!(plan.address, Address::Service | Address::Unknown) =>
             {
@@ -166,6 +182,7 @@ impl ConnectionDriver {
     pub fn name(&self) -> &'static str {
         match self {
             ConnectionDriver::Postgres { .. } => "Driver.postgres",
+            ConnectionDriver::D1 { .. } => "Driver.d1",
             ConnectionDriver::Redis { .. } => "Driver.redis",
             ConnectionDriver::Memory => "Driver.memory",
             ConnectionDriver::Disk { .. } => "Driver.disk",
@@ -223,6 +240,7 @@ impl ConnectionDriver {
                 .chain([target.secret])
                 .collect(),
             ConnectionDriver::Disk { .. }
+            | ConnectionDriver::D1 { .. }
             | ConnectionDriver::Memory
             | ConnectionDriver::CloudflareQueues(_)
             | ConnectionDriver::CloudflareQueueProducer(_)

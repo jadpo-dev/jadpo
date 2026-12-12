@@ -32,6 +32,10 @@ pub struct SystemColumn {
     pub name: &'static str,
     pub sql_type: SqlType,
     pub nullable: bool,
+    /// The value a row written without it holds, as SQL: what a column
+    /// added to a table that may hold rows starts them with, and what a
+    /// server still on the build before writes.
+    pub default: Option<&'static str>,
 }
 
 /// A unique rule over `columns`, with what it is for.
@@ -75,6 +79,17 @@ const fn column(name: &'static str, sql_type: SqlType, nullable: bool) -> System
         name,
         sql_type,
         nullable,
+        default: None,
+    }
+}
+
+/// A column never `NULL`, `default` in a row written without it.
+const fn column_or(name: &'static str, sql_type: SqlType, default: &'static str) -> SystemColumn {
+    SystemColumn {
+        name,
+        sql_type,
+        nullable: false,
+        default: Some(default),
     }
 }
 
@@ -1025,10 +1040,11 @@ pub const AI_USAGE: SystemTable = SystemTable {
 };
 
 /// The prompts and answers `ai: { keep_content: }` keeps (area 21,
-/// "Prompts and answers in logs"; chunk K6), in the store it names: one
-/// row per `ai.generate` call of a prompt it lists that a model answered,
-/// with the prompt's name, the model, when and the signed-in caller it was
-/// made for, if any. The messages sent and the answer are sealed with the
+/// "Prompts and answers in logs"; chunks K6 and K14), in the store it
+/// names: one row per `ai.generate` call of a prompt it lists that a model
+/// answered, and per `ai.stream` call of one once its stream has ended or
+/// been given up on, with the prompt's name, the model, when and the
+/// signed-in caller it was made for, if any. The messages sent and the answer are sealed with the
 /// field key, each bound to its column and the row's `id`, as an
 /// encrypted field is. Deleted with the caller's record, by erasure as
 /// with their sessions, and by the tick once `keep:` has passed.
@@ -1046,6 +1062,10 @@ pub const AI_CONTENT: SystemTable = SystemTable {
         // `NULL` when the model answered with no text: a refusal or a
         // cut-off with none.
         column("answer", SqlType::Bytes, true),
+        // Whether the answer's end never came: a stream the client left,
+        // or that ran out of time or broke, before it ended, kept with
+        // what had been received (chunk K14).
+        column_or("partial", SqlType::Bool, "false"),
     ],
     primary_key: &["id"],
     unique: &[],
