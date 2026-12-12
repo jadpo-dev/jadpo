@@ -225,6 +225,12 @@ pub enum Target {
         /// package's that provides `publishing` (chunk J5b).
         #[serde(default)]
         package: Option<crate::publishing::PackagePublish>,
+        /// Whether `connection` reaches another app of the installation
+        /// `telemetry: { trusted_apps: }` names, so the event goes with
+        /// `traceparent` for its delivery's span (area 16; chunk O9). Any
+        /// other destination is sent no trace context.
+        #[serde(default)]
+        trace_context: bool,
     },
     /// An event posted to every address the record it names registered
     /// (area 16, "Outgoing webhooks"; chunk C1b): the record's `id` is the

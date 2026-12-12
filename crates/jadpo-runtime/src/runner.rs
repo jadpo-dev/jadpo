@@ -906,12 +906,18 @@ async fn attempt(
             connection,
             type_name,
             package,
+            trace_context,
         } => {
             // The work posting it is a span of the event's trace, which
-            // its own trace is sent as (chunk O7).
+            // its own trace is sent as (chunk O7); only an app of the
+            // installation `trusted_apps:` names is sent `traceparent`
+            // for it (chunk O9).
             let span = delivery.trace.map(|parent| ctx.new_span(parent));
             ctx.background_mut().set_delivery_span(span);
-            let traceparent = span.or_else(|| ctx.trace()).map(|trace| trace.header());
+            let traceparent = span
+                .or_else(|| ctx.trace())
+                .filter(|_| *trace_context)
+                .map(|trace| trace.header());
             // A package's mapped operation (chunk J5b), unless the host
             // catches the event in its place, as a test's and `jadpo dev`
             // do.
@@ -948,20 +954,12 @@ async fn attempt(
             type_name,
             holder,
         } => {
+            // The delivery is a span of the event's trace (chunk O7).
             let span = delivery.trace.map(|parent| ctx.new_span(parent));
             ctx.background_mut().set_delivery_span(span);
-            let traceparent = span.or_else(|| ctx.trace()).map(|trace| trace.header());
             crate::boxed(|| {
                 to_addresses(
-                    ctx,
-                    &events,
-                    &delivery,
-                    entity,
-                    type_name,
-                    holder,
-                    traceparent,
-                    budget,
-                    within,
+                    ctx, &events, &delivery, entity, type_name, holder, budget, within,
                 )
             })
             .await
@@ -1475,7 +1473,6 @@ async fn to_addresses(
     entity: &str,
     type_name: &str,
     holder: &str,
-    traceparent: Option<String>,
     budget: &Budget<'_>,
     mut within: Option<&mut crate::LocalFuture<'_, ()>>,
 ) -> Result<Outcome, Cut> {
@@ -1499,7 +1496,9 @@ async fn to_addresses(
             format!("an event without its record's field `{holder}`"),
         );
     };
-    let published = match crate::publishing::published(events, delivery, type_name, traceparent) {
+    // Sent with no trace context: a customer's address is never another
+    // app of the installation (area 16; chunk O9).
+    let published = match crate::publishing::published(events, delivery, type_name, None) {
         Ok(published) => published,
         Err(what) => return defect(ctx, what),
     };

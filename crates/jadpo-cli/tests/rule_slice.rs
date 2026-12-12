@@ -174,7 +174,10 @@ fn a_query_string_that_breaks_a_rule_is_refused_by_its_name() {
     assert_eq!(backwards.status, 422, "{backwards:?}");
     let shown = backwards.json().to_string();
     assert!(shown.contains("leaves_after_arrival"), "{shown}");
-    assert!(!shown.contains("2026"), "{shown}");
+    // The refusal names the rule, never the values: neither date appears.
+    // (A bare "2026" can turn up by chance inside the random request id.)
+    assert!(!shown.contains("2026-03-05"), "{shown}");
+    assert!(!shown.contains("2026-03-02"), "{shown}");
     // The same rule in a body.
     let body = dev.send(
         "POST",

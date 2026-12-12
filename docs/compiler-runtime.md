@@ -3492,7 +3492,7 @@ brings, each header one line within 256 bytes in its own format or not
 at all: the HTTP component keeps it on `Ctx` (`Outside`) and starts the
 request's own trace whatever it names; once its caller signs in,
 `Ctx::continue_trusted` makes the trace a span of the named one when
-`TelemetryPlan::trusted_callers` lists the service's subject. The
+`TelemetryPlan::trusted_apps` lists the service's subject. The
 response carries the trace, the parent it continued or the link it
 didn't (`Response::link`), and the root span's outside attributes: each
 `jadpo.external_id.<source>`, and a signed webhook's
@@ -3505,14 +3505,22 @@ of its own.
 
 **Trace context on Jadpo's own calls** (area 16, "Jadpo's own calls to
 the apps it trusts"; chunk O8). The plan marks a package connection
-`ConnectionPlan::trace_context` when `trusted_callers:` names it, and
+`ConnectionPlan::trace_context` when `trusted_apps:` names it, and
 `outside::Sending::provider` carries the mark to `outside::send`, which,
 with the work's trace on `Ctx`, draws a span id for the call's span,
 keeps it there (`Span::sent_as`) and sends `traceparent` naming it on a
 copy of the request; no other call, an `ai` call's among them, carries
 one, and `tracestate` is never sent. `telemetry::otlp::traces` sends
 that span under the id it was named by, so the called app's spans nest
-beneath it.
+beneath it. A published event follows the same list (chunk O9): the plan
+marks `Target::Publish`'s `trace_context` when `trusted_apps:` names its
+connection, and the runner hands `publishing::published` the delivery's
+`traceparent` only then, so a webhook's header and a queue message's
+member are left out for any other destination; `Target::Webhooks`, a
+customer's address, is never handed one. The delivery's span is drawn
+either way. `trusted_callers:`, the list's old name, is
+`telemetry.settings_invalid` with the edit to `trusted_apps:`
+(`telemetry::Reader::renamed`).
 
 **The manifest protocol** (area 16, "The manifest protocol"; chunk O3).
 `jadpo_graph::manifest::build_manifest` is the build manifest's view for
@@ -6644,10 +6652,21 @@ carries `AiPlan::keep`. After an `ai.generate` call a model answered,
 `jadpo_runtime::ai_keep::keep` writes one row with `KEEP`, its messages
 and answer sealed with `Started::field_ring` under
 `KEPT_MESSAGES_BOUND` and `KEPT_ANSWER_BOUND`, and the caller's record by
-its principal's `id`. The table is one of `purge::SIGN_IN_STATE`, so
+its principal's `id`. An `ai.stream` call seals its messages as it opens
+(`ai_keep::pending`, drawing the answer's nonce then, since the rest runs
+with no invocation) and its `stream::Reply` adds up the pieces it reads;
+the reply writes the row (`Pending::write`) before its last event, or,
+given up, through `Events::abandon`, with `partial` set. A stream is
+given up by the native host's `pump` once the client has gone, by
+`EventStream`'s drop in the host's deferred work (`waitUntil` on
+Workers), and by `stream::abandon_left` for one its action opened and
+never returned; `EventStream::next_on` puts the reply back when a read
+is dropped unfinished, so a client leaving mid-read loses nothing. The
+`partial` column (`SystemColumn::default`, `false`) is added `NOT NULL
+DEFAULT false` to a table that already holds rows. The table is one of `purge::SIGN_IN_STATE`, so
 erasure and retention delete it with the caller's sessions; the export
 plan reads it as an `AiContent` part (`export::kept_part`, two
-`Column::Sealed` columns); `purge::reseals` re-seals both columns; the
+`Column::Sealed` columns and `partial`); `purge::reseals` re-seals both columns; the
 tick deletes rows past `keep:` (`SchedulesPlan::ai_content`,
 `ai_keep::OLD_CONTENT`); and `personal_held::kept_prompts` adds the
 report's section. `crates/jadpo-cli/tests/kept_ai_calls.rs` runs it
@@ -6766,7 +6785,7 @@ is the webhook's, `Target::Publish`; the factory builds
 `jadpo_drivers::cloudflare_queues::Producer` over `Supplies::queues`,
 which only the Workers host gives (`queues::WorkersQueues`, the Worker's
 `env`): it sends `publishing::queue_message`, the body with the
-delivery's `traceparent` as a member, through the binding's
+delivery's `traceparent` as a member for a trusted app (chunk O9), through the binding's
 `send(body, { contentType: "json" })`, bounded by the webhook's 15
 seconds, and reads the result as `Value` when it settles,
 `Misconfigured` without the binding, `Unavailable` when refused and

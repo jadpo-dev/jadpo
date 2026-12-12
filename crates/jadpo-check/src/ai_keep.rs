@@ -11,10 +11,10 @@
 //!   must be the store of everyone who signs in, so their erasure deletes
 //!   what was kept for them in the same statement as their sessions.
 //!
-//! Every mistake in it is `ai.settings_invalid`, but a streamed prompt,
-//! whose answer the call never holds whole, which is
-//! `toolchain.not_built_yet`; keeping anything needs the application's
-//! field key (`data.field_encryption_key_required`).
+//! Every mistake in it is `ai.settings_invalid`; keeping anything needs
+//! the application's field key (`data.field_encryption_key_required`). A
+//! streamed prompt is kept once its stream ends, and marked partial when
+//! it is given up on first (chunk K14).
 
 use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
@@ -280,8 +280,8 @@ fn kept_in(
 }
 
 /// What else is wrong with `keep_content:`, once it reads: a prompt the
-/// application doesn't have, or one it streams; a store that isn't where
-/// everyone who signs in is kept; and no field key to seal the calls with.
+/// application doesn't have; a store that isn't where everyone who signs
+/// in is kept; and no field key to seal the calls with.
 #[salsa::tracked(returns(ref))]
 pub fn keep_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
@@ -290,7 +290,6 @@ pub fn keep_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         return out;
     };
     let analysis = crate::prompts::analysis(db, project);
-    let streamed = crate::ai::streamed_prompts(db, project);
     let listed = keep.prompts_at.clone().unwrap_or_else(|| keep.at.clone());
     for prompt in &keep.prompts {
         if analysis.prompt(prompt).is_none() {
@@ -309,18 +308,6 @@ pub fn keep_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 None => problem.next("Name a prompt by its file's name"),
             };
             out.push(problem);
-            continue;
-        }
-        if streamed.contains(prompt) {
-            out.push(
-                Diagnostic::new(
-                    &rule::TOOLCHAIN_NOT_BUILT_YET,
-                    format!("Keeping a streamed prompt's calls isn't built yet: `{prompt}` is streamed"),
-                )
-                .at(listed.clone(), "decided, not built")
-                .reason("A listed prompt's messages and its answer are kept (AI); a streamed answer is read by the route after its action has ended, so this compiler can't keep it whole yet.")
-                .next(format!("Leave `{prompt}` out of `keep_content:` for now")),
-            );
         }
     }
     if let Some(store) = &keep.store {

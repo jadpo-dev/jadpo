@@ -704,6 +704,14 @@ impl<'p> Ctx<'p> {
         self.streams.get_mut(number as usize)?.take()
     }
 
+    /// Every open stream not taken to be sent, taken to be given up.
+    pub(crate) fn take_open_streams(&mut self) -> Vec<Box<dyn crate::stream::Events>> {
+        self.streams
+            .iter_mut()
+            .filter_map(|slot| slot.take())
+            .collect()
+    }
+
     /// How many keyed calls it has made.
     pub(crate) fn steps(&self) -> u32 {
         self.steps
@@ -1135,7 +1143,7 @@ impl<'p> Ctx<'p> {
     }
 
     /// Continues the trace context the request named, once its caller,
-    /// `caller`, is known to be one `telemetry: { trusted_callers: }` lists (chunk O2):
+    /// `caller`, is known to be one `telemetry: { trusted_apps: }` lists (chunk O2):
     /// the request's trace becomes a new span of it, in place of the trace
     /// of its own it started, and the link to it goes.
     pub fn continue_trusted(
