@@ -62,7 +62,7 @@ How it is built, so it stays honest:
 | Path coverage, production in review, query cost per path | Path enumeration; queries per path | Area 17, "Coverage by path", "Production in review" and "Query cost of a change" |
 | Production replay | Every effect boundary (clock, random, integration, store read) as a node | Area 17, "Production replay" |
 | Exact review paths | Branch-level reachability instead of may-call | Area 17, "Review report and view" |
-| Application graph, console and MCP | The graph itself as versioned JSON | Area 17, "Developer console and MCP" |
+| Application graph and console | The graph itself as versioned JSON | Area 17, "The developer console and the application graph" |
 | More than one target (native, Wasm) | A target-independent graph | §1.2 |
 
 | From | Needs in the graph |
@@ -841,7 +841,14 @@ retention gives its entity the built-in
 purge schedule (`schedules::purge_place`), and the graph a `retention`
 node, keyed `retention Visitor.signup_ip` or `retention Invoice` by born
 names, under its field or entity, its digest over its period, `since:`
-and whether it clears.
+and whether it clears. An event's or an email's field's `retention:`
+(chunk P13) is read by `data::event_retention` through the same
+`retention::read`, over a `retention::Holder` of the type's fields, so
+`since:` names one of the event's own `Instant` fields, and a field that
+can't be `none` is `data.retention_field_required`. Each type with one
+gets a purge schedule of its own, `VisitorArrived.purge`, run by the
+type's identity, and its field a `retention` node; a package's event's
+`retention:` is `type.unknown_setting`.
 
 **Erasure** (area 15). A field's `erase:` is read onto `FieldModel::erase`
 (an `Erasure`, with where it is written in `EntitySpans::field_erasures`),
@@ -3190,6 +3197,14 @@ the statement's snapshot; and a
 field's `FieldRetention`, an `UPDATE` setting every column of the field
 to `NULL`, and each `Generated.on_change` field to the run's time, on the
 oldest records holding a value whose `since:` is older than the cutoff.
+An event's or an email's field's is an `EventField` plan for each store
+whose schema holds the outbox, and a `ParkedField` plan beside it where
+the store holds parked queue messages: an `UPDATE` of the oldest 500
+rows of the event whose payload, or whose body read as a JSON object,
+holds a value at the field's name and whose `since:` reads as a time
+before the cutoff, `jsonb_set` putting JSON `null` there, the event's
+identity key and both names bound, and `pg_input_is_valid` keeping a
+body or a time that doesn't read from failing the batch.
 The plan holds an entity's in the order a run applies them, its
 retention, its purge, then its fields'. Area 12's hourly purge schedule
 calls `jadpo_runtime::purge_all` with them and their periods as the

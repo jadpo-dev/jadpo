@@ -456,6 +456,7 @@ topics = [
   "the-public-api-record",
   "write-revisions",
   "webhooks",
+  "actions-as-tools-for-agents",
 ]
 built = [
   "http-built",
@@ -1064,12 +1065,13 @@ status = [
   "17-debugging-and-review: `jadpo calls`",
   "17-debugging-and-review: Mapped `.jadpo` stacks",
   "17-debugging-and-review: The developer console",
+  "17-debugging-and-review: `jadpo incidents`",
   "17-debugging-and-review: `jadpo traces`, `metrics` and `logs`",
   "17-debugging-and-review: Path coverage in `jadpo test`",
   "17-debugging-and-review: Recording failing requests and `jadpo replay`",
   "17-debugging-and-review: `jadpo watch`; production counts in review and query cost",
 ]
-missing = "`jadpo watch`, the console, MCP, and parts of `jadpo trace`, `why` and `incident`"
+missing = "the console, `jadpo incidents`, and parts of `jadpo trace`, `why` and `incident`"
 topics = [
   "debugging-and-review",
   "errors-point-at-the-jadpo-line",
@@ -1082,7 +1084,7 @@ topics = [
   "explain-a-decision",
   "production-incidents-after-the-code-has-changed",
   "breakpoints-and-stepping",
-  "the-developer-console-and-mcp",
+  "the-developer-console",
   "what-the-graph-and-production-evidence-add",
 ]
 built = [
@@ -1130,6 +1132,7 @@ queries-on-entities-in-redis = ["06-reads-and-writes: Entities in Redis"]
 personal-data-export = ["15-personal-data: `User.export(id)`"]
 data-requests = ["15-personal-data: `privacy:` in `application { }`"]
 write-revisions = ["07-http: The `Jadpo-Revision` header"]
+actions-as-tools-for-agents = ["07-http: Actions as tools for agents"]
 the-dev-inbox-and-the-health-score = ["16-built-in-services: The dev inbox and the health score"]
 monitoring-thresholds = ["16-built-in-services: Monitoring thresholds"]
 telemetry = ["16-built-in-services: The `telemetry:` section"]
@@ -1147,8 +1150,8 @@ how-the-registry-commands-work = [
 ]
 watching-code-run-jadpo-watch = ["17-debugging-and-review: `jadpo watch`; production counts in review and query cost"]
 traces-metrics-and-logs-in-development = ["17-debugging-and-review: `jadpo traces`, `metrics` and `logs`"]
-production-incidents-after-the-code-has-changed = ["17-debugging-and-review: Mapped `.jadpo` stacks"]
-the-developer-console-and-mcp = ["17-debugging-and-review: The developer console"]
+production-incidents-after-the-code-has-changed = ["17-debugging-and-review: Mapped `.jadpo` stacks", "17-debugging-and-review: `jadpo incidents`"]
+the-developer-console = ["17-debugging-and-review: The developer console"]
 what-the-graph-and-production-evidence-add = ["17-debugging-and-review: Path coverage in `jadpo test`", "17-debugging-and-review: Recording failing requests and `jadpo replay`", "17-debugging-and-review: `jadpo watch`; production counts in review and query cost"]
 
 # A topic whose first sentence doesn't say what it is, or runs too long for a row.

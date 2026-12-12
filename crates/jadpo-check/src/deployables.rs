@@ -531,7 +531,9 @@ fn background(db: &dyn Db, project: Project) -> (Option<String>, Option<String>)
     if let Some(schedule) = crate::schedules::schedules(db, project).first() {
         schedules = Some(match &schedule.run {
             crate::schedules::ScheduleRun::Action(_) => format!("the schedule `{}`", schedule.name),
-            crate::schedules::ScheduleRun::Purge(entity) => format!("`{entity}`'s purge"),
+            crate::schedules::ScheduleRun::Purge(_) => {
+                format!("`{}`'s purge", schedule.name.trim_end_matches(".purge"))
+            }
             crate::schedules::ScheduleRun::Reseal => format!("`{}`", schedule.name),
         });
     }

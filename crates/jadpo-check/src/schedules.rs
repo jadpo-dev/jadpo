@@ -56,7 +56,9 @@ pub enum ScheduleRun {
     /// "Lifecycle"): every entity whose lifecycle has `purge:` gets one,
     /// with nothing written for it (area 12, "Schedules"; chunk 6.2c), and
     /// so does every entity with a `retention:` of its own or on a field
-    /// (area 15, "Retention"; chunk P2), which it applies too.
+    /// (area 15, "Retention"; chunk P2), which it applies too, and every
+    /// event or email with a `retention:` on a field, by the type's
+    /// identity (chunk P13).
     Purge(String),
     /// The built-in re-seal of every sealed field (area 15, "Rotating the
     /// key"; chunk P9): an application that keeps anything sealed gets one.
@@ -112,10 +114,12 @@ fn purge_schedule(
 }
 
 /// Every entity's built-in purge schedule, by the entity's name, with
-/// where its `purge:` or first `retention:` is written.
+/// where its `purge:` or first `retention:` is written; then each event's
+/// or email's whose field has a `retention:` (chunk P13), by the type's
+/// identity, with where its first is written.
 #[salsa::tracked(returns(ref))]
 pub fn purge_schedules(db: &dyn Db, project: Project) -> Vec<(Arc<ScheduleModel>, Span)> {
-    crate::data::entity_names(db, project)
+    let mut out: Vec<(Arc<ScheduleModel>, Span)> = crate::data::entity_names(db, project)
         .iter()
         .filter_map(|name| {
             let read =
@@ -124,7 +128,21 @@ pub fn purge_schedules(db: &dyn Db, project: Project) -> Vec<(Arc<ScheduleModel>
             let model = purge_schedule(db, project, read)?;
             Some((Arc::new(model), purge_place(read)?.clone()))
         })
-        .collect()
+        .collect();
+    for found in crate::data::event_retention::retained_types(db, project) {
+        out.push((
+            Arc::new(ScheduleModel {
+                key: Key::new(Kind::Schedule, &format!("{}.purge", found.target())),
+                name: format!("{}.purge", found.host),
+                path: found.path.clone(),
+                line: crate::events::location_line(db, project, &found.path, found.span.start),
+                every_ms: PURGE_EVERY_MS,
+                run: ScheduleRun::Purge(found.target().to_string()),
+            }),
+            found.span.clone(),
+        ));
+    }
+    out
 }
 
 /// What the built-in re-seal schedule is called: every sealed field shares

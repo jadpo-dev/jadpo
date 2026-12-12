@@ -1535,17 +1535,21 @@ impl Decls<'_> {
                 continue;
             }
             seen.insert(key.clone(), (key_span.clone(), value.clone()));
-            if let Some(field) = field.filter(|field| field.later)
-                && let Some((what, why)) = unbuilt_field_setting(&key, field.entity)
+            // An event's or an email's field's `retention:` is read by
+            // [`crate::data::event_retention`] (chunk P13); a package's
+            // own event is kept as the app that installs it keeps it.
+            if field.is_some_and(|field| field.later && !field.entity)
+                && key == "retention"
+                && self.packaged
             {
                 self.out.push(
                     Diagnostic::new(
-                        &rule::TOOLCHAIN_NOT_BUILT_YET,
-                        format!("A field's `{key}:` isn't built yet"),
+                        &rule::TYPE_UNKNOWN_SETTING,
+                        "A package's field takes no `retention:`",
                     )
-                    .at(key_span, "decided, not built")
-                    .reason(why)
-                    .next(what),
+                    .at(key_span, "in a package")
+                    .reason("How long a value is kept is the app's to say, in a `Duration` setting of its own `config.jadpo`; an event or an email a package declares is kept as the app that installs it keeps it.")
+                    .next("Remove `retention:`"),
                 );
                 continue;
             }
@@ -2933,28 +2937,11 @@ struct FieldCtx {
     /// or a package's own type's (area 15; chunk V5).
     marked: bool,
     /// Whether it is an entity's field, whose `retention:` area 15 builds
-    /// (chunk P2).
+    /// (chunk P2), rather than an event's or an email's (chunk P13).
     entity: bool,
     /// The field type, `Type.field`.
     ty: Ty,
     declared: Ty,
-}
-
-/// An entity's or event's field setting area 15 decides and this
-/// compiler doesn't build: what to do instead, and why it is refused
-/// rather than skipped. Accepted, it would do nothing, and the app would
-/// believe personal data expires when it never does. An entity's field's
-/// `retention:` is built (chunk P2); an event's, or an email message's,
-/// isn't. An entity's field's `erase:` is read by [`crate::erasure`]
-/// (chunk P3), and refused on an event's.
-fn unbuilt_field_setting(key: &str, entity: bool) -> Option<(&'static str, &'static str)> {
-    match key {
-        "retention" if !entity => Some((
-            "Leave `retention:` out, and keep a value that must expire in an entity's field with a `retention:` of its own",
-            "Only an entity's fields are cleared when their time is up: an event or an email is sent as it was written and nothing clears a value inside one, so a `retention:` on its field isn't built yet. Accepted, the value would be kept as long as the event or email is.",
-        )),
-        _ => None,
-    }
 }
 
 /// Settings later areas give an entity's or event's fields: data (area 5),
@@ -2965,9 +2952,9 @@ fn unbuilt_field_setting(key: &str, entity: bool) -> Option<(&'static str, &'sta
 /// [`crate::data::retention`] (chunk P2), and its `erase:` by
 /// [`crate::erasure`] (chunk P3), and its `encrypted:` by
 /// [`crate::data::sealed`] (chunk P9), and its `total:` by
-/// [`crate::data::totals`] (chunk Q17). An event's `retention:` is refused
-/// before this ([`unbuilt_field_setting`]), and its `erase:` and `total:`
-/// too.
+/// [`crate::data::totals`] (chunk Q17). An event's or an email's field's
+/// `retention:` is read by [`crate::data::event_retention`] (chunk P13),
+/// and its `erase:` and `total:` are refused before this.
 const LATER_FIELD_SETTINGS: [&str; 15] = [
     "encrypted",
     "erase",
