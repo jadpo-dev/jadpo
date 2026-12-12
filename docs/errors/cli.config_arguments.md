@@ -1,6 +1,6 @@
 # `cli.config_arguments`
 
-A `jadpo config` command names no action, an action it doesn't have, or a setting `config.jadpo` doesn't declare.
+A `jadpo config` command names no action, an action it doesn't have, a setting `config.jadpo` doesn't declare, or a program `config push` can't store values for.
 
 ## Why Jadpo refuses it
 
@@ -52,7 +52,7 @@ jadpo config chek
 
 ```text output
 error: `chek` isn't something `jadpo config` does
-  reason: `jadpo config` does `check`, `generate`, `move`, `rotation` and `set`. Did you mean `check`?
+  reason: `jadpo config` does `check`, `generate`, `move`, `push`, `rotation` and `set`. Did you mean `check`?
   next: Use `check` instead of `chek` (agent)
   rule: cli.config_arguments
   help: https://jadpo.dev/docs/errors/cli.config_arguments

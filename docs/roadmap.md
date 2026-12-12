@@ -354,6 +354,7 @@ work below (Richard, 2026-11-08).
    - [x] **T5 Generated CI**: area 14, "Generated CI" and "Building, running and CI"; its notes, "What generates a project's CI" to "Where `jadpo ci` is written".
    - [x] **T6 Ledger lines checked against the base**: area 18, "Checking a record"; its notes, "Which ledger lines the base can judge".
    - [x] **T7 A domain split that moves its thresholds and wording**: area 14, "`jadpo domain`", and its notes, "How a split divides a domain's thresholds and wording"; area 16, "Writing a threshold"; area 10, "Where translations live".
+   - [x] **T9 Values on Workers**: [Values on Workers: `jadpo config push`](language/10-configuration-and-time.md#values-on-workers-jadpo-config-push) and its decision in [the notes](language/notes/10-configuration-and-time.md), [`jadpo config push`](language/14-tooling.md#jadpo-config-push), the [Workers guide](guides/11-deploy-to-workers.md), and the error pages of [`cli.config_push_failed`](errors/cli.config_push_failed.md) and [`cli.config_reset_refused`](errors/cli.config_reset_refused.md).
    - [ ] **T8 A scheduled contract run in generated CI** `opus · high`
      **needs a maintainer** to decide what the generated workflow holds,
      since today it holds no secrets: area 14, "Generated CI"; area 11,

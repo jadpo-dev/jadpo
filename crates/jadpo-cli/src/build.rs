@@ -343,18 +343,10 @@ pub fn build(call: &Call) -> Reply {
                 };
                 let hyperdrive = hyperdrive(&plan, call);
                 let d1 = d1(&plan, call, project.name(db));
-                let required: Vec<String> = plan
-                    .runtime()
-                    .config
-                    .fields
-                    .iter()
+                let required: Vec<String> = worker_settings(&plan)
+                    .into_iter()
                     .filter(|field| field.default.is_none())
                     .map(|field| field.variable.clone())
-                    .filter(|variable| {
-                        !hyperdrive
-                            .iter()
-                            .any(|binding| &binding.binding == variable)
-                    })
                     .collect();
                 let producers: Vec<jadpo_std::publishing::QueueProducer> =
                     jadpo_std::connections::queue_producers(plan.connections())
@@ -832,8 +824,27 @@ fn drivers(plan: &Plan) -> Drivers {
 /// and the id of the Hyperdrive configuration `JADPO_HYPERDRIVE_<variable>`
 /// names in the build's environment, if it names one.
 fn hyperdrive(plan: &Plan, call: &Call) -> Vec<workers::Hyperdrive> {
+    hyperdrive_variables(plan)
+        .into_iter()
+        .map(|variable| {
+            let id = call
+                .environment
+                .var(&format!("{HYPERDRIVE_ID}{variable}"))
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty());
+            workers::Hyperdrive {
+                binding: variable,
+                id,
+            }
+        })
+        .collect()
+}
+
+/// The variables a Worker's databases' addresses are read from, each once,
+/// which are Hyperdrive bindings rather than secrets.
+fn hyperdrive_variables(plan: &Plan) -> Vec<String> {
     let runtime = plan.runtime();
-    let mut bindings: Vec<workers::Hyperdrive> = Vec::new();
+    let mut variables: Vec<String> = Vec::new();
     for connection in &runtime.connections {
         let ConnectionDriver::Postgres { url: Some(at), .. } = connection.driver else {
             continue;
@@ -841,23 +852,25 @@ fn hyperdrive(plan: &Plan, call: &Call) -> Vec<workers::Hyperdrive> {
         let Some(field) = runtime.config.fields.get(at as usize) else {
             continue;
         };
-        if bindings
-            .iter()
-            .any(|binding| binding.binding == field.variable)
-        {
-            continue;
+        if !variables.contains(&field.variable) {
+            variables.push(field.variable.clone());
         }
-        let id = call
-            .environment
-            .var(&format!("{HYPERDRIVE_ID}{}", field.variable))
-            .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty());
-        bindings.push(workers::Hyperdrive {
-            binding: field.variable.clone(),
-            id,
-        });
     }
-    bindings
+    variables
+}
+
+/// The settings a Worker holds as its own bindings: every setting its plan
+/// reads but the databases' addresses, which are Hyperdrive's. Those
+/// without a default are the Wrangler file's `secrets.required`, and they
+/// are what `jadpo config push` stores (area 10, "Values on Workers").
+pub(crate) fn worker_settings(plan: &Plan) -> Vec<&jadpo_std::config::ConfigField> {
+    let hyperdrive = hyperdrive_variables(plan);
+    plan.runtime()
+        .config
+        .fields
+        .iter()
+        .filter(|field| !hyperdrive.contains(&field.variable))
+        .collect()
 }
 
 /// What a Hyperdrive binding's id is read from, before its variable:
