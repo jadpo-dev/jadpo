@@ -530,9 +530,11 @@ work below (Richard, 2026-11-08).
      read and a mismatch failing the batch whole, a conflict rerunning the
      action within its three attempts, and `jadpo check` refusing, for D1
      only, an action whose writes can't all wait until the end. Also what
-     Q20 left: `jadpo check` refusing a statement SQLite has no form of, a
-     migration on D1 that makes a table again or runs a backfill, and
-     `jadpo migrate apply` and `status` against Cloudflare's D1. Done when
+     Q20 left: the response kept for a request's `Idempotency-Key` in the
+     same batch, `jadpo check` refusing a statement SQLite has no form of,
+     a migration on D1 that makes a table again, runs a backfill or checks
+     a rule across fields or a decimal's bounds, and `jadpo migrate apply`
+     and `status` against Cloudflare's D1. Done when
      the golden todo passes on D1 under workerd.
      Rows: area 5, "D1".
 7. A versioned application contract for frontend clients: a public contract
