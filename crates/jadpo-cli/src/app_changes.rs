@@ -119,7 +119,10 @@ fn document_now(
                 ),
             )));
         }
-        return Ok((package_app::served_document(call, from)?, None));
+        return Ok((
+            package_app::served_document(call, from, &package_app::Asked::Package(None))?,
+            None,
+        ));
     }
     let folder = root.join(from);
     if !folder.join(jadpo_db::PROJECT_FILE).is_file() {
@@ -164,7 +167,7 @@ pub(crate) fn again(
         unreachable!("only a package made from an app's API is made again");
     };
     let (bytes, api) = document_now(call, root, line)?;
-    let document = package_app::read_document(&bytes, from)?;
+    let document = package_app::read_document(&bytes, from, &package_app::Asked::Package(None))?;
     let installed = root.join(jadpo_db::package_folder(&line.package));
     let digest = crate::package_import::digest(&bytes);
     let source = (from.clone(), api.clone());
@@ -490,11 +493,20 @@ pub(crate) struct OutOfDate {
     pub(crate) package: String,
     pub(crate) version: String,
     pub(crate) from: String,
+    /// A TypeScript client made from this app, rather than a package made
+    /// from another (area 7, "A TypeScript client").
+    pub(crate) client: Option<crate::client_ts::Stale>,
 }
 
 impl OutOfDate {
     /// Its alert, before the summary.
     pub(crate) fn alert(&self) -> String {
+        if let Some(client) = &self.client {
+            return format!(
+                "The TypeScript client in `{}` is out of date: the API `{}` has changed since it was written, and `{}` writes it again",
+                client.folder, client.api, client.command
+            );
+        }
         format!(
             "`{}` {} is out of date: `{}`'s API has changed since it was made, and `jadpo package update {}` makes it again",
             self.package,
@@ -505,11 +517,28 @@ impl OutOfDate {
     }
 
     pub(crate) fn json(&self) -> Json {
+        if let Some(client) = &self.client {
+            return Json::object([
+                ("client", Json::from(client.folder.as_str())),
+                ("api", Json::from(client.api.as_str())),
+                ("command", Json::from(client.command.as_str())),
+            ]);
+        }
         Json::object([
             ("package", Json::from(self.package.as_str())),
             ("version", Json::from(self.version.as_str())),
             ("from", Json::from(self.from.as_str())),
         ])
+    }
+
+    /// The alert for a client `stale`.
+    pub(crate) fn client(stale: crate::client_ts::Stale) -> OutOfDate {
+        OutOfDate {
+            package: String::new(),
+            version: String::new(),
+            from: String::new(),
+            client: Some(stale),
+        }
     }
 }
 
@@ -569,6 +598,7 @@ pub(crate) fn out_of_date(root: &Path) -> Vec<OutOfDate> {
                 package: line.package.clone(),
                 version: version.clone(),
                 from: from.clone(),
+                client: None,
             }),
         }
     }
@@ -602,7 +632,7 @@ pub(crate) struct Broken {
 
 /// The top folder of the git repository holding `root`, unless git
 /// ignores the project there (a test's, under `target/`).
-fn repository(root: &Path) -> Option<PathBuf> {
+pub(crate) fn repository(root: &Path) -> Option<PathBuf> {
     let git = |args: &[&str]| {
         std::process::Command::new("git")
             .arg("-C")
@@ -628,6 +658,13 @@ fn repository(root: &Path) -> Option<PathBuf> {
 /// Every `jadpo.lock` in the repository at `top`, tracked or not, that git
 /// doesn't ignore: each other app's.
 fn locks_in(top: &Path) -> Vec<PathBuf> {
+    files_named(top, jadpo_db::LOCK)
+}
+
+/// Every file called `name` in the repository at `top`, tracked or not,
+/// that git doesn't ignore.
+pub(crate) fn files_named(top: &Path, name: &str) -> Vec<PathBuf> {
+    let glob = format!(":(glob)**/{name}");
     let Ok(out) = std::process::Command::new("git")
         .arg("-C")
         .arg(top)
@@ -637,7 +674,7 @@ fn locks_in(top: &Path) -> Vec<PathBuf> {
             "--others",
             "--exclude-standard",
             "--",
-            ":(glob)**/jadpo.lock",
+            &glob,
         ])
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
@@ -658,7 +695,7 @@ fn locks_in(top: &Path) -> Vec<PathBuf> {
 }
 
 /// `to` as a path from `from`, both absolute: `../shop`.
-fn relative_to(from: &Path, to: &Path) -> String {
+pub(crate) fn relative_to(from: &Path, to: &Path) -> String {
     let from: Vec<_> = from.components().collect();
     let to: Vec<_> = to.components().collect();
     let shared = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
@@ -732,7 +769,9 @@ pub(crate) fn broken_elsewhere(loaded: &jadpo_db::Loaded) -> Vec<Broken> {
                         continue;
                     }
                     let version = crate::install::version_of(&line.source).unwrap_or("1.0.0");
-                    let Ok(json) = package_app::read_document(&bytes, &shown) else {
+                    let Ok(json) =
+                        package_app::read_document(&bytes, &shown, &package_app::Asked::Package(None))
+                    else {
                         continue;
                     };
                     let Ok(made) = package_app::made_as(

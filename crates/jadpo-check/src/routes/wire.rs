@@ -246,6 +246,32 @@ impl<'g> Wire<'g> {
         Shape::Other(ty.to_string())
     }
 
+    /// Whether `ty` is a `FileUpload`, through fields, `?` and refinements.
+    fn is_upload(&self, ty: &TypeRef) -> bool {
+        let mut current = ty.clone();
+        for _ in 0..DEPTH {
+            match current {
+                TypeRef::Nullable(inner) => current = *inner,
+                TypeRef::Field(key) => match self.node(&key).map(|node| &node.detail) {
+                    Some(Detail::Field { ty, .. }) => current = ty.clone(),
+                    _ => return false,
+                },
+                TypeRef::Node(key) => match self.node(&key).map(|node| &node.detail) {
+                    Some(Detail::Type {
+                        base: Base::Refines(parent),
+                        ..
+                    }) => current = parent.clone(),
+                    _ => return false,
+                },
+                TypeRef::Std(name, args) => {
+                    return args.is_empty() && name == jadpo_std::files::FILE_UPLOAD;
+                }
+                _ => return false,
+            }
+        }
+        false
+    }
+
     /// An enum's variants in declared order, each with its payload fields.
     pub fn variants(&self, key: &Key) -> Vec<(String, Vec<&'g Node>)> {
         let Some(id) = self.graph.find(key) else {
@@ -320,6 +346,9 @@ impl<'g> Wire<'g> {
     /// a section of its own, collections around those, and `?`.
     pub fn render(&self, ty: &TypeRef, refs: &mut BTreeSet<Key>) -> String {
         let shown = match self.shape(ty) {
+            // An upload's token is text on the wire, but only a slot's
+            // token fills it, so the record and a client say so.
+            Shape::Scalar(..) if self.is_upload(ty) => jadpo_std::files::FILE_UPLOAD.to_string(),
             Shape::Scalar(builtin, rules) => format!("{}{}", builtin.name(), rules_text(&rules)),
             Shape::Object(key) | Shape::Enum(key) => {
                 refs.insert(key.clone());

@@ -20,6 +20,7 @@ mod check;
 mod check_domain;
 mod ci;
 mod ci_init;
+mod client_ts;
 mod commands;
 mod completion;
 mod compose;

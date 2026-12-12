@@ -58,6 +58,62 @@ pub(crate) struct Made {
     pub(crate) surface: String,
 }
 
+/// The command reading another app's API, which the next steps of its
+/// errors name.
+pub(crate) enum Asked<'a> {
+    /// `jadpo package add`, or `jadpo package update` of the package named.
+    Package(Option<&'a str>),
+    /// `jadpo client ts`, writing into the folder named.
+    Client(&'a str),
+}
+
+impl Asked<'_> {
+    /// The command naming `api` of the app `written` names.
+    fn command(&self, written: &str, api: &str) -> String {
+        match self {
+            Asked::Package(Some(name)) => format!("jadpo package update {name} --api {api}"),
+            Asked::Package(None) => format!("jadpo package add {written} --api {api}"),
+            Asked::Client(out) => format!("jadpo client ts {written} --api {api} --out {out}"),
+        }
+    }
+
+    /// The command for `address`, which is one API already.
+    fn command_for_address(&self, address: &str) -> String {
+        match self {
+            Asked::Package(Some(name)) => format!("jadpo package update {name}"),
+            Asked::Package(None) => format!("jadpo package add {address}"),
+            Asked::Client(out) => format!("jadpo client ts {address} --out {out}"),
+        }
+    }
+
+    fn arguments(&self, message: String, reason: String, next: String) -> Diagnostic {
+        match self {
+            Asked::Package(_) => arguments(message, reason, next),
+            Asked::Client(_) => Diagnostic::new(&rule::CLI_CLIENT_ARGUMENTS, message)
+                .reason(reason)
+                .next(next),
+        }
+    }
+
+    /// What is done again once the app is fixed.
+    fn again(&self) -> &'static str {
+        match self {
+            Asked::Package(Some(_)) => "update it again",
+            Asked::Package(None) => "add it again",
+            Asked::Client(_) => "run `jadpo client ts` again",
+        }
+    }
+}
+
+/// An API of an app in a folder: its name, its OpenAPI document as its
+/// `jadpo check` would write it, and the failure wording it would write
+/// beside it, `(locale, wording)`.
+pub(crate) struct FolderApi {
+    pub(crate) api: String,
+    pub(crate) document: jadpo_graph::json::Value,
+    pub(crate) wording: Vec<(String, serde_json::Value)>,
+}
+
 /// Whether `written` is an address rather than a folder or a package.
 pub(crate) fn is_address(written: &str) -> bool {
     written.starts_with("https://") || written.starts_with("http://")
@@ -86,10 +142,19 @@ pub(crate) fn folder_document(
     wanted: Option<&str>,
     again: Option<&str>,
 ) -> Result<Vec<u8>, Reply> {
-    let command = |api: &str| match again {
-        Some(name) => format!("jadpo package update {name} --api {api}"),
-        None => format!("jadpo package add {written} --api {api}"),
-    };
+    folder_api(folder, written, wanted, &Asked::Package(again))
+        .map(|found| found.document.to_document().into_bytes())
+}
+
+/// The API `wanted` names, or the one API, of the app in `folder`, which
+/// `written` names, for the command `asked`.
+pub(crate) fn folder_api(
+    folder: &Path,
+    written: &str,
+    wanted: Option<&str>,
+    asked: &Asked<'_>,
+) -> Result<FolderApi, Reply> {
+    let command = |api: &str| asked.command(written, api);
     let loaded = jadpo_db::load(folder);
     let (db, project) = (&loaded.db, loaded.project);
     // Every finding is an error (area 1).
@@ -105,8 +170,8 @@ pub(crate) fn folder_document(
                 crate::package::plural(errors.max(1), "error", "errors")
             ))
             .next(format!(
-                "Run `jadpo check` in `{written}` and fix what it says, then {} it again",
-                if again.is_some() { "update" } else { "add" }
+                "Run `jadpo check` in `{written}` and fix what it says, then {}",
+                asked.again()
             )),
         ));
     }
@@ -119,28 +184,36 @@ pub(crate) fn folder_document(
                     &rule::INSTALL_FETCH_FAILED,
                     format!("`{written}` has no API to call"),
                 )
-                .reason("Its package is made from the OpenAPI document of one of its APIs, and it has no routes.")
-                .next(match again {
-                    Some(name) => format!("Give `{written}` a route group again, or remove `{name}` once nothing calls it"),
-                    None => format!("Give `{written}` a route group, or add the package of an app that has one"),
+                .reason(match asked {
+                    Asked::Package(_) => "Its package is made from the OpenAPI document of one of its APIs, and it has no routes.",
+                    Asked::Client(_) => "A client is made from the OpenAPI document of one of its APIs, and it has no routes.",
+                })
+                .next(match asked {
+                    Asked::Package(Some(name)) => format!("Give `{written}` a route group again, or remove `{name}` once nothing calls it"),
+                    Asked::Package(None) => format!("Give `{written}` a route group, or add the package of an app that has one"),
+                    Asked::Client(_) => format!("Give `{written}` a route group, then run `jadpo client ts` again"),
                 }),
             ));
         }
-        (None, [(_, document)]) => document,
+        (None, [one]) => one,
         (None, _) => {
-            return Err(Reply::failed(arguments(
+            return Err(Reply::failed(asked.arguments(
                 format!("`{written}` has {} APIs", names.len()),
                 format!(
-                    "Its package is made from one API's document, and it has {}.",
+                    "{} made from one API's document, and it has {}.",
+                    match asked {
+                        Asked::Package(_) => "Its package is",
+                        Asked::Client(_) => "A client is",
+                    },
                     and_list(&crate::run::quoted(&names))
                 ),
                 format!("Run `{}`, naming the API to call", command(&names[0])),
             )));
         }
         (Some(api), _) => match documents.iter().find(|(name, _)| name == api) {
-            Some((_, document)) => document,
+            Some(one) => one,
             None => {
-                return Err(Reply::failed(arguments(
+                return Err(Reply::failed(asked.arguments(
                     format!("`{written}` has no API `{api}`"),
                     format!("Its APIs are {}.", and_list(&crate::run::quoted(&names))),
                     format!(
@@ -154,7 +227,20 @@ pub(crate) fn folder_document(
             }
         },
     };
-    Ok(document.to_document().into_bytes())
+    let (api, document) = document.clone();
+    let wording = crate::failure_text::documents(db, project)
+        .into_iter()
+        .filter_map(|(name, words)| {
+            let locale = name.strip_prefix(&format!("{api}.failures."))?.to_string();
+            let words = serde_json::from_str(&words.to_document()).ok()?;
+            Some((locale, words))
+        })
+        .collect();
+    Ok(FolderApi {
+        api,
+        document,
+        wording,
+    })
 }
 
 /// Each API's OpenAPI document of the app `db` holds, as its `jadpo check`
@@ -169,22 +255,26 @@ pub(crate) fn documents(
 
 /// The package of the API served at `address`.
 pub(crate) fn from_served(call: &Call, address: &str) -> Result<Made, Reply> {
-    let bytes = served_document(call, address)?;
+    let bytes = served_document(call, address, &Asked::Package(None))?;
     made(call, &bytes, address.to_string(), None, address)
 }
 
 /// The OpenAPI document the API at `address` serves.
-pub(crate) fn served_document(call: &Call, address: &str) -> Result<Vec<u8>, Reply> {
+pub(crate) fn served_document(
+    call: &Call,
+    address: &str,
+    asked: &Asked<'_>,
+) -> Result<Vec<u8>, Reply> {
     if call.value("--api").is_some() {
-        return Err(Reply::failed(arguments(
+        return Err(Reply::failed(asked.arguments(
             "`--api` doesn't go with an address".to_string(),
             "An address is one API's already; `--api` names one of the APIs of an app's folder."
                 .to_string(),
-            format!("Run `jadpo package add {address}`"),
+            format!("Run `{}`", asked.command_for_address(address)),
         )));
     }
     if address.contains(char::is_whitespace) || address.contains(['?', '#']) {
-        return Err(Reply::failed(arguments(
+        return Err(Reply::failed(asked.arguments(
             format!("`{address}` isn't an API's address"),
             "An API's address is where its routes are, such as `https://api.orders.example/v1`, with no spaces, query or fragment.".to_string(),
             "Give the address the API is called at".to_string(),
@@ -203,12 +293,11 @@ pub(crate) fn served_document(call: &Call, address: &str) -> Result<Vec<u8>, Rep
         && !key.bytes().all(|b| b.is_ascii_graphic())
     {
         return Err(Reply::failed(
-            Diagnostic::new(
-                &rule::CLI_PACKAGE_ARGUMENTS,
+            asked.arguments(
                 format!("{KEY_VARIABLE} isn't a key"),
-            )
-            .reason("A key is sent as `Authorization: Bearer`, so it is one word of printable characters.")
-            .next(format!("Set {KEY_VARIABLE} to a key the API accepts, as it was issued")),
+                "A key is sent as `Authorization: Bearer`, so it is one word of printable characters.".to_string(),
+                format!("Set {KEY_VARIABLE} to a key the API accepts, as it was issued"),
+            ),
         ));
     }
     let fetched = crate::download::get_once(&document, key, MOST).map_err(|said| {
@@ -282,7 +371,7 @@ fn made(
     api: Option<String>,
     written: &str,
 ) -> Result<Made, Reply> {
-    let document = read_document(bytes, written)?;
+    let document = read_document(bytes, written, &Asked::Package(None))?;
     let (name, version) = match call.value("--as") {
         Some(written_as) => crate::package_import::named(written_as).ok_or_else(|| {
             Reply::failed(
@@ -308,24 +397,36 @@ fn made(
 
 /// `bytes`, another app's OpenAPI document, read as JSON, refused unless
 /// it is a Jadpo application's.
-pub(crate) fn read_document(bytes: &[u8], written: &str) -> Result<serde_json::Value, Reply> {
+pub(crate) fn read_document(
+    bytes: &[u8],
+    written: &str,
+    asked: &Asked<'_>,
+) -> Result<serde_json::Value, Reply> {
     let document: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| {
-        Reply::failed(
-            Diagnostic::new(
-                &rule::CLI_PACKAGE_UNREADABLE,
-                format!("`{written}`'s document isn't JSON"),
-            )
-            .reason("Another Jadpo app's API is read from the OpenAPI document it serves, which is JSON.")
-            .next("Give the address of a Jadpo app's API"),
-        )
+        let message = format!("`{written}`'s document isn't JSON");
+        let reason = "Another Jadpo app's API is read from the OpenAPI document it serves, which is JSON.";
+        let next = "Give the address of a Jadpo app's API";
+        Reply::failed(match asked {
+            Asked::Package(_) => Diagnostic::new(&rule::CLI_PACKAGE_UNREADABLE, message)
+                .reason(reason)
+                .next(next),
+            Asked::Client(_) => asked.arguments(message, reason.to_string(), next.to_string()),
+        })
     })?;
     if document.get("openapi").is_none() || !crate::package_import::is_jadpo_application(&document)
     {
-        return Err(Reply::failed(arguments(
-            format!("`{written}` isn't a Jadpo app's API"),
-            "`jadpo package add` makes a package exactly from a Jadpo app's OpenAPI document and its `x-jadpo` fields, and this document has none. Another provider's document is imported as the app's own integration, where what it leaves out can be corrected.".to_string(),
-            "Save the document and run `jadpo package import openapi <file>`".to_string(),
-        )));
+        return Err(Reply::failed(match asked {
+            Asked::Package(_) => arguments(
+                format!("`{written}` isn't a Jadpo app's API"),
+                "`jadpo package add` makes a package exactly from a Jadpo app's OpenAPI document and its `x-jadpo` fields, and this document has none. Another provider's document is imported as the app's own integration, where what it leaves out can be corrected.".to_string(),
+                "Save the document and run `jadpo package import openapi <file>`".to_string(),
+            ),
+            Asked::Client(_) => asked.arguments(
+                format!("`{written}` isn't a Jadpo app's API"),
+                "`jadpo client ts` makes a client from a Jadpo app's OpenAPI document and its `x-jadpo` fields, and this document has none.".to_string(),
+                "Give the folder or the address of a Jadpo app's API".to_string(),
+            ),
+        }));
     }
     Ok(document)
 }

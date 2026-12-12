@@ -254,6 +254,12 @@ pub const API_ACTIONS: &[Value] = &[Value {
     description: "Rewrite each API's record from the routes",
 }];
 
+/// The languages `jadpo client` writes a client in (area 7).
+pub const CLIENT_LANGUAGES: &[Value] = &[Value {
+    name: "ts",
+    description: "TypeScript: plain JavaScript with its declarations",
+}];
+
 /// What `jadpo watch` watches (area 17).
 pub const WATCH_KINDS: &[Value] = &[
     Value {
@@ -1320,6 +1326,70 @@ pub static COMMANDS: &[Command] = &[
             &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
         ],
         run: commands::api,
+    },
+    Command {
+        name: "client",
+        synonyms: &[],
+        group: "Change safely",
+        summary: "Write a client for an app's API",
+        description: "`ts <folder | address>` writes a TypeScript client for one API of the Jadpo app \
+                      in that folder, or served at that address, into the `--out` folder, for a \
+                      frontend to commit (HTTP, A TypeScript client): package.json, index.js and \
+                      index.d.ts with a function for every route, runtime.js and runtime.d.ts, \
+                      failures/<locale>.json and jadpo-client.json, which records where it came from \
+                      and each file's digest. It is read from the API's OpenAPI document alone, as \
+                      `jadpo package add` reads it; `--api` names one of a folder's APIs. Running it \
+                      again writes the client again; a folder holding other files is refused. \
+                      jadpo check in the API's app says when a client in the same repository is out \
+                      of date, and fails when one was edited by hand.",
+        arguments: &[
+            Argument {
+                name: "language",
+                description: "The language to write the client in: ts",
+                required: true,
+                values: Values::Fixed(CLIENT_LANGUAGES),
+            },
+            Argument {
+                name: "source",
+                description: "The app's folder, or its API's address",
+                required: true,
+                values: Values::Path,
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--out",
+                value: Some("folder"),
+                description: "The folder the client is written into",
+                values: &[],
+            },
+            Flag {
+                name: "--api",
+                value: Some("name"),
+                description: "Which of a folder's APIs, when it has more than one",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Write the client of the app in this folder for its web app",
+                command: "jadpo client ts . --out web/src/api",
+            },
+            Example {
+                description: "Write a client of one API of an app in another folder",
+                command: "jadpo client ts ../shop --api admin --out src/shop-admin",
+            },
+            Example {
+                description: "Write a client of an API from the document it serves",
+                command: "jadpo client ts https://api.shop.example --out src/shop",
+            },
+        ],
+        arguments_rule: &rule::CLI_CLIENT_ARGUMENTS,
+        raises: &[
+            &rule::INSTALL_FETCH_FAILED,
+            &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
+        ],
+        run: commands::client,
     },
     Command {
         name: "package",

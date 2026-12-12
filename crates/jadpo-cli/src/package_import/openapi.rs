@@ -105,36 +105,10 @@ pub fn read(
         mapped: Vec::new(),
     };
     let mut resources: BTreeMap<String, Resource> = BTreeMap::new();
-    let mut read: Vec<(String, Read)> = Vec::new();
-    for (path, item) in paths {
-        let Some(item) = item.as_object() else {
-            continue;
-        };
-        for method in METHODS {
-            let Some(operation) = item.get(method).and_then(Value::as_object) else {
-                continue;
-            };
-            if operation.get("x-jadpo-generated") == Some(&Value::Bool(true))
-                || operation.contains_key("x-jadpo-confirm")
-            {
-                continue;
-            }
-            let resource = resource_of(operation, path);
-            read.push((
-                resource,
-                Read {
-                    method,
-                    path: path.clone(),
-                    operation: operation.clone(),
-                    shared: item
-                        .get("parameters")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default(),
-                },
-            ));
-        }
-    }
+    let read: Vec<(String, Read)> = found(paths)
+        .into_iter()
+        .filter(|(_, read)| imported(read))
+        .collect();
     // Each operation's name in its resource, then what it takes and gives.
     let named = names(&read, exact);
     for ((resource, read), name) in read.iter().zip(named) {
@@ -256,7 +230,110 @@ pub fn answered(schema: &Value, at: &str, stem: &str, taken: BTreeSet<String>) -
     }
 }
 
+/// Every operation in `paths`, by path and then method, with its
+/// resource.
+fn found(paths: &serde_json::Map<String, Value>) -> Vec<(String, Read)> {
+    let mut read = Vec::new();
+    for (path, item) in paths {
+        let Some(item) = item.as_object() else {
+            continue;
+        };
+        for method in METHODS {
+            let Some(operation) = item.get(method).and_then(Value::as_object) else {
+                continue;
+            };
+            read.push((
+                resource_of(operation, path),
+                Read {
+                    method,
+                    path: path.clone(),
+                    operation: operation.clone(),
+                    shared: item
+                        .get("parameters")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default(),
+                },
+            ));
+        }
+    }
+    read
+}
+
+/// Whether a package calls the operation: a Jadpo application's generated
+/// routes are its runtime's, and a route a person confirms with a passkey
+/// no package can call.
+fn imported(read: &Read) -> bool {
+    read.operation.get("x-jadpo-generated") != Some(&Value::Bool(true))
+        && !read.operation.contains_key("x-jadpo-confirm")
+}
+
+/// An operation of a Jadpo application's document as a client calls it
+/// (area 7, "A TypeScript client"), named as a package names it.
+pub struct Named {
+    /// Its resource, `todos`.
+    pub resource: String,
+    /// Its name in the resource, `list`.
+    pub name: String,
+    /// `get`, `put`, `post`, `delete` or `patch`.
+    pub method: &'static str,
+    pub path: String,
+    pub operation: serde_json::Map<String, Value>,
+    /// The parameters its path item gives every operation.
+    pub shared: Vec<Value>,
+}
+
+/// Every operation of `document` a client calls, by path and then method:
+/// each one a package has named as the package names it, and the
+/// generated and passkey-confirmed routes a package leaves out named by
+/// the same rules among them all, by their method and whole path where
+/// that would take a name a package's operation has.
+pub fn client_operations(document: &Value) -> Vec<Named> {
+    let Some(paths) = document.get("paths").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let all = found(paths);
+    let exact = all
+        .iter()
+        .any(|(_, read)| read.operation.get("x-jadpo-changes").is_some());
+    let (kept, left): (Vec<usize>, Vec<usize>) =
+        (0..all.len()).partition(|&i| imported(&all[i].1));
+    let subset: Vec<(String, Read)> = kept
+        .iter()
+        .map(|&i| all[i].clone())
+        .collect();
+    let mut chosen: Vec<Option<String>> = vec![None; all.len()];
+    for (&i, name) in kept.iter().zip(names(&subset, exact)) {
+        chosen[i] = Some(name);
+    }
+    let taken: BTreeSet<(String, String)> = kept
+        .iter()
+        .filter_map(|&i| chosen[i].clone().map(|name| (all[i].0.clone(), name)))
+        .collect();
+    let among_all = names(&all, exact);
+    for &i in &left {
+        let name = &among_all[i];
+        chosen[i] = Some(if taken.contains(&(all[i].0.clone(), name.clone())) {
+            safe_name(&whole(&all[i].1))
+        } else {
+            name.clone()
+        });
+    }
+    all.into_iter()
+        .zip(chosen)
+        .map(|((resource, read), name)| Named {
+            resource,
+            name: name.unwrap_or_default(),
+            method: read.method,
+            path: read.path,
+            operation: read.operation,
+            shared: read.shared,
+        })
+        .collect()
+}
+
 /// An operation as found, before it is named.
+#[derive(Clone)]
 struct Read {
     method: &'static str,
     path: String,
@@ -1247,6 +1324,11 @@ impl Reader<'_> {
     fn named(&mut self, name: &str) -> String {
         if self.schema(name).is_some() {
             return self.type_name(name);
+        }
+        // The other app's upload token, from a slot it gave, is text to a
+        // caller: only that app's own store makes it a `FileUpload`.
+        if name == jadpo_std::files::FILE_UPLOAD {
+            return "Text".to_string();
         }
         name.to_string()
     }
