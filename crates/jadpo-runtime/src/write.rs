@@ -991,7 +991,10 @@ mod tests {
             Some(1_797_076_800_000)
         );
         // Another version holds no time Jadpo reads.
-        assert_eq!(supplied_id_time("0192f0c4-3b5e-4c1a-9d2e-4f6a8b0c1d2e"), None);
+        assert_eq!(
+            supplied_id_time("0192f0c4-3b5e-4c1a-9d2e-4f6a8b0c1d2e"),
+            None
+        );
         assert_eq!(supplied_id_time("not a uuid"), None);
     }
 

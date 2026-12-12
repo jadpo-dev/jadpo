@@ -90,7 +90,8 @@ fn nothing_but_a_create_sets_a_supplied_id() {
 
 #[test]
 fn supplied_is_a_setting_of_an_entity_s_id_alone() {
-    let body = "entity Note {\n    id: Uuid\n    body: NoteBody {\n        supplied: true\n    }\n}\n";
+    let body =
+        "entity Note {\n    id: Uuid\n    body: NoteBody {\n        supplied: true\n    }\n}\n";
     assert_eq!(rules(body), ["type.unknown_setting"]);
     let object = "type Draft = Object {\n    id: Uuid {\n        supplied: true\n    }\n}\n";
     assert_eq!(rules(object), ["type.unknown_setting"]);

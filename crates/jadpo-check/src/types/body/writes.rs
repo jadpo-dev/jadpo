@@ -3168,9 +3168,9 @@ impl Body<'_> {
                 "`{written}` writes `{entity}`, so it can break only `{entity}`'s unique rules."
             ),
             // The identity (chunk F2): only a create that gives it.
-            (Breach::Unique { name, .. }, WriteOp::Create) if name == "id" => format!(
-                "`{written}` gives no `id`, so Jadpo generates one, which no record holds."
-            ),
+            (Breach::Unique { name, .. }, WriteOp::Create) if name == "id" => {
+                format!("`{written}` gives no `id`, so Jadpo generates one, which no record holds.")
+            }
             (Breach::Unique { name, .. }, _) if name == "id" => format!(
                 "`{written}` changes a record that is there, and nothing changes a record's `id`."
             ),
@@ -3301,13 +3301,12 @@ pub(crate) fn breakable(
     }
     // A create that gives its record's `id` can find it taken (area 5,
     // "Ids the client makes"; chunk F2): the identity, keyed `Note.id`.
-    let identity = (op == WriteOp::Create && rules.supplied && sets.contains("id")).then(|| {
-        Breach::Unique {
+    let identity =
+        (op == WriteOp::Create && rules.supplied && sets.contains("id")).then(|| Breach::Unique {
             entity: entity.to_string(),
             name: "id".to_string(),
             field: true,
-        }
-    });
+        });
     match op {
         WriteOp::Create | WriteOp::Update => identity
             .into_iter()
