@@ -1,0 +1,19 @@
+{
+  "exports": {
+    ".": {
+      "default": "./index.js",
+      "types": "./index.d.ts"
+    },
+    "./failures/*": "./failures/*",
+    "./runtime.js": {
+      "default": "./runtime.js",
+      "types": "./runtime.d.ts"
+    }
+  },
+  "main": "./index.js",
+  "name": "market-main-client",
+  "private": true,
+  "sideEffects": false,
+  "type": "module",
+  "types": "./index.d.ts"
+}

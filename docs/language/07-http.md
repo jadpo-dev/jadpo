@@ -2143,7 +2143,8 @@ package, with no corrections or recordings
 | `x-jadpo-sends` | The media type of a route with `sends:` | The `output` and the `field` its body is ([Sending raw bytes](#sending-raw-bytes)) |
 | `x-jadpo-cache` | A route with `cache:` | `immutable` ([Answers that never change](#answers-that-never-change)) |
 | `x-jadpo-failure` | The schema of each failure the application declares | Its `code` and `kind` (`not_found`); sign-in's, policy's and the runtime's own codes carry none, since the caller's runtime handles them |
-| `x-jadpo-constraints` | Every field's, placeholder's and success response's schema | Every field's rules: its type and rules as the API record writes them, `Text { min_length: 1, max_length: 200 }`, `List<TodoView>`, `Money?` |
+| `x-jadpo-constraints` | Every field's, placeholder's, failure detail's and success response's schema | Every field's rules: its type and rules as the API record writes them, `Text { min_length: 1, max_length: 200 }`, `List<TodoView>`, `Money?` |
+| `x-jadpo-field` | A header an `Input` field is read from | The field's name, which a client takes as that field ([Headers](#headers)) |
 | `x-jadpo-events` | The document, when the app publishes events | The events `publishing:` sends outward ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)): `signature`, `standard_webhooks`, the scheme each is signed with, and `events`, each by the type it is named by outside, its payload a component schema, `{"parcel.shipped": {"$ref": "#/components/schemas/ParcelShipped"}}`. An audit entry, the runtime's own event, is listed with an empty schema |
 
 Each operation is tagged with its route group, and the group's `///`
@@ -2151,6 +2152,197 @@ description is the tag's, so an importer names a resource after it. The
 importer reads `x-jadpo-events` as the events the package receives as
 webhooks, signed with the scheme it names
 ([Receiving its events](11-integrations.md#receiving-its-events)).
+
+## A TypeScript client
+<!-- topic: a-typescript-client -->
+
+A web page, a React Native app or a Tauri window calls your API through
+a client: a function for each route, with its input, its answer and its
+failures typed. `jadpo client ts` writes one from the API's OpenAPI
+document, so a frontend calls `api.todos.create({ input: { title } })`
+instead of building a request and guessing at the answer:
+
+```sh
+jadpo client ts ../todo-api --out src/api
+```
+
+```text
+Wrote the TypeScript client to src/api
+    from      ../../todo-api
+    api       main
+    contract  d7acd63e4a6a
+    wording   en_gb
+
+client written: 8 routes, 6 files
+```
+
+It reads the API the way `jadpo package add` does: from an app's folder,
+the document `jadpo check` would write, or from an address, the document
+its API serves at `<address>/openapi.json`
+([Serving the document](#serving-the-document)). `--api <name>` picks one
+of a folder's APIs. It reads nothing else, so everything a client needs is
+in the document and its `x-jadpo` fields, and every other OpenAPI tool
+sees the same API ([The `x-jadpo` fields](#the-x-jadpo-fields)).
+Writing a client isn't part of `jadpo build`: the frontend commits it, and
+runs the command again when the API changes.
+
+### What it writes
+
+The `--out` folder is the client's own, a package with no dependencies
+that any bundler or runtime reads:
+
+```text
+src/api/
+  package.json           "type": "module", no dependencies
+  index.js               createClient and a function for each route
+  index.d.ts             their types, with each route's description
+  runtime.js             what every client shares: requests, retries, sign-in, streams, uploads
+  runtime.d.ts
+  failures/en_gb.json    each failure's wording, one file per locale
+  jadpo-client.json      where it came from, the API's contract and each file's digest
+```
+
+The JavaScript is plain ES2020 and uses only `fetch`, `TextDecoder` and
+`AbortSignal`, so it runs in browsers, Node, Bun, Deno, React Native and
+Workers. `runtime.js` is the same file for every client one release of
+Jadpo writes. The client exports `contract`, the API's version from its
+document, which is the hash of its record
+([The public API record](#the-public-api-record)).
+
+A folder holding files no client wrote is refused, since writing a client
+replaces what its folder holds
+([`cli.client_arguments`](../errors/cli.client_arguments.md)). Run again,
+the command writes every file afresh and removes the ones it no longer
+writes.
+
+### Calling it
+
+`createClient` takes the API's address and how the client signs in, and
+gives an object with a function for each route, grouped as the OpenAPI
+importer names operations
+([How the OpenAPI importer reads a document](11-integrations.md#how-the-openapi-importer-reads-a-document)):
+`todos.list`, `todos.create`, `todos.get`, and `post_close` for
+`POST /stalls/{id}/close`. A function's argument is what a route test
+sends, `params:` for the path's placeholders and `input:` for the input
+([Route tests](13-testing.md#route-tests)):
+
+```ts
+import { apiToken, createClient } from "./api/index.js";
+
+const api = createClient({
+  baseUrl: "https://api.example.com/",
+  signIn: apiToken({ get: () => token, set: (renewed) => (token = renewed) }),
+});
+
+const made = await api.todos.create({ input: { title: "Buy milk" } });
+if (made.ok) {
+  show(made.value.id);
+} else if (made.failure.code === "invalid_input") {
+  mark(made.failure.details.problems);
+}
+```
+
+Every call resolves to `{ ok: true, value }` or `{ ok: false, failure }`,
+and never throws. A failure is one of:
+
+- a code the route can fail with, as its OpenAPI responses list them, with
+  its `details` typed, and the HTTP `status` it came with;
+- `invalid_input`, with each problem's `field` and `rule`;
+- `network`, the client's own, when no answer came, with `aborted` when the
+  caller's `signal` stopped it;
+- `unexpected`, the client's own, for an answer it can't read: a proxy's
+  HTML page, a code the route doesn't list, or a call missing a
+  placeholder. It carries the `status` and the start of the body.
+
+Only `createClient` throws, for a client set up wrongly: no absolute
+`baseUrl`, or a way of signing in the API doesn't accept. `wordFailure`
+words a failure for a person from `failures/<locale>.json`, formatting
+its numbers and dates for the locale
+([Failure wording for client apps](#failure-wording-for-client-apps)).
+
+### Types
+
+| In the API | In the client |
+|---|---|
+| An enum | A union of its values as strings, `"open" \| "done"` |
+| An enum whose values have fields | A union told apart by `tag`, `{ tag: "pop_up", until: string }` |
+| `Decimal`, and an `Int` past JavaScript's safe range | `Decimal` and `LargeInt`, strings branded so a number can't be passed; `decimal("7.50")` and `largeInt(…)` check and make one |
+| A page's cursor | `PageCursor<"todos.list">`, branded for its route, so only a page's own `next` is accepted |
+| A `FileUpload` | `FileUpload`, which only `uploadFile` gives |
+| A header field of an `Input` | A field of `input`, sent as its header |
+
+A route that sends pages answers `{ items, next }`, and its function has
+`.pages()`, which follows `next` until there is none:
+
+```ts
+for await (const page of api.todos.list.pages({ input: { status: "open" } })) {
+  if (!page.ok) break;
+  render(page.value.items);
+}
+```
+
+### What it does for you
+
+- **Writes are safe to repeat.** Each call of a route that reads an
+  `Idempotency-Key` sends a new one, and a retry sends the same one
+  ([Idempotent writes](#idempotent-writes)). An offline queue passes its own,
+  `idempotencyKey:`, so a write sent again after a restart is still one
+  write.
+- **It retries what can't do harm twice.** A `GET`, or a write whose key
+  keeps its response or changes nothing run again, is sent again when its
+  answer is lost, is a 503, or is its key still in use. It waits 250
+  milliseconds, doubling each time, or what `Retry-After` says up to five
+  seconds, and tries twice more by default (`retries:`). It never retries
+  a stream.
+- **Required headers are options.** A route confirmed with a passkey needs
+  `confirmation:` ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey)),
+  and one behind a bot check `botCheck:`
+  ([Bot protection](16-built-in-services.md#bot-protection)), each typed
+  as required.
+- **A model's answer streams.** A route sending an `AiStream` answers an
+  async iterator of `piece`, `done` and `error` events, and leaving the loop
+  or calling `abort()` stops the request, and with it the model
+  ([Streaming a model's answer](#streaming-a-models-answer)). A `fetch`
+  that can't stream gives the same events once the answer ends.
+- **Files go straight to their store.** `api.uploadFile(slot, file)` sends
+  a file to the slot a route gave, in parts when the slot asks, with no
+  credentials, and gives the `FileUpload` to pass back
+  ([Uploading](16-built-in-services.md#uploading)).
+
+### Signing in
+
+A client signs in one way, the one its app uses:
+
+- **`browserSession()`** for a web page: the browser sends the session's
+  cookie, and the client adds the CSRF token to every write, from the
+  session's CSRF cookie on the API's own site or from the `X-Jadpo-CSRF`
+  header a listed origin is sent
+  ([Signing in from another origin](#signing-in-from-another-origin)).
+- **`apiToken({ get, set })`** for a desktop or mobile app: the client
+  sends the token as a bearer, calls `set` with each renewed token the API
+  sends in `X-Jadpo-Token`, and sends back the newest `Jadpo-Revision` it
+  saw ([How a delayed session is renewed](08-identity.md#how-a-delayed-session-is-renewed);
+  [Write revisions](#write-revisions)).
+
+There is no refresh token. A 401 is a failure like any other, and
+`onSignedOut` hears of it, so the app can send the person to sign in.
+`fetch:` and `createKey:` replace the global `fetch` and the key generator,
+for React Native's, `expo/fetch`, Tauri's HTTP plugin or a test.
+
+### Keeping it current
+
+`jadpo-client.json` records the client's source, relative to its folder,
+the API, the contract and each file's digest. When the client is in the
+same repository as its API, `jadpo check` in the API's app finds it:
+
+- a client the API has changed since is out of date, an alert naming the
+  command that writes it again;
+- a file of the client changed by hand, or missing, is
+  [`client.edited`](../errors/client.edited.md), as a record edited by hand
+  is. Change the API, or wrap the client in code of your own.
+
+A client written from an address has no source to compare with, and no
+failure wording, since the served document has none.
 
 ## The public API record
 <!-- topic: the-public-api-record -->
@@ -2500,6 +2692,7 @@ where an app uses it.
 | A `HEAD` keeping no events | Built: a `HEAD` of a `GET` that runs an action runs it and sends its head, keeping none of the events it emits ([A `GET` that runs an action](#a-get-that-runs-an-action)). |
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
 | Calls from another origin | Built: an API's `allowed_origins:` lists `Url` settings and fixed origins of other schemes; the runtime answers a listed origin's requests and preflights with CORS headers, never `*`, sends `Vary: Origin` on every response of such an API, accepts a listed origin's cookie writes and sends it the session's CSRF token, natively and on Workers ([Calls from another origin](#calls-from-another-origin)). |
+| A TypeScript client | Built: `jadpo client ts` writes a client from an API's document, and `jadpo check` finds one in the same repository out of date or edited ([A TypeScript client](#a-typescript-client)). Ids aren't typed per entity: every id is a `string`. |
 | Actions as tools for agents | Not built yet: an app serving chosen actions as an MCP server ([Actions as tools for agents](#actions-as-tools-for-agents)). |
 
 ## Errors

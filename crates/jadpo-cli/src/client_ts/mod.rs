@@ -56,13 +56,6 @@ pub fn client(call: &Call) -> Reply {
             "Run `jadpo client ts <folder | address> --out <folder>`".to_string(),
         ));
     };
-    if let Some(extra) = call.arguments.get(2) {
-        return Reply::failed(arguments(
-            format!("`jadpo client ts` reads one app's API, not `{extra}` as well"),
-            "Each client is one API's, in a folder of its own.",
-            "Run `jadpo client ts` once for each API".to_string(),
-        ));
-    }
     let Some(out) = call.value("--out") else {
         return Reply::failed(arguments(
             "`jadpo client ts` needs `--out`".to_string(),

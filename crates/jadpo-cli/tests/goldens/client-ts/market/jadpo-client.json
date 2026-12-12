@@ -1,0 +1,15 @@
+{
+  "api": "main",
+  "contract": "734910b4f875",
+  "files": {
+    "failures/en_gb.json": "sha256:ce73b2f5804dcb3bd87494a036069dfbff69db0243440241f6bb9af08792ceb8",
+    "index.d.ts": "sha256:1d7beb287a1c1cd4a4afa6527f96c530250003c35f7ae1d73f7af8c775368300",
+    "index.js": "sha256:bf23249a2442d8a7b838a63d29b07e536b256e14d12875f1ab168145df0ce2b9",
+    "package.json": "sha256:a043082c18e528b2a018fda62b1314e429d273fe472dbe4a3ab7c1523b7f3c47",
+    "runtime.d.ts": "sha256:8ccaccf6a95dff04de391506c2a462d750001461e314ec0e25834fc2b7a73081",
+    "runtime.js": "sha256:0554825b41cdf32451b5eac034924e6e1ccc0f3560744f65b70e9bd14e8be536"
+  },
+  "generated_by": "jadpo client ts",
+  "protocol": 1,
+  "source": "../.."
+}

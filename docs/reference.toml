@@ -454,6 +454,7 @@ topics = [
   "apis-and-versions",
   "calls-from-another-origin",
   "openapi",
+  "a-typescript-client",
   "the-public-api-record",
   "write-revisions",
   "webhooks",

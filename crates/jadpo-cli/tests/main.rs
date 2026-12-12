@@ -56,6 +56,7 @@ mod ci;
 mod circuit_breaker;
 mod cli;
 mod client_address;
+mod client_ts;
 mod cloudflare_queues;
 mod compiled;
 mod config;

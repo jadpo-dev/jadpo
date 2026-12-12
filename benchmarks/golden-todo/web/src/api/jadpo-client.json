@@ -6,7 +6,7 @@
     "index.js": "sha256:0997feb903d8114b0d86bc602e22b474046da96cbb998a505aa472b3a8f8248a",
     "package.json": "sha256:5ffbe183056e74adcb9203e5131f4b1e1904e29232a2d9ba3ad0b2a13e8c85c4",
     "runtime.d.ts": "sha256:8ccaccf6a95dff04de391506c2a462d750001461e314ec0e25834fc2b7a73081",
-    "runtime.js": "sha256:60acab100316409ef804bf5d57fdd1096b442aaa699db9a85fbd6320e9ee85aa"
+    "runtime.js": "sha256:0554825b41cdf32451b5eac034924e6e1ccc0f3560744f65b70e9bd14e8be536"
   },
   "generated_by": "jadpo client ts",
   "protocol": 1,

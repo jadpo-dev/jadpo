@@ -1,0 +1,28 @@
+use market/entities { Stall }
+use market/types { NewStall, StallView }
+use market/failures { PriceTooLow }
+
+/// Opens a stall.
+action open_stall(input: NewStall) fails PriceTooLow -> StallView {
+    if (input.price < 5.00) {
+        reject PriceTooLow {
+            floor: 5.00
+        }
+    }
+    var stall: Stall = Stall.create {
+        set: {
+            name: input.name
+            price: input.price
+            stock: input.stock
+            kind: input.kind
+            sheet: none
+        }
+    }
+    return StallView {
+        id: stall.id
+        name: stall.name
+        price: stall.price
+        stock: stall.stock
+        kind: stall.kind
+    }
+}

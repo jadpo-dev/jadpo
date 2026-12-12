@@ -1,0 +1,5 @@
+/// An amount in pounds, to the penny.
+type PitchFee = Decimal {
+    min: 0.0
+    scale: 2
+}

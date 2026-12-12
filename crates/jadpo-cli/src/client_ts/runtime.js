@@ -238,10 +238,8 @@ export function createRuntime(api, routes, options) {
       envelope = undefined;
     }
     const error = envelope && typeof envelope === "object" ? envelope.error : undefined;
-    if (!error || typeof error.code !== "string" || !route.codes.includes(error.code)) {
-      return unexpected(response.status, text, error);
-    }
-    const failure = { ...error, status: response.status };
+    const known = error && typeof error.code === "string" && route.codes.includes(error.code);
+    const failure = known ? { ...error, status: response.status } : unexpected(response.status, text, error);
     if (response.status === 401 && onSignedOut) onSignedOut(failure);
     return failure;
   }

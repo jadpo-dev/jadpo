@@ -485,9 +485,9 @@ impl<'d> Writer<'d> {
                                 .pointer("/properties/items/items")
                                 .cloned()
                                 .unwrap_or(Value::Null);
-                            Answer::Page(self.ts(&items, Some(item), Some(&key), 0))
+                            Answer::Page(self.ts(&items, Some(item), Some(&key), 4))
                         }
-                        None => Answer::Json(self.ts(&schema, hint.as_ref(), Some(&key), 0)),
+                        None => Answer::Json(self.ts(&schema, hint.as_ref(), Some(&key), 4)),
                     }
                 }
                 _ => Answer::Bytes,
