@@ -2268,6 +2268,7 @@ mod tests {
         assert_eq!(
             declinable,
             [
+                "api.origin_cookie_only",
                 "connection.asks_not_granted",
                 "connection.memory_cache",
                 "constant.similar_exists",

@@ -477,7 +477,7 @@ fn read_origins(
             match config.setting(&name) {
                 // `configuration.field_unknown` names it.
                 None => continue,
-                Some(found) if lookup.base_prim(&found.ty) != Some(jadpo_std::Builtin::Url) => {
+                Some(found) if lookup.base_prim(&found.ty) != Some(crate::types::Prim::Url) => {
                     out.push(invalid(
                         span,
                         format!("`{written}` isn't a `Url` setting"),
