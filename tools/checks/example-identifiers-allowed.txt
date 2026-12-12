@@ -133,6 +133,9 @@ subtitle
 caption
 small
 
+# workerd's config keys, which the local D1 store writes (`serviceName`; chunk Q20)
+service_name
+
 # Rust keywords and ordinary programming vocabulary
 # ordinary English: `configuration.move_name_taken`
 taken

@@ -707,6 +707,10 @@ impl<D: Database> Database for Recorded<D> {
             rows
         })
     }
+
+    fn speaks_sqlite(&self) -> bool {
+        self.inner.speaks_sqlite()
+    }
 }
 
 fn read(rows: &Result<Vec<Row>, StoreError>) -> Ran {

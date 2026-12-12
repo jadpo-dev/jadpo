@@ -263,6 +263,7 @@ fn a_worker_is_its_program_and_a_cdylib_exporting_fetch() {
         postgres: true,
         smtp: true,
         redis: false,
+        d1: false,
     });
     let both = workspace(&plan, &worker).expect("written");
     assert!(
@@ -315,6 +316,18 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
                 id: None,
             },
         ],
+        d1: &[
+            workers::D1 {
+                binding: "MAIN".to_string(),
+                database_name: "acme-ops-main".to_string(),
+                id: Some("8a2f7c1e-5b0d-4e2a-9f3c-6d1e0b7a4c55".to_string()),
+            },
+            workers::D1 {
+                binding: "AUDIT".to_string(),
+                database_name: "acme-ops-audit".to_string(),
+                id: None,
+            },
+        ],
         ticks: true,
         public_identity: false,
         rate_limits: &[],
@@ -351,6 +364,17 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
                 { "binding": "DATABASE_URL", "id": "c020574a5623407bbe0ccd192bab9545" },
                 { "binding": "LEDGER_URL" },
             ],
+            // Each D1 store's binding, named after its connection, and its
+            // database's name (chunk Q20), with the id the build was given;
+            // without one, Wrangler refuses to deploy until it has one.
+            "d1_databases": [
+                {
+                    "binding": "MAIN",
+                    "database_name": "acme-ops-main",
+                    "database_id": "8a2f7c1e-5b0d-4e2a-9f3c-6d1e0b7a4c55",
+                },
+                { "binding": "AUDIT", "database_name": "acme-ops-audit" },
+            ],
             "triggers": { "crons": ["* * * * *"] },
             // No binding to itself by name (chunk 8.4b): work is handed on
             // through the loopback `ctx.exports` gives `JadpoHandOn`, which
@@ -382,6 +406,7 @@ fn a_worker_is_deployed_from_its_shim_and_its_wrangler_file() {
         deployable: "web",
         required: &[],
         hyperdrive: &[],
+        d1: &[],
         ticks: false,
         public_identity: false,
         rate_limits: &[],
@@ -451,6 +476,7 @@ fn a_worker_is_given_a_rate_limiting_binding_for_each_limit() {
             deployable: "web",
             required: &["DATABASE_URL".to_string()],
             hyperdrive: &[],
+            d1: &[],
             ticks: true,
             public_identity: false,
             rate_limits: &bindings,
@@ -509,6 +535,7 @@ fn a_worker_consumes_each_cloudflare_queue_it_receives() {
         deployable: "depot",
         required: &[],
         hyperdrive: &[],
+        d1: &[],
         ticks: true,
         public_identity: false,
         rate_limits: &bindings,
@@ -575,6 +602,7 @@ fn a_worker_produces_to_each_cloudflare_queue_it_publishes_to() {
         deployable: "depot",
         required: &[],
         hyperdrive: &[],
+        d1: &[],
         ticks: true,
         public_identity: false,
         rate_limits: &[],
@@ -624,6 +652,7 @@ fn external_identity_fetches_are_strictly_public_on_workers() {
         deployable: "web",
         required: &[],
         hyperdrive: &[],
+        d1: &[],
         ticks: false,
         public_identity: true,
         rate_limits: &[],

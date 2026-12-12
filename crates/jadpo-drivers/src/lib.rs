@@ -25,6 +25,8 @@
 //! - [`redis`]: the Redis driver, behind the `redis` feature: RESP over
 //!   the host's [`Transport`], one connection carrying every caller's
 //!   commands, and the rate limits counted in it (chunk Q8).
+//! - [`d1`]: the D1 driver, behind the `d1` feature: SQLite on
+//!   Cloudflare's D1, through a client the host gives (chunk Q20).
 //! - [`factory`]: each connection's driver built from the plan's
 //!   connections table and what the program started with, over what the
 //!   host supplies (chunk 8.1d).
@@ -48,6 +50,8 @@
 
 #[cfg(feature = "package")]
 pub mod cloudflare_queues;
+#[cfg(feature = "d1")]
+pub mod d1;
 pub mod factory;
 #[cfg(feature = "package")]
 pub mod package;

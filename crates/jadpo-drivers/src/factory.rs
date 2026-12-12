@@ -89,6 +89,17 @@ pub struct Supplies {
     /// is sent to through (chunk J5): only the Workers host gives them.
     #[cfg(feature = "package")]
     pub queues: Option<Rc<dyn crate::cloudflare_queues::QueueSend>>,
+    /// Each `Driver.d1` connection's database (chunk Q20): the Worker's
+    /// binding on Workers, workerd's local D1 in development and tests.
+    #[cfg(feature = "d1")]
+    pub d1: Option<Rc<dyn D1Databases>>,
+}
+
+/// How a host reaches each `Driver.d1` connection's database (chunk Q20).
+#[cfg(feature = "d1")]
+pub trait D1Databases {
+    /// The database of connection `connection`, if the host has one.
+    fn database(&self, connection: &str) -> Option<Rc<dyn crate::d1::Client>>;
 }
 
 impl fmt::Debug for Supplies {
@@ -103,6 +114,8 @@ impl fmt::Debug for Supplies {
         #[cfg(feature = "package")]
         out.field("clock", &self.clock.is_some())
             .field("queues", &self.queues.is_some());
+        #[cfg(feature = "d1")]
+        out.field("d1", &self.d1.is_some());
         out.finish()
     }
 }
@@ -122,7 +135,16 @@ impl Supplies {
             clock: None,
             #[cfg(feature = "package")]
             queues: None,
+            #[cfg(feature = "d1")]
+            d1: None,
         }
+    }
+
+    /// `d1`, how each D1 connection's database is reached (chunk Q20).
+    #[cfg(feature = "d1")]
+    pub fn with_d1(mut self, d1: Rc<dyn D1Databases>) -> Supplies {
+        self.d1 = Some(d1);
+        self
     }
 
     pub fn with_transport(mut self, transport: Rc<dyn Transport>) -> Supplies {
@@ -236,6 +258,9 @@ impl jadpo_runtime::deployable::NotBuilt for Unbuilt {
 pub struct Drivers {
     #[cfg(feature = "postgres")]
     databases: BTreeMap<String, crate::postgres::Postgres>,
+    /// Each `Driver.d1` connection's store (chunk Q20).
+    #[cfg(feature = "d1")]
+    d1: BTreeMap<String, crate::d1::D1>,
     #[cfg(feature = "redis")]
     redis: BTreeMap<String, Rc<crate::redis::Redis>>,
     /// Each `Driver.memory` connection's cache, this process's memory
@@ -251,6 +276,8 @@ impl fmt::Debug for Drivers {
         let mut out = f.debug_struct("Drivers");
         #[cfg(feature = "postgres")]
         out.field("databases", &self.databases.keys().collect::<Vec<_>>());
+        #[cfg(feature = "d1")]
+        out.field("d1", &self.d1.keys().collect::<Vec<_>>());
         #[cfg(feature = "redis")]
         out.field("redis", &self.redis.keys().collect::<Vec<_>>());
         out.field("memory", &self.memory.keys().collect::<Vec<_>>());
@@ -267,6 +294,8 @@ impl fmt::Debug for Drivers {
 enum Built {
     #[cfg(feature = "postgres")]
     Database(crate::postgres::Postgres),
+    #[cfg(feature = "d1")]
+    D1(crate::d1::D1),
     #[cfg(feature = "redis")]
     Redis(crate::redis::Redis),
     /// A cache in this process's memory, `Driver.memory` (chunk Q9).
@@ -309,6 +338,10 @@ impl Drivers {
                 Ok(Built::Database(database)) => {
                     out.databases.insert(connection.name.clone(), database);
                 }
+                #[cfg(feature = "d1")]
+                Ok(Built::D1(database)) => {
+                    out.d1.insert(connection.name.clone(), database);
+                }
                 #[cfg(feature = "redis")]
                 Ok(Built::Redis(store)) => {
                     out.redis.insert(connection.name.clone(), Rc::new(store));
@@ -339,6 +372,20 @@ impl Drivers {
     #[cfg(feature = "postgres")]
     pub fn database(&self, connection: &str) -> Option<&crate::postgres::Postgres> {
         self.databases.get(connection)
+    }
+
+    /// The store `connection`, a database: PostgreSQL, or D1 (chunk Q20).
+    pub fn store(&self, connection: &str) -> Option<&dyn jadpo_runtime::Database> {
+        #[cfg(feature = "postgres")]
+        if let Some(database) = self.databases.get(connection) {
+            return Some(database);
+        }
+        #[cfg(feature = "d1")]
+        if let Some(database) = self.d1.get(connection) {
+            return Some(database);
+        }
+        let _ = connection;
+        None
     }
 
     /// The store `connection`, a Redis connection, that rate limits are
@@ -413,6 +460,8 @@ impl Drivers {
     pub fn keeping(mut self, keep: impl Fn(&str) -> bool) -> Drivers {
         #[cfg(feature = "postgres")]
         self.databases.retain(|name, _| keep(name));
+        #[cfg(feature = "d1")]
+        self.d1.retain(|name, _| keep(name));
         #[cfg(feature = "redis")]
         self.redis.retain(|name, _| keep(name));
         self.memory.retain(|name, _| keep(name));
@@ -440,6 +489,7 @@ fn build_one(
             };
             postgres(url, *tls, authority, supplies)
         }
+        ConnectionDriver::D1 { tables } => d1(&connection.name, tables, supplies),
         ConnectionDriver::Redis { url } => redis(text(url.ok_or(Why::Unset(None))?)?, supplies),
         ConnectionDriver::Memory => Ok(Built::Memory(jadpo_runtime::caches::MemoryCache::process(
             &connection.name,
@@ -473,6 +523,26 @@ fn build_one(
         ConnectionDriver::CloudflareQueueProducer(producer) => queue_producer(producer, supplies),
         ConnectionDriver::Webhook(target) => webhook(target, started, supplies),
     }
+}
+
+/// The D1 store `connection` (chunk Q20), over the database the host
+/// gives it.
+#[cfg(feature = "d1")]
+fn d1(
+    connection: &str,
+    tables: &jadpo_std::sqlite::Tables,
+    supplies: &Supplies,
+) -> Result<Built, Why> {
+    let databases = supplies.d1.as_ref().ok_or(Why::NotSupplied("D1"))?;
+    let client = databases
+        .database(connection)
+        .ok_or(Why::NotSupplied("its D1 database"))?;
+    Ok(Built::D1(crate::d1::D1::new(client, tables.clone())))
+}
+
+#[cfg(not(feature = "d1"))]
+fn d1(_: &str, _: &jadpo_std::sqlite::Tables, _: &Supplies) -> Result<Built, Why> {
+    Err(Why::NotInThisBuild)
 }
 
 /// The producer for a queue the app publishes to, over the Worker's

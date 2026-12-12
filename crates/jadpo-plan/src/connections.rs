@@ -56,6 +56,14 @@ pub(crate) fn table(
                         jadpo_check::databases::DatabaseTls::Off => DatabaseTls::Off,
                     },
                 },
+                // Its tables as the D1 driver reads them (chunk Q20).
+                ConnectionKind::D1 => ConnectionDriver::D1 {
+                    tables: jadpo_check::data::schema(db, project)
+                        .stores
+                        .get(name)
+                        .map(jadpo_graph::sqlite::tables)
+                        .unwrap_or_default(),
+                },
                 ConnectionKind::Redis => ConnectionDriver::Redis { url: url(name) },
                 ConnectionKind::Memory => ConnectionDriver::Memory,
                 ConnectionKind::Files

@@ -1239,6 +1239,22 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                         ),
                     })
                 }
+                (DeployTarget::Native, Some(ConnectionKind::D1)) => Some(Refusal {
+                    message: format!(
+                        "`{}` can't keep records in `{name}` natively: a D1 database is only a Worker's",
+                        deployable.name
+                    ),
+                    label: "`Driver.d1`",
+                    reason: format!(
+                        "Cloudflare gives a Worker its D1 database through a binding, and a native server has none; `{}` reaches `{name}` {}. `jadpo dev` and `jadpo test` run `{name}` on workerd's local D1, on this machine.",
+                        deployable.name,
+                        via.words()
+                    ),
+                    next: format!(
+                        "Build `{}` for `Target.wasm`, or keep its records in a connection with `driver: Driver.postgres`",
+                        deployable.name
+                    ),
+                }),
                 (DeployTarget::Native, Some(ConnectionKind::CloudflareQueue))
                     if matches!(via, Via::Publishing) =>
                 {

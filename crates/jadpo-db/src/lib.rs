@@ -106,7 +106,7 @@ pub fn is_record(path: &str) -> bool {
             "database",
             "migrations",
             _,
-            "snapshot.json" | "postgres.sql"
+            "snapshot.json" | "postgres.sql" | "sqlite.sql"
         ]
     )
 }

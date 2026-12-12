@@ -571,10 +571,9 @@ pub fn system_table(system: &jadpo_std::system::SystemTable) -> Table {
         .enumerate()
         .map(|(position, c)| {
             let position = u32::try_from(position).unwrap_or(u32::MAX);
-            (
-                c.name.to_string(),
-                column(position, &c.sql_type.postgres_column(), c.nullable),
-            )
+            let mut made = column(position, &c.sql_type.postgres_column(), c.nullable);
+            made.default = c.default.map(str::to_string);
+            (c.name.to_string(), made)
         })
         .collect();
     let unique = system

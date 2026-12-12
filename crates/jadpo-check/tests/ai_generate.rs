@@ -277,21 +277,16 @@ fn keep_content_is_checked() {
         ),
         ["app.jadpo ai.settings_invalid: `store: local_model` isn't a database"]
     );
-    // A streamed prompt's answer is read by its route after the action has
-    // ended, so keeping it whole isn't built yet.
+    // A streamed prompt is kept once its stream ends (chunk K14), so
+    // listing one checks.
     let streamed = "use support/failures { AssistantUnavailable }\nuse support/prompts { AnswerQuestion }\nuse support/types { CustomerQuestion }\n\n/// Streams an answer as it is written.\naction stream_answer(question: CustomerQuestion) fails AssistantUnavailable -> AiStream {\n    return attempt ai.stream(AnswerQuestion { question: question }) {\n        refused: AssistantUnavailable\n        timed_out: AssistantUnavailable\n        over_budget: AssistantUnavailable\n        too_long: AssistantUnavailable\n    }\n}\n";
     assert_eq!(
-        of(
-            "toolchain.not_built_yet",
-            kept(
-                both,
-                true,
-                &[("domains/support/actions/stream_answer.jadpo", streamed)]
-            )
+        kept(
+            both,
+            true,
+            &[("domains/support/actions/stream_answer.jadpo", streamed)]
         ),
-        [
-            "app.jadpo toolchain.not_built_yet: Keeping a streamed prompt's calls isn't built yet: `answer_question` is streamed"
-        ]
+        NONE
     );
 }
 
