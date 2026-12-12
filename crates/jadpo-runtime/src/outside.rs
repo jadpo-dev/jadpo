@@ -19,7 +19,7 @@
 //!   call's window nor of the invocation's time (a route's deadline,
 //!   background work's budget): one that wouldn't end within both ends the
 //!   sending, the last answer standing. A provider's call through a
-//!   connection `telemetry: { trusted_callers: }` lists carries the work's
+//!   connection `telemetry: { trusted_apps: }` lists carries the work's
 //!   trace context as `traceparent`, naming its own span (chunk O8); no
 //!   other call carries any.
 //! - [`exchange`] is one send through the capability seam, whole or as it
@@ -256,7 +256,7 @@ pub(crate) struct Sending<'s> {
     /// answers in logs").
     pub log: Option<Log<'s>>,
     /// Whether it carries the work's trace context as `traceparent`, its
-    /// connection being one `telemetry: { trusted_callers: }` lists (area
+    /// connection being one `telemetry: { trusted_apps: }` lists (area
     /// 16; chunk O8).
     pub trace_context: bool,
 }

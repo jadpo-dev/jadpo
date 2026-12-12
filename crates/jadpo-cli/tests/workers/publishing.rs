@@ -8,8 +8,9 @@
 //! warning or a network call. Under workerd, whose producer binding sends
 //! each message to the test's cron in place of Cloudflare, the event
 //! reaches the queue once the action that emits it commits: one message,
-//! sent as JSON, holding the event's id, its type, its payload and the
-//! trace context of the work that delivered it. A send the queue refuses
+//! sent as JSON, holding the event's id, its type and its payload, with no
+//! trace context, since the queue isn't an app the desk trusts (area 16;
+//! chunk O9). A send the queue refuses
 //! leaves the delivery to be tried again, and the retry sends the same id.
 
 use std::fs;
@@ -166,20 +167,9 @@ fn an_event_a_worker_publishes_reaches_its_queue() {
     assert_eq!(sent["type"], "dispatch.ParcelPacked", "{sent}");
     assert_eq!(sent["data"]["label"], "Blue box", "{sent}");
     assert!(sent["data"]["packed_at"].is_string(), "{sent}");
-    // A span of the trace the packing emitted it in, kept with its outbox
-    // row.
-    let traceparent = sent["traceparent"].as_str().expect("the trace context");
-    let emitted = rows(
-        &database.native,
-        "SELECT \"traceparent\" FROM \"jadpo_outbox\" ORDER BY \"emitted_at\" LIMIT 1",
-    );
-    let emitted = &emitted[0][0];
-    assert_eq!(
-        traceparent.get(..36),
-        emitted.get(..36),
-        "{traceparent} {emitted}"
-    );
-    assert_ne!(traceparent, emitted.as_str(), "a span of its own");
+    // The queue isn't an app the desk trusts, so the message carries no
+    // trace context (area 16; chunk O9).
+    assert_eq!(sent.get("traceparent"), None, "{sent}");
     let delivered = || {
         rows(
             &database.native,

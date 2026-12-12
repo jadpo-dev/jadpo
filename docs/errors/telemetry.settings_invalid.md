@@ -42,6 +42,37 @@ check failed: 1 error, 1 file
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
+The old name for `trusted_apps:`, `trusted_callers:`, is refused with
+the edit to the new one, since the list names the apps yours calls and
+publishes to as well as its callers:
+
+```jadpo check project=e-telemetry-trusted-callers file=app.jadpo expect=telemetry.settings_invalid
+application {
+    telemetry: {
+        trusted_callers: ["orders"]
+    }
+}
+```
+
+```text output
+error: `trusted_callers:` is now `trusted_apps:`
+ --> app.jadpo:3:9
+  |
+3 |         trusted_callers: ["orders"]
+  |         ^^^^^^^^^^^^^^^ renamed
+  reason: `trusted_apps:` lists the other apps of the same installation: each a service, by its `subject:`, or a connection, by its name. A request a listed service signs in with its key continues the trace its `traceparent` names, and a call or a published event through a listed connection sends `traceparent` for its own span. Any other caller's request starts a trace of its own, linked to the one it named, and any other connection is sent no trace context, since a header anyone can send would otherwise decide which trace a request joins, and a provider has no use for your trace.
+  next: Rename `trusted_callers:` to `trusted_apps:` (agent)
+  fix:
+    3 - trusted_callers: ["orders"]
+    3 + trusted_apps: ["orders"]
+  rule: telemetry.settings_invalid
+  help: https://jadpo.dev/docs/errors/telemetry.settings_invalid
+
+check failed: 1 error, 1 file
+
+next: jadpo fix  fixes this error for you, then checks again
+```
+
 ## How to fix it
 
 **If you meant a level of log**, give the `LogLevel` it is, the lowest
@@ -66,7 +97,20 @@ application {
 With no `endpoint:`, the runtime sends to the collector
 `OTEL_EXPORTER_OTLP_ENDPOINT` names.
 
+**If you wrote `trusted_callers:`**, rename it `trusted_apps:`, or run
+`jadpo fix`:
+
+```jadpo fragment
+    telemetry: {
+        trusted_apps: ["orders"]
+    }
+```
+
+Each name is still another app of the installation: a service by its
+`subject:`, or a connection your app calls or publishes to.
+
 ## Related
 
 - [Telemetry](../language/16-built-in-services.md#telemetry)
+- [Jadpo's own calls to the apps it trusts](../language/16-built-in-services.md#jadpos-own-calls-to-the-apps-it-trusts)
 - [Settings: `config.jadpo`](../language/10-configuration-and-time.md#settings-configjadpo)

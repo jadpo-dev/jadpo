@@ -502,9 +502,9 @@ pub(crate) fn connection_plan(
             .as_ref()
             .map(|header| header.to_ascii_lowercase()),
         // Another app of the installation, by the name its connection has
-        // in `telemetry: { trusted_callers: }` (area 16; chunk O8).
+        // in `telemetry: { trusted_apps: }` (area 16; chunk O8).
         trace_context: jadpo_check::telemetry::section(db, project)
-            .trusted_callers
+            .trusted_apps
             .contains(&connection.name),
         headers: reach.headers.clone(),
         protocol: match reach.protocol.as_deref() {

@@ -398,6 +398,7 @@ fn events_plan(
     // Each event `publishing:` chooses, with the subscriber that posts it
     // through its connection: tried as a subscriber is by default, then
     // left for an operator (area 12, "Where events travel").
+    let trusted = &jadpo_check::telemetry::section(db, project).trusted_apps;
     for published in &jadpo_check::published::publishing(db, project).list {
         // Through a package's mapped operation (chunk J5b), each setting
         // it reads by the number of the app's setting its connection gives.
@@ -419,6 +420,10 @@ fn events_plan(
                     connection: published.connection.clone(),
                     type_name: event.type_name.clone(),
                     package: package.clone(),
+                    // Another app of the installation, by the name its
+                    // connection has in `telemetry: { trusted_apps: }`
+                    // (area 16; chunk O9).
+                    trace_context: trusted.contains(&published.connection),
                 },
                 attempts: defaults.attempts,
                 within_ms: defaults.within_ms,
