@@ -567,7 +567,7 @@ gh attestation verify jadpo-cli-aarch64-apple-darwin.tar.gz --repo jadpo-dev/jad
 
 ## Not decided yet
 
-- How `jadpo` serves the bundle itself: `jadpo docs <id>` and
-  `jadpo docs search`, the `jadpo mcp` tools, or both. Either serves the
-  bundle above, so the site doesn't wait on it.
+- How `jadpo` serves the bundle itself, as `jadpo docs <id>` and
+  `jadpo docs search`. It serves the bundle above, so the site doesn't
+  wait on it.
 

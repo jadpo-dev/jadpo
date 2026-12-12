@@ -97,7 +97,7 @@ pub use recursion::{Cycles, action_calls, action_cycles, recursion_problems};
 pub use rules::{CONSTRAINTS, Const, FIELD_SETTINGS, Num, Rules, show as show_number};
 pub use shape::{
     COPY_LINES, DECODE, ENCODE, FieldsBase, Line, REPLY, Shape, ShapeKind, WIRE, WIRE_NAME,
-    is_wire_name, looks_like_type, type_shapes, variant_block,
+    is_wire_name, looks_like_type, shape, type_shapes, variant_block,
 };
 pub use signatures::{Callables, Sig, callables};
 pub use steps::{

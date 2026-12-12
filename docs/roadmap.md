@@ -308,19 +308,7 @@ work below (Richard, 2026-11-08).
      Done when each is checked against its standard's known answers on
      both executors and built for WebAssembly.
      Rows: area 19, "What keys held as data allow".
-   - [ ] **P13 Retention on an event's or an email's field** `opus · high`
-     **needs a maintainer** to decide what clearing a value inside an event
-     or an email means: area 15, "On a field" and "Retention"; area 12,
-     "Where the event is kept"; area 16, "Email". `retention:` on an event's
-     or an email's field, `toolchain.not_built_yet` where it is written
-     today. Done when such a value is gone from every row Jadpo keeps it in
-     once its time is up, on both executors.
-     Recommended: the purge schedule clears it in every row that holds it
-     (the event's outbox row and its deliveries' and steps' records, an
-     email's delivery), as it clears an entity's field; a delivery still
-     waiting then carries `none`, so the field must be optional, as
-     `data.retention_field_required` already asks of an entity's.
-     Rows: area 15, "`personal:`", "`retention:` on a field or an entity".
+   - [x] **P13 Retention on an event's or an email's field**: area 15, "On an event's or an email's field" and "When it runs", and its notes, "Retention on an event's or an email's field (chunk P13)"; area 12, "Where the event is kept" and "The purge schedule"; area 16, "Email and personal data".
 2. Remaining built-in services (area 16): files, flags, audit, search
    and monitoring thresholds, with the `ThresholdChange` acceptance for a
    threshold raised or removed: split by size (2026-10-31) into B1 to
@@ -450,10 +438,13 @@ work below (Richard, 2026-11-08).
      needing no credential. Done when one build sends mail through either of
      two providers by setting.
      Rows: area 11, "Choosing a provider when deploying".
-6. Product work: the developer console and MCP, D1 (area 5, "Actions on
-   D1", with `jadpo sql` for SQLite) and row-level security (opt-in, design
+6. Product work: the developer console, reading a deployment's failures,
+   apps serving actions to agents over MCP, D1 (area 5, "Actions on D1",
+   with `jadpo sql` for SQLite) and row-level security (opt-in, design
    notes for area 6), which has no chunk until its design is written.
-   Acting as an OAuth provider is in item 12.
+   Acting as an OAuth provider is in item 12. Jadpo's own debugging tools
+   have no MCP server: coding agents run the CLI's `--json` commands
+   (area 17's notes, "Decisions").
    - [ ] **V1 The developer console** `opus · high` **needs a maintainer**
      to approve its design first, as U1's: area 17, "The developer
      console" and "The request timeline in `jadpo dev`"; area 16, "The inbox
@@ -487,17 +478,6 @@ work below (Richard, 2026-11-08).
      failures and time, and a selected request's path lit. Done when the
      golden todo's graph shows a request's path.
      Rows: area 17, "The developer console".
-   - [ ] **V4 `jadpo mcp`** `opus · high` **needs a maintainer** to decide
-     where it runs first: area 17, "The MCP server"; area 14, "Commands for
-     debugging, editors and help". The same evidence as read-only tools,
-     `trace`, `why`, `incident`, `impact`, `sql`, `routes`, the reports and
-     the graph, generated from the command reference so the two always
-     match; it can't write data, retry deliveries or edit code. Done when an
-     agent with no shell answers why a request failed through it.
-     Recommended: a local `jadpo mcp` over stdio first, each tool the
-     `--json` command it is generated from; a remote server beside a
-     deployable, signed in through the app's own OAuth, comes after N3b.
-     Rows: area 17, "The developer console"; area 14, "Commands".
    - [ ] **V5 Starting thresholds from production** `opus · high`
      **needs a maintainer** to decide where production's values come from:
      area 16, "Setting and changing them" and "Thresholds across requests";
@@ -510,13 +490,43 @@ work below (Richard, 2026-11-08).
      threshold, never written into source, as the query report suggests
      `queries:`.
      Rows: area 16, "Monitoring thresholds".
-   - [ ] **V6 Thresholds an agent proposes** `opus · high` after V4 and V5:
-     area 16, "Setting and changing them". An MCP tool giving the thresholds
-     production's values contradict and the change each needs; the agent
-     writes the change, and loosening still needs its `ThresholdChange`
-     acceptance. Done when an agent's proposal through MCP becomes a
-     reviewed change.
+   - [ ] **V6 Thresholds an agent proposes** `opus · high` after V5:
+     area 16, "Setting and changing them". A `--json` command giving the
+     thresholds production's values contradict and the change each needs;
+     the agent writes the change, and loosening still needs its
+     `ThresholdChange` acceptance. Done when an agent's proposal from that
+     command's JSON becomes a reviewed change.
      Rows: area 16, "Monitoring thresholds".
+   - [ ] **V7 A deployment's recent failures: `jadpo incidents`**
+     `opus · high` **needs a maintainer** to settle where a native
+     deployment's failures are read from: area 17, "A deployment's recent
+     failures". `jadpo incidents --workers <program> [--since <duration>]`
+     fetches a deployment's recent `operation.failed` and
+     `failure.rejected` events and lists them grouped by where they
+     happened, each with the `jadpo incident` and `jadpo test new
+     --from-event` commands for it, and `--json`. On Workers it reads
+     Workers Logs through Cloudflare's telemetry query API (`POST
+     /accounts/{account_id}/workers/observability/telemetry/query`) with a
+     read-only API token (Workers Observability Read) the developer gives as
+     a setting. Events are read as untrusted, as `jadpo incident` reads
+     them. Done when the command lists a Workers deployment's failures and
+     each group's `jadpo incident` command explains it.
+     Rows: area 17, "`jadpo incidents`".
+   - [ ] **V9 An app's actions as MCP tools** **needs a maintainer**:
+     Richard plans it and its design first, then `opus · high`: area 7,
+     "Actions as tools for agents". An app serves chosen actions as an MCP
+     server, so people can build apps for agents. Decided: a declaration
+     separate from `routes` lists which actions are MCP tools, so an action
+     is reachable over HTTP, over MCP, both or neither; a tool's name,
+     description, input schema and failures come from the action's name,
+     doc comment, input type and declared failures, as OpenAPI comes from
+     routes; policy always applies as it does for a route. Open: how an
+     agent signs in and which scopes it gets (MCP's authorization uses
+     OAuth, so it likely depends on N3, acting as an OAuth provider); rate
+     limits; auditing what an agent did; and resources and prompts beyond
+     tools. Done when an agent calls a golden todo action as an MCP tool,
+     under policy.
+     Rows: area 7, "Actions as tools for agents".
    - [ ] **Q20 The D1 driver** `opus · xhigh` **needs a maintainer** to
      decide how D1 runs off Cloudflare: area 5, "Stores" and "Actions on
      D1"; area 14, "`jadpo sql`" and "`jadpo migrate`". `Driver.d1`,
@@ -542,7 +552,7 @@ work below (Richard, 2026-11-08).
    derived by the compiler, client consumption declarations and generated
    TypeScript bindings (a React example first); presentation stays in
    ordinary frontend code.
-8. `jadpo docs` or `jadpo mcp` serving the bundle offline
+8. `jadpo docs` serving the bundle offline
    ([documentation](documentation.md), "Not decided yet").
 9. [x] **D18 Areas by name**: the compiler and its pages name areas as the [language index](language/README.md) does; `tools/docs/language_docs.py` fails an error page or `jadpo help --json` text that names one by number.
 
@@ -651,7 +661,8 @@ work below (Richard, 2026-11-08).
       are, so revocation and `revocation_delay:` apply unchanged; ID tokens
       signed with a key held as data and published in the key set; an hour's
       access token and a 30-day refresh token that rotates; dynamic client
-      registration, which MCP clients use, only with V4's remote server.
+      registration, which MCP clients use, only with V9, an app's actions as
+      MCP tools.
       Rows: area 8, "`Driver.apple` and `oauth_provider:`"; area 10, "Other
       members".
     - [ ] **N3b Refresh, revocation and scopes for OAuth clients**
