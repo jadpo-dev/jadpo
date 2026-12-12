@@ -259,7 +259,7 @@ impl D1Transaction {
         for table in self.tables_written() {
             if statement.sql.contains(&jadpo_std::sqlite::quoted(table)) {
                 return Err(StoreError::Fault(format!(
-                    "an action on D1 read `{table}` after writing it: its writes are sent together at its end, so its reads come first"
+                    "an action on D1 read `{table}` after writing it: its writes are sent at its end, so its reads come first"
                 )));
             }
         }
@@ -332,7 +332,7 @@ impl D1Transaction {
                 let key = (table.to_string(), id);
                 if self.written.contains(&key) || written.contains(&key) {
                     return Err(StoreError::Fault(format!(
-                        "an action on D1 wrote a row of `{table}` twice: its writes are sent together at its end, so each reads the database as it was before any of them"
+                        "an action on D1 wrote a row of `{table}` twice: its writes are sent at its end, so each reads the database as it was before any of them"
                     )));
                 }
                 if preview.version {
@@ -528,7 +528,7 @@ impl Inner {
 
 /// Said of a batch whose guard failed because of a write before it in the
 /// same batch, rather than another request's.
-pub const DEPENDENT_WRITES: &str = "an action on D1 made a write that depends on one before it: its writes are sent together at its end, so each reads the database as it was before any of them";
+pub const DEPENDENT_WRITES: &str = "an action on D1 made a write that depends on one before it: its writes are sent at its end, so each reads the database as it was before any of them";
 
 impl Transaction for D1Transaction {
     fn query<'a>(
@@ -642,7 +642,7 @@ impl Transaction for D1Transaction {
             let Some(failed) = jadpo_std::sqlite::preview::guard_failed(&message)
                 .and_then(|marker| self.queued.iter().find(|q| q.marker == marker))
             else {
-                return Err(refused_in_batch(message, &self.inner.tables));
+                return Err(refused_with_others(message, &self.inner.tables));
             };
             // Read on its own, the database is as the write's preview read
             // it: what changed was a write before it in the same batch.
@@ -671,7 +671,7 @@ impl Transaction for D1Transaction {
 
 /// What a refusal of the batch at a write, rather than its guard, means:
 /// a constraint its preview doesn't read, such as a check.
-fn refused_in_batch(message: String, tables: &Tables) -> StoreError {
+fn refused_with_others(message: String, tables: &Tables) -> StoreError {
     if let Some(name) = after(&message, "CHECK constraint failed: ") {
         return StoreError::Conflict {
             constraint: name.trim().to_string(),

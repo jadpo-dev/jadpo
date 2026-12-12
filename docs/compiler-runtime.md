@@ -5958,7 +5958,7 @@ change (a concurrent change) from one by the action's own earlier write (a
 fault). A row's version is read with the read that loads it
 (`Transaction::query_loading`) and kept for its writes and for an outside
 call (`Transaction::version_read`). A read of a table a held write
-changes, or a second write to one row, is a fault that `data.d1_write_order`
+changes, or a second write to one row, is a fault that `data.batch_write_order`
 rules out before it runs. A fixture's transaction (`Database::begin_each_alone`)
 sends each write as it comes. On a store that
 `speaks_sqlite`, which runs no write inside a `WITH`, an idempotency key
@@ -5972,7 +5972,7 @@ a store that `speaks_sqlite` as one D1 batch with its row in
 (`jadpo_drivers::d1::Cloudflare`, posting to the database's `raw`
 endpoint with the API token, a batch as one `sql` text). What a D1
 store's queries and writes would send is translated by `jadpo check`
-once the project has no other error (`data.d1_unsupported`), from the
+once the project has no other error (`data.sqlite_unsupported`), from the
 plan. Off Cloudflare D1 runs on workerd's local D1
 (`jadpo_test::local_d1`): a workerd with `local_d1.mjs`, each database a
 SQLite-backed Durable Object answering D1's HTTP protocol, kept under

@@ -528,7 +528,7 @@ work below (Richard, 2026-11-08).
      under policy.
      Rows: area 7, "Actions as tools for agents".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
-   - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.d1_write_order.md and data.d1_unsupported.md; docs/compiler-runtime.md, "D1".
+   - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
    - [ ] **Q20c Events, schedules and table rebuilds on D1** `opus · xhigh`
      Area 5, "Actions on D1"; area 12, "Events" and "Schedules". What Q20b
      left: the runtime's statements that deliver an event, claim a

@@ -1,8 +1,8 @@
 //! Actions on D1 (area 5, "Actions on D1"; chunk Q20b). D1 has no
 //! interactive transaction, so an action writing a D1 store runs its reads
-//! first and sends all its writes together at its end, as one batch that
+//! first and sends all its writes at its end, as one batch that
 //! commits whole or not at all. An action whose writes can't all wait
-//! until then is `data.d1_write_order`, reported where it goes wrong:
+//! until then is `data.batch_write_order`, reported where it goes wrong:
 //!
 //! - a read after a write, which would read the store before the write
 //!   changed it;
@@ -381,7 +381,7 @@ pub fn d1_order_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagn
     out
 }
 
-const REASON: &str = "D1 has no transaction an action can hold open, so an action on it sends all its writes together at its end, after its reads";
+const REASON: &str = "D1 has no transaction an action can hold open, so an action on it sends all its writes at its end, after its reads";
 
 fn problem(
     names: &Names<'_>,
@@ -395,7 +395,7 @@ fn problem(
     let written = names.name(body, write);
     match how {
         Wrong::ReadsAfter => Diagnostic::new(
-            &rule::DATA_D1_WRITE_ORDER,
+            &rule::DATA_BATCH_WRITE_ORDER,
             format!("`{here}` reads after `{written}` writes, in an action on D1"),
         )
         .at(names.span(body, at), "reads here")
@@ -405,7 +405,7 @@ fn problem(
         ))
         .next(format!("Move `{here}` before `{written}`")),
         Wrong::Uses => Diagnostic::new(
-            &rule::DATA_D1_WRITE_ORDER,
+            &rule::DATA_BATCH_WRITE_ORDER,
             format!("`{here}` uses what `{written}` writes, in an action on D1"),
         )
         .at(names.span(body, at), "uses the earlier write")
@@ -417,7 +417,7 @@ fn problem(
             "Work out `{here}` from what `{action}` read, or move it to an action of its own"
         )),
         Wrong::CarriesOn => Diagnostic::new(
-            &rule::DATA_D1_WRITE_ORDER,
+            &rule::DATA_BATCH_WRITE_ORDER,
             format!("`{action}` carries on after `{here}` is refused, in an action on D1"),
         )
         .at(names.span(body, at), "its refusal is caught here")

@@ -645,7 +645,7 @@ fn checked_with(
         // What a store on D1 can't run shows only in the plan's
         // statements (chunk Q20b).
         if errors == 0 {
-            diagnostics.extend(crate::sql::d1_unsupported(db, loaded.project, graph));
+            diagnostics.extend(crate::sql::sqlite_unsupported(db, loaded.project, graph));
         }
         let errors = diagnostics.len();
         if errors == 0 {

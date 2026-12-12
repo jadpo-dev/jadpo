@@ -889,7 +889,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--remote",
                 value: None,
-                description: "A D1 store's database on Cloudflare, not this machine's",
+                description: "The D1 database on Cloudflare",
                 values: &[],
             },
             Flag {

@@ -2,7 +2,7 @@
 //! transaction an action can hold open, so an action writing a D1 store
 //! runs its reads first and sends its writes together at its end. A read
 //! after a write, a write worked out from what an earlier one gave back,
-//! and a caught refusal it carries on from are `data.d1_write_order`; the
+//! and a caught refusal it carries on from are `data.batch_write_order`; the
 //! same action on PostgreSQL is accepted.
 
 use crate::support;
@@ -88,7 +88,7 @@ fn a_read_after_a_write_is_refused_on_d1_only() {
     assert_eq!(
         problems(D1, keep),
         [format!(
-            "{KEEP} data.d1_write_order: `Shelf.get` reads after `add_shelf` writes, in an action on D1"
+            "{KEEP} data.batch_write_order: `Shelf.get` reads after `add_shelf` writes, in an action on D1"
         )]
     );
     assert_eq!(problems(POSTGRES, keep), Vec::<String>::new());
@@ -100,7 +100,7 @@ fn a_write_worked_out_from_an_earlier_write_is_refused_on_d1_only() {
     assert_eq!(
         problems(D1, keep),
         [format!(
-            "{KEEP} data.d1_write_order: `Jar.create` uses what `Shelf.create` writes, in an action on D1"
+            "{KEEP} data.batch_write_order: `Jar.create` uses what `Shelf.create` writes, in an action on D1"
         )]
     );
     assert_eq!(problems(POSTGRES, keep), Vec::<String>::new());
@@ -114,7 +114,7 @@ fn a_caught_refusal_it_carries_on_from_is_refused_but_one_passed_on_checks() {
             "action keep(note: Note) -> Unit {\n    match add_shelf_if_room(note) {\n        success -> {}\n        NoRoom -> {}\n    }\n}\n"
         ),
         [format!(
-            "{KEEP} data.d1_write_order: `keep` carries on after `add_shelf_if_room` is refused, in an action on D1"
+            "{KEEP} data.batch_write_order: `keep` carries on after `add_shelf_if_room` is refused, in an action on D1"
         )]
     );
     for keep in [
@@ -134,7 +134,7 @@ fn a_write_in_one_turn_of_a_loop_meets_a_read_in_the_next() {
         ),
         [
             format!(
-                "{KEEP} data.d1_write_order: `Shelf.get` reads after `Shelf.update` writes, in an action on D1"
+                "{KEEP} data.batch_write_order: `Shelf.get` reads after `Shelf.update` writes, in an action on D1"
             ),
             format!("{KEEP} data.read_in_loop: `Shelf.get` reads once for every item of the loop"),
         ]

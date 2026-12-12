@@ -464,10 +464,10 @@ change. A write to a row the action loaded is held to the version it
 was loaded at. A write that would change no row joins the batch as its
 guard alone.
 
-**What it refuses.** [`data.d1_write_order`](../errors/data.d1_write_order.md)
+**What it refuses.** [`data.batch_write_order`](../errors/data.batch_write_order.md)
 is the action whose writes can't all wait. A statement SQLite has no
 form of yet, such as ordering by an enum's declared order, is
-[`data.d1_unsupported`](../errors/data.d1_unsupported.md) at the query or
+[`data.sqlite_unsupported`](../errors/data.sqlite_unsupported.md) at the query or
 write that needs it, once the project has no other error.
 
 **Fixtures.** A fixture only sets up a test's database, so on D1 its

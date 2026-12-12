@@ -1206,7 +1206,7 @@ fn on_sqlite_write(
 /// statements are worked out with the plan, so the checker alone can't
 /// tell. A write is held to its preview too, since an action's writes are
 /// read before they go in its batch.
-pub(crate) fn d1_unsupported(
+pub(crate) fn sqlite_unsupported(
     db: &dyn jadpo_db::Db,
     project: jadpo_db::Project,
     graph: &jadpo_graph::Graph,
@@ -1295,7 +1295,7 @@ fn d1_refused(
     label: &str,
 ) -> Diagnostic {
     Diagnostic::new(
-        &rule::DATA_D1_UNSUPPORTED,
+        &rule::DATA_SQLITE_UNSUPPORTED,
         format!("`{name}` {does} the D1 store `{store}` with a statement SQLite can't run"),
     )
     .at(span, label)
