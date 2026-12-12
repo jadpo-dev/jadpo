@@ -1660,7 +1660,7 @@ impl Body<'_> {
             .is_some_and(|rules| rules.supplied);
         let why = if field == "id" && supplied {
             format!(
-                "`{entity}.id` is the record's identity: a create may give it, and nothing changes it once the record exists."
+                "`{entity}.id` is the record's identity: only a create's `set:` gives it, and nothing changes it once the record exists."
             )
         } else if field == "id" {
             format!(

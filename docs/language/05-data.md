@@ -557,8 +557,8 @@ taken one in `conflict:`
 - **Generated when left out.** A create that gives no `id` gets a
   generated one, as on any entity, so a client that is online can leave
   it to the server. An entity without `supplied: true` never takes one.
-- **Never changed.** Only a create gives an id. An update, a patch and a
-  lifecycle never set one
+- **Never changed.** Only a create gives an id. An update, a patch, a
+  lifecycle and a test's data builder never set one
   ([`data.set_generated_field`](../errors/data.set_generated_field.md)).
 - **Who may choose it.** Whoever the entity's `create:` lets in. Saying
   `supplied: true` on an entity that already exists lets callers choose
