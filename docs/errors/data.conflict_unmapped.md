@@ -5,8 +5,9 @@ A write could be refused by a unique rule or a reference, and its `conflict:` bl
 ## Why Jadpo refuses it
 
 Jadpo knows which rules each write can break. A create can break every
-unique rule of its entity, and a delete can be blocked by a `restricted`
-reference to the record. When one does, the caller needs a failure it
+unique rule of its entity, and its identity when it gives a supplied `id`
+([Ids the client makes](../language/05-data.md#ids-the-client-makes)), and
+a delete can be blocked by a `restricted` reference to the record. When one does, the caller needs a failure it
 can handle, such as "that email is already registered", rather than the
 database's own error.
 

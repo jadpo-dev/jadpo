@@ -1817,6 +1817,12 @@ The field a person signs in by, their subject, such as an email address,
 is on an entity every tenant shares, so it is unique across the app
 ([The principal](08-identity.md#the-principal)).
 
+A record's `id` is the one key no tenant narrows: it is unique across the
+whole store. Where a create may give it
+([Ids the client makes](05-data.md#ids-the-client-makes)), a taken id is
+refused the same way whichever tenant holds it, and the refusal names no
+record, so it still tells one company nothing about another.
+
 When you add tenancy to an existing app, `jadpo migrate new` drops each
 unique key that didn't hold the tenancy reference and makes it again with
 the tenancy column, `UNIQUE ("name", "company_id")`. The migration needs
@@ -3670,8 +3676,9 @@ compares the change with the default branch at its merge base through
 - a caller added to any grant list, an entity's or a field's
   (`library.Book.read: PolicyChange.widened`);
 - a field's own row, its `FieldAccess.server_only`, its `immutable: true`
-  or its `generated:` removed, from a field that is still there
-  (`PolicyChange.restriction_removed`);
+  or its `generated:` removed, from a field that is still there, or an
+  existing entity's `id` made `supplied: true`, so its creates choose
+  their record's id (`PolicyChange.restriction_removed`);
 - tenancy loosened: an entity that belonged to the tenant now shared by
   every tenant, or the app's tenant gone (`PolicyChange.tenancy_loosened`),
   or a new entity shared by every tenant

@@ -1599,6 +1599,20 @@ impl Decls<'_> {
                 );
                 continue;
             }
+            // `supplied:` lets a create give an entity's `id` (area 5, "Ids
+            // the client makes"; chunk F2); an event or an email has none.
+            if field.is_some_and(|field| field.later && !field.entity) && key == "supplied" {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::TYPE_UNKNOWN_SETTING,
+                        "`supplied` is a setting of an entity's `id`",
+                    )
+                    .at(key_span, "not on an entity")
+                    .reason("`supplied: true` lets a create give a stored record's identity, which a client makes before it reaches the server; an event or an email is sent as it was written, with no identity of its own to give.")
+                    .next("Remove `supplied:`"),
+                );
+                continue;
+            }
             if let Some(later) = field.filter(|field| field.later)
                 && LATER_FIELD_SETTINGS.contains(&key.as_str())
             {
@@ -3010,10 +3024,12 @@ struct FieldCtx {
 /// [`crate::data::retention`] (chunk P2), and its `erase:` by
 /// [`crate::erasure`] (chunk P3), and its `encrypted:` by
 /// [`crate::data::sealed`] (chunk P9), and its `total:` by
-/// [`crate::data::totals`] (chunk Q17). An event's or an email's field's
-/// `retention:` is read by [`crate::data::event_retention`] (chunk P13),
-/// and its `erase:` and `total:` are refused before this.
-const LATER_FIELD_SETTINGS: [&str; 15] = [
+/// [`crate::data::totals`] (chunk Q17), and an entity's `id`'s
+/// `supplied:` by [`crate::data`] (chunk F2). An event's or an email's
+/// field's `retention:` is read by [`crate::data::event_retention`] (chunk
+/// P13), and its `erase:`, `total:` and `supplied:` are refused before
+/// this.
+const LATER_FIELD_SETTINGS: [&str; 16] = [
     "encrypted",
     "erase",
     "generated",
@@ -3025,6 +3041,7 @@ const LATER_FIELD_SETTINGS: [&str; 15] = [
     "retention",
     "role",
     "store",
+    "supplied",
     "to_models",
     "total",
     "types",

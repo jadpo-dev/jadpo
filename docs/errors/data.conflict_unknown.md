@@ -43,7 +43,7 @@ error: `Customer.mail` names no unique rule or reference
    |
 18 |             Customer.mail: EmailTaken
    |             ^^^^^^^^^^^^^ not a rule
-  reason: A `conflict:` arm is keyed by the rule the store refuses, written `Entity.name`: a field with `unique: true`, a rule named in `unique:`, a rule across the entity's fields, a `restricted` reference that refuses a delete, a lifecycle transition whose `when:` can refuse it, or a total whose type has a bound. `Customer.create` can break `Customer.email`. Did you mean `Customer.email`?
+  reason: A `conflict:` arm is keyed by the rule the store refuses, written `Entity.name`: a field with `unique: true`, a rule named in `unique:`, a rule across the entity's fields, a `restricted` reference that refuses a delete, a lifecycle transition whose `when:` can refuse it, a total whose type has a bound, or an `id` a create gives. `Customer.create` can break `Customer.email`. Did you mean `Customer.email`?
   next: Use `Customer.email` instead of `Customer.mail` (agent)
   fix:
     18 - Customer.mail: EmailTaken

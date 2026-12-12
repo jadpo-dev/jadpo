@@ -1,13 +1,15 @@
 # `data.identity_type`
 
-An entity's `id` isn't a required `Uuid`, or has data settings of its own.
+An entity's `id` isn't a required `Uuid`, has data settings of its own, or is supplied and pins a version other than 7.
 
 ## Why Jadpo refuses it
 
 An entity's `id` is the one thing every link to its records is built on,
 so it is always a `Uuid`, or a named type built on one, and it always
 exists. It is also always unique and generated on create, so there is
-nothing for `unique:`, `generated:` or `on_delete:` to add.
+nothing for `unique:`, `generated:` or `on_delete:` to add. An `id` a
+client makes is a version 7 UUID, so records sort by when they were made
+([Ids the client makes](../language/05-data.md#ids-the-client-makes)).
 
 ## What it looks like
 
@@ -82,6 +84,34 @@ error: `Note.id` must be a required `Uuid`
 check failed: 1 error, 1 file
 ```
 
+A supplied `id` whose type pins another version is refused too:
+
+```jadpo check project=e-identity-supplied-version expect=data.identity_type
+type NoteId = Uuid {
+    version: UuidVersion.v4
+}
+
+entity Note {
+    id: NoteId {
+        supplied: true
+    }
+}
+```
+
+```text output
+error: `Note.id` is supplied, so it must be a version 7 `Uuid`
+ --> main.jadpo:6:5
+  |
+6 |     id: NoteId {
+  |     ^^ pins version 4
+  reason: A supplied `id` is a version 7 UUID, which a client makes from its clock and random bits, so records sort by when they were made; its type can't pin another version.
+  next: Write `id: Uuid { supplied: true }` (agent)
+  rule: data.identity_type
+  help: https://jadpo.dev/docs/errors/data.identity_type
+
+check failed: 1 error, 1 file
+```
+
 ## How to fix it
 
 **If the field is the record's identity**, write it as a plain `Uuid`:
@@ -114,6 +144,17 @@ entity Note {
 
 `code` now identifies a note to people, and `id` is what other records
 refer to.
+
+**If a client makes the `id`**, leave its version to `supplied: true`,
+which takes version 7:
+
+```jadpo check project=e-identity-type-fix-3
+entity Note {
+    id: Uuid {
+        supplied: true
+    }
+}
+```
 
 ## Related
 
