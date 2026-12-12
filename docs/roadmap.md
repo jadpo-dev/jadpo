@@ -237,28 +237,18 @@ chunks below.
   stay the default. Update area 5, area 6 and their notes. Done when a
   record created with a supplied id is then updated by that id, and a
   second create with the same id is refused, on both executors.
-- [ ] **F3 Joining by an invitation** `opus · high` **needs a maintainer**,
-  parked by Richard on 2026-12-12: no area page says how someone who isn't
-  a member joins a tenant (area 9 lets a non-member's membership in only
-  when founding, or through the system where someone belongs already, and
-  no read reaches a tenant's invitation before joining). Recommended: an
-  `invitation:` section on an app-written entity, as `membership:` is,
-  naming its scope, a unique hashed token, a role and an expiry, and a
-  generated `<Entity>.redeem(token)` that deletes the matching unexpired
-  invitation and lets the caller's membership with its role join, the same
-  failure for a wrong, used or expired token. Rejected for now: three
-  narrower rules (a `lookup` on a hashed field, a delete under the listed
-  line, a membership scoped from it), which leave expiry and role to the
-  app. Area 8, "Starting
-  and ending a session", and area 11, "What isn't a package". An
-  invitation stays app-written, so this chunk writes it as a guide: an
-  owner makes a link or a code with a role, and the person holding it
-  joins the tenant. Whatever stops that being written today (someone who
-  isn't a member can't read the invitation under tenancy) is fixed in
-  the smallest way the pages allow; if that needs a language choice they
-  don't make, stop and ask with a recommendation. Done when the guide's
-  code passes `jadpo test`, including an expired, used and wrong-tenant
-  invitation.
+- [ ] **F3 Joining by an invitation** `opus · high`: decided by Richard
+  on 2026-12-12, since no area page said how someone who isn't a member
+  joins a tenant: an `invitation:` section on an app-written entity, as
+  `membership:` is, naming its scope, a unique hashed token, a role and an
+  expiry, and a generated `<Entity>.redeem(token)` that deletes the
+  matching unexpired invitation and lets the caller's membership with its
+  role join, with the same failure for a wrong, used or expired token.
+  Record it on area 9, "Founding a tenant", and area 8, "Starting and
+  ending a session". The entity, its routes, the link or code and the
+  email stay the app's, written in a guide. Done when the guide's code
+  passes `jadpo test` on both executors, including an expired, a used and
+  a wrong-tenant invitation.
 - [ ] **F4 A generated TypeScript client** `opus · xhigh` **needs a
   maintainer** to approve the design first: the first chunk of item 7
   below. The app's public contract as the compiler derives it, and a
