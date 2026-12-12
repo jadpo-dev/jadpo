@@ -710,7 +710,7 @@ impl Body<'_> {
     /// could take its items one at a time by (area 12, "Items that make
     /// outside calls"; chunk J6): `None` when it has one, a required
     /// field named `id` holding text, a whole number or a `Uuid`.
-    pub(super) fn item_id_missing(&self, item: &Ty) -> Option<String> {
+    pub(super) fn missing_id(&self, item: &Ty) -> Option<String> {
         let shown = format!("`{item}`");
         let Ty::Named(name) = self.table.structure(item.strip_nullable()) else {
             return Some(format!("{shown} has no fields"));
@@ -860,7 +860,7 @@ impl Body<'_> {
             // item at a time, by each item's `id` (chunk J6): whether it
             // does is the project's, so a missing `id` is kept for the
             // check that knows.
-            if let Some(why) = self.item_id_missing(item) {
+            if let Some(why) = self.missing_id(item) {
                 self.unkeyed_lists.push(super::UnkeyedList {
                     start: at.start,
                     end: at.end,

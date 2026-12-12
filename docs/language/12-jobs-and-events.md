@@ -982,8 +982,8 @@ action send_welcome(member: AcmeClubs.Member) -> Unit {
     var asked: AcmeClubs.WelcomePackAsked = AcmeClubs.WelcomePackAsked {
         member: member.id
     }
-    var pack: AcmeClubs.WelcomePack = clubs.welcome_packs.create(asked)
-    assert pack.id == pack.id
+    var sent_pack: AcmeClubs.WelcomePack = clubs.welcome_packs.create(asked)
+    assert sent_pack.id != ""
 }
 ```
 
@@ -999,10 +999,7 @@ action send_welcome_packs() -> BatchRun {
     var asked_for: AcmeClubs.MembersAsked = AcmeClubs.MembersAsked {
         after: none
     }
-    return batches.each(
-        from: clubs.members.list(asked_for),
-        each: member -> send_welcome(member)
-    )
+    return batches.each(from: clubs.members.list(asked_for), each: member -> send_welcome(member))
 }
 ```
 
@@ -1038,10 +1035,14 @@ test "every member is sent one welcome pack" {
         ]
     }
     var welcomes: BatchRun = send_welcome_packs()
-    var progress: BatchProgress = welcome_progress(welcomes)
-    assert progress.items_done == 3
-    assert progress.state == BatchState.finished
-    assert list.map(clubs.welcome_packs.create.requests, sent -> sent.member) == ["m-1", "m-2", "m-3"]
+    var welcome_state: BatchProgress = welcome_progress(welcomes)
+    assert welcome_state.items_done == 3
+    assert welcome_state.state == BatchState.finished
+    assert list.map(clubs.welcome_packs.create.requests, sent -> sent.member) == [
+        "m-1",
+        "m-2",
+        "m-3"
+    ]
 }
 ```
 

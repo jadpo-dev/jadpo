@@ -217,9 +217,9 @@ fn id_of(item: &Value) -> Option<String> {
     let Value::Record(record) = item else {
         return None;
     };
-    match record.get("id")? {
-        Value::Text(text) | Value::Uuid(text) => Some(text.to_string()),
-        Value::Int(n) => Some(n.to_string()),
+    // Its canonical text, as `text.from` gives it.
+    match jadpo_value::standard::from(record.get("id")?) {
+        Ok(Value::Text(text)) => Some(text.to_string()),
         _ => None,
     }
 }
@@ -363,7 +363,7 @@ pub(super) async fn item(
     };
     // Nothing of the page left to do: an empty page, or one whose items
     // after the one done last have gone. On to the page after it.
-    let Some((item, item_id)) = page.items.get(at).zip(page.ids.get(at)) else {
+    let Some((item, own_id)) = page.items.get(at).zip(page.ids.get(at)) else {
         let last = held.position.clone().unwrap_or_else(|| place(None, None));
         return calling::committed(
             open,
@@ -377,7 +377,7 @@ pub(super) async fn item(
         .await;
     };
     let finishes_page = at + 1 == page.items.len();
-    let done_here = place(cursor.as_deref(), Some(item_id));
+    let done_here = place(cursor.as_deref(), Some(own_id));
     let next = if finishes_page {
         onward(done_here)
     } else {
@@ -391,10 +391,8 @@ pub(super) async fn item(
     let args = arguments(&each.args, item, saved.values);
     // Its calls are keyed from the run and its own `id`, which a run taken
     // up again finds it by, wherever it has moved on the page.
-    open.ctx().set_call_key(
-        calling::SCOPE,
-        calling::key(start, &format!("id {item_id}")),
-    );
+    open.ctx()
+        .set_call_key(calling::SCOPE, calling::key(start, &format!("id {own_id}")));
     let ran = calling::run(executor, &mut open, each.callable, args).await;
     let stepped = calling::committed(
         open,

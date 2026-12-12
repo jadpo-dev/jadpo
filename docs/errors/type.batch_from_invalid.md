@@ -173,9 +173,44 @@ place of `limit:`. That is the shape of `items` in `stock.jadpo`.
 
 **If a provider's list's items have no `id`**, give the item type in the
 package an `id` field holding the provider's own ID for each item, with
-`wire_name:` when the provider spells it another way. When the provider
-gives its items no ID at all, emit an event for each item in `each:`'s
-action instead, and make the calls in its subscriber.
+`wire_name:` when the provider spells it another way. In
+`shared/providers/acme_clubs/v1/types/member.jadpo`:
+
+```jadpo check project=e-batch-from-invalid-fix-2 file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=e-batch-from-invalid-fix-2 file=shared/providers/acme_clubs/v1/package.jadpo hidden
+/// Acme Clubs' membership API.
+package AcmeClubs.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=e-batch-from-invalid-fix-2 file=shared/providers/acme_clubs/v1/provider.jadpo hidden
+/// Acme Clubs' membership API.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://api.acme-clubs.example"
+    }
+}
+```
+
+```jadpo check project=e-batch-from-invalid-fix-2 file=shared/providers/acme_clubs/v1/types/member.jadpo
+/// One member of the club.
+public type Member = Object {
+    id: Text {
+        wire_name: "member_ref"
+    }
+}
+```
+
+The run then keys each member's calls from its `id` and finds its place
+on a page by it. When the provider gives its items no ID at all, emit an
+event for each item in `each:`'s action instead, and make the calls in
+its subscriber.
 
 ## Related
 
