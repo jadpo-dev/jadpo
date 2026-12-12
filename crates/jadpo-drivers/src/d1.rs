@@ -212,6 +212,8 @@ struct Queued {
     /// fails, and the fingerprint it gave.
     preview: Query,
     fingerprint: String,
+    /// The ids of the rows it adds, an insert's.
+    inserted: Vec<String>,
 }
 
 impl D1Transaction {
@@ -226,6 +228,29 @@ impl D1Transaction {
             written: HashSet::new(),
             marker: 0,
         }
+    }
+
+    /// The ids of the rows its held inserts add, by table, as JSON: what
+    /// a later write's preview counts as there ([`Preview::held`]).
+    fn held(&self) -> Stored {
+        let mut held = serde_json::Map::new();
+        for queued in &self.queued {
+            if let (Some(table), false) = (&queued.table, queued.inserted.is_empty()) {
+                let ids = held
+                    .entry(table.clone())
+                    .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                if let serde_json::Value::Array(ids) = ids {
+                    ids.extend(
+                        queued
+                            .inserted
+                            .iter()
+                            .cloned()
+                            .map(serde_json::Value::String),
+                    );
+                }
+            }
+        }
+        Stored::Text(serde_json::Value::Object(held).to_string())
     }
 
     /// The tables its held writes change.
@@ -284,9 +309,13 @@ impl D1Transaction {
             }
             None => return Err(StoreError::Fault("a write with no preview".into())),
         };
+        let mut previewed = bound.clone();
+        if preview.held {
+            previewed.push(self.held());
+        }
         let read = Query {
             sql: preview.sql(),
-            params: bound.clone(),
+            params: previewed.clone(),
             rows: true,
         };
         let ran = self
@@ -359,8 +388,13 @@ impl D1Transaction {
         let changes = u64::try_from(rows.len()).unwrap_or(u64::MAX);
         let marker = self.marker;
         self.marker += 1;
-        let mut guarded = bound.clone();
+        let mut guarded = previewed;
         guarded.push(Stored::Text(fingerprint.clone()));
+        let inserted = if preview.inserts {
+            written.iter().map(|(_, id)| id.clone()).collect()
+        } else {
+            Vec::new()
+        };
         self.queued.push(Queued {
             marker,
             // A write that changes nothing is held only by its guard, and
@@ -378,6 +412,7 @@ impl D1Transaction {
             }),
             preview: read,
             fingerprint,
+            inserted,
         });
         self.written.extend(written);
         Ok((rows, changes))

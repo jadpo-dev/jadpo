@@ -127,14 +127,16 @@ pub const PARK_LOST: &str = "UPDATE \"jadpo_deliveries\" SET \"status\" = 'outco
 /// their outbox row keeps, the encoding its payload was written in last
 /// (chunk 6.8). The time a delivery's `within:` counts from is its
 /// event's, or an operator's retry's (chunk 6.12), moved on by the time a
-/// circuit breaker held it (chunk 7.2b).
-pub const DUE: &str = "SELECT \"d\".\"id\", \"d\".\"outbox_id\", \"d\".\"subscriber\", \"o\".\"event\", \"o\".\"payload\"::text, COALESCE(\"d\".\"retried_at\", \"o\".\"emitted_at\") + COALESCE(\"d\".\"held_ms\", 0) * interval '1 millisecond', \"o\".\"traceparent\", \"o\".\"depth\", \"o\".\"encoding\" FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" WHERE \"d\".\"status\" IN ('pending', 'running') AND \"d\".\"next_attempt_at\" <= $1 ORDER BY \"d\".\"next_attempt_at\", \"d\".\"id\" LIMIT $2";
+/// circuit breaker held it (chunk 7.2b), the last column's milliseconds,
+/// added as the rows are read so the statement needs no interval, which
+/// D1 has no form of (chunk Q20c).
+pub const DUE: &str = "SELECT \"d\".\"id\", \"d\".\"outbox_id\", \"d\".\"subscriber\", \"o\".\"event\", \"o\".\"payload\"::text, COALESCE(\"d\".\"retried_at\", \"o\".\"emitted_at\"), \"o\".\"traceparent\", \"o\".\"depth\", \"o\".\"encoding\", COALESCE(\"d\".\"held_ms\", 0) FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" WHERE \"d\".\"status\" IN ('pending', 'running') AND \"d\".\"next_attempt_at\" <= $1 ORDER BY \"d\".\"next_attempt_at\", \"d\".\"id\" LIMIT $2";
 
 /// The deliveries among `$1` still to run, with what their outbox row
 /// keeps, read as [`DUE`] reads them: the deliveries an invocation handed
 /// on to a fresh one by their records (chunk 8.2h,
 /// [`crate::runner::carry_on`]). One run or given up since is left out.
-pub const HANDED_ON: &str = "SELECT \"d\".\"id\", \"d\".\"outbox_id\", \"d\".\"subscriber\", \"o\".\"event\", \"o\".\"payload\"::text, COALESCE(\"d\".\"retried_at\", \"o\".\"emitted_at\") + COALESCE(\"d\".\"held_ms\", 0) * interval '1 millisecond', \"o\".\"traceparent\", \"o\".\"depth\", \"o\".\"encoding\" FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" WHERE \"d\".\"id\" = ANY($1::uuid[]) AND \"d\".\"status\" IN ('pending', 'running')";
+pub const HANDED_ON: &str = "SELECT \"d\".\"id\", \"d\".\"outbox_id\", \"d\".\"subscriber\", \"o\".\"event\", \"o\".\"payload\"::text, COALESCE(\"d\".\"retried_at\", \"o\".\"emitted_at\"), \"o\".\"traceparent\", \"o\".\"depth\", \"o\".\"encoding\", COALESCE(\"d\".\"held_ms\", 0) FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" WHERE \"d\".\"id\" = ANY($1::uuid[]) AND \"d\".\"status\" IN ('pending', 'running')";
 
 /// Gives up delivery `$1` whose payload no longer reads, with its
 /// problem `$2`: parked, never dropped (area 12, "A payload is the
@@ -178,6 +180,22 @@ pub(crate) async fn claim(
     let joined;
     let sql = if connections.is_empty() {
         sql
+    } else if database.speaks_sqlite() {
+        // D1 runs no write inside a `WITH` (chunk Q20c): the claim, then
+        // its connections' breakers, as they stand once it is taken.
+        let rows = database.query_once(sql, &params).await?;
+        let attempt = match rows.first().and_then(|row| row.first()) {
+            Some(SqlValue::Int4(n)) => u32::try_from(*n).unwrap_or(u32::MAX),
+            _ => return Ok(None),
+        };
+        let names = connections.iter().cloned().map(SqlValue::Text).collect();
+        let breakers = database
+            .query_once(
+                crate::breaker::READ,
+                &[SqlValue::Array(SqlType::Text, names)],
+            )
+            .await?;
+        return Ok(Some(Claimed { attempt, breakers }));
     } else {
         params.push(SqlValue::Array(
             SqlType::Text,

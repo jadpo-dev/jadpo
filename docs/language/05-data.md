@@ -455,9 +455,11 @@ SQL. The whole batch has 30 seconds.
 **How each write is checked.** The driver reads what each write would
 do before it joins the batch: the rows it would change, with their
 versions, what its `RETURNING` would give, and whether it would break a
-unique rule, a reference or a restricted delete. A refusal is given back
-then, as PostgreSQL would give it, and what the write returns is known
-as the action runs. In the batch each write follows a guard that reads
+unique rule, a reference or a restricted delete. A row an earlier
+write in the batch adds counts as there, as an action's delivery
+records refer to its events'. A refusal is given back then, as
+PostgreSQL would give it, and what the write returns is known as the
+action runs. In the batch each write follows a guard that reads
 the same again and fails the batch unless it is unchanged, so a row
 another request changed, or a refusal it brought, is a concurrent
 change. A write to a row the action loaded is held to the version it
@@ -478,13 +480,38 @@ create records that refer to one another.
 migrations to its database on Cloudflare
 ([`jadpo migrate`](14-tooling.md#jadpo-migrate)).
 
-Not built yet: delivering events and running schedules on D1. An
-action's outbox and delivery records go in its batch, but the runtime's
-statements that deliver them, claim a schedule's run or sweep its system
-tables don't all have a SQLite form yet, so a test that delivers an
-event or runs a schedule on a D1 store fails. Also not built: a
-migration that makes a table again, runs a backfill, or checks a rule
-across fields or a decimal's bounds in a D1 store's database.
+**Events and schedules.** A D1 store delivers its events and runs its
+schedules as a PostgreSQL store does
+([Events](12-jobs-and-events.md#events),
+[Schedules](12-jobs-and-events.md#schedules)). An action's events and
+their deliveries go in its batch. Between a test's steps, and on the
+tick, each due delivery is claimed and run, its subscriber's handled
+record going in its action's batch. The tick claims a schedule's run
+under its lease, holds and releases a connection's deliveries by its
+circuit breaker, raises its alerts, and sweeps the runtime's own tables.
+Where PostgreSQL does one of those steps in one statement that writes
+inside a `WITH`, which SQLite can't run, D1 does it in two or three, each
+as conditional as the one:
+
+- A delivery's claim, then its connections' breakers.
+- A breaker closed, then the deliveries it held released. Should the
+  second not run, the tick's sweep releases them.
+- An event every subscriber has had, deleted with its deliveries, and
+  their handled records, in one batch.
+- The record of an action's changing calls
+  ([Several changing calls through a package](11-integrations.md#several-changing-calls-through-a-package))
+  taken over by the run, then each step written only while the run
+  still holds it.
+
+Not built yet on D1:
+
+- A migration that makes a table again, runs a backfill, or checks a
+  rule across fields or a decimal's bounds.
+- The runtime's other statements that write inside a `WITH`, read
+  through a lateral join or call a function SQLite lacks. These are the
+  operator's commands on deliveries, runs and batches, a batch's run, a
+  feature flag's change, AI budgets, renaming a passkey, and privacy
+  requests.
 
 ## Entities and the `id`
 <!-- topic: entities-and-the-id -->
@@ -4619,7 +4646,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Entities, their fields, references, unique rules, indexes and stores | Built. |
 | Migrations, computed backfills and the test database | Built. |
 | PostgreSQL over TLS and through Hyperdrive | Partly built: both connect. Not built yet: checking a Hyperdrive configuration's caching on a real deploy. |
-| D1, and actions on it as reads first and one checked batch of writes | Partly built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare ([Actions on D1](#actions-on-d1)). Not built yet: delivering events and running schedules on D1, and a migration that makes a table again, runs a backfill or checks a rule across fields or a decimal's bounds. |
+| D1, and actions on it as reads first and one checked batch of writes | Partly built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare ([Actions on D1](#actions-on-d1)). Delivering events and running schedules on D1, the tick's sweep and a connection's circuit breaker among them ([Actions on D1](#actions-on-d1), "Events and schedules"). Not built yet: a migration that makes a table again, runs a backfill or checks a rule across fields or a decimal's bounds; and on D1 the operator's commands on deliveries, runs and batches, a batch's run, a feature flag's change, AI budgets, renaming a passkey, and privacy requests. |
 | Lifecycles | Built. |
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |

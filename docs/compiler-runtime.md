@@ -5632,8 +5632,9 @@ tests read for what a module links; and thin link-time optimisation,
 above.
 
 **Route tests on workerd.**
-`jadpo_test::workerd::differential_all` runs a project's route tests and
-its generated tests, a route's and a person's (§2.5, "Generated tests"),
+`jadpo_test::workerd::differential_all` runs a project's route tests, its
+schedule tests (chunk Q20c) and its generated tests, a route's and a
+person's (§2.5, "Generated tests"),
 on its compiled program inside workerd and compares each test's record
 with the interpreter's, as `jadpo_test::compiled` compares compiled code's run
 natively (§2.5, "Differential test"). It writes each project as a module
@@ -5695,8 +5696,10 @@ write after an outside call (1 and 3 generated), teaching example 27's
 guest house (5, a passkey registered and signed in with, lost, and
 replaced after a magic link, and 7 generated), the golden todo (a route
 test of the harness's own, a todo added, edited, read and listed by its
-owner, and 18 generated) and a person no test erases
-(the test generated for them), every test passing with the interpreter's
+owner, and 18 generated), the golden todo with its `main` store on D1
+(its schedule run and its subscribers' deliveries made between the
+test's steps, on the local D1, among its tests) and a person no test
+erases (the test generated for them), every test passing with the interpreter's
 records, statements, events and rows among them. Nearly
 all of the step's time is building and binding the module, which is kept
 warm between runs.
@@ -5963,7 +5966,10 @@ the preview again compared with its fingerprint, which names an invalid
 JSON path when they differ, so SQLite fails the batch and rolls it back;
 the driver reads the preview again on its own to tell another request's
 change (a concurrent change) from one by the action's own earlier write (a
-fault). A row's version is read with the read that loads it
+fault). A reference's flag counts as there the rows the transaction's
+held inserts add, whose ids the preview and its guard take as one more
+parameter (`Preview::held`), so a delivery record refers to its event's
+in the same batch (chunk Q20c). A row's version is read with the read that loads it
 (`Transaction::query_loading`) and kept for its writes and for an outside
 call (`Transaction::version_read`). A read of a table a held write
 changes, or a second write to one row, is a fault that `data.batch_write_order`
@@ -5972,7 +5978,36 @@ sends each write as it comes. On a store that
 `speaks_sqlite`, which runs no write inside a `WITH`, an idempotency key
 is claimed by its upsert alone (`CLAIM_ALONE`) and, only for a key another
 request holds, a read of what it is kept with (`KEPT`), where
-PostgreSQL's claim is one statement. Migrations are
+PostgreSQL's claim is one statement. Delivery, the tick and the circuit
+breaker do the same (chunk Q20c): a delivery that calls through
+connections is claimed (`outbox::CLAIM`) and then its breakers read
+(`breaker::READ`), where `outbox::claim_breakers_sql` does both; a call
+its provider answered closes the breaker (`breaker::CLOSE`) and then
+releases what it held (`breaker::release_held_sql`), where
+`succeeded_sql` does both, the sweep's `wake_sql` releasing what a crash
+between them leaves; the tick's settled events are read
+(`schedules::SETTLED_FOUND`), deleted with the condition checked again
+(`SETTLED_EVENTS`) and their handled records with them (`HANDLED`), in
+one transaction, so one guarded D1 batch, as are an operator's settled
+deliveries (`BY_HAND_DELIVERIES`); the record of an action's changing
+calls is taken over (`steps::TAKE_TO_SEND`, `TAKE`) and then its step
+written only while the run's generation still holds it (`SEND_TAKEN`,
+`ANSWER_TAKEN`, `NEW_KEY_TAKEN`), where `SEND`, `ANSWER` and `NEW_KEY`
+do both; and the unfinished-records alert is counted
+(`unfinished::MARKED_BEFORE`) and then marked (`MARK`). The rest
+of those paths is one text for both engines: `wake_sql` and
+`watch::latest_runs_sql` take each breaker's earliest held delivery and
+each schedule's latest run by a subquery that orders and takes one, not
+`DISTINCT ON`; `outbox::DUE` and `HANDED_ON` give the milliseconds a
+breaker held a delivery as their last column, which `runner::deliveries`
+adds, not an interval; and `translate` writes `extract(epoch FROM x)` as
+`((julianday(x) - 2440587.5) * 86400.0)` and the epoch of a difference
+as the difference of two `julianday`s, rounded to the millisecond where
+`HELD_MS` makes it whole, and a write's `RETURNING` with the written
+table's name in place of its alias, the only name SQLite reads there. A
+unit test holds every statement those paths
+send to a translation, and each one a D1 transaction holds to a preview
+(`statements::on_d1`). Migrations are
 written per store engine (`jadpo_graph::sqlite::migration_sql`, the
 section `sqlite.sql` holds), and `jadpo_runtime::migrate` applies each to
 a store that `speaks_sqlite` as one D1 batch with its row in

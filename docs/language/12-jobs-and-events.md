@@ -4016,8 +4016,11 @@ You don't write anything for this.
   ([System tables](05-data.md#system-tables)), in every store that keeps
   deliveries, each store's breakers holding its own deliveries. Every
   change is one conditional statement, so the breaker holds across
-  processes and on Workers. The sweep also releases any delivery whose
-  breaker has closed, which a release racing a hold can leave.
+  processes and on Workers. On a D1 store closing it is two, the breaker
+  closed and then what it held released
+  ([Actions on D1](05-data.md#actions-on-d1)). The sweep also releases
+  any delivery whose breaker has closed, which a release racing a hold,
+  or a release that never ran, can leave.
 - **The alert.** The tick raises one alert for each outage,
   `connection_unavailable`, recorded on the breaker's row as a
   schedule's alerts are on its state, so of several instances only one

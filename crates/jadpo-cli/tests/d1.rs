@@ -1,7 +1,8 @@
-//! The D1 driver (area 5, "Actions on D1"; chunks Q20 and Q20b): the
-//! golden todo with its `main` store on D1, its migrations written for
-//! SQLite, and its tests, its routes' and an action's that writes twice,
-//! run on workerd's local D1, by the interpreter and inside a Worker
+//! The D1 driver (area 5, "Actions on D1"; chunks Q20, Q20b and Q20c):
+//! the golden todo with its `main` store on D1, its migrations written for
+//! SQLite, and its tests, its routes', an action's that writes twice and
+//! its schedule's, whose events are delivered on D1, run on workerd's
+//! local D1, by the interpreter and inside a Worker
 //! under workerd; and `jadpo migrate` reaching D1 on Cloudflare through a
 //! stand-in for Cloudflare's API.
 
@@ -188,9 +189,50 @@ test "a todo sent again with its key is added once on D1" {
 }
 "#;
 
+/// The golden todo's schedule run on D1 (chunk Q20c): an overdue todo's
+/// reminder queued by `overdue_reminders`, prepared by `prepare_delivery`
+/// and sent through the faked `reminder_mail` by `send_reminder`, each
+/// delivery made on the local D1 between the test's steps.
+const REMINDED_ON_D1: &str = r#"use app { reminder_mail }
+use todo/entities { Todo, User }
+use todo/types { CreateTodo, TodoView }
+use todo/actions { add_todo }
+use todo/fixtures { alice }
+use shared/providers/reminder_mail
+
+test "an overdue todo's reminder is queued, prepared and sent on D1" {
+    clock: "2026-01-15T12:00:00Z"
+    fakes: {
+        reminder_mail.messages.send: [
+            ReminderMail.Receipt {
+                message_id: "message-1"
+                accepted_at: "2026-01-15T13:00:00Z"
+            }
+        ]
+    }
+
+    var owner: User = alice()
+    var added: TodoView = attempt add_todo(
+        CreateTodo {
+            title: "Buy milk"
+            due_at: "2026-01-15T12:30:00Z"
+        },
+        Principal.user(owner)
+    )
+    clock.advance(1h)
+    overdue_reminders.run()
+    var sent: List<ReminderMail.SendReminder> = reminder_mail.messages.send.requests
+    assert list.count(sent) == 1
+    assert list.map(sent, message -> message.to) == ["alice@example.test"]
+    var reminded: Todo = attempt Todo.get(added.id)
+    assert reminded.reminder_queued_at != none
+    assert reminded.reminder_sent_at != none
+}
+"#;
+
 /// The golden todo copied into `folder`, its `main` store on D1 and its
 /// migrations written again for it, with [`READS_AND_SINGLE_WRITES`]
-/// beside its routes.
+/// beside its routes and [`REMINDED_ON_D1`] beside its schedule.
 pub(crate) fn golden_todo_on_d1(folder: &str) -> PathBuf {
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/golden-todo");
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
@@ -226,6 +268,11 @@ pub(crate) fn golden_todo_on_d1(folder: &str) -> PathBuf {
     fs::write(
         root.join("domains/todo/actions/rename_both.test.jadpo"),
         TWO_WRITES_ON_D1,
+    )
+    .expect("a test");
+    fs::write(
+        root.join("domains/todo/schedules/overdue_reminders.test.jadpo"),
+        REMINDED_ON_D1,
     )
     .expect("a test");
     let migrated = jadpo(&root, &["migrate", "new", "initial"]);
