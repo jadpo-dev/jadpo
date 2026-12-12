@@ -1335,6 +1335,11 @@ pub trait TypeView {
                 Ty::Named(name) if name == jadpo_std::standard::ai::VECTOR => {
                     return Subject::Vector;
                 }
+                // The standard `PhoneNumber`, whose regions and kinds
+                // `countries:` and `kinds:` narrow (chunk T10).
+                Ty::Named(name) if name == jadpo_std::standard::phones::PHONE_NUMBER.name => {
+                    return Subject::PhoneNumber;
+                }
                 Ty::Field(host, path) => match self.field(host, path) {
                     Some(field) => current = field.declared.strip_nullable().clone(),
                     None => return Subject::Other,

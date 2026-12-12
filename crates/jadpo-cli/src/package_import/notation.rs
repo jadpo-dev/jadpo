@@ -97,10 +97,17 @@ impl Reader {
         })
     }
 
-    /// A rule's value: up to the next `, ` or ` }`, or a quoted pattern,
-    /// which the record writes unescaped, up to the quote that ends it.
+    /// A rule's value: up to the next `, ` or ` }`, a list up to the `]`
+    /// that ends it (a `PhoneNumber` type's `countries:`), or a quoted
+    /// pattern, which the record writes unescaped, up to the quote that
+    /// ends it.
     fn value(&mut self) -> Option<String> {
         let start = self.at;
+        if self.peek() == Some('[') {
+            let end = self.chars[start..].iter().position(|c| *c == ']')?;
+            self.at = start + end + 1;
+            return Some(self.chars[start..self.at].iter().collect());
+        }
         if self.peek() == Some('"') {
             self.at += 1;
             while self.at < self.chars.len() {
@@ -198,6 +205,17 @@ mod tests {
         assert_eq!(
             parse("Text { pattern: \"a, b: \"c\" }").map(|text| text.rules[0].1.clone()),
             Some("\"a, b: \"c\"".to_string())
+        );
+        assert_eq!(
+            parse("PhoneNumber { countries: [Country.gb, Country.je], kinds: [PhoneKind.mobile] }")
+                .map(|phone| phone.rules),
+            Some(vec![
+                (
+                    "countries".to_string(),
+                    "[Country.gb, Country.je]".to_string()
+                ),
+                ("kinds".to_string(), "[PhoneKind.mobile]".to_string()),
+            ])
         );
         assert_eq!(parse("Text {"), None);
         assert_eq!(parse("Text\n}"), None);

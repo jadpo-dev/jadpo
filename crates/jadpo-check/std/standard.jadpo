@@ -893,6 +893,11 @@ public type PersonName = Object {
 /// digits. Personal data.
 public type PhoneExtension = Text {}
 
+/// What kind of number a phone number is (area 19), as libphonenumber's
+/// number types say, written as its own name: `mobile`, `fixed_line`,
+/// `fixed_line_or_mobile`, `toll_free`. `phones.kind` gives it.
+public type PhoneKind = Enum {}
+
 /// A phone number (area 19) in E.164, `+447400123456`, valid by
 /// libphonenumber's metadata for its region. Personal data.
 public type PhoneNumber = Text {}
