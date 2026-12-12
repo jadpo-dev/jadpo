@@ -723,6 +723,12 @@ pub struct ConnectionPlan {
     /// call's span.
     #[serde(default)]
     pub request_id_header: Option<String>,
+    /// Whether its calls carry the work's trace context as `traceparent`
+    /// (area 16; chunk O8): its name is one `telemetry: { trusted_callers:
+    /// }` lists, another app of the installation. Every other provider is
+    /// sent none.
+    #[serde(default)]
+    pub trace_context: bool,
     /// The fixed headers every request carries, each its name and value
     /// (chunk 5.5v7).
     pub headers: Vec<(String, String)>,

@@ -81,7 +81,7 @@ pub(crate) fn ok(cwd: &Path, args: &[&str]) {
 }
 
 /// The files of `project`'s ```jadpo check blocks on a language page.
-fn page_project(page: &str, project: &str) -> Vec<(String, String)> {
+pub(crate) fn page_project(page: &str, project: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut lines = page.lines();
     while let Some(line) = lines.next() {
