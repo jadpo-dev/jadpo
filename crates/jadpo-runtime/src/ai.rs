@@ -588,6 +588,8 @@ async fn generated(
                 input: sent_tokens,
             }),
             log: Some(logged),
+            // A model's provider is never sent trace context.
+            trace_context: false,
         };
         let (answer, source) =
             match crate::outside::send(ctx, &call.with_request(request), sending).await {

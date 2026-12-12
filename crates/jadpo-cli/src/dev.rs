@@ -1118,13 +1118,37 @@ pub fn serve_unwatched_to(
         report_failure(&mut out, problem.clone());
         return 1;
     }
-    let mut applied = match migrate_all(&urls, &secured, &first.steps, &first.prepared) {
+    // Each D1 store's database on this machine, workerd's local D1 kept
+    // under `.jadpo/d1/`, as `jadpo migrate` keeps it (chunk Q20).
+    let local_d1 = if first.d1.is_empty() {
+        None
+    } else {
+        match jadpo_test::local_d1::LocalD1::start(Some(&root.join(".jadpo").join("d1"))) {
+            Ok(local) => Some(local),
+            Err(error) => {
+                report_failure(
+                    &mut out,
+                    Diagnostic::new(&rule::CLI_DEV_START_FAILED, "The local D1 didn't start")
+                        .reason(format!(
+                            "Each D1 store runs on workerd's local D1 on this machine, and starting it failed: {error}"
+                        ))
+                        .next("Run `jadpo dev` again"),
+                );
+                return 1;
+            }
+        }
+    };
+    let d1 = local_d1.as_ref().map(|local| (local, &first.d1));
+    let mut applied = match migrate_all(&urls, &secured, d1, &first.steps, &first.prepared) {
         Ok(applied) => applied,
         Err(problem) => {
             report_failure(&mut out, *problem);
             return 1;
         }
     };
+    let make_d1 = local_d1
+        .as_ref()
+        .map(jadpo_test::local_d1::LocalD1::databases);
     // The erasure log replayed, before anything is served (area 15; chunk
     // P4c).
     if let Err(problem) = replay_erasures(&first.prepared, &urls, &secured, &root.join(DEV_FILES)) {
@@ -1216,10 +1240,15 @@ pub fn serve_unwatched_to(
         // names reached on this machine with no key at all (area 21;
         // chunk 5.5v3). The fakes below stand in front of the rest.
         let started = current.program();
+        // Each D1 store on the local D1 (chunk Q20).
+        let supplies = match &make_d1 {
+            Some(databases) => jadpo_host_native::supplies().with_d1(Rc::new(databases.clone())),
+            None => jadpo_host_native::supplies(),
+        };
         let drivers = jadpo_host_native::Drivers::build(
             started.runtime_plan().connections,
             started.started(),
-            &jadpo_host_native::supplies(),
+            &supplies,
         );
         // Every store of files on this machine's disk, under
         // `.jadpo/files/`: only the connections the program running now
@@ -1534,7 +1563,8 @@ pub fn serve_unwatched_to(
                         ready.prepared.plan().connections(),
                         &ready.config,
                     );
-                    match migrate_all(&urls, &secured, &ready.steps, &ready.prepared) {
+                    let d1 = local_d1.as_ref().map(|local| (local, &ready.d1));
+                    match migrate_all(&urls, &secured, d1, &ready.steps, &ready.prepared) {
                         Ok(ran) => applied += ran,
                         Err(problem) => {
                             rule_line(&mut out, &time, &saved, "not reloaded");
@@ -1758,8 +1788,10 @@ pub(crate) struct Ready {
     pub(crate) known: Arc<crate::trace::Known>,
     /// Each store's migrations.
     pub(crate) steps: BTreeMap<String, Vec<jadpo_std::Migration>>,
-    /// The stores its entities live in.
+    /// The stores its entities live in, but D1's.
     pub(crate) stores: Vec<String>,
+    /// Each D1 store, with its tables (chunk Q20): run on the local D1.
+    pub(crate) d1: BTreeMap<String, jadpo_std::sqlite::Tables>,
     routes: usize,
     /// The settings it starts with (area 10).
     pub(crate) config: Arc<ConfigValues>,
@@ -1878,6 +1910,9 @@ fn prepare_built(
     };
     let known = Arc::new(crate::trace::Known::of(db, project));
     let routes = prepared.plan().routes().routes.len();
+    // A D1 store needs no address: it runs on the local D1 (chunk Q20).
+    let d1 = jadpo_test::database::d1_stores(prepared.plan().connections());
+    stores.retain(|store| !d1.contains_key(store));
     let (config, configured, unset) = if run {
         let model = jadpo_check::config::config(db, project);
         let types = |field: &str| {
@@ -1899,6 +1934,7 @@ fn prepare_built(
         known,
         steps,
         stores,
+        d1,
         routes,
         config,
         configured,
@@ -2293,13 +2329,55 @@ fn check_field_keys(
 fn migrate_all(
     urls: &BTreeMap<String, String>,
     secured: &BTreeMap<String, jadpo_host_native::Security>,
+    d1: Option<(
+        &jadpo_test::local_d1::LocalD1,
+        &BTreeMap<String, jadpo_std::sqlite::Tables>,
+    )>,
     steps: &BTreeMap<String, Vec<jadpo_std::Migration>>,
     prepared: &Arc<Prepared>,
 ) -> Result<usize, Box<Diagnostic>> {
     let program = Program::new(Arc::clone(prepared));
     crate::migrate::with_backfills(Some(&program), |backfills| {
-        migrate_stores(urls, secured, steps, backfills)
+        let ran = migrate_stores(urls, secured, steps, backfills)?;
+        Ok(ran
+            + d1.map_or(Ok(0), |(local, tables)| {
+                migrate_d1(local, tables, steps, backfills)
+            })?)
     })
+}
+
+/// Applies each D1 store's pending migrations to its database on the
+/// local D1 (chunk Q20).
+fn migrate_d1(
+    local: &jadpo_test::local_d1::LocalD1,
+    tables: &BTreeMap<String, jadpo_std::sqlite::Tables>,
+    steps: &BTreeMap<String, Vec<jadpo_std::Migration>>,
+    backfills: &dyn jadpo_runtime::Backfills,
+) -> Result<usize, Box<Diagnostic>> {
+    let runtime = Runtime::new().map_err(|error| {
+        Box::new(
+            Diagnostic::new(&rule::CLI_DEV_START_FAILED, "The runtime couldn't start")
+                .reason(format!("Starting it failed: {error}."))
+                .next("Run `jadpo dev` again"),
+        )
+    })?;
+    let mut ran = 0;
+    for (store, tables) in tables {
+        let Some(migrations) = steps.get(store) else {
+            continue;
+        };
+        let database = local.store(store, tables.clone());
+        let done = runtime
+            .block_on(jadpo_runtime::migrate_with(
+                &database,
+                migrations,
+                backfills,
+                &mut |_| std::ops::ControlFlow::Continue(()),
+            ))
+            .map_err(|error| Box::new(crate::migrate::migrate_failed(store, error)))?;
+        ran += done.len();
+    }
+    Ok(ran)
 }
 
 /// Applies each store's pending migrations with `backfills`.

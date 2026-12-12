@@ -1535,17 +1535,21 @@ impl Decls<'_> {
                 continue;
             }
             seen.insert(key.clone(), (key_span.clone(), value.clone()));
-            if let Some(field) = field.filter(|field| field.later)
-                && let Some((what, why)) = unbuilt_field_setting(&key, field.entity)
+            // An event's or an email's field's `retention:` is read by
+            // [`crate::data::event_retention`] (chunk P13); a package's
+            // own event is kept as the app that installs it keeps it.
+            if field.is_some_and(|field| field.later && !field.entity)
+                && key == "retention"
+                && self.packaged
             {
                 self.out.push(
                     Diagnostic::new(
-                        &rule::TOOLCHAIN_NOT_BUILT_YET,
-                        format!("A field's `{key}:` isn't built yet"),
+                        &rule::TYPE_UNKNOWN_SETTING,
+                        "A package's field takes no `retention:`",
                     )
-                    .at(key_span, "decided, not built")
-                    .reason(why)
-                    .next(what),
+                    .at(key_span, "in a package")
+                    .reason("How long a value is kept is the app's to say, in a `Duration` setting of its own `config.jadpo`; an event or an email a package declares is kept as the app that installs it keeps it.")
+                    .next("Remove `retention:`"),
                 );
                 continue;
             }
@@ -1725,6 +1729,7 @@ impl Decls<'_> {
                         Subject::Collection => "a collection".to_string(),
                         Subject::ExchangeRate => "an `ExchangeRate` type".to_string(),
                         Subject::Vector => "a `Vector` type".to_string(),
+                        Subject::PhoneNumber => "a `PhoneNumber` type".to_string(),
                         Subject::Other => "this type".to_string(),
                     };
                     self.out.push(
@@ -2474,6 +2479,60 @@ impl Decls<'_> {
         );
     }
 
+    /// A `PhoneNumber` type's `countries:` or `kinds:` listing a value the
+    /// type it builds on doesn't (chunk T10): a number must still follow
+    /// both lists, so the value would never apply. Whether one was found.
+    fn phone_lists_loosened(
+        &mut self,
+        seen: &BTreeMap<String, (Span, Const)>,
+        own: &Rules,
+        chain: &[(String, Rules)],
+    ) -> bool {
+        for (host, rules) in chain {
+            for (key, mine, theirs, list) in [
+                (
+                    "countries",
+                    &own.countries,
+                    &rules.countries,
+                    jadpo_std::standard::places::COUNTRY,
+                ),
+                (
+                    "kinds",
+                    &own.kinds,
+                    &rules.kinds,
+                    jadpo_std::standard::phones::PHONE_KIND,
+                ),
+            ] {
+                let (Some(mine), Some(theirs)) = (mine, theirs) else {
+                    continue;
+                };
+                let Some(extra) = mine.iter().find(|v| !theirs.contains(v)) else {
+                    continue;
+                };
+                let Some((span, _)) = seen.get(key) else {
+                    return false;
+                };
+                let listed: Vec<String> = theirs.iter().map(|v| format!("{list}.{v}")).collect();
+                let listed = format!("[{}]", listed.join(", "));
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::TYPE_CONSTRAINT_LOOSENED,
+                        format!("`{key}:` lists `{list}.{extra}`, which `{host}`'s `{key}: {listed}` doesn't"),
+                    )
+                    .at(span.clone(), format!("looser than `{key}: {listed}`"))
+                    .reason(format!(
+                        "A refinement only adds to the rules of the type it builds on, and every rule along the way still holds, so a number still needs `{key}: {listed}` and `{list}.{extra}` would never apply."
+                    ))
+                    .next(format!(
+                        "List only values of `{host}`'s `{key}:`, or remove `{key}:`"
+                    )),
+                );
+                return true;
+            }
+        }
+        false
+    }
+
     /// A refinement's bound looser than one it inherits (area 2: a
     /// refinement can only add to the rules of the type it builds on).
     /// Every rule along the chain still holds, so the looser one would
@@ -2484,6 +2543,9 @@ impl Decls<'_> {
         own: &Rules,
         chain: &[(String, Rules)],
     ) {
+        if self.phone_lists_loosened(seen, own, chain) {
+            return;
+        }
         for (host, rules) in chain {
             let show_duration = |d: Option<jadpo_std::Dur>| d.map(|d| d.to_string());
             let pairs: [(&str, bool, Option<String>, &str); 6] = [
@@ -2933,28 +2995,11 @@ struct FieldCtx {
     /// or a package's own type's (area 15; chunk V5).
     marked: bool,
     /// Whether it is an entity's field, whose `retention:` area 15 builds
-    /// (chunk P2).
+    /// (chunk P2), rather than an event's or an email's (chunk P13).
     entity: bool,
     /// The field type, `Type.field`.
     ty: Ty,
     declared: Ty,
-}
-
-/// An entity's or event's field setting area 15 decides and this
-/// compiler doesn't build: what to do instead, and why it is refused
-/// rather than skipped. Accepted, it would do nothing, and the app would
-/// believe personal data expires when it never does. An entity's field's
-/// `retention:` is built (chunk P2); an event's, or an email message's,
-/// isn't. An entity's field's `erase:` is read by [`crate::erasure`]
-/// (chunk P3), and refused on an event's.
-fn unbuilt_field_setting(key: &str, entity: bool) -> Option<(&'static str, &'static str)> {
-    match key {
-        "retention" if !entity => Some((
-            "Leave `retention:` out, and keep a value that must expire in an entity's field with a `retention:` of its own",
-            "Only an entity's fields are cleared when their time is up: an event or an email is sent as it was written and nothing clears a value inside one, so a `retention:` on its field isn't built yet. Accepted, the value would be kept as long as the event or email is.",
-        )),
-        _ => None,
-    }
 }
 
 /// Settings later areas give an entity's or event's fields: data (area 5),
@@ -2965,9 +3010,9 @@ fn unbuilt_field_setting(key: &str, entity: bool) -> Option<(&'static str, &'sta
 /// [`crate::data::retention`] (chunk P2), and its `erase:` by
 /// [`crate::erasure`] (chunk P3), and its `encrypted:` by
 /// [`crate::data::sealed`] (chunk P9), and its `total:` by
-/// [`crate::data::totals`] (chunk Q17). An event's `retention:` is refused
-/// before this ([`unbuilt_field_setting`]), and its `erase:` and `total:`
-/// too.
+/// [`crate::data::totals`] (chunk Q17). An event's or an email's field's
+/// `retention:` is read by [`crate::data::event_retention`] (chunk P13),
+/// and its `erase:` and `total:` are refused before this.
 const LATER_FIELD_SETTINGS: [&str; 15] = [
     "encrypted",
     "erase",

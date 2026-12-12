@@ -1286,6 +1286,68 @@ fn change_of(field: &str) -> String {
 /// read as `none` and nothing counts its copy's time again.
 const BLANKED: &str = "jsonb_build_object('field', \"c\"->'field')";
 
+/// `json ->> since`, the time at `since` (a parameter naming a field) in
+/// the JSON object `json`, before `cutoff`: a value that doesn't read as a
+/// time is never before it, so its row stays as it is.
+fn json_time_before(json: &str, since: &str, cutoff: &str) -> String {
+    format!(
+        "(CASE WHEN pg_input_is_valid({json} ->> {since}::text, 'timestamptz') THEN ({json} ->> {since}::text)::timestamptz END) < {cutoff}"
+    )
+}
+
+/// One batch of an event's or an email's field retention in the outbox
+/// `outbox` (area 15, "On an event's or an email's field"; chunk P13):
+/// each row of the event `event`, a parameter, whose payload holds a
+/// value at `field` and whose `since` reads as a time before `cutoff`, at
+/// most `batch` of them, oldest first, with the value replaced by JSON
+/// `null`, each returning its `id`.
+pub fn outbox_field_expiry(
+    outbox: &str,
+    event: &str,
+    field: &str,
+    since: &str,
+    cutoff: &str,
+    batch: u32,
+) -> String {
+    let payload = ident("payload");
+    format!(
+        "UPDATE {table}\nSET {payload} = jsonb_set({payload}, ARRAY[{field}::text], 'null'::jsonb)\nWHERE {id} IN (\n  SELECT {id}\n  FROM {table}\n  WHERE {event_column} = {event} AND jsonb_typeof({payload} -> {field}::text) <> 'null' AND {due}\n  ORDER BY {emitted}, {id}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING {id}",
+        table = ident(outbox),
+        id = ident("id"),
+        event_column = ident("event"),
+        emitted = ident("emitted_at"),
+        due = json_time_before(&payload, since, cutoff),
+    )
+}
+
+/// `outbox_field_expiry` over the parked queue messages `parked`: each
+/// parked as the event `event` whose body reads as a JSON object holding
+/// a value at `field`, with the value replaced by JSON `null` in its
+/// body's text; a body that isn't JSON stays as it is.
+pub fn parked_field_expiry(
+    parked: &str,
+    event: &str,
+    field: &str,
+    since: &str,
+    cutoff: &str,
+    batch: u32,
+) -> String {
+    let body = ident("body");
+    let json = format!("{}.{}", ident("b"), ident("j"));
+    let id = format!("{}.{}", ident("m"), ident("id"));
+    format!(
+        "UPDATE {table}\nSET {body} = jsonb_set({body}::jsonb, ARRAY[{field}::text], 'null'::jsonb)::text\nWHERE {plain_id} IN (\n  SELECT {id}\n  FROM {table} AS {m}\n  CROSS JOIN LATERAL (SELECT CASE WHEN pg_input_is_valid({m}.{body}, 'jsonb') THEN {m}.{body}::jsonb END AS {j}) AS {b}\n  WHERE {m}.{event_column} = {event} AND jsonb_typeof({json}) = 'object' AND jsonb_typeof({json} -> {field}::text) <> 'null' AND {due}\n  ORDER BY {m}.{parked_at}, {id}\n  LIMIT {batch}\n  FOR UPDATE OF {m} SKIP LOCKED\n)\nRETURNING {plain_id}",
+        table = ident(parked),
+        plain_id = ident("id"),
+        m = ident("m"),
+        b = ident("b"),
+        j = ident("j"),
+        event_column = ident("event"),
+        parked_at = ident("parked_at"),
+        due = json_time_before(&json, since, cutoff),
+    )
+}
+
 /// One batch of a field's retention in an audited entity's history (area
 /// 16, "A field with its own retention"; chunk B16): each entry of the
 /// entity whose born name is `entity`, a parameter, holding a copy of

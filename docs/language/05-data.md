@@ -19,8 +19,8 @@ is needed.
 ## Stores
 <!-- topic: stores -->
 
-A store is somewhere your app keeps records: a PostgreSQL database, or a
-Redis server. Every entity lives in exactly one store, `main` unless its
+A store is somewhere your app keeps records: a PostgreSQL database, a D1
+database on Cloudflare, or a Redis server. Every entity lives in exactly one store, `main` unless its
 file says `store: <name>`. With no database declared, `main` is a
 PostgreSQL database and you don't declare it yourself. Anything your app
 never saves is a `type`, not an entity.
@@ -99,11 +99,11 @@ of the type its driver needs: `url: config.database_url`, with
 `jadpo migrate apply` and `jadpo migrate status` read it from the
 environment, then `.env.local`, or take the URL with `--url`. A
 connection's other settings are described under
-[External services](11-integrations.md).
+[External services](11-integrations.md). A D1 store has no address
+([Actions on D1](#actions-on-d1)).
 
 Not built yet: the "only once something needs one" part, which comes with
-the first feature that can run without a database, and the D1 driver
-([Actions on D1](#actions-on-d1)).
+the first feature that can run without a database.
 
 ### PostgreSQL over TLS
 
@@ -367,7 +367,52 @@ Not built yet: checking a configuration's caching on a real deploy.
 
 ### Actions on D1
 
-D1 is Cloudflare's SQLite database. It has no interactive transaction: it
+D1 is Cloudflare's SQLite database. A connection with `driver: Driver.d1`
+keeps a store's records in one, and takes no other key:
+
+```jadpo check project=d1-store file=app.jadpo
+// app.jadpo in an app that keeps its records in D1
+application {
+    connections: {
+        main: {
+            driver: Driver.d1
+        }
+    }
+}
+```
+
+On Cloudflare the Worker reaches the database through a D1 binding named
+after the connection in capitals, `MAIN` for `main`, which `jadpo build`
+writes into the Wrangler file ([The Wrangler
+file](14-tooling.md#the-wrangler-file)). Only a Worker can reach D1, so a
+native deployable that keeps records in a D1 store is refused when it is
+checked (`deployable.target_unsupported`).
+
+**On your machine.** `jadpo dev`, `jadpo test` and `jadpo migrate` run a D1
+store on workerd's own local D1, the SQLite engine D1 runs, on the workerd
+Jadpo already runs Workers tests on, so there is nothing else to install.
+`jadpo dev` and `jadpo migrate` keep each store's database under
+`.jadpo/d1/`, named after its connection. Each test gets a fresh database
+of its own, removed when the run ends.
+
+**The same statements, in SQLite.** A D1 store runs the statements a
+PostgreSQL store runs, translated to SQLite in one place, so a query reads
+and writes the same on both, and [`jadpo sql`](14-tooling.md#jadpo-sql)
+shows what D1 is sent. SQLite keeps fewer types, so a `Bool` is kept as 0
+or 1, a `Uuid` as its lower-case text, an `Instant` as ISO text to the
+millisecond, a list as JSON text, `Bytes` as a blob, and a `Decimal` or a
+structured value as text. A refusal is named as on PostgreSQL, by the
+unique rule, check or reference it broke.
+
+**Its migrations.** `jadpo migrate new` writes a D1 store's statements in
+SQLite to `sqlite.sql`, beside `snapshot.json`. A project whose stores
+are all on D1 has no `postgres.sql`. A migration may create a table whole,
+with its keys, references and checks, create or drop an index, and add a
+column that may be empty or has a default. SQLite changes anything else
+in a table it already holds by making the table again, so such a change
+is refused when the migration is written.
+
+**How an action runs on D1.** D1 has no interactive transaction: it
 refuses `BEGIN TRANSACTION`. The one way to commit several statements
 together is a batch, which runs them in order as one SQL transaction and
 rolls the whole batch back when any of them fails. So an action on D1
@@ -407,7 +452,18 @@ A batch counts as one query against D1's limit per invocation, but each
 statement in it keeps D1's own limits: 100 bound parameters and 100 KB of
 SQL. The whole batch has 30 seconds.
 
-Not built yet: D1 itself. This is the rule its driver is built to.
+Not built yet: an action's writes as one checked batch, and `jadpo check`
+refusing an action that can't be written that way. Until then each
+statement is sent as the action runs it, so an action that makes one
+write runs as it does on PostgreSQL, but for the response kept for its
+request's `Idempotency-Key`, which is written after that write rather
+than with it, so a crash between the two runs a retry's action again. A
+second write in the same action is a fault that says so. Also not built: `jadpo check` refusing a
+statement SQLite has no form of, which the driver refuses before sending
+it; a migration that makes a table again, runs a backfill, or checks a
+rule across fields or a decimal's bounds in a D1 store's database; and
+applying migrations to a D1 database on Cloudflare, which `jadpo
+migrate` does only on your machine.
 
 ## Entities and the `id`
 <!-- topic: entities-and-the-id -->
@@ -4542,7 +4598,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Entities, their fields, references, unique rules, indexes and stores | Built. |
 | Migrations, computed backfills and the test database | Built. |
 | PostgreSQL over TLS and through Hyperdrive | Partly built: both connect. Not built yet: checking a Hyperdrive configuration's caching on a real deploy. |
-| D1, and actions on it as reads first and one checked batch of writes | Not built yet. |
+| D1, and actions on it as reads first and one checked batch of writes | Partly built: a D1 store's reads and single writes, on Cloudflare and on workerd's local D1, with its migrations in SQLite ([Actions on D1](#actions-on-d1)). Not built yet: an action's writes as one checked batch, a migration that makes a table again or runs a backfill, and applying migrations on Cloudflare. |
 | Lifecycles | Built. |
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |

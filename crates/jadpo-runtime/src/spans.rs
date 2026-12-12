@@ -128,6 +128,11 @@ pub struct Span {
     /// The request ID a call's provider answered with, in the header its
     /// package names (chunk O2); `None` for anything else.
     pub request_id: Option<String>,
+    /// The span id a call's `traceparent` named it by, sent to a host
+    /// `telemetry: { trusted_callers: }` lists (chunk O8), which its trace
+    /// is sent under so the host's own spans nest beneath it; `None` for
+    /// anything else, given an id as its trace is sent.
+    pub sent_as: Option<[u8; 8]>,
 }
 
 impl Span {
@@ -188,6 +193,7 @@ impl Spans {
             ended: Ended::Open,
             parent: self.open.last().copied(),
             request_id: None,
+            sent_as: None,
         });
         self.open.push(at as u32);
         Begun(Some(at))
@@ -213,6 +219,14 @@ impl Spans {
     pub(crate) fn request_id(&mut self, begun: Begun, id: String) {
         if let Some(span) = begun.0.and_then(|at| self.list.get_mut(at)) {
             span.request_id = Some(id);
+        }
+    }
+
+    /// Keeps `id` on the span `begun` started: the span id its call's
+    /// `traceparent` named it by (chunk O8).
+    pub(crate) fn sent_as(&mut self, begun: Begun, id: [u8; 8]) {
+        if let Some(span) = begun.0.and_then(|at| self.list.get_mut(at)) {
+            span.sent_as = Some(id);
         }
     }
 

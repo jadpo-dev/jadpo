@@ -29,6 +29,7 @@ mod node;
 pub mod paths;
 pub mod production;
 pub mod schema;
+pub mod sqlite;
 pub mod stored_json;
 mod types;
 pub mod views;

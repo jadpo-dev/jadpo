@@ -990,6 +990,12 @@ impl<'p> Ctx<'p> {
         self.spans.request_id(begun, id);
     }
 
+    /// Keeps the span id the call span `begun` started was named by in
+    /// its `traceparent` (chunk O8).
+    pub(crate) fn span_sent_as(&mut self, begun: crate::spans::Begun, id: [u8; 8]) {
+        self.spans.sent_as(begun, id);
+    }
+
     /// Where the operation at `site` of the frame on top is, for its span:
     /// `None` at no site of its own ([`Frame::ENTRY`]), as a route's query
     /// the runtime reads on the route's behalf.

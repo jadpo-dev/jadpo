@@ -1173,6 +1173,11 @@ plan to show. A database it can't make is
 Tab completes the project's queries and actions. Run without one, it
 fails and lists them.
 
+For a D1 store it prints the SQLite D1 is sent ([Actions on
+D1](05-data.md#actions-on-d1)), each parameter `?1` with its type and the
+one SQLite keeps it as, `uuid as TEXT`; `--json` adds `"engine":
+"sqlite"`, and `--explain` refuses it.
+
 ### `jadpo ai show` and `jadpo ai record`
 
 `jadpo ai show <prompt>` prints what a prompt sends a model: its type,
@@ -1207,8 +1212,6 @@ each prompt and model, and a footer that fails once the day's tokens are
 spent. The database is the one its connection's setting names, a running
 `jadpo dev`'s, or `--url`'s. One it can't read is `ai.usage_unavailable`.
 
-Not built yet: `jadpo sql` for SQLite, which comes with a SQLite store.
-
 ## Commands for the database, settings and translations
 <!-- topic: commands-for-the-database-settings-and-translations -->
 
@@ -1241,7 +1244,10 @@ person's acceptance (`acceptance.missing`, `acceptance.no_reason`) stops
 neither, since no migration waits for an acceptance. `apply` and
 `status` take the database's URL with `--url`, and `--store` when there
 are several. Otherwise they read it from the connection's setting, in the
-environment and then `.env.local`.
+environment and then `.env.local`. A D1 store has no address: `apply` and
+`status` use its database on this machine, workerd's local D1 kept under
+`.jadpo/d1/`, which `jadpo dev` runs too, and refuse `--url` for it
+([Actions on D1](05-data.md#actions-on-d1)).
 
 `new <purpose> --drop <name>` also removes for good a retired field or
 entity, named as `changes.jadpo` names it, `Todo.legacy_flag` or `Todo`,
@@ -2697,7 +2703,7 @@ nearest, and a timeout before enough runs is
 
 Not built yet: the debugging commands of [Debugging and
 review](17-debugging-and-review.md), which are proposed there:
-`jadpo console` and `jadpo mcp`.
+`jadpo console` and `jadpo incidents`.
 
 ## Formatting
 <!-- topic: formatting -->
@@ -4580,6 +4586,19 @@ Here is the Wrangler file for the kiosk above:
 }
 ```
 
+A kiosk whose `main` store is on D1 has a `d1_databases` entry in place
+of the Hyperdrive binding:
+
+```json
+  "d1_databases": [
+    {
+      "binding": "MAIN",
+      "database_name": "repair-cafe-main",
+      "database_id": "8a2f7c1e-5b0d-4e2a-9f3c-6d1e0b7a4c55"
+    }
+  ],
+```
+
 It is built as one value and written out once, so no binding is left out
 for another. Its fields:
 
@@ -4614,6 +4633,15 @@ for another. Its fields:
   its configuration's `id` when the build's environment gives one in
   `JADPO_HYPERDRIVE_<variable>` (`JADPO_HYPERDRIVE_DATABASE_URL`), and
   none otherwise, which `wrangler deploy` refuses.
+- **`d1_databases: [ ]`**: each D1 store, a binding named after its
+  connection in capitals, `MAIN` for `main`, which is how the Worker
+  finds it ([Actions on D1](05-data.md#actions-on-d1)). Its
+  `database_name` is the app's name and the connection's,
+  `<app>-<connection>`, written as the Worker's `name` is. Its
+  `database_id` is the D1 database's id when the build's environment gives
+  one in `JADPO_D1_<binding>` (`JADPO_D1_MAIN`), and left out otherwise,
+  which `wrangler deploy` refuses. Create the database with `wrangler d1
+  create <database_name>`, which prints its id.
 - **`triggers: { crons: ["* * * * *"] }`**: the minute's cron trigger,
   which runs the tick when the tick has a store to keep or sweep.
 - **`ratelimits`**, with rate limits counted in Cloudflare's binding: a
@@ -4670,7 +4698,9 @@ For each Worker, `jadpo build` shows:
   limits;
 - `database`, each database's address binding through Hyperdrive with its
   id, or `no id`, with an alert saying how to give one and that its
-  Hyperdrive must keep no cache;
+  Hyperdrive must keep no cache; and each D1 store's binding, `MAIN on D1`
+  with its database's id, or `no id`, with an alert naming the database to
+  create and the variable to give its id in;
 - its build id, and what it serves and runs;
 - `calls`, each connection's `max_concurrent:` it reaches, counted in each
   instance (`pdf 2 and ocr 4 at once in each instance`).
@@ -4686,7 +4716,8 @@ says so, and an alert says what to do:
 ```
 
 The `--json` data gives `wrangler`; the module's `path`, `bytes` and
-`gzip_bytes`; `hyperdrive`, each binding and its `id` or null; `binary`
+`gzip_bytes`; `hyperdrive`, each binding and its `id` or null; `d1`, each
+`binding`, its `database_name` and its `id` or null; `binary`
 null; and every deployable's `per_instance`, each `connection` and its
 `max_concurrent`, empty except on a Worker that reaches a cap.
 
@@ -4720,7 +4751,8 @@ Each request builds its connections' drivers, over `connect()` and
 database's address is its Hyperdrive binding's, reached without TLS inside
 Cloudflare, with Hyperdrive using TLS to the database ([PostgreSQL through
 Hyperdrive](05-data.md#postgresql-through-hyperdrive)). A text binding of
-that name is reached directly, over TLS through `startTls()`.
+that name is reached directly, over TLS through `startTls()`. A D1 store
+is its D1 binding's database.
 
 Until each database the project keeps migrations in has been compared
 with the build's migrations and found current, each request compares them
@@ -5129,7 +5161,7 @@ Each row says what is built and what is specified but not built yet.
 | Error messages | Built: one error per mistake, in the field order [Error messages](#error-messages) gives, `impact` only when it says something, edits on the next step where one exists, and help links to each error's page on the site. |
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
-| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `mcp`. |
+| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `incidents`. |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init` ([Generated CI](#generated-ci)). |

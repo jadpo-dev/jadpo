@@ -58,7 +58,7 @@ pub const FILE: &str = crate::thresholds::FILE;
 
 const SECTION_REASON: &str = "`telemetry:` sends the app's traces, metrics and logs over OpenTelemetry's protocol: `endpoint:` is a `Url` setting, `credential:` a header's name and a secret setting, `send:` which signals go out and `detail:` how much of each request. Leave `endpoint:` and `credential:` out to read `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`.";
 
-const TRUSTED_REASON: &str = "`trusted_callers:` lists the services, by their `subject:`, that are other apps of the same installation: a request one of them signs in with its key continues the trace its `traceparent` names. Any other caller's request starts a trace of its own, linked to the one it named, since a header anyone can send would otherwise decide which trace a request joins.";
+const TRUSTED_REASON: &str = "`trusted_callers:` lists the other apps of the same installation: each a service, by its `subject:`, or a connection, by its name. A request a listed service signs in with its key continues the trace its `traceparent` names, and a call through a listed connection sends `traceparent` for the call's span. Any other caller's request starts a trace of its own, linked to the one it named, and any other connection is sent no trace context, since a header anyone can send would otherwise decide which trace a request joins, and a provider has no use for your trace.";
 
 /// The longest subject `trusted_callers:` lists, in bytes.
 const MOST_TRUSTED_SUBJECT: usize = 255;
@@ -77,7 +77,8 @@ pub struct Section {
     pub send: Send,
     pub detail: Detail,
     /// `trusted_callers:`, the subjects of the services whose
-    /// `traceparent` is continued (chunk O2), each once, as written.
+    /// `traceparent` is continued (chunk O2), and the names of the
+    /// connections sent one (chunk O8), each once, as written.
     pub trusted_callers: Vec<String>,
     /// Where it is written.
     pub at: Option<Span>,
@@ -419,28 +420,39 @@ impl Reader<'_, '_, '_> {
             self.out.problems.push(
                 Diagnostic::new(
                     &rule::TELEMETRY_SETTINGS_INVALID,
-                    "`telemetry:`'s `trusted_callers:` must list services by their subject",
+                    "`telemetry:`'s `trusted_callers:` must list services and connections by name",
                 )
                 .at(at, "not a list of text")
                 .reason(TRUSTED_REASON)
-                .next("Write each trusted service's `subject:` as text, such as `trusted_callers: [\"orders\"]`"),
+                .next("Write each trusted service's `subject:`, or connection's name, as text, such as `trusted_callers: [\"orders\"]`"),
             );
             return;
         };
+        // A name is a service's subject, or a connection's to another app
+        // (chunk O8); with no service signing in, only a connection's.
         if crate::identity::identity(self.db, self.project)
             .keys_store()
             .is_none()
         {
-            self.out.problems.push(
-                Diagnostic::new(
-                    &rule::TELEMETRY_SETTINGS_INVALID,
-                    "`trusted_callers:` names services, but no service signs in",
-                )
-                .at(at, "no service can be one of these")
-                .reason(TRUSTED_REASON)
-                .next("Declare `service:` in `principal { }` and `service_key: {}` in `authentication { }`, or remove `trusted_callers:`"),
-            );
-            return;
+            let connections = crate::connections::package_connections(self.db, self.project);
+            let unnamed = listed.iter().find(|name| {
+                !connections
+                    .connections
+                    .iter()
+                    .any(|connection| &connection.name == *name)
+            });
+            if let Some(unnamed) = unnamed {
+                self.out.problems.push(
+                    Diagnostic::new(
+                        &rule::TELEMETRY_SETTINGS_INVALID,
+                        format!("`trusted_callers:` names `{unnamed}`, but no service signs in and no connection is called that"),
+                    )
+                    .at(at, "neither a service nor a connection")
+                    .reason(TRUSTED_REASON)
+                    .next("Name a connection to another app of the installation, or declare `service:` in `principal { }` and `service_key: {}` in `authentication { }`"),
+                );
+                return;
+            }
         }
         let mut seen = std::collections::BTreeSet::new();
         self.out.trusted_callers = listed

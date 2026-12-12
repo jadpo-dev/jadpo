@@ -765,7 +765,10 @@ pub fn settings(db: &dyn Db, project: Project) -> Arc<FlagsRead> {
                     .value()
                     .map(|value| tree::written(value.syntax()))
                     .unwrap_or_default();
-                if connections.kind(&written) == Some(crate::data::ConnectionKind::Postgres) {
+                if connections
+                    .kind(&written)
+                    .is_some_and(crate::data::ConnectionKind::is_database)
+                {
                     out.store = Some(written);
                     continue;
                 }

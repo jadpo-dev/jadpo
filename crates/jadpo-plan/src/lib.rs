@@ -1461,13 +1461,33 @@ impl Plan {
             let sign_in = purge::sign_in_state(db, project);
             // A record owning OAuth grants goes with them (chunk K12c).
             let granting = writes::granting_entities(db, project);
-            model
+            let mut purges: Vec<PurgePlan> = model
                 .entities
                 .iter()
                 .flat_map(|entity| {
                     purge::plans(model, entity, &setting_number, (&sign_in, &granting))
                 })
-                .collect()
+                .collect();
+            // An event's or an email's field's retention clears the value
+            // in each store keeping an outbox (area 15; chunk P13).
+            let schema = jadpo_check::data::schema(db, project);
+            let outboxes: Vec<(String, bool)> = schema
+                .stores
+                .iter()
+                .filter(|(_, store)| store.tables.contains_key(jadpo_std::system::OUTBOX.table))
+                .map(|(name, store)| {
+                    (
+                        name.clone(),
+                        store
+                            .tables
+                            .contains_key(jadpo_std::system::PARKED_MESSAGES.table),
+                    )
+                })
+                .collect();
+            for found in jadpo_check::data::event_retention::event_retentions(db, project).iter() {
+                purges.extend(purge::event_field(found, &outboxes, &setting_number));
+            }
+            purges
         } else {
             Vec::new()
         };

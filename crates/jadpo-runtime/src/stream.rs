@@ -1054,6 +1054,8 @@ async fn streamed(
             input,
         }),
         log: Some(logged),
+        // A model's provider is never sent trace context.
+        trace_context: false,
     };
     let opened = crate::outside::send(ctx, &made.with_request(request), sending).await;
     crate::ai_budget::debit(ctx, taken, used).await;

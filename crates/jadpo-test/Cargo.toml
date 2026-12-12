@@ -16,7 +16,7 @@ jadpo-check.workspace = true
 jadpo-codegen.workspace = true
 jadpo-db.workspace = true
 jadpo-diag.workspace = true
-jadpo-drivers.workspace = true
+jadpo-drivers = { workspace = true, features = ["d1"] }
 jadpo-graph.workspace = true
 # The native host a test's stores and passkey ceremonies are reached
 # through, with the runtime's `testing`.
