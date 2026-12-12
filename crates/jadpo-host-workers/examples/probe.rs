@@ -851,6 +851,7 @@ async fn d1(env: &JsValue) -> String {
     let column = |name: &str, ty: SqlType| Column {
         name: name.to_string(),
         ty,
+        default: None,
     };
     let tables = Tables {
         tables: vec![Table {
@@ -865,6 +866,7 @@ async fn d1(env: &JsValue) -> String {
                 name: "note_pkey".to_string(),
                 columns: vec!["id".to_string()],
                 table: None,
+                restricts: false,
             }],
             references: Vec::new(),
         }],
