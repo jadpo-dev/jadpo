@@ -1769,7 +1769,7 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
     let shown = kept_trace_shown(&kept_trace, "workerd");
     assert!(shown.contains("  ran       inside workerd"), "{shown}");
     println!(
-        "compared on workerd: {} route and generated tests of {} projects with the interpreter's records, every one passing but the one meant to fail, in {:.0?}",
+        "compared on workerd: {} route, schedule and generated tests of {} projects with the interpreter's records, every one passing but the one meant to fail, in {:.0?}",
         counts.iter().map(|(tests, _)| tests).sum::<usize>(),
         counts.len(),
         started.elapsed()
