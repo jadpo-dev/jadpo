@@ -3,7 +3,7 @@
 //! and request IDs from outside", which trusts the `orders` app's calls;
 //! the orders app is the one beside it, which calls the invoicing app
 //! through a package made from its API and names that connection in its
-//! own `trusted_callers:`. A request to the orders app calls the invoicing
+//! own `trusted_apps:`. A request to the orders app calls the invoicing
 //! app, its request carrying `traceparent` for the call's span, and the
 //! invoicing app's request, signed in with the key it gave `orders`,
 //! continues that trace beneath the call: one trace, as each app sends it
@@ -45,7 +45,7 @@ const T0: i64 = 1_797_066_000_000;
 const INVOICING_URL: &str = "https://invoicing.example";
 
 /// The orders app's `telemetry:` section, which names the invoicing app.
-const TRUSTING: &str = "    telemetry: {\n        trusted_callers: [\"invoicing\"]\n    }\n";
+const TRUSTING: &str = "    telemetry: {\n        trusted_apps: [\"invoicing\"]\n    }\n";
 
 /// The invoicing app, area 16's, in `<dir>/invoicing`, migrated.
 fn invoicing(dir: &Path) -> PathBuf {

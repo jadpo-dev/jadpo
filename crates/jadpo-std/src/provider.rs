@@ -724,7 +724,7 @@ pub struct ConnectionPlan {
     #[serde(default)]
     pub request_id_header: Option<String>,
     /// Whether its calls carry the work's trace context as `traceparent`
-    /// (area 16; chunk O8): its name is one `telemetry: { trusted_callers:
+    /// (area 16; chunk O8): its name is one `telemetry: { trusted_apps:
     /// }` lists, another app of the installation. Every other provider is
     /// sent none.
     #[serde(default)]

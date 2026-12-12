@@ -5,7 +5,8 @@
 //! `provides/publishing.jadpo` mapping `publish:` onto `SendMessage`).
 //! Once the action that emits it commits, its delivery sends one message
 //! to the queue, signed with AWS Signature Version 4, its body the event's
-//! id, type, payload and the trace of the work that delivered it; an answer
+//! id, type and payload, with no trace context, since the queue isn't an
+//! app the desk trusts (area 16; chunk O9); an answer
 //! of `503` is tried again, under the same id, once the delivery's backoff
 //! has passed.
 //!
@@ -265,7 +266,7 @@ fn announced(body: &str, label: &str) -> serde_json::Value {
 }
 
 /// A packed parcel is sent to the queue through the package once its
-/// action commits, signed, in the packing's trace. A `503` is tried again
+/// action commits, signed, with no trace context. A `503` is tried again
 /// within the attempt, as any call safe to send again is (three tries by
 /// default); once those are spent, the delivery is tried again after its
 /// backoff, the same message under the same id, succeeds on its second
@@ -325,23 +326,17 @@ fn an_event_reaches_the_packages_queue_after_commit_and_is_retried() {
             )]],
             "its id is the event's"
         );
-        let traceparent = message["traceparent"].as_str().expect("a trace");
-        let carried = Trace::parse(traceparent).expect("a trace context");
-        let packing = Trace::parse(TRACE).expect("the packing's");
-        assert_eq!(carried.trace_id, packing.trace_id, "{traceparent}");
+        // The queue isn't an app the desk trusts, so the message carries
+        // no trace context (area 16; chunk O9).
+        assert_eq!(message.get("traceparent"), None, "{message}");
         let seen = sqs.seen();
         assert_eq!(seen.len(), 4, "{seen:?}");
-        // The same event every time, under its id; only the trace's span,
-        // each attempt's own, differs.
+        // The same event every time, under its id.
         let event = |request: &crate::support::fake_sqs::Seen| {
-            let mut message: serde_json::Value =
-                serde_json::from_str(request.body["MessageBody"].as_str().expect("a body"))
-                    .expect("JSON");
-            message
-                .as_object_mut()
-                .expect("an object")
-                .remove("traceparent");
-            message
+            serde_json::from_str::<serde_json::Value>(
+                request.body["MessageBody"].as_str().expect("a body"),
+            )
+            .expect("JSON")
         };
         assert!(
             seen.iter().all(|request| event(request) == event(&seen[0])),

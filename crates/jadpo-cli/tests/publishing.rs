@@ -4,10 +4,12 @@
 //! connection with `driver: Driver.webhook`. Once the action that emits it
 //! commits, its delivery posts the event to the connection's address,
 //! signed as Standard Webhooks signs with the connection's secret, so the
-//! runtime's own check of a webhook it receives takes it, with the trace
-//! context of the work that delivered it. A receiver that answers `503` is
-//! sent the same event again, under the same id, once the delivery's
-//! backoff has passed; one that answers `204` ends it.
+//! runtime's own check of a webhook it receives takes it, with the
+//! trace context of the work that delivered it only when the desk names the
+//! connection in `telemetry: { trusted_apps: }`, as another app of its
+//! installation (area 16; chunk O9). A receiver that answers `503` is sent
+//! the same event again, under the same id, once the delivery's backoff
+//! has passed; one that answers `204` ends it.
 //!
 //! The same project runs compiled: its `jadpo test` both ways in the
 //! gate's compiled step (`compiled.rs`, "an event published outward"),
@@ -206,6 +208,28 @@ routes Parcels {
     ]
 }
 
+/// The dispatch desk naming its partner's connection as another app of
+/// its installation, which is sent the trace of each delivery (area 16;
+/// chunk O9).
+fn trusting_files() -> Vec<(String, String)> {
+    files()
+        .into_iter()
+        .map(|(path, text)| {
+            let text = if path == "app.jadpo" {
+                let trusting = text.replace(
+                    "    publishing: {",
+                    "    telemetry: {\n        trusted_apps: [\"partner_hooks\"]\n    }\n    publishing: {",
+                );
+                assert_ne!(trusting, text, "the desk names its partner");
+                trusting
+            } else {
+                text
+            };
+            (path, text)
+        })
+        .collect()
+}
+
 /// The dispatch desk publishing to a queue on Cloudflare Queues in place of
 /// a webhook (chunk J5): a test's host catches each event on both
 /// executors (`compiled.rs`, "an event published to a Cloudflare queue").
@@ -259,9 +283,14 @@ fn jadpo(cwd: &Path, args: &[&str]) -> Output {
 
 /// The desk, written into a folder of its own, migrated and recorded.
 fn project(name: &str) -> PathBuf {
+    project_of(name, files())
+}
+
+/// `files`, written into a folder of its own, migrated and recorded.
+fn project_of(name: &str, files: Vec<(String, String)>) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("publishing-{name}"));
     let _ = fs::remove_dir_all(&root);
-    for (path, text) in files() {
+    for (path, text) in files {
         let path = root.join(path);
         fs::create_dir_all(path.parent().expect("parent")).expect("folders");
         fs::write(path, text).expect("write");
@@ -291,7 +320,11 @@ struct Loaded {
 
 /// The desk's program, its settings naming `hooks` and `secret`.
 fn load(name: &str, hooks: &FakeHooks, secret: &str) -> Option<Loaded> {
-    let root = project(name);
+    load_at(project(name), hooks, secret)
+}
+
+/// The program at `root`, its settings naming `hooks` and `secret`.
+fn load_at(root: PathBuf, hooks: &FakeHooks, secret: &str) -> Option<Loaded> {
     let checked = jadpo(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}{}", checked.stdout, checked.stderr);
     if !jadpo_test::live() {
@@ -389,7 +422,8 @@ fn announced(
 }
 
 /// A packed parcel is posted to the receiver once its action commits,
-/// signed, in the packing's trace; a receiver that answers `503` is sent
+/// signed, with no trace context, since the partner isn't an app the desk
+/// trusts; a receiver that answers `503` is sent
 /// it again after the backoff, under the same id and body, and the
 /// delivery succeeds on the second attempt and is never sent again.
 #[test]
@@ -444,10 +478,12 @@ fn a_published_event_reaches_its_receiver_signed_and_is_retried() {
             vec![vec![SqlValue::Text(first_id.clone())]],
             "its id is the event's"
         );
-        let traceparent = first[0].header("traceparent").expect("a trace");
-        let carried = Trace::parse(traceparent).expect("a trace context");
-        let packing = Trace::parse(TRACE).expect("the packing's");
-        assert_eq!(carried.trace_id, packing.trace_id, "{traceparent}");
+        assert_eq!(
+            first[0].header("traceparent"),
+            None,
+            "the partner isn't an app the desk trusts"
+        );
+        assert_eq!(first[0].header("tracestate"), None);
         assert_eq!(
             deliveries(&harness).await,
             vec![("pending".to_string(), 1, Some("unavailable".to_string()))]
@@ -503,6 +539,60 @@ fn a_published_event_reaches_its_receiver_signed_and_is_retried() {
             hooks.received().len(),
             2,
             "sent once it succeeded, never again"
+        );
+    });
+}
+
+/// A connection `trusted_apps:` names is another app of the installation:
+/// each event goes to it with `traceparent` for its delivery's own span,
+/// in the packing's trace, and never `tracestate` (area 16; chunk O9).
+#[test]
+fn an_app_the_desk_trusts_is_sent_the_trace() {
+    let hooks = FakeHooks::start(&[]);
+    let secret = made_secret(23);
+    let Some(loaded) = load_at(project_of("trusted", trusting_files()), &hooks, &secret) else {
+        return;
+    };
+    let harness = Harness::postgres(&loaded.url).at(T0).random_from(0);
+    let driver: Rc<dyn Capability> = Rc::new(
+        Webhook::new(
+            Rc::new(NativeFetch::new()) as Rc<dyn Fetch>,
+            Rc::new(|| T0),
+            &format!("{}/hooks/dispatch", hooks.url),
+            &secret,
+        )
+        .expect("a webhook"),
+    );
+    let host = Faked::new(&harness).with("partner_hooks", driver);
+    let runtime = Runtime::new().expect("runtime");
+    runtime.block_on(async {
+        let program = &loaded.program;
+        let id = program.plan().find("pack_parcel").expect("the action");
+        let mut ctx = harness.ctx_on(program, &host);
+        ctx.set_trace(Trace::parse(TRACE));
+        let request = Value::record(
+            "PackRequest",
+            vec![(Rc::from("label"), Value::text("Blue box"))],
+        );
+        match program.run(&mut ctx, id, vec![request]).await {
+            Outcome::Value(_) => {}
+            other => panic!("the parcel is packed: {other:?}"),
+        }
+        let work = ctx.take_deferred();
+        drop(ctx);
+        run_deferred(program, &host, work).await;
+        let received = hooks.received();
+        assert_eq!(received.len(), 1, "{received:?}");
+        announced(&received[0], &secret, "Blue box", T0);
+        let traceparent = received[0].header("traceparent").expect("a trace");
+        let carried = Trace::parse(traceparent).expect("a trace context");
+        let packing = Trace::parse(TRACE).expect("the packing's");
+        assert_eq!(carried.trace_id, packing.trace_id, "{traceparent}");
+        assert_ne!(carried.span_id, packing.span_id, "its delivery's own span");
+        assert_eq!(received[0].header("tracestate"), None);
+        assert_eq!(
+            deliveries(&harness).await,
+            vec![("succeeded".to_string(), 1, None)]
         );
     });
 }

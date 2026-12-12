@@ -9449,7 +9449,7 @@ again, and how its answer is classified and read.
   credential as its scheme sends it, and the key in the package's header.
   `CredentialScheme.form_field` sends it as the body's last field instead
   ([A credential in the body](#a-credential-in-the-body)). A connection
-  `telemetry: { trusted_callers: }` names, another app of the
+  `telemetry: { trusted_apps: }` names, another app of the
   installation, is sent `traceparent` too, naming the call's span; no
   other provider is sent any trace context
   ([Jadpo's own calls to the apps it trusts](16-built-in-services.md#jadpos-own-calls-to-the-apps-it-trusts)).
