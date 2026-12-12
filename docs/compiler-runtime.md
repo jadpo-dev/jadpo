@@ -6315,18 +6315,20 @@ cursor; once a page of one finds none, the run is `read_all`. A
 writes, for a query's, a file's and an export's run alike. A provider's
 list's items (`batches::listed::item`; chunk J6) are taken from the page
 the runner asked for once with no transaction open and holds across its
-items (`listed::InHand`), each item's `id` read as text (the checker
-holds the item type to a required `id` of text, a whole number or a
-`Uuid`, `Checked::unkeyed_lists` keeping a list without one for
+items (`listed::InHand`), each item's `id` read as its canonical text
+by `jadpo_value::standard::from` (the checker holds the item type to a
+required `id` of text, a whole number or a `Uuid`,
+`Checked::unkeyed_lists` keeping a list without one for
 `file_run_problems`, which knows whether `each:` calls out). The run's
 position is the JSON pair of the cursor the page in hand was asked with
-and the `id` of the item done last, each item's calls keyed `id <id>`;
-the page's last item moves it to the next page's cursor with no `id`, or
-sets `read_all`. A runner that doesn't hold the page asks for it again
-and finds its place by the `id`, asking once more when the page it holds
-doesn't list it, and ends the run `failed` (`listed::ITEM_GONE`) when
-the page asked for doesn't; a page with an item lacking its `id`, or one
-`id` twice, ends it `failed` too. Such an item's commit is `Step::Item`,
+and the `id`s of its items done so far, `[cursor, [id, ...]]`; each
+item's calls are keyed `id <id>`. The item is the page's first whose
+`id` isn't among those done (`listed::left`), and once none other is
+left its commit moves the position to the next page's cursor with no
+`id`s, or sets `read_all`. A runner that doesn't hold the page asks for
+it again and does what is left of it the same way, so an item that has
+gone is never looked for; a page with an item lacking its `id`, or one
+`id` twice, ends the run `failed`. Such an item's commit is `Step::Item`,
 which a test's runner, stopping after a page (`run_a_batch`), doesn't
 count, so a page's scripted answer is asked for once. The plan adds
 `item by id` to such a run's shape, so a deploy that makes `each:` start

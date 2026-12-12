@@ -3525,6 +3525,10 @@ the list one item at a time, so the page's item type needs an `id` field
 holding the provider's own ID for each item, which keys the item's calls
 and keeps the run's place on its page
 ([Items that make outside calls](12-jobs-and-events.md#items-that-make-outside-calls)).
+A package whose provider pages by a cursor serves a walk best: one that
+pages by offset can pass items over when each item leaves the list as
+it is done, since every item that leaves moves later ones onto pages
+already read.
 
 ### Calls and writes
 

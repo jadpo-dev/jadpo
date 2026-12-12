@@ -1048,9 +1048,9 @@ test "every member is sent one welcome pack" {
 
 Each member's pack is sent under a key made from the run and the
 member's `id`. A run that stops partway through a page asks for that
-page again and carries on after the member it did last, so a member the
-club adds or removes in the meantime never makes another be sent a
-second pack or be passed over. A list whose items have no `id` can't be
+page again and sends a pack to each member on it whose `id` isn't among
+those done, so a member the club adds or removes in the meantime never
+makes another be sent a second pack or be passed over. A list whose items have no `id` can't be
 walked this way, and is
 [`type.batch_from_invalid`](../errors/type.batch_from_invalid.md).
 
@@ -1423,22 +1423,36 @@ outside calls over items with no such field is
 [`type.batch_from_invalid`](../errors/type.batch_from_invalid.md).
 
 - **Its place** is the cursor the page in hand was asked with and the
-  `id` of the item done last. Once the page's last item commits, it is
-  the next page's cursor, with no item of that page done.
+  `id`s of that page's items done so far. Once no item of the page is
+  left, it is the next page's cursor, with none of that page done, so
+  the run keeps at most a page of `id`s.
 - **Each item's calls** are keyed from the run and the item's `id`,
   never its position on the page.
 - **A run taken up partway through a page**, after a crash, a deploy, a
   paused item or the end of an invocation's budget, asks for that page
-  again and carries on after the item with that `id`. An item the
-  provider added or removed in the meantime never shifts the run's
-  place, so no item is done twice and none still to do is passed over.
-  An item added before the place the run had reached isn't done, as a
-  record added behind a query's walk isn't.
-- **When the item done last is no longer on that page**, the run can't
-  tell which of the page's other items it did. It ends `failed` and says
-  why, rather than doing any of them again or passing any over.
-- **A page that lists one `id` twice** ends the run `failed` too, since
-  its place and its keys couldn't tell the two items apart.
+  again and does each item on it whose `id` isn't among those done, in
+  the page's order. An item the provider added, removed or took off the
+  list in the meantime never shifts what is done, so no item is done
+  twice and none still on the page is passed over. An item that has gone
+  is simply not there to do, and the run carries on.
+- **A page that lists one `id` twice** ends the run `failed`, since its
+  place and its keys couldn't tell the two items apart.
+
+A consuming walk, whose items leave the list as they are done (a list
+of what is still to send, say), is taken up partway through a page the
+same way: the page asked for again lists only what is left. Two things
+follow from the provider, not the run:
+
+- **A provider that pages by offset** (`page=2`, `offset=50`) can pass
+  items over in a consuming walk: each item that leaves moves later ones
+  onto pages the run has already read past. Jadpo can't tell an offset
+  from a cursor, so it can't prevent this. Walk such a list by a cursor
+  where the provider offers one, or start the walk again from the first
+  page until the list is empty.
+- **An item whose own call takes it off the list**, and whose commit is
+  lost to a crash after that call, isn't on the page asked for again.
+  The run doesn't do it again, so its writes aren't made, though its
+  call went through.
 
 A `finished:` whose action makes outside calls runs the same way: its
 calls are keyed from the run, and the run's end commits with its writes.

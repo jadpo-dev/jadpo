@@ -43,7 +43,6 @@ pub(crate) mod listed;
 pub mod operator;
 
 pub use file::MAX_ROW_BYTES;
-pub use listed::ITEM_GONE;
 
 use std::ops::ControlFlow;
 use std::rc::Rc;

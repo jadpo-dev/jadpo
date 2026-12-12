@@ -4,15 +4,15 @@
 //! action sends each member of a club a welcome pack takes the list one
 //! item at a time, each item a batch of its own, its call keyed from the
 //! run and the member's `id`. The run asks for each page once, and keeps
-//! the cursor of the page in hand and the `id` of the member done last.
+//! the cursor of the page in hand and the `id`s of its members done.
 //!
 //! A run that dies at an item's boundary, before or after the item's
-//! commit, asks for the page again and carries on after the member done
-//! last: a member whose commit died is sent again under the key it was
-//! first sent with, and one whose commit stood isn't sent again. Members
-//! the provider adds or removes in the meantime never make a member be
-//! sent twice or passed over; a page that no longer lists the member done
-//! last, or lists one twice, ends the run `failed`.
+//! commit, asks for the page again and does the members whose `id` isn't
+//! among those done: a member whose commit died is sent again under the
+//! key it was first sent with, and one whose commit stood isn't sent
+//! again. Members the provider adds, removes or takes off its list as
+//! they are sent never make a member be sent twice or passed over, and
+//! the run carries on; a page that lists one twice ends it `failed`.
 //!
 //! The server is the one `JADPO_TEST_DATABASE_URL` names or one started
 //! from the machine's PostgreSQL tools; `JADPO_SKIP_POSTGRES=1` skips them.
@@ -418,18 +418,33 @@ fn load(name: &str, provider: &FakeProvider) -> Option<Loaded> {
 
 /// The club's members as the provider lists them now, a page each: a
 /// test changes them between a crash and the run taken up again. Page
-/// `n` after the first is asked for with the cursor `p<n>`.
+/// `n` after the first is asked for with the cursor `p<n>`, which stays
+/// that page however the others change, as a cursor does.
 #[derive(Clone)]
 struct Club {
     pages: Arc<Mutex<Vec<Vec<&'static str>>>>,
+    /// The club lists only members not yet sent a pack, so sending one
+    /// takes them off its list: a consuming walk.
+    taking: bool,
 }
 
 impl Club {
     /// Serves `pages` at `provider`, and sends each welcome pack as
     /// `pack-<member>`.
     fn serve(provider: &FakeProvider, pages: Vec<Vec<&'static str>>) -> Club {
+        Club::serve_as(provider, pages, false)
+    }
+
+    /// Serves `pages` as [`Club::serve`] does, taking each member off its
+    /// list once sent a pack.
+    fn serve_taking(provider: &FakeProvider, pages: Vec<Vec<&'static str>>) -> Club {
+        Club::serve_as(provider, pages, true)
+    }
+
+    fn serve_as(provider: &FakeProvider, pages: Vec<Vec<&'static str>>, taking: bool) -> Club {
         let club = Club {
             pages: Arc::new(Mutex::new(pages)),
+            taking,
         };
         let served = club.clone();
         provider.respond(move |request| {
@@ -462,6 +477,11 @@ impl Club {
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
+                if served.taking {
+                    for page in served.pages.lock().expect("pages").iter_mut() {
+                        page.retain(|listed| *listed != member);
+                    }
+                }
                 (
                     201,
                     serde_json::json!({ "id": format!("pack-{member}") }).to_string(),
@@ -751,10 +771,11 @@ fn a_crash_at_each_items_boundary_sends_no_call_under_a_new_key() {
     assert_eq!(stand.kept(), ended("finished", 3));
 }
 
-/// Members the club adds or removes while the run is stopped never shift
-/// its place: a member sent again goes under its first key wherever it
-/// has moved on the page, none is sent twice, and none still to do is
-/// passed over. A member added before the place reached isn't sent.
+/// Members the club adds or removes while the run is stopped never make
+/// one be sent twice or passed over: a member sent again goes under its
+/// first key wherever it has moved on the page, one who joined is sent a
+/// pack wherever on the page they joined, and those who left take nothing
+/// with them that is still to do.
 #[test]
 fn a_page_changed_between_crash_and_resume_does_no_member_twice() {
     let provider = FakeProvider::start();
@@ -770,55 +791,70 @@ fn a_page_changed_between_crash_and_resume_does_no_member_twice() {
     let ran = stand.start(Some(Crash::Before(2)));
     assert!(matches!(ran, Ran::Paused(_)), "{ran:?}");
     assert_eq!(stand.kept(), running(1));
-    // A member joins at the front: by position the run would send `m-2`'s
-    // place to `m-1`.
+    // A member joins at the front: by position the run would take `m-1`
+    // for `m-2`.
     club.first_page(vec!["m-0", "m-1", "m-2", "m-3", "m-4"]);
-    // `m-2` again, then `m-3`, whose commit stands as its runner dies.
+    // `m-0`, then `m-2` again, whose commit stands as its runner dies.
     let ran = stand.resume(Some(Crash::After(2)));
     assert!(matches!(ran, Ran::Paused(_)), "{ran:?}");
     assert_eq!(stand.kept(), running(3));
-    // Two members leave: by position the run would pass over `m-4`.
+    // Two members leave: by position the run would pass over `m-3`.
     club.first_page(vec!["m-0", "m-3", "m-4"]);
     assert_eq!(stand.resume(None), Ran::Finished);
     let sent = sent(&provider);
-    assert_eq!(members(&sent), ["m-1", "m-2", "m-2", "m-3", "m-4", "m-5"]);
+    assert_eq!(
+        members(&sent),
+        ["m-1", "m-2", "m-0", "m-2", "m-3", "m-4", "m-5"]
+    );
     keyed_by_member(&sent);
     assert_eq!(
         stand.welcomed(),
-        welcomes(&["m-1", "m-2", "m-3", "m-4", "m-5"]),
-        "each member once, and none who joined behind the run's place"
+        welcomes(&["m-0", "m-1", "m-2", "m-3", "m-4", "m-5"]),
+        "each member once"
     );
-    assert_eq!(stand.kept(), ended("finished", 5));
+    assert_eq!(stand.kept(), ended("finished", 6));
 }
 
-/// A page that no longer lists the member done last leaves the run unable
-/// to tell which of the page's members it did: it ends `failed`, saying
-/// why, sending no one again and passing no one over.
+/// A consuming walk, over a list each item leaves as it is done, that dies
+/// partway through a page: the page asked for again no longer lists the
+/// members done, and the run carries on with those left, each member done
+/// exactly once and the run finished.
 #[test]
-fn the_member_done_last_gone_from_the_page_ends_the_run_failed() {
+fn a_consuming_walk_taken_up_mid_page_does_each_member_once() {
     let provider = FakeProvider::start();
-    let Some(loaded) = load("gone", &provider) else {
+    let Some(loaded) = load("consuming", &provider) else {
         return;
     };
-    let club = Club::serve(&provider, vec![vec!["m-1", "m-2", "m-3"]]);
+    Club::serve_taking(
+        &provider,
+        vec![vec!["m-1", "m-2", "m-3"], vec!["m-4", "m-5"]],
+    );
     let stand = Stand::new(&loaded);
+    // `m-2`'s commit stands as its runner dies, partway through the first
+    // page, which now lists only `m-3`.
     let ran = stand.start(Some(Crash::After(2)));
     assert!(matches!(ran, Ran::Paused(_)), "{ran:?}");
-    club.first_page(vec!["m-1", "m-3"]);
-    let ran = stand.resume(None);
+    assert_eq!(stand.kept(), running(2));
+    // `m-3`, then `m-4`, whose commit stands as its runner dies partway
+    // through the second page.
+    let ran = stand.resume(Some(Crash::After(2)));
+    assert!(matches!(ran, Ran::Paused(_)), "{ran:?}");
+    assert_eq!(stand.kept(), running(4));
+    assert_eq!(stand.resume(None), Ran::Finished);
+    let sent = sent(&provider);
+    assert_eq!(members(&sent), ["m-1", "m-2", "m-3", "m-4", "m-5"]);
+    keyed_by_member(&sent);
+    let second = Some("p2".to_string());
     assert_eq!(
-        ran,
-        Ran::Failed(jadpo_runtime::batches::ITEM_GONE.to_string())
+        asked(&provider),
+        [None, None, second.clone(), second],
+        "each page asked for again by the runner taking the run up"
     );
-    assert_eq!(members(&sent(&provider)), ["m-1", "m-2"]);
-    assert_eq!(stand.welcomed(), welcomes(&["m-1", "m-2"]));
-    assert_eq!(stand.kept(), ended("failed", 2));
     assert_eq!(
-        once(&loaded.url, "SELECT \"failure\" FROM \"jadpo_batch_runs\""),
-        [vec![SqlValue::Text(
-            jadpo_runtime::batches::ITEM_GONE.to_string()
-        )]]
+        stand.welcomed(),
+        welcomes(&["m-1", "m-2", "m-3", "m-4", "m-5"])
     );
+    assert_eq!(stand.kept(), ended("finished", 5));
 }
 
 /// A page that lists one member twice ends the run `failed` before any
