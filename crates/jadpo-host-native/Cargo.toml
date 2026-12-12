@@ -18,7 +18,7 @@ jadpo-std.workspace = true
 # The values the disk driver is sent and answers (chunk 6.4b).
 jadpo-value.workspace = true
 # Every driver a native deployable may reach; Redis since chunk Q8.
-jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis"] }
+jadpo-drivers = { workspace = true, features = ["postgres", "package", "smtp", "redis", "d1"] }
 # `signal`: a server drains on SIGTERM, and on ctrl-c under `jadpo dev`
 # (chunk 6.7), which adds signal-hook-registry to the lock.
 tokio = { workspace = true, features = ["rt", "net", "sync", "time", "signal"] }

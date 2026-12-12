@@ -596,8 +596,8 @@ impl Host for NativeHost {
     fn database(&self, store: &str) -> Option<&dyn Database> {
         self.stores
             .get(store)
-            .or_else(|| self.drivers.database(store))
             .map(|store| store as &dyn Database)
+            .or_else(|| self.drivers.store(store))
     }
 
     /// HTTPS to public addresses only ([`fetch::Outward`]).

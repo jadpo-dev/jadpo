@@ -164,6 +164,13 @@ pub trait Database {
         self.begin_at(isolation)
     }
 
+    /// Whether it speaks SQLite rather than PostgreSQL: a D1 store (area
+    /// 5, "Actions on D1"; chunk Q20), which takes migrations written for
+    /// SQLite and translates every other statement itself.
+    fn speaks_sqlite(&self) -> bool {
+        false
+    }
+
     /// Begins a transaction at repeatable read: what runs outside an
     /// action, such as migrations, purge and tools.
     fn begin(&self) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {

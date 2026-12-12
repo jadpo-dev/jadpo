@@ -1678,6 +1678,12 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             "a failed test's kept trace",
             Some(kept_trace_project("workerd-kept-trace")),
         ),
+        // The golden todo with its `main` store on D1, each test's
+        // database its own on the local D1 (chunk Q20).
+        (
+            "the golden todo on D1",
+            Some(crate::d1::golden_todo_on_d1("workerd-golden-d1")),
+        ),
     ];
     let folders: Vec<PathBuf> = projects
         .iter()
@@ -1748,7 +1754,8 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             (6, 6),
             (3, 3),
             (1, 1),
-            (9, 8)
+            (9, 8),
+            (19, 19)
         ]
     );
     // Its run inside workerd kept its trace for `jadpo trace` (chunk E5).

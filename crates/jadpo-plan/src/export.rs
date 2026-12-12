@@ -414,7 +414,7 @@ impl Planner<'_> {
         let answer = TypeRef::Nullable(Box::new(text()));
         let messages_number = self.json_number(messages)?;
         let answer_number = self.json_number(answer)?;
-        let fields: [(&str, Column, u32); 6] = [
+        let fields: [(&str, Column, u32); 7] = [
             (
                 "id",
                 Column::Uuid,
@@ -444,6 +444,13 @@ impl Planner<'_> {
                     id: 0,
                 },
                 answer_number,
+            ),
+            // Whether the answer's end never came: a stream given up on
+            // part-way, kept with what was received (chunk K14).
+            (
+                "partial",
+                Column::Bool,
+                self.json_number(TypeRef::Builtin(Builtin::Bool))?,
             ),
         ];
         let mut columns = Columns::default();

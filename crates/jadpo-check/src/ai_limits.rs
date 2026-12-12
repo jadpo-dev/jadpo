@@ -286,7 +286,10 @@ fn counted_in(
             .collect::<Vec<_>>(),
     );
     if let Some((written, span)) = named {
-        if connections.kind(&written) == Some(ConnectionKind::Postgres) {
+        if connections
+            .kind(&written)
+            .is_some_and(ConnectionKind::is_database)
+        {
             return Some(written);
         }
         out.push(

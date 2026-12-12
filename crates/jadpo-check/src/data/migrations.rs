@@ -40,6 +40,9 @@ pub struct Migration {
     pub snapshot: Option<Result<Schema, String>>,
     /// Its `postgres.sql`, or why it can't be read.
     pub sql: Option<Result<String, String>>,
+    /// Its `sqlite.sql`, for its stores on D1 (chunk Q20), or why it
+    /// can't be read.
+    pub sqlite: Option<Result<String, String>>,
     /// Whether it has a `changes.jadpo`.
     pub changes: bool,
 }
@@ -55,6 +58,10 @@ impl Migration {
 
     pub fn sql_path(&self) -> String {
         format!("{FOLDER}/{}/postgres.sql", self.name)
+    }
+
+    pub fn sqlite_path(&self) -> String {
+        format!("{FOLDER}/{}/sqlite.sql", self.name)
     }
 
     pub fn changes_path(&self) -> String {
@@ -118,6 +125,7 @@ pub fn migrations(db: &dyn Db, project: Project) -> Arc<Migrations> {
                 name: name.to_string(),
                 snapshot: None,
                 sql: None,
+                sqlite: None,
                 changes: false,
             })
     }
@@ -128,6 +136,8 @@ pub fn migrations(db: &dyn Db, project: Project) -> Arc<Migrations> {
             let migration = folder(&mut folders, name);
             if *file == "snapshot.json" {
                 migration.snapshot = Some(record.text.clone().and_then(|text| Schema::read(&text)));
+            } else if *file == "sqlite.sql" {
+                migration.sqlite = Some(record.text.clone());
             } else {
                 migration.sql = Some(record.text.clone());
             }
@@ -1852,13 +1862,26 @@ pub fn migration_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             Some(Err(why)) => out.push(record_invalid(&migration.snapshot_path(), why)),
             Some(Ok(_)) => {}
         }
+        // `postgres.sql` unless every store is on D1, and `sqlite.sql`
+        // when any is (chunk Q20).
+        let (postgres, sqlite) = migration
+            .schema()
+            .map_or((true, false), jadpo_graph::sqlite::files);
         match &migration.sql {
-            None => out.push(record_invalid(
+            None if postgres => out.push(record_invalid(
                 &migration.sql_path(),
                 "it is missing, and every migration has one",
             )),
             Some(Err(why)) => out.push(record_invalid(&migration.sql_path(), why)),
-            Some(Ok(_)) => {}
+            _ => {}
+        }
+        match &migration.sqlite {
+            None if sqlite => out.push(record_invalid(
+                &migration.sqlite_path(),
+                "it is missing, and every migration of a store on D1 has one",
+            )),
+            Some(Err(why)) => out.push(record_invalid(&migration.sqlite_path(), why)),
+            _ => {}
         }
     }
     if !out.is_empty() {
@@ -2573,10 +2596,17 @@ fn required(
 pub fn store_steps(set: &Migrations) -> BTreeMap<String, Vec<jadpo_std::Migration>> {
     let mut out: BTreeMap<String, Vec<jadpo_std::Migration>> = BTreeMap::new();
     for migration in &set.list {
-        let Some(Ok(sql)) = &migration.sql else {
-            continue;
-        };
-        for section in jadpo_graph::migration::sections(sql) {
+        // Its SQL for PostgreSQL and for SQLite, each store's section in
+        // one of them (chunk Q20).
+        let documents = [&migration.sql, &migration.sqlite];
+        for section in documents
+            .into_iter()
+            .filter_map(|document| match document {
+                Some(Ok(sql)) => Some(sql),
+                _ => None,
+            })
+            .flat_map(|sql| jadpo_graph::migration::sections(sql))
+        {
             out.entry(section.store)
                 .or_default()
                 .push(jadpo_std::Migration {
