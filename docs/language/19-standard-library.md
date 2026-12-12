@@ -1058,6 +1058,17 @@ test "calls through the standard library" {
   the error `semantic.standard_operation_moved` where it is resolved,
   with an edit to the new name. Meanwhile it is checked as the operation
   it moved to.
+- **One name for each operation, and a name from another language says
+  which.** The library never adds a second name for an operation, so
+  `list.length(items)` is [`semantic.unknown_callee`](../errors/semantic.unknown_callee.md),
+  and since `length` is what other languages call `list.count`, the error
+  says so and its edit writes `list.count`. A short list of the names
+  other languages use for the operations `list`, `set`, `map` and `text`
+  have is kept beside the library (`jadpo_std::other_names`), and a name
+  on it is never callable. Where the operation takes more than the call
+  has, as `list.sort_by` takes the key to sort by, the error names the
+  operation and offers no edit. The same name in another case or with its
+  underscores moved (`groupBy` for `group_by`) is the operation itself.
 - **Pure, with one named exception.** Each operation gives the same
   result for the same arguments, in the interpreter and on every compiled
   target, and may be called in a function. The exception is randomness:

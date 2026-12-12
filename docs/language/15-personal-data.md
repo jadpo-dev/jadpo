@@ -1764,6 +1764,15 @@ are erased the same way.
   acceptance, and shows in the approval review's difference of the report.
   A store of files on the server's own disk is no other company, so it
   needs none: a file goes with the records that hold it.
+
+  Until a commit holds the project, `jadpo check` says it as a notice
+  that names the acceptance, so whoever reads it knows what to ask for:
+
+  ```text
+  1 decision about the app as it stands
+    connection `accounting` keeps `Invoice.customer_email` after a person is erased: it is reached with a driver, so it has no package to declare `erasure:`. An acceptance listing `accounting: ErasureNotPossible.data_stays` allows it (refused from the next change)
+      app.jadpo:4
+  ```
 - **The declarations are checked**, since each lets a connection off that
   acceptance. `call:` is an operation of the package that changes something
   and takes only the key: one field of its input of the type `by:` names,
