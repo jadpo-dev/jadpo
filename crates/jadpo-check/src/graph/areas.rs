@@ -139,7 +139,7 @@ pub fn operation_key(db: &dyn Db, project: Project, through: &str, operation: &s
 /// What a connection's driver serves, as its node says.
 fn capability(kind: ConnectionKind) -> &'static str {
     match kind {
-        ConnectionKind::Postgres => "database",
+        ConnectionKind::Postgres | ConnectionKind::D1 => "database",
         ConnectionKind::Redis | ConnectionKind::Memory => "cache",
         ConnectionKind::Files => "files",
         ConnectionKind::Smtp => "email",

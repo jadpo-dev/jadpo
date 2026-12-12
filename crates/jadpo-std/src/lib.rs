@@ -108,6 +108,7 @@ pub mod schedule;
 pub mod search;
 pub mod services;
 pub mod sphere;
+pub mod sqlite;
 pub mod standard;
 pub mod steps;
 pub mod subscriber;

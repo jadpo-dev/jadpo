@@ -496,7 +496,12 @@ async fn ran(programs: &[MakeProgram], asked: &Asked) -> Result<Answered, String
     jadpo_runtime::reset_deepest_stack();
     // A test without a database runs on a host with no store, as natively.
     let (ran, rows) = if asked.order.is_some() {
-        let host = TestHost::new(&asked.stores, record.as_ref(), executor);
+        let host = TestHost::new(
+            &asked.stores,
+            record.as_ref(),
+            executor,
+            &program.runtime().connections,
+        );
         let ran = test_run::once(executor, &host, once).await;
         let rows = host.rows().await;
         (ran, rows)
@@ -540,12 +545,42 @@ enum Store {
     Plain(jadpo_drivers::postgres::Postgres),
     #[cfg(feature = "postgres")]
     Recorded(Recorded<jadpo_drivers::postgres::Postgres>),
+    /// A store on D1: the test's database on the local D1, over HTTP
+    /// (chunk Q20).
+    #[cfg(feature = "d1")]
+    D1(jadpo_drivers::d1::D1),
+    #[cfg(feature = "d1")]
+    RecordedD1(Recorded<jadpo_drivers::d1::D1>),
     Unready(Unready),
 }
 
 impl Store {
-    /// The copy at `url` over `connect()`, kept in `record` when given.
-    fn at(store: &str, url: &str, record: Option<&Rc<Record>>) -> Store {
+    /// The copy at `url` over `connect()`, kept in `record` when given; a
+    /// store on D1's at `url` over `fetch()`, its tables `d1`'s.
+    fn at(
+        store: &str,
+        url: &str,
+        record: Option<&Rc<Record>>,
+        d1: Option<&jadpo_std::sqlite::Tables>,
+    ) -> Store {
+        #[cfg(feature = "d1")]
+        if let Some(tables) = d1 {
+            let client = Rc::new(jadpo_drivers::d1::Http::new(
+                Rc::new(crate::fetch::WorkersFetch::default()),
+                url,
+            ));
+            let database = jadpo_drivers::d1::D1::new(client, tables.clone());
+            return match record {
+                Some(record) => Store::RecordedD1(Recorded::new(database, Rc::clone(record))),
+                None => Store::D1(database),
+            };
+        }
+        #[cfg(not(feature = "d1"))]
+        if d1.is_some() {
+            return Store::Unready(Unready(format!(
+                "the test database for `{store}` needs the `d1` feature"
+            )));
+        }
         #[cfg(feature = "postgres")]
         {
             match jadpo_drivers::postgres::Postgres::new(url, Rc::new(WorkersTransport::default()))
@@ -575,6 +610,10 @@ impl Store {
             Store::Plain(database) => database,
             #[cfg(feature = "postgres")]
             Store::Recorded(recorded) => recorded,
+            #[cfg(feature = "d1")]
+            Store::D1(database) => database,
+            #[cfg(feature = "d1")]
+            Store::RecordedD1(recorded) => recorded,
             Store::Unready(why) => why,
         }
     }
@@ -586,6 +625,10 @@ impl Store {
             Store::Plain(database) => database,
             #[cfg(feature = "postgres")]
             Store::Recorded(recorded) => recorded.inner(),
+            #[cfg(feature = "d1")]
+            Store::D1(database) => database,
+            #[cfg(feature = "d1")]
+            Store::RecordedD1(recorded) => recorded.inner(),
             Store::Unready(why) => why,
         }
     }
@@ -629,11 +672,22 @@ impl TestHost {
         stores: &BTreeMap<String, String>,
         record: Option<&Rc<Record>>,
         executor: &dyn Executor,
+        connections: &[jadpo_std::connections::Connection],
     ) -> TestHost {
+        // The tables of each store on D1 (chunk Q20).
+        let d1 = |store: &str| {
+            connections
+                .iter()
+                .find(|connection| connection.name == store)
+                .and_then(|connection| match &connection.driver {
+                    jadpo_std::connections::ConnectionDriver::D1 { tables } => Some(tables),
+                    _ => None,
+                })
+        };
         TestHost {
             stores: stores
                 .iter()
-                .map(|(store, url)| (store.clone(), Store::at(store, url, record)))
+                .map(|(store, url)| (store.clone(), Store::at(store, url, record, d1(store))))
                 .collect(),
             used: Cell::new(false),
             caught: Caught::of(executor.plan()),
