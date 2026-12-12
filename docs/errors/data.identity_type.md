@@ -156,6 +156,9 @@ entity Note {
 }
 ```
 
+A create may now give each note's `id`, and one that isn't version 7 is
+refused when the create runs.
+
 ## Related
 
 - [Entities and the `id`](../language/05-data.md#entities-and-the-id)

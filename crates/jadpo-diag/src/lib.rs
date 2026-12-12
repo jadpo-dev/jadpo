@@ -484,7 +484,7 @@ rules! {
     DATA_IDENTITY_MISSING: "data.identity_missing", area 5, Error, Agent,
         "An entity has no `id` field";
     DATA_IDENTITY_TYPE: "data.identity_type", area 5, Error, Agent,
-        "An entity's `id` isn't a required `Uuid`, or has data settings of its own";
+        "An entity's `id` isn't a required `Uuid`, has data settings of its own, or is supplied and pins a version other than 7";
     DATA_LIFECYCLE_CONDITION: "data.lifecycle_condition", area 5, Error, Agent,
         "A lifecycle's `visible:` or `when:` condition isn't a plain test of the record's own fields against fixed values";
     DATA_LIFECYCLE_HARD_DELETE: "data.lifecycle_hard_delete", area 6, Error, Human,
