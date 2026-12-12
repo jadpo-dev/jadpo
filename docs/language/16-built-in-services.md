@@ -3003,15 +3003,22 @@ type ServiceStatus = Enum {
 }
 ```
 
+```jadpo check project=trace-context file=domains/accounts/types/service_name.jadpo hidden
+/// Another app's name, which its key signs it in as.
+type ServiceName = Text {
+    min_length: 1
+    max_length: 100
+}
+```
+
 ```jadpo check project=trace-context file=domains/accounts/entities/service.jadpo hidden migrate=initial
-use accounts/types { ServiceStatus }
+use accounts/types { ServiceName, ServiceStatus }
 
 /// Another app of the installation that calls this one.
 entity Service {
     id: Uuid
-    name: Text {
+    name: ServiceName {
         unique: true
-        max_length: 100
     }
     status: ServiceStatus
 
@@ -3022,12 +3029,74 @@ entity Service {
 }
 ```
 
+```jadpo check project=trace-context file=domains/accounts/types/service_view.jadpo hidden
+use accounts/entities { Service }
+
+/// What another app reads of itself.
+type ServiceView = Output {
+    pick: [Service.name]
+}
+```
+
+```jadpo check project=trace-context file=domains/accounts/queries/this_service.jadpo hidden
+use accounts/entities { Service, ServiceNotFound }
+use accounts/types { ServiceView }
+
+/// The service a key belongs to.
+query this_service(service: Principal.service) fails ServiceNotFound -> ServiceView {
+    from: Service
+    where: Service.id == service.id
+    missing: ServiceNotFound
+}
+```
+
+```jadpo check project=trace-context file=domains/accounts/failures/service_taken.jadpo hidden
+/// Another app already has this name.
+type ServiceTaken = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=trace-context file=domains/accounts/actions/add_service.jadpo hidden
+use accounts/entities { Service }
+use accounts/types { ServiceName, ServiceStatus }
+use accounts/failures { ServiceTaken }
+
+/// Adds another app of the installation, and gives it its first key.
+action add_service(name: ServiceName) fails ServiceTaken -> ServiceKey {
+    var service: Service = attempt Service.create {
+        set: {
+            name: name
+            status: ServiceStatus.active
+        }
+        conflict: {
+            Service.name: ServiceTaken
+        }
+    }
+    return Service.issue_key(service.id, clock.now + 30d)
+}
+```
+
+```jadpo check project=trace-context file=domains/accounts/routes/me.jadpo hidden
+use accounts/types { ServiceView }
+use accounts/queries { this_service }
+
+/// What another app of the installation reads of itself.
+routes Me {
+    prefix: /me
+
+    /// The calling app, as this one knows it.
+    GET / {
+        output: ServiceView
+        run: this_service(current_principal.service)
+    }
+}
+```
+
 Here a request the `orders` app signs in with its key continues the trace
-it names; a partner's, signed in as another service, is linked. A list
-with no services signing in with a key, or anything but text in it, is
-[`telemetry.settings_invalid`](../errors/telemetry.settings_invalid.md).
-With no `trusted_callers:`, and with no `telemetry:` section, every
-caller's trace is linked.
+it names; a partner's, signed in as another service, is linked. With no
+`trusted_callers:`, and with no `telemetry:` section, every caller's
+trace is linked.
 
 Every one of these headers is the caller's word, so each is read only
 when it comes as one line of at most 256 bytes in its own format: a
@@ -3039,9 +3108,204 @@ and a provider's are, as 1 to 128 visible characters with no spaces.
 Anything else, two lines of one header among it, is refused and never
 stored; the request is answered as if it hadn't been sent.
 
-Jadpo's own calls don't send a `traceparent` yet, so a trace continues
-from a caller that sends one, not yet from one Jadpo app's call to
-another.
+#### Jadpo's own calls to the apps it trusts
+
+A connection's name in `trusted_callers:` marks another app of the
+installation too, the one that connection calls. Each call through it
+sends `traceparent`, naming the call's own span, so the app it calls
+continues the trace beneath it once it trusts the caller in turn. One
+list says both: which apps' calls this app continues, and which apps it
+calls with its trace.
+
+Here the `orders` app calls the app above, `invoicing`, through a
+package made from its API ([Packages from other Jadpo apps](11-integrations.md#packages-from-other-jadpo-apps)),
+signed in with the key `invoicing` gave it. Each list names the other
+app, so an `orders` request's trace continues through `invoicing` as one
+trace:
+
+```jadpo check project=trace-orders file=app.jadpo
+application {
+    connections: {
+        invoicing: {
+            package: Invoicing.v1
+            domains: [ordering]
+            host: config.invoicing_url
+            credential: config.invoicing_service_key
+        }
+    }
+    telemetry: {
+        trusted_callers: ["invoicing"]
+    }
+}
+```
+
+```jadpo check project=trace-orders file=config.jadpo hidden
+config {
+    /// The key the invoicing app gave this one.
+    invoicing_service_key: Text {
+        secret: true
+    }
+    /// Where the invoicing app's API is.
+    invoicing_url: Url
+}
+```
+
+```jadpo check project=trace-orders file=policy.jadpo hidden
+use ordering
+
+policy {
+    actions: {
+        ordering.check_account: [Access.public]
+    }
+}
+```
+
+```jadpo check project=trace-orders file=domains/ordering/failures/account_missing.jadpo hidden
+/// The invoicing app doesn't know this one.
+type AccountMissing = Failure {
+    kind: FailureKind.not_found
+}
+```
+
+```jadpo check project=trace-orders file=domains/ordering/actions/check_account.jadpo hidden
+use app { invoicing }
+use ordering/failures { AccountMissing }
+
+/// Asks the invoicing app whether it knows this one.
+action check_account() fails AccountMissing -> Unit {
+    attempt invoicing.me.list() {
+        service_not_found: AccountMissing
+    }
+}
+```
+
+```jadpo check project=trace-orders file=domains/ordering/routes/account_checks.jadpo hidden
+use ordering/actions { check_account }
+
+/// Checks this app is known where it is billed.
+routes AccountChecks {
+    prefix: /account-checks
+
+    /// Asks the invoicing app what it knows of this one.
+    POST / {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: check_account()
+    }
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/package.jadpo hidden
+/// invoicing, imported from its OpenAPI document.
+package Invoicing.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/provider.jadpo hidden
+/// How invoicing is reached and called.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.bearer
+    error_code: "error.code"
+    imported: {
+        file: "../invoicing"
+        digest: "sha256:fcea4fc63b72d7cd6727a98d2146845736b5277f2661d6edb9f213073741183c"
+    }
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/resources/me.jadpo hidden
+/// What another app of the installation reads of itself.
+public resource me {
+    /// The calling app, as this one knows it.
+    list: {
+        method: HttpMethod.get
+        path: "/me"
+        output: ServiceView
+        changes: false
+        failures: [ServiceNotFound]
+        source: PackageSource.imported
+    }
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/types/service_view.jadpo hidden
+/// What another app reads of itself.
+public type ServiceView = Object {
+    name: Text {
+        min_length: 1
+        max_length: 100
+    }
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/failures/service_not_found.jadpo hidden
+public type ServiceNotFound = Failure {
+    kind: FailureKind.not_found
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/surface.jadpo_record hidden
+// Generated by Jadpo from this package's code; update it with `jadpo package check`, never by hand.
+record surface 1
+
+package Invoicing.v1
+    /// invoicing, imported from its OpenAPI document.
+    file package.jadpo
+    kind provider
+    version 1.0.0
+    licence proprietary
+    jadpo 1.0
+
+provider
+    /// How invoicing is reached and called.
+    file provider.jadpo
+    protocol json_http
+    credential bearer
+
+operation me.list
+    /// The calling app, as this one knows it.
+    file resources/me.jadpo
+    request GET /me
+    output ServiceView
+    fails ServiceNotFound
+    source imported
+
+type ServiceView = Object
+    /// What another app reads of itself.
+    file types/service_view.jadpo
+    name: Text { min_length: 1, max_length: 100 }
+
+failure ServiceNotFound
+    file failures/service_not_found.jadpo
+    kind not_found
+    code service_not_found
+```
+
+```jadpo check project=trace-orders file=jadpo.lock hidden
+// Generated by Jadpo from the installed packages; update it with `jadpo package add`, `update` or `remove`, never by hand.
+record lock 1
+
+package Invoicing.v1 version 1.0.0 app ../invoicing digest sha256:be8c519edc889942b94ec81ea74c7c69ebcf5217dc77aefd30bf5328f4175929
+```
+
+- **Only to an app you trust.** A provider's connection isn't named in
+  `trusted_callers:`, so a call to Stripe carries no trace context, and
+  a model's call through `ai` never does. Its span is recorded as every
+  call's is, with its timing, status, failure and the provider's request
+  ID, but nothing about your trace leaves.
+- **`traceparent` alone.** `tracestate` is never sent, since what other
+  vendors keep in it isn't Jadpo's to pass on. The header names the
+  call's span in the trace of the work that made it: the request's own,
+  which continues its caller's only when that caller is trusted, or a
+  subscriber's or a schedule's run.
+
+A name in `trusted_callers:` is a service's `subject:` or a connection's
+name. In an app no service signs in to, each must name a connection; one
+that names neither, or anything but text in the list, is
+[`telemetry.settings_invalid`](../errors/telemetry.settings_invalid.md).
 
 ### Custom metrics
 
@@ -8758,7 +9022,7 @@ The errors this page describes are built with the feature they belong to.
 | Bot protection | Built: the `bot_check` capability through a package's `provides/bot_check.jadpo`, its score against the connection's threshold included; `application { bot_check: }`, a route's `bot_check: true`, and Jadpo's own magic-link and data requests, checked from `X-Bot-Check` before anything runs, within the deadline; `bot_check_failed`; failing closed, or letting requests through with `pass_when_unreachable: true` and its acceptance, listed in the approval report; the local driver in `jadpo dev` and tests, with `fakes: { bot_check: }`, interpreted and compiled ([Bot protection](#bot-protection)). Jadpo's packages for Cloudflare Turnstile (`Turnstile.v0`), hCaptcha (`Hcaptcha.v1`) and Google reCAPTCHA (`Recaptcha.v1`), each sending its secret in the request body through `CredentialScheme.form_field` and passing `bot_check`'s conformance suite ([Jadpo's bot-check packages](#jadpos-bot-check-packages)). |
 | The bot-check packages on the registry | Not built yet: `@jadpo/turnstile`, `@jadpo/hcaptcha` and `@jadpo/recaptcha`; the three packages are held with Jadpo's tests, which run them against a server of their own, until each has a repository of its own under jadpo-dev, as Jadpo's other packages have. |
 | Outgoing webhooks | Built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on each entity whose `webhooks:` lists them, the records of any number of entities each receiving only their own events, each address with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). |
-| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, and from a Worker's cron, which tests run under workerd; schedule runs and deliveries as spans of their own, with their durations, failures and lateness, the tick's metrics of skipped ticks, the queue of deliveries waiting and unfinished records, and the alerts' log events, natively and from a Worker; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
+| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, and from a Worker's cron, which tests run under workerd; schedule runs and deliveries as spans of their own, with their durations, failures and lateness, the tick's metrics of skipped ticks, the queue of deliveries waiting and unfinished records, and the alerts' log events, natively and from a Worker; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). A `traceparent` on each call through a connection `trusted_callers:` names, naming the call's span, so one Jadpo app's request continues as one trace through another that trusts it, and none to any other provider ([Jadpo's own calls to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts)). Not built yet: telemetry in the developer console. |
 | Path IDs | Built: each request a route or a webhook answers carries its `path` and `path_key`, on its root span, its duration's metric, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)); path coverage and production path counts in `jadpo test`, and production counts and query cost in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |
 | Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through the command line's JSON. |
 

@@ -2700,6 +2700,7 @@ mod tests {
             credential_header: None,
             credential_field: None,
             request_id_header: None,
+            trace_context: false,
             headers: Vec::new(),
             protocol: Protocol::JsonHttp,
             aws: None,
