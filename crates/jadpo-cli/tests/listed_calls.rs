@@ -12,7 +12,11 @@
 //! key it was first sent with, and one whose commit stood isn't sent
 //! again. Members the provider adds, removes or takes off its list as
 //! they are sent never make a member be sent twice or passed over, and
-//! the run carries on; a page that lists one twice ends it `failed`.
+//! the run carries on; a member started and not committed is finished
+//! first, from the page or, once the provider no longer lists it, from
+//! the copy the run kept as its first call started, a call with no key
+//! never sent again but `outcome_unknown`. A page that lists one member
+//! twice ends the run `failed`.
 //!
 //! The server is the one `JADPO_TEST_DATABASE_URL` names or one started
 //! from the machine's PostgreSQL tools; `JADPO_SKIP_POSTGRES=1` skips them.
@@ -35,8 +39,9 @@ use jadpo_test::host::Harness;
 use crate::support::fake_provider::{FakeProvider, Request};
 
 /// The club's package, at `sandbox`, and a club domain whose run sends each
-/// member a welcome pack and keeps it.
-fn files(sandbox: &str) -> Vec<(&'static str, String)> {
+/// member a welcome pack and keeps it: under an idempotency key when
+/// `keyed`, with none otherwise.
+fn files(sandbox: &str, keyed: bool) -> Vec<(&'static str, String)> {
     vec![
         (
             "app.jadpo",
@@ -101,19 +106,20 @@ provider {{
         ),
         (
             "shared/providers/acme_clubs/v1/resources/welcome_packs.jadpo",
-            r#"public resource welcome_packs {
-    create: {
+            format!(
+                r#"public resource welcome_packs {{
+    create: {{
         method: HttpMethod.post
         path: "/v1/welcome-packs"
         input: WelcomePackAsked
         output: WelcomePack
         changes: true
-        idempotent: true
-        source: PackageSource.written
-    }
-}
-"#
-            .to_string(),
+{keyed}        source: PackageSource.written
+    }}
+}}
+"#,
+                keyed = if keyed { "        idempotent: true\n" } else { "" }
+            ),
         ),
         (
             "shared/providers/acme_clubs/v1/types/member_id.jadpo",
@@ -213,9 +219,9 @@ fn jadpo(root: &Path, args: &[&str]) -> jadpo_cli::Output {
 }
 
 /// Writes the project at `root` and its first migration.
-fn project(root: &Path, sandbox: &str) {
+fn project(root: &Path, sandbox: &str, keyed: bool) {
     let _ = std::fs::remove_dir_all(root);
-    for (path, text) in files(sandbox) {
+    for (path, text) in files(sandbox, keyed) {
         let path = root.join(path);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("folders");
         std::fs::write(path, text).expect("write");
@@ -395,8 +401,13 @@ struct Loaded {
 }
 
 fn load(name: &str, provider: &FakeProvider) -> Option<Loaded> {
+    load_as(name, provider, true)
+}
+
+/// [`load`], its welcome packs sent with no key unless `keyed`.
+fn load_as(name: &str, provider: &FakeProvider, keyed: bool) -> Option<Loaded> {
     let root = root(name);
-    project(&root, &provider.url);
+    project(&root, &provider.url, keyed);
     if !jadpo_test::live() {
         return None;
     }
@@ -794,7 +805,8 @@ fn a_page_changed_between_crash_and_resume_does_no_member_twice() {
     // A member joins at the front: by position the run would take `m-1`
     // for `m-2`.
     club.first_page(vec!["m-0", "m-1", "m-2", "m-3", "m-4"]);
-    // `m-0`, then `m-2` again, whose commit stands as its runner dies.
+    // `m-2` again first, the member started and not committed, then
+    // `m-0`, whose commit stands as its runner dies.
     let ran = stand.resume(Some(Crash::After(2)));
     assert!(matches!(ran, Ran::Paused(_)), "{ran:?}");
     assert_eq!(stand.kept(), running(3));
@@ -804,7 +816,7 @@ fn a_page_changed_between_crash_and_resume_does_no_member_twice() {
     let sent = sent(&provider);
     assert_eq!(
         members(&sent),
-        ["m-1", "m-2", "m-0", "m-2", "m-3", "m-4", "m-5"]
+        ["m-1", "m-2", "m-2", "m-0", "m-3", "m-4", "m-5"]
     );
     keyed_by_member(&sent);
     assert_eq!(
@@ -855,6 +867,84 @@ fn a_consuming_walk_taken_up_mid_page_does_each_member_once() {
         welcomes(&["m-1", "m-2", "m-3", "m-4", "m-5"])
     );
     assert_eq!(stand.kept(), ended("finished", 5));
+}
+
+/// A consuming walk whose item's own call takes it off the list, its
+/// runner dying after that call and before its commit: the page asked for
+/// again no longer lists it, and the run finishes it from the copy kept
+/// as its first call started, sending the call again under the key it was
+/// first sent with, so its writes land and nothing is lost.
+#[test]
+fn an_item_its_own_call_took_off_the_list_is_finished_from_its_copy() {
+    let provider = FakeProvider::start();
+    let Some(loaded) = load("taken", &provider) else {
+        return;
+    };
+    Club::serve_taking(&provider, vec![vec!["m-1", "m-2", "m-3"]]);
+    let stand = Stand::new(&loaded);
+    // `m-2`'s pack is sent, taking it off the list, and its commit dies.
+    let ran = stand.start(Some(Crash::Before(2)));
+    assert!(matches!(ran, Ran::Paused(_)), "{ran:?}");
+    assert_eq!(stand.kept(), running(1));
+    assert_eq!(stand.welcomed(), welcomes(&["m-1"]));
+    assert_eq!(stand.resume(None), Ran::Finished);
+    let sent = sent(&provider);
+    assert_eq!(members(&sent), ["m-1", "m-2", "m-2", "m-3"]);
+    keyed_by_member(&sent);
+    assert_eq!(asked(&provider), [None, None]);
+    assert_eq!(stand.welcomed(), welcomes(&["m-1", "m-2", "m-3"]));
+    assert_eq!(stand.kept(), ended("finished", 3));
+}
+
+/// The same with a pack sent under no key: sent again, it could be sent
+/// twice, so the member's call is never sent again blindly. It is the
+/// item's problem, `outcome_unknown`, for an operator, and the run goes on.
+#[test]
+fn a_keyless_call_of_an_item_started_before_is_outcome_unknown() {
+    let provider = FakeProvider::start();
+    let Some(loaded) = load_as("keyless", &provider, false) else {
+        return;
+    };
+    Club::serve_taking(&provider, vec![vec!["m-1", "m-2", "m-3"]]);
+    let stand = Stand::new(&loaded);
+    let ran = stand.start(Some(Crash::Before(2)));
+    assert!(matches!(ran, Ran::Paused(_)), "{ran:?}");
+    assert_eq!(stand.resume(None), Ran::Finished);
+    let requests = provider.requests();
+    let posts: Vec<&Request> = requests
+        .iter()
+        .filter(|request| request.method == "POST")
+        .collect();
+    assert_eq!(
+        posts
+            .iter()
+            .map(|request| request.json()["member"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string())
+            .collect::<Vec<_>>(),
+        ["m-1", "m-2", "m-3"],
+        "`m-2`'s pack sent once"
+    );
+    assert!(
+        posts
+            .iter()
+            .all(|request| request.header("idempotency-key").is_none()),
+        "no pack sent under a key"
+    );
+    assert_eq!(stand.welcomed(), welcomes(&["m-1", "m-3"]));
+    assert_eq!(
+        stand.kept(),
+        vec![
+            SqlValue::Text("finished".into()),
+            SqlValue::Int4(3),
+            SqlValue::Int4(1),
+        ]
+    );
+    assert_eq!(
+        once(&loaded.url, "SELECT \"rule\" FROM \"jadpo_batch_problems\""),
+        [vec![SqlValue::Text("outcome_unknown".into())]]
+    );
 }
 
 /// A page that lists one member twice ends the run `failed` before any

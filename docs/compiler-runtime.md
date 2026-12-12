@@ -6331,15 +6331,24 @@ by `jadpo_value::standard::from` (the checker holds the item type to a
 required `id` of text, a whole number or a `Uuid`,
 `Checked::unkeyed_lists` keeping a list without one for
 `file_run_problems`, which knows whether `each:` calls out). The run's
-position is the JSON pair of the cursor the page in hand was asked with
-and the `id`s of its items done so far, `[cursor, [id, ...]]`; each
-item's calls are keyed `id <id>`. The item is the page's first whose
-`id` isn't among those done (`listed::left`), and once none other is
-left its commit moves the position to the next page's cursor with no
-`id`s, or sets `read_all`. A runner that doesn't hold the page asks for
-it again and does what is left of it the same way, so an item that has
-gone is never looked for; a page with an item lacking its `id`, or one
-`id` twice, ends the run `failed`. Such an item's commit is `Step::Item`,
+position is the JSON triple of the cursor the page in hand was asked
+with, the `id`s of its items done so far and the item started and not
+committed, `[cursor, [id, ...], started]`; each item's calls are keyed
+`id <id>`. The item is the started one if there is one, from the page
+while it lists it and otherwise from its copy, read by the item type's
+JSON codec (`Listed::item`); else the page's first whose `id` isn't
+among those done (`listed::left`). A new item's first outside call
+writes `started`, its `id` and its copy as that codec writes it, in a
+statement of its own held to the position the item was read at
+(`ctx::ItemStart`, from `outside::exchange`), and the item's commit is
+then held to that position. An item started before writes nothing, and
+the same seam refuses its changing calls with no key
+(`Repeat::Unkeyed`) as `outcome_unknown` without sending them. Once no
+other item is left, the commit moves the position to the next page's
+cursor with no `id`s, or sets `read_all`. A runner that doesn't hold the
+page asks for it again and does what is left of it the same way; a page
+with an item lacking its `id`, or one `id` twice, ends the run
+`failed`. Such an item's commit is `Step::Item`,
 which a test's runner, stopping after a page (`run_a_batch`), doesn't
 count, so a page's scripted answer is asked for once. The plan adds
 `item by id` to such a run's shape, so a deploy that makes `each:` start

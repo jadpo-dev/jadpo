@@ -1435,31 +1435,39 @@ outside calls over items with no such field is
   list in the meantime never shifts what is done, so no item is done
   twice and none still on the page is passed over. An item that has gone
   is simply not there to do, and the run carries on.
+- **An item started and not committed** is finished first. As an
+  item's first outside call starts, the run keeps a copy of it, its `id`
+  and what `each:`'s action is given, with its place, in a statement of
+  its own, as it keeps the values it saves; the item's commit clears it.
+  A run taken up after a crash does that item from the page while the
+  page lists it, and from its copy once the provider no longer does, as
+  when its own call took it off the list. Its calls with keys go out
+  again under the keys they were first sent with. A changing call with
+  no key may have acted, so it is never sent again: it is
+  `outcome_unknown`, the item's problem, for an operator. No item is
+  lost and none is sent twice.
 - **A page that lists one `id` twice** ends the run `failed`, since its
   place and its keys couldn't tell the two items apart.
 
 A consuming walk, whose items leave the list as they are done (a list
 of what is still to send, say), is taken up partway through a page the
-same way: the page asked for again lists only what is left. Two things
-follow from the provider, not the run:
-
-- **A provider that pages by offset** (`page=2`, `offset=50`) can pass
-  items over in a consuming walk: each item that leaves moves later ones
-  onto pages the run has already read past. Jadpo can't tell an offset
-  from a cursor, so it can't prevent this. Walk such a list by a cursor
-  where the provider offers one, or start the walk again from the first
-  page until the list is empty.
-- **An item whose own call takes it off the list**, and whose commit is
-  lost to a crash after that call, isn't on the page asked for again.
-  The run doesn't do it again, so its writes aren't made, though its
-  call went through.
+same way: the page asked for again lists only what is left, and an item
+started and not committed is finished from its copy. One thing follows
+from the provider, not the run. A provider that pages by offset
+(`page=2`, `offset=50`) can pass items over in a consuming walk: each
+item that leaves moves later ones onto pages the run has already read
+past. Jadpo can't tell an offset from a cursor, so it can't prevent
+this. Walk such a list by a cursor where the provider offers one, or
+start the walk again from the first page until the list is empty.
 
 A `finished:` whose action makes outside calls runs the same way: its
 calls are keyed from the run, and the run's end commits with its writes.
 
 An unkeyed call that may have acted (`outcome_unknown`) is the item's
-problem, and is never sent again. One lost with its runner waits for the
-step record that several changing calls keep, as a subscriber's does
+problem, and is never sent again. For an item of a provider's list, one
+lost with its runner is `outcome_unknown` too, as above. For a query's
+or a file's item, it waits for the step record that several changing
+calls keep, as a subscriber's does
 ([Several changing calls in one action](#several-changing-calls-in-one-action)).
 
 ### Who runs it

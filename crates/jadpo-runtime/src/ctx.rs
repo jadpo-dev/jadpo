@@ -59,6 +59,34 @@ pub enum SessionEffect {
     End,
 }
 
+/// The start of a batch item of a provider's list whose `each:` action
+/// makes outside calls (area 12, "Items that make outside calls"; chunk
+/// J6): the run's place with a copy of the item in it, written in a
+/// statement of its own before the item's first outside call goes out, so
+/// a run taken up after a crash finishes the item from its copy when the
+/// provider no longer lists it.
+#[derive(Clone, Debug)]
+pub(crate) struct ItemStart {
+    /// The store the run is kept in.
+    pub store: String,
+    /// The run's id.
+    pub run: SqlValue,
+    /// The run's place as the item was read, which the write is held to.
+    pub from: Option<String>,
+    /// The place with the item's copy in it.
+    pub to: String,
+    /// It has been written, by this runner or, for an item started
+    /// before, by the one before it.
+    pub written: bool,
+    /// The item was started before, by a runner that may have sent its
+    /// calls: a changing call with no key isn't sent again.
+    pub resumed: bool,
+}
+
+/// Marks a batch item started: the run's place, held to where it was as
+/// the item was read, given the item's copy.
+const ITEM_STARTED: &str = "UPDATE \"jadpo_batch_runs\" SET \"position\" = $2 WHERE \"id\" = $1 AND \"state\" = 'running' AND \"position\" IS NOT DISTINCT FROM $3 RETURNING \"id\"";
+
 /// Why a sign-in was refused (area 8, "Events"; chunk 7.3b4), which the
 /// log keeps while the person sees only the refusal's own failure: a
 /// `SignInRefusal`'s name, and for `refused_by_app` the failure the
@@ -333,6 +361,10 @@ pub struct Ctx<'p> {
     /// per record"; chunk 7.5b). `None` for anything else, which keeps no
     /// record of its steps.
     resumable: Option<i64>,
+    /// The start of the batch item it runs, an item of a provider's list
+    /// whose `each:` action makes outside calls (area 12, "Items that make
+    /// outside calls"; chunk J6): written before its first outside call.
+    item_start: Option<ItemStart>,
     /// The record of the steps of the action its outermost boundary runs,
     /// while that is open (chunk 7.5b).
     record: Option<crate::steps::Record>,
@@ -454,6 +486,7 @@ impl<'p> Ctx<'p> {
             request_id: None,
             standalone_calls: false,
             resumable: None,
+            item_start: None,
             record: None,
             through: Vec::new(),
             acting_for: Vec::new(),
@@ -609,6 +642,49 @@ impl<'p> Ctx<'p> {
             scope: scope.into(),
             key: key.into(),
         });
+    }
+
+    /// Gives the batch item it runs its start, or takes it away (chunk
+    /// J6), giving back what it had: written before its first outside
+    /// call unless it was already.
+    pub(crate) fn set_item_start(&mut self, start: Option<ItemStart>) -> Option<ItemStart> {
+        std::mem::replace(&mut self.item_start, start)
+    }
+
+    /// Whether a changing call with no key must not go out: the batch item
+    /// it runs was started before and may have sent it, so sending it again
+    /// could act twice (area 12, "Items that make outside calls").
+    pub(crate) fn unkeyed_in_doubt(&self) -> bool {
+        self.item_start.as_ref().is_some_and(|start| start.resumed)
+    }
+
+    /// Writes the start of the batch item it runs, once, before its first
+    /// outside call goes out, in a statement of its own: its copy kept
+    /// with the run's place. `Err` when it couldn't be, the store
+    /// unreachable or the run's place not where the item was read.
+    pub(crate) async fn item_starting(&mut self) -> Result<(), ()> {
+        let host = self.host();
+        let Some(start) = self.item_start.as_mut().filter(|start| !start.written) else {
+            return Ok(());
+        };
+        let Some(database) = host.database(&start.store) else {
+            return Err(());
+        };
+        let params = [
+            start.run.clone(),
+            SqlValue::Text(start.to.clone()),
+            start
+                .from
+                .clone()
+                .map_or(SqlValue::Null(SqlType::Text), SqlValue::Text),
+        ];
+        match database.query_once(ITEM_STARTED, &params).await {
+            Ok(rows) if !rows.is_empty() => {
+                start.written = true;
+                Ok(())
+            }
+            _ => Err(()),
+        }
     }
 
     /// Puts `key` in place of the scope and key its provider calls' keys

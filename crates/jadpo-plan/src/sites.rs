@@ -531,10 +531,22 @@ impl Decoder<'_> {
                 }
             }
             shape.push(')');
+            // Its page's item type, `T` of `Page<T>`, which a calling
+            // item's copy is kept in (chunk J6).
+            let item = match &from.ty {
+                TypeRef::Std(name, of) if name == "Page" && of.len() == 1 => {
+                    of.first().and_then(|ty| match self.json_type(ty.clone()) {
+                        Decoded::Json(number) => Some(number),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            };
             listed = Some(jadpo_std::batch::Listed {
                 called: (self.called)(connection, operation),
                 operation: format!("{connection}.{operation}"),
                 cursor,
+                item,
             });
         }
         // A file helper's file, saved with the run first.

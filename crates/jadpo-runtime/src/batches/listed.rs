@@ -184,29 +184,45 @@ pub(crate) struct InHand {
 
 /// The place a run over a provider's list whose items make calls keeps
 /// (chunk J6), from its row's position: the cursor the page in hand was
-/// asked with, and the `id`s of its items done so far, in the order they
-/// were done. A run that hasn't asked for a page yet has neither. Kept as
-/// the JSON pair `[cursor, [id, ...]]`, the cursor `null` for the first
-/// page; the `id`s are cleared as the run moves to the next page, so the
-/// row keeps at most a page's worth.
-fn place_of(position: Option<&str>) -> Result<(Option<String>, Vec<String>), String> {
+/// asked with, the `id`s of its items done so far, in the order they were
+/// done, and the item started and not yet committed, if one is. A run that
+/// hasn't asked for a page yet has none of them. Kept as the JSON triple
+/// `[cursor, [id, ...], started]`, the cursor `null` for the first page;
+/// the `id`s are cleared as the run moves to the next page, so the row
+/// keeps at most a page's worth.
+#[derive(Debug, Default)]
+struct Place {
+    cursor: Option<String>,
+    done: Vec<String>,
+    started: Option<Started>,
+}
+
+/// An item started and not yet committed: its `id`, and its copy as its
+/// type's JSON codec writes it, as the run's saved values are kept.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Started {
+    id: String,
+    item: String,
+}
+
+/// The [`Place`] a run's row keeps, from its position.
+fn place_of(position: Option<&str>) -> Result<Place, String> {
     let Some(text) = position else {
-        return Ok((None, Vec::new()));
+        return Ok(Place::default());
     };
-    serde_json::from_str::<(Option<String>, Vec<String>)>(text)
+    serde_json::from_str::<(Option<String>, Vec<String>, Option<Started>)>(text)
+        .map(|(cursor, done, started)| Place {
+            cursor,
+            done,
+            started,
+        })
         .map_err(|_| "its place in the list isn't one this release reads".to_string())
 }
 
-/// The position a run's row keeps for `cursor` and `done`, as
+/// The position a run's row keeps for `cursor`, `done` and `started`, as
 /// [`place_of`] reads it.
-fn place(cursor: Option<&str>, done: &[String]) -> String {
-    serde_json::Value::Array(vec![
-        cursor.map_or(serde_json::Value::Null, |cursor| cursor.into()),
-        done.iter()
-            .map(|id| serde_json::Value::from(id.as_str()))
-            .collect(),
-    ])
-    .to_string()
+fn place(cursor: Option<&str>, done: &[String], started: Option<&Started>) -> String {
+    serde_json::to_string(&(cursor, done, started)).unwrap_or_default()
 }
 
 /// An item's `id`, the provider's own ID for it, as text: what keys its
@@ -279,11 +295,15 @@ async fn asked(
 ///
 /// The run's place is read on its own, locking nothing, and the page it
 /// names asked for unless this runner holds it, `in_hand`. The item is the
-/// page's first whose `id` isn't among those done. Its calls are keyed
-/// from the run and its `id`, and its writes commit with the run's next
-/// place: the same page with this item done too, or, once no other item
-/// of the page is left, the next page's cursor with none of it done, or
-/// every item done.
+/// one started and not yet committed, if there is one: from the page while
+/// it lists it, otherwise from its copy. Otherwise it is the page's first
+/// whose `id` isn't among those done, and its first outside call writes
+/// its start, its copy kept with the run's place ([`crate::ctx::ItemStart`]).
+/// Its calls are keyed from the run and its `id`; an item started before
+/// sends no changing call with no key again. Its writes commit with the
+/// run's next place: the same page with this item done too, or, once no
+/// other item of the page is left, the next page's cursor with none of it
+/// done, or every item done.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn item(
     executor: &dyn Executor,
@@ -317,7 +337,14 @@ pub(super) async fn item(
     let Some(each) = plan.each.action() else {
         return Step::Ended(Ran::Failed("a run with no action to call".into()));
     };
-    let (cursor, done) = match place_of(held.position.as_deref()) {
+    let Some(codec) = listed.item else {
+        return failed(ctx, start, "its items have no type it can keep").await;
+    };
+    let Place {
+        cursor,
+        mut done,
+        started,
+    } = match place_of(held.position.as_deref()) {
         Ok(place) => place,
         Err(why) => return failed(ctx, start, &why).await,
     };
@@ -329,6 +356,49 @@ pub(super) async fn item(
         },
     };
     let left = left(&page, &done);
+    // The item to do: the one started before, wherever it is now, and
+    // otherwise the page's first not done.
+    let started = started.filter(|started| !done.contains(&started.id));
+    let chosen: Option<(Value, String, bool)> = match &started {
+        Some(started) => match page.ids.iter().position(|own| *own == started.id) {
+            Some(at) => page
+                .items
+                .get(at)
+                .map(|item| (item.clone(), started.id.clone(), true)),
+            None => match batches.json.read(codec, &started.item) {
+                Ok(item) => Some((item, started.id.clone(), true)),
+                Err(_) => {
+                    let why = "the item it started is no longer one this release reads";
+                    return failed(ctx, start, why).await;
+                }
+            },
+        },
+        None => left.first().and_then(|&at| {
+            Some((
+                page.items.get(at)?.clone(),
+                page.ids.get(at)?.clone(),
+                false,
+            ))
+        }),
+    };
+    // Before its first outside call, a new item's copy is kept with the
+    // run's place; an item started before has its copy kept already.
+    let mut started_at = None;
+    if let Some((item, own_id, false)) = &chosen {
+        match batches.json.write(codec, item) {
+            Ok(SqlValue::Json(text)) => {
+                let copy = Started {
+                    id: own_id.clone(),
+                    item: text,
+                };
+                started_at = Some(place(cursor.as_deref(), &done, Some(&copy)));
+            }
+            _ => {
+                let why = "it couldn't keep a copy of an item it was starting";
+                return failed(ctx, start, why).await;
+            }
+        }
+    }
     let open = match Batch::open_for_calls(ctx, &plan.store, plan.isolation, saved.system) {
         Ok(open) => open,
         Err(error) => {
@@ -341,7 +411,7 @@ pub(super) async fn item(
     // page, every item done, the run kept where it got to.
     let onward = |last: String| match &page.next {
         Some(next) => Next {
-            position: Some(place(Some(next), &[])),
+            position: Some(place(Some(next), &[], None)),
             read_all: false,
             total: Total::Kept,
         },
@@ -353,11 +423,11 @@ pub(super) async fn item(
     };
     // Nothing of the page left to do: an empty page, or one whose items
     // not done have gone. On to the page after it.
-    let Some((item, own_id)) = left
-        .first()
-        .and_then(|&at| page.items.get(at).zip(page.ids.get(at)))
-    else {
-        let last = held.position.clone().unwrap_or_else(|| place(None, &[]));
+    let Some((item, own_id, resumed)) = chosen else {
+        let last = held
+            .position
+            .clone()
+            .unwrap_or_else(|| place(None, &[], None));
         return calling::committed(
             open,
             plan,
@@ -369,10 +439,20 @@ pub(super) async fn item(
         )
         .await;
     };
-    let finishes_page = left.len() == 1;
-    let mut done = done;
+    let finishes_page = !left
+        .iter()
+        .any(|&at| page.ids.get(at).is_some_and(|other| *other != own_id));
+    let mut open = open;
+    open.ctx().set_item_start(Some(crate::ctx::ItemStart {
+        store: plan.store.clone(),
+        run: id.clone(),
+        from: held.position.clone(),
+        to: started_at.clone().unwrap_or_default(),
+        written: resumed,
+        resumed,
+    }));
     done.push(own_id.clone());
-    let done_here = place(cursor.as_deref(), &done);
+    let done_here = place(cursor.as_deref(), &done, None);
     let next = if finishes_page {
         onward(done_here)
     } else {
@@ -382,18 +462,28 @@ pub(super) async fn item(
             total: Total::Kept,
         }
     };
-    let mut open = open;
-    let args = arguments(&each.args, item, saved.values);
+    let args = arguments(&each.args, &item, saved.values);
     // Its calls are keyed from the run and its own `id`, by which a run
-    // taken up again knows it, wherever it has moved on the page.
+    // taken up again knows it, wherever it has moved on the page or
+    // whether or not the page still lists it.
     open.ctx()
         .set_call_key(calling::SCOPE, calling::key(start, &format!("id {own_id}")));
     let ran = calling::run(executor, &mut open, each.callable, args).await;
+    // The run's place is where the item's start left it, once written.
+    let wrote = open
+        .ctx()
+        .set_item_start(None)
+        .is_some_and(|start| start.written && !start.resumed);
+    let held_at = if wrote {
+        started_at
+    } else {
+        held.position.clone()
+    };
     let stepped = calling::committed(
         open,
         plan,
         &id,
-        held.position.as_deref(),
+        held_at.as_deref(),
         Some((ran, None)),
         next,
         (now, lease_until),
