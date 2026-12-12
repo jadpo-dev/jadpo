@@ -490,6 +490,7 @@ mod tests {
             event_type: "type".into(),
             occurred_at: None,
             request_id_header: None,
+            trace_context: false,
             store: "main".into(),
             events: Vec::new(),
         }

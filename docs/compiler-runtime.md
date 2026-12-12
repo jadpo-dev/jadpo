@@ -3488,6 +3488,17 @@ and `outside::send` moves it onto the call's span (`Span::request_id`).
 Both executors go through the one component, so neither does anything
 of its own.
 
+**Trace context on Jadpo's own calls** (area 16, "Jadpo's own calls to
+the apps it trusts"; chunk O8). The plan marks a package connection
+`ConnectionPlan::trace_context` when `trusted_callers:` names it, and
+`outside::Sending::provider` carries the mark to `outside::send`, which,
+with the work's trace on `Ctx`, draws a span id for the call's span,
+keeps it there (`Span::sent_as`) and sends `traceparent` naming it on a
+copy of the request; no other call, an `ai` call's among them, carries
+one, and `tracestate` is never sent. `telemetry::otlp::traces` sends
+that span under the id it was named by, so the called app's spans nest
+beneath it.
+
 **The manifest protocol** (area 16, "The manifest protocol"; chunk O3).
 `jadpo_graph::manifest::build_manifest` is the build manifest's view for
 one deployable, the nodes `Reached::callables` holds that have a place,

@@ -674,17 +674,7 @@ work below (Richard, 2026-11-08).
     - [x] **O5 What a backup service reads**: area 15, "What a backup service reads" and "What a restore needs", and its notes; area 19, "Encrypted fields"; area 14, "Starting".
     - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
     - [x] **O7 Background work in telemetry**: area 16, "What is sent" and its notes, "Background work in telemetry, as built"; area 12, "Watching schedules" and "How a delivery runs"; compiler-runtime §2.6, "Background work in telemetry".
-    - [ ] **O8 Trace context on Jadpo's own calls** `opus · high`
-      **needs a maintainer** to decide which calls carry it: area 16, "Trace
-      context and request IDs from outside"; area 11, "How provider calls
-      are made". A `traceparent` on Jadpo's own outgoing calls, so one Jadpo
-      app's call continues in another that trusts it. Done when a trace
-      crosses two example apps.
-      Recommended: every call through the one HTTP component sends
-      `traceparent` for its span, as W3C Trace Context advises, since it
-      carries only random IDs; a Jadpo app continues it only from callers
-      its `trusted_callers:` lists, as now.
-      Rows: area 16, "The `telemetry:` section".
+    - [x] **O8 Trace context on Jadpo's own calls**: area 16, "Jadpo's own calls to the apps it trusts" and its notes' decisions of 2026-12-12; area 11, "How provider calls are made"; compiler-runtime §2.6, "Trace context on Jadpo's own calls".
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
     - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".
