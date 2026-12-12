@@ -439,6 +439,10 @@ rules! {
         "A write's `conflict:` block names something that isn't a unique rule, a reference or a transition";
     DATA_CONFLICT_UNMAPPED: "data.conflict_unmapped", area 6, Error, Agent,
         "A write could be refused by a unique rule or a reference, and its `conflict:` block doesn't say which failure the caller gets then";
+    DATA_D1_UNSUPPORTED: "data.d1_unsupported", area 5, Error, Human,
+        "A query or a write of a store on D1 needs a statement SQLite has no form of";
+    DATA_D1_WRITE_ORDER: "data.d1_write_order", area 5, Error, Agent,
+        "An action on D1 reads after a write, uses what an earlier write gave back, or carries on after a write is refused";
     DATA_DUPLICATE_RULE: "data.duplicate_rule", area 5, Error, Agent,
         "A unique rule or an index covers the same fields as another, or an index gives one of its settings twice";
     DATA_ENCRYPTED_FIELD_INVALID: "data.encrypted_field_invalid", area 15, Error, Agent,

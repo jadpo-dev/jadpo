@@ -1176,10 +1176,17 @@ async fn run(
             transaction.variants(&at);
         }
     }
-    transaction
-        .query(sql, &params)
-        .await
-        .map_err(Problem::Store)
+    // Rows an action may write after: a store with no snapshot reads
+    // their versions now (area 5, "Actions on D1").
+    match (&select.versions, env.loaded) {
+        (Some(versions), Some(_)) => {
+            transaction
+                .query_loading(sql, &params, &versions.table, versions.id)
+                .await
+        }
+        _ => transaction.query(sql, &params).await,
+    }
+    .map_err(Problem::Store)
 }
 
 /// The records `rows` of `select` become, with their includes: one more

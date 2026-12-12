@@ -642,6 +642,12 @@ fn checked_with(
         surfaces.extend(derived::providers(db, loaded.project));
         // Only a project with no errors: where a body doesn't check, the
         // walk can't say what it sends.
+        // What a store on D1 can't run shows only in the plan's
+        // statements (chunk Q20b).
+        if errors == 0 {
+            diagnostics.extend(crate::sql::d1_unsupported(db, loaded.project, graph));
+        }
+        let errors = diagnostics.len();
         if errors == 0 {
             surfaces.extend(derived::personal_data(db, loaded.project));
             surfaces.extend(derived::database_and_queries(db, loaded.project, graph));

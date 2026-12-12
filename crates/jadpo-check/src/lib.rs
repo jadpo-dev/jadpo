@@ -330,6 +330,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .iter()
                     .cloned(),
             );
+            out.extend(types::d1_order_problems(db, project, file).iter().cloned());
             out.extend(types::step_problems(db, project, file).iter().cloned());
             out.extend(types::read_only_problems(db, project, file).iter().cloned());
             out.extend(types::store_problems(db, project, file).iter().cloned());

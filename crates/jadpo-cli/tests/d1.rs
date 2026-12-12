@@ -1,7 +1,9 @@
-//! The D1 driver (area 5, "Actions on D1"; chunk Q20): the golden todo
-//! with its `main` store on D1, its migrations written for SQLite, and its
-//! reads and single writes run on workerd's local D1, by the interpreter
-//! and inside a Worker under workerd.
+//! The D1 driver (area 5, "Actions on D1"; chunks Q20 and Q20b): the
+//! golden todo with its `main` store on D1, its migrations written for
+//! SQLite, and its tests, its routes' and an action's that writes twice,
+//! run on workerd's local D1, by the interpreter and inside a Worker
+//! under workerd; and `jadpo migrate` reaching D1 on Cloudflare through a
+//! stand-in for Cloudflare's API.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -106,6 +108,86 @@ test "a todo is added, edited, read and listed on D1" {
 }
 "#;
 
+/// An action that writes twice, beside the golden todo's actions: both
+/// todos renamed in one batch, or neither.
+const RENAME_BOTH: &str = r#"use todo/entities { Todo, TodoNotFound }
+use todo/types { TodoTitle }
+
+action rename_both(first: Todo.id, second: Todo.id, title: TodoTitle) fails TodoNotFound -> Unit {
+    var one: Todo = attempt Todo.get(first)
+    var two: Todo = attempt Todo.get(second)
+    Todo.update(one) {
+        set: {
+            title: title
+        }
+    }
+    Todo.update(two) {
+        set: {
+            title: title
+        }
+    }
+}
+"#;
+
+/// [`RENAME_BOTH`] on D1: its two writes commit together.
+const TWO_WRITES_ON_D1: &str = r#"use todo/entities { Todo, User }
+use todo/types { CreateTodo, TodoView }
+use todo/actions { add_todo }
+use todo/fixtures { alice }
+
+test "an action's two writes commit together on D1" {
+    clock: "2026-01-15T12:00:00Z"
+    var owner: User = alice()
+    var first: TodoView = attempt add_todo(
+        CreateTodo {
+            title: "Buy milk"
+        },
+        Principal.user(owner)
+    )
+    var second: TodoView = attempt add_todo(
+        CreateTodo {
+            title: "Post a letter"
+        },
+        Principal.user(owner)
+    )
+    attempt rename_both(first.id, second.id, "Errands")
+    var one: Todo = attempt Todo.get(first.id)
+    var two: Todo = attempt Todo.get(second.id)
+    assert one.title == "Errands"
+    assert two.title == "Errands"
+}
+"#;
+
+/// A todo added again with the key it was added with, answered as the
+/// first time, on D1, beside [`READS_AND_SINGLE_WRITES`].
+pub(crate) const RESENT_ON_D1: &str = r#"
+test "a todo sent again with its key is added once on D1" {
+    clock: "2026-01-15T12:00:00Z"
+    var owner: User = alice()
+    var first: Response = request {
+        method: HttpMethod.post
+        path: "/todos"
+        idempotency_key: "milk-1"
+        input: CreateTodo {
+            title: "Buy milk"
+        }
+        as: Principal.user(owner)
+    }
+    var resent: Response = request {
+        method: HttpMethod.post
+        path: "/todos"
+        idempotency_key: "milk-1"
+        input: CreateTodo {
+            title: "Buy milk"
+        }
+        as: Principal.user(owner)
+    }
+    assert first.status == 201
+    assert resent.status == 201
+    assert resent.output == first.output
+}
+"#;
+
 /// The golden todo copied into `folder`, its `main` store on D1 and its
 /// migrations written again for it, with [`READS_AND_SINGLE_WRITES`]
 /// beside its routes.
@@ -133,7 +215,17 @@ pub(crate) fn golden_todo_on_d1(folder: &str) -> PathBuf {
     fs::write(root.join("config.jadpo"), without.join("\n") + "\n").expect("config.jadpo");
     fs::write(
         root.join("domains/todo/routes/todos.test.jadpo"),
-        READS_AND_SINGLE_WRITES,
+        format!("{READS_AND_SINGLE_WRITES}{RESENT_ON_D1}"),
+    )
+    .expect("a test");
+    fs::write(
+        root.join("domains/todo/actions/rename_both.jadpo"),
+        RENAME_BOTH,
+    )
+    .expect("an action");
+    fs::write(
+        root.join("domains/todo/actions/rename_both.test.jadpo"),
+        TWO_WRITES_ON_D1,
     )
     .expect("a test");
     let migrated = jadpo(&root, &["migrate", "new", "initial"]);
@@ -189,9 +281,200 @@ fn a_d1_store_s_migration_is_written_for_sqlite() {
 }
 
 #[test]
-fn the_golden_todo_s_reads_and_single_writes_run_on_the_local_d1() {
+fn the_golden_todo_s_tests_pass_on_the_local_d1() {
     let root = golden_todo_on_d1("d1-interpreted");
-    let tested = jadpo(&root, &["test", "domains/todo/routes/todos.test.jadpo"]);
+    let tested = jadpo(&root, &["test"]);
     assert_eq!(tested.code, 0, "{}{}", tested.stdout, tested.stderr);
-    assert!(tested.stdout.contains("1 passed"), "{}", tested.stdout);
+    assert!(!tested.stdout.contains("failed"), "{}", tested.stdout);
+}
+
+/// A stand-in for Cloudflare's API on this machine: it lists one account
+/// and runs each statement posted to database `db-1`'s `raw` endpoint on
+/// the local D1, answering as Cloudflare documents it, but only for the
+/// token `jadpo-test-token`. It keeps each request's method and path.
+struct Cloudflare {
+    port: u16,
+    seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+/// The token the stand-in takes, never a real one.
+const TOKEN: &str = "jadpo-test-token";
+
+fn http(stream: &mut std::net::TcpStream) -> Option<(String, String, String)> {
+    use std::io::{BufRead, BufReader, Read};
+    let mut reader = BufReader::new(stream.try_clone().ok()?);
+    let mut start = String::new();
+    reader.read_line(&mut start).ok()?;
+    let mut length = 0;
+    let mut authorization = String::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).ok()?;
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            match name.to_ascii_lowercase().as_str() {
+                "content-length" => length = value.trim().parse().unwrap_or(0),
+                "authorization" => authorization = value.trim().to_string(),
+                _ => {}
+            }
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    let mut words = start.split_whitespace();
+    let line = format!("{} {}", words.next()?, words.next()?);
+    Some((line, authorization, String::from_utf8(body).ok()?))
+}
+
+/// Posts `body` to the local D1 at `url`, giving its answer.
+fn local_d1(url: &str, body: &str) -> String {
+    use std::io::{Read, Write};
+    let rest = url.trim_start_matches("http://");
+    let (host, path) = rest.split_once('/').expect("a path");
+    let mut stream = std::net::TcpStream::connect(host).expect("the local D1");
+    write!(
+        stream,
+        "POST /{path}/query?resultsFormat=ROWS_AND_COLUMNS HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("a request");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("an answer");
+    answer
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_string())
+        .unwrap_or_default()
+}
+
+impl Cloudflare {
+    fn start(database: String) -> Cloudflare {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let Some((line, authorization, body)) = http(&mut stream) else {
+                    continue;
+                };
+                kept.lock().expect("the requests").push(line.clone());
+                let (status, answer) = if authorization != format!("Bearer {TOKEN}") {
+                    (
+                        401,
+                        serde_json::json!({"success": false, "errors": [{"code": 10000, "message": "Authentication error"}], "messages": [], "result": null}),
+                    )
+                } else if line == "GET /client/v4/accounts" {
+                    (
+                        200,
+                        serde_json::json!({"success": true, "errors": [], "messages": [], "result": [{"id": "acc-1", "name": "Jadpo test"}]}),
+                    )
+                } else if line == "POST /client/v4/accounts/acc-1/d1/database/db-1/raw" {
+                    let posted: serde_json::Value =
+                        serde_json::from_str(&body).expect("a JSON body");
+                    let sql = posted["sql"].as_str().unwrap_or_default();
+                    let params = posted.get("params").cloned().unwrap_or(serde_json::json!([]));
+                    // Several statements in one text run as one batch.
+                    let statements = jadpo_std::sqlite::split(sql);
+                    let forwarded = if statements.len() > 1 {
+                        serde_json::Value::Array(
+                            statements
+                                .iter()
+                                .map(|sql| serde_json::json!({"sql": sql, "params": []}))
+                                .collect(),
+                        )
+                    } else {
+                        serde_json::json!({"sql": sql, "params": params})
+                    };
+                    let ran: serde_json::Value =
+                        serde_json::from_str(&local_d1(&database, &forwarded.to_string()))
+                            .unwrap_or(serde_json::Value::Null);
+                    match ran.get("error").and_then(|e| e.as_str()) {
+                        Some(error) => (
+                            400,
+                            serde_json::json!({"success": false, "errors": [{"code": 7500, "message": error}], "messages": [], "result": null}),
+                        ),
+                        None => (
+                            200,
+                            serde_json::json!({"success": true, "errors": [], "messages": [], "result": ran}),
+                        ),
+                    }
+                } else {
+                    (
+                        404,
+                        serde_json::json!({"success": false, "errors": [{"code": 7003, "message": "Could not route"}], "messages": [], "result": null}),
+                    )
+                };
+                let body = answer.to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        Cloudflare { port, seen }
+    }
+}
+
+fn remote(cwd: &Path, args: &[&str], cloudflare: &Cloudflare, token: &str) -> Output {
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let environment = Environment::empty()
+        .with_cwd(cwd)
+        .with_var("CLOUDFLARE_API_TOKEN", token)
+        .with_var("JADPO_D1_MAIN", "db-1")
+        .with_var(
+            "CLOUDFLARE_API_BASE_URL",
+            &format!("http://127.0.0.1:{}/client/v4", cloudflare.port),
+        );
+    run(&args, &environment)
+}
+
+#[test]
+fn migrate_apply_remote_reaches_d1_through_cloudflare_s_api() {
+    let root = golden_todo_on_d1("d1-remote");
+    let local = jadpo_test::local_d1::LocalD1::start(None).unwrap_or_else(|why| panic!("{why}"));
+    let cloudflare = Cloudflare::start(local.url("remote"));
+    let applied = remote(&root, &["migrate", "apply", "--remote"], &cloudflare, TOKEN);
+    assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
+    assert!(
+        applied
+            .stdout
+            .contains("Applied 1 migration to `main` on Cloudflare"),
+        "{}",
+        applied.stdout
+    );
+    let status = remote(&root, &["migrate", "status", "--remote"], &cloudflare, TOKEN);
+    assert_eq!(status.code, 0, "{}{}", status.stdout, status.stderr);
+    assert!(
+        status
+            .stdout
+            .contains("`main` on Cloudflare: 1 applied, 0 pending"),
+        "{}",
+        status.stdout
+    );
+    // The account the token reaches was asked for once a run, and every
+    // statement went to the database's `raw` endpoint.
+    let seen = cloudflare.seen.lock().expect("the requests").clone();
+    assert!(seen.contains(&"GET /client/v4/accounts".to_string()), "{seen:?}");
+    assert!(
+        seen.iter().all(|line| line == "GET /client/v4/accounts"
+            || line == "POST /client/v4/accounts/acc-1/d1/database/db-1/raw"),
+        "{seen:?}"
+    );
+    // A token Cloudflare refuses is said to be refused, and never shown.
+    let refused = remote(
+        &root,
+        &["migrate", "status", "--remote"],
+        &cloudflare,
+        "a-wrong-token",
+    );
+    assert_ne!(refused.code, 0);
+    let said = format!("{}{}", refused.stdout, refused.stderr);
+    assert!(said.contains("Authentication error"), "{said}");
+    assert!(!said.contains("a-wrong-token"), "{said}");
 }

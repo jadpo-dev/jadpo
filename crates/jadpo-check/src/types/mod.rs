@@ -51,6 +51,7 @@ pub fn file_members(lookup: &crate::lookups::Lookup<'_>, ty: &ty::Ty) -> Vec<Str
 pub(crate) mod across;
 mod body;
 mod connections;
+mod d1;
 pub(crate) mod decl;
 mod facts;
 mod formats;
@@ -91,6 +92,7 @@ pub use facts::{
 };
 pub use loading::{Decided, Loading, Loads, file_loading, has_isolation, isolation};
 pub(crate) use outside::children as site_children;
+pub use d1::d1_order_problems;
 pub use outside::{Outside, call_order_problems, outside_calls};
 pub use read_only::{Change, NotReadOnly, not_read_only, read_only_problems};
 pub use recursion::{Cycles, action_calls, action_cycles, recursion_problems};
