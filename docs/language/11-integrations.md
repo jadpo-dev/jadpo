@@ -8261,8 +8261,10 @@ the provider does, and accept `lost` and `in_use` as scripted answers
 Grants are declared as fixtures.
 
 `jadpo test --kind contract` runs the same cases against the provider's
-sandbox, in CI on a schedule. Every written operation that isn't
-confirmed by a recording must have a case in that run.
+sandbox, in CI on a schedule
+([The scheduled contract run](#the-scheduled-contract-run)). Every
+written operation that isn't confirmed by a recording must have a case in
+that run.
 
 ### Against the sandbox: the contract run
 
@@ -8360,9 +8362,30 @@ A path, a line, `--name`, `--failed` or `--affected` runs the cases it
 picks alone, judging no operation and taking no suite. A case runs once,
 without the reruns with a crash at each step that `jadpo test` makes,
 since each would send its calls again, and `--watch` refuses the run.
-Jadpo writes no CI of its own:
-[Call an outside API](../guides/06-call-an-outside-api.md#check-it-against-the-sandbox-on-a-schedule)
-shows a scheduled job that runs it.
+
+#### The scheduled contract run
+
+`jadpo ci init github` writes `.github/workflows/jadpo-contract.yml` for
+an app whose contract run sends through a connection: the run every
+Monday and by hand, never on a pull request
+([Generated CI](14-tooling.md#generated-ci)). Each setting the run reads
+for its connections comes from the repository secret of the same name,
+which you add in GitHub with the sandbox's value, so the file holds no
+value:
+
+```yaml
+      - name: Run the tests against the sandboxes
+        run: jadpo test --kind contract
+        env:
+          COURIERS_API_KEY: ${{ secrets.COURIERS_API_KEY }}
+          COURIERS_ENVIRONMENT: ${{ secrets.COURIERS_ENVIRONMENT }}
+```
+
+A secret not added reaches the run empty, which counts as unset, so the
+setting's default is used, or the run is refused naming the variable
+([`test.contract_refused`](../errors/test.contract_refused.md)) before
+anything is sent. On another CI service, run `jadpo test --kind contract`
+on a schedule with the same variables set from its secrets.
 
 > Grants as fixtures aren't built yet.
 
@@ -10735,7 +10758,7 @@ package's name, as its types are.
 | Walking a list operation's pages with `batches.each` or a file helper's write ([Pages of results](#pages-of-results)) | Partly built: both walk the list a page at a time. Not built yet: a `batches.each` whose `each:` action makes outside calls ([Jobs and events](12-jobs-and-events.md#walking-records-or-a-providers-list-batcheseach)). |
 | No transaction open during a call, and several changing calls in one action | Built. |
 | Fakes, recordings and provider calls faked in development | Built. |
-| The contract run, `jadpo test --kind contract` ([Tests and fakes](#tests-and-fakes)) | Built: the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox with the settings `jadpo dev` reads, a live or unset connection refused; an unconfirmed written operation no case sends failing the run; each of the app's own integrations' suites taken through `--live`; and, with `report_decode_failures: true`, each answer a package from the registry can't decode sent to `POST decode-failures` by its shape. |
+| The contract run, `jadpo test --kind contract` ([Tests and fakes](#tests-and-fakes)) | Built: the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox with the settings `jadpo dev` reads, a live or unset connection refused; an unconfirmed written operation no case sends failing the run; each of the app's own integrations' suites taken through `--live`; and, with `report_decode_failures: true`, each answer a package from the registry can't decode sent to `POST decode-failures` by its shape; and its weekly run on GitHub, which `jadpo ci init github` writes with each setting it reads named as a repository secret ([The scheduled contract run](#the-scheduled-contract-run)). |
 | The `email` capability with SMTP and Resend | Built. |
 | The `publishing` capability through a package: `provides/publishing.jadpo`, its suite, and SQS's `SendMessage` ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built. |
 | The `documents` capability through a package: `provides/documents.jadpo` and its suite ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built: a PDF read from a `Bytes` field of a JSON answer, or an answer that is the PDF itself, read whole as `Bytes` ([Decoding](#decoding)), as Gotenberg's package, run as a service, answers. |

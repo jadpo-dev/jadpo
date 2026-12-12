@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""The GitHub workflow `jadpo ci init github` and `jadpo new` write passes
+"""The GitHub workflows `jadpo ci init github` and `jadpo new` write pass
 actionlint (area 14, "Generated CI").
 
 The workflow is crates/jadpo-cli/ci/github.yml with `{release}` filled in
 with the workspace's version, as `jadpo` writes it; the CLI's own tests
 check it is what the command writes, and that it is pinned and holds no
-secret. actionlint is the one on PATH, else ACTIONLINT's release below,
+secret. The scheduled contract run's, crates/jadpo-cli/ci/github-contract.yml,
+is linted as written for a contract run reading two settings, each from
+the repository secret of its name (chunk T8). actionlint is the one on PATH, else ACTIONLINT's release below,
 fetched from its GitHub release into target/tools/ once and run only when
 its SHA-256 is the one written here.
 
@@ -27,6 +29,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / 'crates/jadpo-cli/ci/github.yml'
+CONTRACT = ROOT / 'crates/jadpo-cli/ci/github-contract.yml'
+# As `jadpo ci init github` fills `{env}` for two settings.
+CONTRACT_ENV = ('        env:\n'
+                '          COURIERS_API_KEY: ${{ secrets.COURIERS_API_KEY }}\n'
+                '          COURIERS_ENVIRONMENT: ${{ secrets.COURIERS_ENVIRONMENT }}\n')
 ACTIONLINT = '1.7.12'
 # From the release's actionlint_<version>_checksums.txt.
 SHA256 = {
@@ -75,18 +82,26 @@ def actionlint() -> str:
 
 
 def main() -> int:
-    text = TEMPLATE.read_text().replace('{release}', version())
+    release = version()
+    written = {
+        'jadpo.yml': TEMPLATE.read_text().replace('{release}', release),
+        'jadpo-contract.yml': CONTRACT.read_text().replace('{release}', release)
+                                                  .replace('{env}', CONTRACT_ENV),
+    }
     with tempfile.TemporaryDirectory() as folder:
-        workflow = Path(folder) / '.github/workflows/jadpo.yml'
-        workflow.parent.mkdir(parents=True)
-        workflow.write_text(text)
-        result = subprocess.run([actionlint(), '-no-color', str(workflow)], cwd=folder,
+        paths = []
+        for name, text in written.items():
+            workflow = Path(folder) / '.github/workflows' / name
+            workflow.parent.mkdir(parents=True, exist_ok=True)
+            workflow.write_text(text)
+            paths.append(str(workflow))
+        result = subprocess.run([actionlint(), '-no-color', *paths], cwd=folder,
                                 capture_output=True, text=True)
     if result.returncode != 0:
         print(result.stdout + result.stderr, end='')
-        print('generated_ci: the workflow `jadpo ci init github` writes fails actionlint')
+        print('generated_ci: a workflow `jadpo ci init github` writes fails actionlint')
         return 1
-    print('generated_ci: the written workflow passes actionlint')
+    print('generated_ci: the written workflows pass actionlint')
     return 0
 
 
