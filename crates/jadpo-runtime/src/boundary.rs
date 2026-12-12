@@ -122,6 +122,9 @@ pub(crate) struct Boundary {
     /// G2): the graph proved it writes nothing, so its transaction is begun
     /// `READ ONLY` and asking to write is a fault, never a write.
     read_only: bool,
+    /// Whether its transaction sends each write as it comes: a fixture's
+    /// ([`ActionBody::each_alone`]).
+    each_alone: bool,
     /// Whether it answers a `HEAD`, which serves nothing, so it keeps none
     /// of the events it emits (area 7, "A `GET` that runs an action"; chunk
     /// Q16).
@@ -155,6 +158,10 @@ impl Boundary {
     }
 
     /// Runs what a `GET` runs from here on.
+    pub(crate) fn set_each_alone(&mut self) {
+        self.each_alone = true;
+    }
+
     pub(crate) fn set_read_only(&mut self) {
         self.read_only = true;
     }
@@ -201,6 +208,8 @@ impl Boundary {
             };
             self.transaction = Some(capabilities.watched(if self.read_only {
                 database.begin_read_only(self.isolation).await?
+            } else if self.each_alone {
+                database.begin_each_alone(self.isolation).await?
             } else {
                 database.begin_at(self.isolation).await?
             }));
@@ -307,9 +316,14 @@ impl Boundary {
             };
             for row in rows {
                 if let [id, SqlValue::Text(version)] = row.as_slice() {
+                    // A store with no snapshot kept the version each row
+                    // was loaded at, which may be older than it is now.
+                    let version = transaction
+                        .version_read(&table, id)
+                        .unwrap_or_else(|| version.clone());
                     self.versions
                         .entry((table.clone(), id.clone()))
-                        .or_insert_with(|| version.clone());
+                        .or_insert(version);
                 }
             }
         }
@@ -569,6 +583,13 @@ pub trait ActionBody<'p> {
         None
     }
 
+    /// Whether it is a fixture, which sets up a test's database: on D1
+    /// its writes are sent as they come rather than as one batch at its
+    /// end (area 5, "Actions on D1"; chunk Q20b).
+    fn each_alone(&self) -> bool {
+        false
+    }
+
     /// The store its events are kept in when it began no transaction: the
     /// one it writes, or the one `events: { store: }` names, as its plan
     /// says (area 12, chunk 6.1b).
@@ -773,6 +794,11 @@ async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
         }
         if serves_nothing && let Some(boundary) = ctx.boundary_mut() {
             boundary.set_serves_nothing();
+        }
+        if body.each_alone()
+            && let Some(boundary) = ctx.boundary_mut()
+        {
+            boundary.set_each_alone();
         }
         let mut outcome = gated(ctx, body).await;
         // A run that ends before replaying every recorded step no longer

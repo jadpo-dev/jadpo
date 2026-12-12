@@ -284,6 +284,7 @@ mod tests {
                 prefix: Vec::new(),
                 idempotency: Idempotency::Optional,
                 methods: Vec::new(),
+                origins: Vec::new(),
             }],
             routes: vec![RoutePlan {
                 cache: None,

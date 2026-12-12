@@ -41,6 +41,9 @@ pub struct Started {
     /// (chunk 8.1d): what a host's driver factory reads.
     drivers: DriverSettings,
     auth: AuthSettings,
+    /// Each API's `allowed_origins:`, read from its settings (area 7,
+    /// "Calls from another origin"; chunk F1).
+    origins: crate::http::cors::Origins,
     client: ClientAddress,
     /// How long each of the plan's purges waits, in milliseconds, in their
     /// order: its `after:`, or the value of the setting it reads; `None`
@@ -158,6 +161,10 @@ impl Started {
             credentials: Credentials::read(plan.connections, plan.providers, values),
             drivers: DriverSettings::read(plan.connections, values),
             auth: AuthSettings::read(routes.and_then(|routes| routes.identity.as_ref()), values),
+            origins: crate::http::cors::Origins::read(
+                routes.map_or(&[], |routes| routes.apis.as_slice()),
+                values,
+            ),
             // A source the target doesn't accept is the deployable's
             // problem to report as it starts, which a Workers deployable
             // does (chunk 8.2d), serving nothing; here the connection's
@@ -229,6 +236,11 @@ impl Started {
     /// origin.
     pub fn auth(&self) -> &AuthSettings {
         &self.auth
+    }
+
+    /// Each API's origins a browser may call it from.
+    pub fn origins(&self) -> &crate::http::cors::Origins {
+        &self.origins
     }
 
     /// The flags, and the state of them last read (area 16).

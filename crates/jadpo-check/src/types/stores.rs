@@ -203,8 +203,9 @@ pub fn file_run_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagn
             continue;
         };
         // A provider's list walked with an `each:` action that makes
-        // outside calls would need each item read on its own, which a
-        // provider's page can't give (chunk J2).
+        // outside calls is taken one item at a time, each item's calls
+        // keyed by its `id` and the run's place kept by it (chunk J6): a
+        // list whose items have none can't be.
         for (fact, (start, end)) in facts_at(&checked.body) {
             let Fact::Batch(batch) = fact else { continue };
             let Some(each) = batch.each.as_ref().filter(|_| batch.listed) else {
@@ -213,18 +214,29 @@ pub fn file_run_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagn
             if outside.get(each).is_none_or(|found| found.calls.is_none()) {
                 continue;
             }
-            out.push(
-                Diagnostic::new(
-                    &rule::TOOLCHAIN_NOT_BUILT_YET,
-                    "`batches.each` over a provider's list with an `each:` action that makes outside calls isn't built yet",
-                )
-                .at(Span::new(path, start, end), "declared, not built")
-                .reason(format!(
-                    "An item whose action makes outside calls is a batch of its own, read on its own as it is run, and a provider's list is asked for a page at a time; `{}` makes outside calls.",
-                    each.name()
-                ))
-                .next("Emit an event for each item in `each:`'s action, and make the calls in its subscriber, for now"),
-            );
+            for list in &checked.unkeyed_lists {
+                if list.start < start || list.end > end {
+                    continue;
+                }
+                out.push(
+                    Diagnostic::new(
+                        &rule::TYPE_BATCH_FROM_INVALID,
+                        format!(
+                            "`batches.each` can't take `{}`'s items one at a time: {}",
+                            list.operation, list.why
+                        ),
+                    )
+                    .at(Span::new(path, list.start, list.end), "items with no `id`")
+                    .reason(format!(
+                        "`{}` makes outside calls, so the run takes each item as a batch of its own: the item's calls are keyed by the run and the item's `id`, and a run taken up partway through a page asks for it again and carries on after the item it did last, found by its `id`. So the list's item type needs an `id` field that every item has, holding text, a whole number or a `Uuid`.",
+                        each.name()
+                    ))
+                    .next(format!(
+                        "Give `{}` an `id` field holding the provider's own ID for each item, with `wire_name:` when the provider spells it another way",
+                        list.item
+                    )),
+                );
+            }
         }
         if !matches!(runs.get(key.name()), Some(None)) {
             continue;

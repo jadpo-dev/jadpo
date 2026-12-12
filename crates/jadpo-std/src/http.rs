@@ -2232,6 +2232,71 @@ pub struct ApiPlan {
     /// The sign-in methods it accepts (area 8): its `authentication:`, or
     /// every declared one.
     pub methods: Vec<AuthenticationMethod>,
+    /// The origins a browser may call it from (`allowed_origins:`, area 7,
+    /// "Calls from another origin"; chunk F1), in written order.
+    #[serde(default)]
+    pub origins: Vec<AllowedOrigin>,
+}
+
+/// One entry of an API's `allowed_origins:` (area 7, "Calls from another
+/// origin").
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum AllowedOrigin {
+    /// `config.<name>`: a `Url` setting, by name, whose scheme, host and
+    /// port are the origin.
+    Setting(String),
+    /// A fixed origin of a scheme other than `http` or `https`, written as
+    /// text: `tauri://localhost`.
+    Fixed(String),
+}
+
+/// Whether `text` is an origin `allowed_origins:` may hold as text: a
+/// scheme other than `http` or `https` (RFC 3986's letters, digits, `+`,
+/// `-` and `.`, starting with a letter, in lower case), `://`, and a host
+/// of lower-case letters, digits, `-` and `.`, with a port from 1 to
+/// 65535 if it has one; no path, query, fragment or user.
+pub fn fixed_origin(text: &str) -> Result<(), FixedOriginProblem> {
+    if text == "*" || text == "null" {
+        return Err(FixedOriginProblem::Any);
+    }
+    let Some((scheme, rest)) = text.split_once("://") else {
+        return Err(FixedOriginProblem::NotOrigin);
+    };
+    let scheme_ok = scheme.starts_with(|c: char| c.is_ascii_lowercase())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '+' | '-' | '.'));
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (rest, None),
+    };
+    let host_ok = !host.is_empty()
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+        && host
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.'));
+    let port_ok = port.is_none_or(|port| {
+        !port.starts_with('0') && port.parse::<u16>().is_ok_and(|port| port > 0)
+    });
+    if !scheme_ok || !host_ok || !port_ok {
+        return Err(FixedOriginProblem::NotOrigin);
+    }
+    if scheme == "http" || scheme == "https" {
+        return Err(FixedOriginProblem::Web);
+    }
+    Ok(())
+}
+
+/// Why text isn't an origin `allowed_origins:` holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FixedOriginProblem {
+    /// `*` or `null`.
+    Any,
+    /// Not `<scheme>://<host>[:<port>]` in lower case.
+    NotOrigin,
+    /// An `http` or `https` origin, which is a setting.
+    Web,
 }
 
 /// A declared failure's client fields as they reach a client (area 4):
@@ -2549,6 +2614,35 @@ impl JsonTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fixed_origin_is_a_shells_scheme_and_host() {
+        for good in [
+            "tauri://localhost",
+            "capacitor://localhost",
+            "app+x.y-z://host.example:8443",
+        ] {
+            assert_eq!(fixed_origin(good), Ok(()), "{good}");
+        }
+        for (bad, problem) in [
+            ("*", FixedOriginProblem::Any),
+            ("null", FixedOriginProblem::Any),
+            ("https://app.example", FixedOriginProblem::Web),
+            ("http://localhost:5173", FixedOriginProblem::Web),
+            ("tauri://localhost/", FixedOriginProblem::NotOrigin),
+            ("tauri://Localhost", FixedOriginProblem::NotOrigin),
+            ("Tauri://localhost", FixedOriginProblem::NotOrigin),
+            ("tauri://", FixedOriginProblem::NotOrigin),
+            ("tauri://user@localhost", FixedOriginProblem::NotOrigin),
+            ("tauri://localhost:0", FixedOriginProblem::NotOrigin),
+            ("tauri://localhost:65536", FixedOriginProblem::NotOrigin),
+            ("tauri://localhost?x", FixedOriginProblem::NotOrigin),
+            ("localhost", FixedOriginProblem::NotOrigin),
+            ("1app://localhost", FixedOriginProblem::NotOrigin),
+        ] {
+            assert_eq!(fixed_origin(bad), Err(problem), "{bad}");
+        }
+    }
 
     #[test]
     fn paths_print_their_placeholders_by_name() {

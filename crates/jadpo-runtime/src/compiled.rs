@@ -601,6 +601,11 @@ impl<'p> ActionBody<'p> for Action<'_> {
         Some(self.callee)
     }
 
+    fn each_alone(&self) -> bool {
+        self.plan()
+            .is_some_and(|plan| plan.key.starts_with("fixture "))
+    }
+
     fn outbox(&self) -> Option<&str> {
         self.plan().and_then(|plan| plan.outbox.as_deref())
     }
