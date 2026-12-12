@@ -3371,7 +3371,9 @@ before it changes something shared, it asks what the change reaches.
   person's acceptance ([`jadpo domain`](#jadpo-domain)).
 - **The Jadpo agent skill** (`skills/jadpo/SKILL.md` in the docs bundle, and
   `https://jadpo.dev/.well-known/agent-skills/jadpo/SKILL.md`, which
-  `https://jadpo.dev/llms.txt` links): tells an agent to read the primer, find
+  `https://jadpo.dev/llms.txt` links, and in Claude Code the plugin `jadpo`,
+  `claude plugin install jadpo@jadpo` from the marketplace
+  `jadpo-dev/jadpo`): tells an agent to read the primer, find
   the page for its task, run `jadpo check --json` and `jadpo test --json` after
   each connected change, and report a bug in Jadpo through you. It points at
   these pages for syntax, and it also tells the agent:

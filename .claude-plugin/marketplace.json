@@ -1,0 +1,15 @@
+{
+  "name": "jadpo",
+  "description": "The Jadpo programming language's plugin for Claude Code.",
+  "owner": {
+    "name": "Jadpo",
+    "url": "https://jadpo.dev"
+  },
+  "plugins": [
+    {
+      "name": "jadpo",
+      "source": "./docs/agent-skill",
+      "category": "development"
+    }
+  ]
+}

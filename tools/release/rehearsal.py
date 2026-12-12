@@ -43,6 +43,7 @@ import versions  # noqa: E402
 EXTRA_FILES = [
     {'type': 'toml', 'path': 'Cargo.toml', 'jsonpath': '$.workspace.package.version'},
     {'type': 'json', 'path': 'editors/vscode/package.json', 'jsonpath': '$.version'},
+    {'type': 'json', 'path': 'docs/agent-skill/.claude-plugin/plugin.json', 'jsonpath': '$.version'},
 ]
 
 
@@ -109,13 +110,14 @@ def bump(scratch: Path) -> tuple[str, list[str]]:
     with open(cargo, 'rb') as manifest_file:
         if count != 1 or tomllib.load(manifest_file)['workspace']['package']['version'] != version:
             problems.append('Cargo.toml: no `version` in [workspace.package] to write')
-    extension = scratch / 'editors/vscode/package.json'
-    text = extension.read_text()
-    written, count = re.subn(r'^  "version": "[^"]*",$', f'  "version": "{version}",', text, count=1,
-                             flags=re.MULTILINE)
-    extension.write_text(written)
-    if count != 1 or json.loads(written)['version'] != version:
-        problems.append('editors/vscode/package.json: no top-level `version` to write')
+    for name in ('editors/vscode/package.json', 'docs/agent-skill/.claude-plugin/plugin.json'):
+        path = scratch / name
+        text = path.read_text()
+        written, count = re.subn(r'^  "version": "[^"]*",$', f'  "version": "{version}",', text, count=1,
+                                 flags=re.MULTILINE)
+        path.write_text(written)
+        if count != 1 or json.loads(written)['version'] != version:
+            problems.append(f'{name}: no top-level `version` to write')
     # The release pull request brings the next release's notes, which the docs
     # check asks for; the rehearsal stands in for them.
     notes = scratch / 'docs/releases' / f'{version}.md'
