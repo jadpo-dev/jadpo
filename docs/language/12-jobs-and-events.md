@@ -352,8 +352,11 @@ is how many rows a run moved. It does nothing while no `_PREVIOUS` is set.
 An entity whose [lifecycle](05-data.md#lifecycle) has `purge:`, or which
 has a [`retention:`](15-personal-data.md#retention) of its own or on a
 field, and which is kept in a store, gets a schedule of its own that
-deletes its old records and clears its expired values every hour. You
-don't write it. It is named after the entity and its operation,
+deletes its old records and clears its expired values every hour. So does
+an event or an email with a `retention:` on a field, which replaces that
+field's value with `none` in the outbox of every store and in the queue
+messages parked as the event, keyed by the type's born name and placed at
+its first field's `retention:`. You don't write it. It is named after the entity and its operation,
 `Member.purge`, as `Member.delete` is. It is keyed by the entity's born
 name, the name it was first declared with, so renaming the entity keeps
 its state and run records. Its `.jadpo` place, which `jadpo why` gives,
@@ -2363,6 +2366,11 @@ emitting action's `traceparent`, the encoding its payload was written
 in, and how deep in a chain of events it is. A route whose action emits
 but writes no store keeps its `Idempotency-Key`s beside its events
 ([Idempotent writes](07-http.md#idempotent-writes)).
+
+A field with a [`retention:`](15-personal-data.md#on-an-events-or-an-emails-field)
+of its own has its value replaced with `none` in the row once its time is
+up, by the event's purge schedule below; the row stays, with its
+deliveries, which read `none`.
 
 ### Limits
 

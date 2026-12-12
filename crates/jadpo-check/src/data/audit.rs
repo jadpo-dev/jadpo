@@ -165,7 +165,8 @@ fn retention(
         );
         return None;
     };
-    let (after_written, setting) = period(lookup, settings, path, entity, On::Audit, &after, out)?;
+    let (after_written, setting) =
+        period(lookup, settings, path, &entity.name, On::Audit, &after, out)?;
     Some(AuditRetention {
         after_written,
         setting,

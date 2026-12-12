@@ -87,6 +87,7 @@ mod erasure;
 mod erasure_not_possible;
 mod erasure_providers;
 mod erasure_stores;
+mod event_retention;
 mod events;
 mod every_record;
 mod explain;

@@ -2749,7 +2749,7 @@ reference to Ada reads `<erased>`, as her name's hash does in a deployed app;
 its stars stay as they were.
 
 A copy of an entry already sent as `AuditEntryRecorded` keeps what it held,
-as every event does
+as an event does whose field has no retention of its own
 ([When it runs](15-personal-data.md#when-it-runs)).
 
 ## Telemetry
@@ -4445,6 +4445,12 @@ The personal-data report lists the mail connection as receiving every
 marked field a mail carries. A mail package that declares an `erasure:`
 operation is called when a person is erased
 ([Erasure at providers](15-personal-data.md#erasure-at-providers)).
+
+An email's field may have a `retention:` of its own, `since:` naming one
+of the email's `Instant` fields. Once its time is up the value is
+replaced with `none` in the email's outbox row, which still says the
+email was sent or is waiting, so a send after that renders without it
+([On an event's or an email's field](15-personal-data.md#on-an-events-or-an-emails-field)).
 
 ## The SMTP driver
 <!-- topic: the-smtp-driver -->

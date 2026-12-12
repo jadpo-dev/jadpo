@@ -192,10 +192,13 @@ POSTGRES = [
     # change's entry in its transaction, read back through `history`,
     # deleted with an erased record and by its retention (chunk B11); and
     # encrypted fields: what goes in comes out, each column holds only sealed
-    # bytes, and a key rotates, interpreted and compiled (area 15; chunk P9).
+    # bytes, and a key rotates, interpreted and compiled (area 15; chunk P9);
+    # and an event's or an email's retained field, replaced with `null` in
+    # its outbox rows and parked messages, interpreted and compiled (chunk
+    # P13).
     ('live PostgreSQL: lifecycles, purge, retention, erasure, audit and encrypted fields',
-     [('jadpo-cli', 'lifecycle'), ('jadpo-cli', 'retention'), ('jadpo-cli', 'erasure'),
-      ('jadpo-cli', 'audit'), ('jadpo-cli', 'encrypted_fields')], []),
+     [('jadpo-cli', 'lifecycle'), ('jadpo-cli', 'retention'), ('jadpo-cli', 'event_retention'),
+      ('jadpo-cli', 'erasure'), ('jadpo-cli', 'audit'), ('jadpo-cli', 'encrypted_fields')], []),
     # `jadpo seed`: a seed's users and memberships made through the app's
     # actions, policy for a call with a caller, a seed that stops, and a
     # database not on this machine refused (area 5, "Seeds"; chunk A5).
