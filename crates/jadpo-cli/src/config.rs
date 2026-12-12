@@ -139,6 +139,10 @@ pub const ACTIONS: &[crate::table::Value] = &[
         description: "Make a constant a setting, rewriting every read",
     },
     crate::table::Value {
+        name: "push",
+        description: "Store the values a Workers program lacks on Cloudflare",
+    },
+    crate::table::Value {
         name: "rotation",
         description: "Count the sealed rows still under the previous field key",
     },
@@ -166,6 +170,7 @@ pub fn config(call: &Call) -> Reply {
         "check" => check(call),
         "generate" => generate_command(call),
         "move" => move_command(call),
+        "push" => crate::config_push::push(call),
         "rotation" => rotation_command(call),
         "set" => set_command(call),
         other => {
@@ -818,12 +823,12 @@ fn key_setting(loaded: &jadpo_db::Loaded, field: &str, command: &str) -> Result<
 
 /// A new key's text: 32 bytes from the operating system, as the unpadded
 /// Base64url a key setting's variable holds; `None` when it gives none.
-fn new_key_text() -> Option<String> {
+pub(crate) fn new_key_text() -> Option<String> {
     let mut bytes = [0u8; jadpo_std::KEY_SIZE];
     random(&mut bytes).then(|| jadpo_value::encoding::to_base64url(&bytes))
 }
 
-fn no_randomness() -> Diagnostic {
+pub(crate) fn no_randomness() -> Diagnostic {
     Diagnostic::new(
         &rule::CLI_CONFIG_GENERATE_REFUSED,
         "This machine gave no random bytes to make a key from",
@@ -1271,7 +1276,7 @@ pub fn store(args: &SetArgs, typed: &str) -> Result<Screen, Box<Diagnostic>> {
 
 /// One line typed at the terminal, without echo for a secret. The terminal
 /// is put back as it was whatever happens.
-fn read_value(secret: bool) -> Result<String, String> {
+pub(crate) fn read_value(secret: bool) -> Result<String, String> {
     let stdin = std::io::stdin();
     if !stdin.is_terminal() {
         return Err("Standard input isn't a terminal.".to_string());
