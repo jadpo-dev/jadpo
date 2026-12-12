@@ -3702,6 +3702,29 @@ line names roles held in a record gets a start gate
 arguments (`ActionBody::args`). `crates/jadpo-cli/tests/lookup_by_email.rs`
 runs the helpdesk's add-a-member-by-email both ways.
 
+**Joining by an invitation** (area 9, "Joining by an invitation"; chunk
+F3). `policy::invitations` reads an entity's `invitation:` section
+(`invitation_read`) into an `Invitation`: its scope, token, role and
+expires fields, and the role enum and tenant it joins. It reports
+`policy.invitation_invalid` and, for a D1 or Redis store,
+`policy.invitation_store_unsupported`. The schema keys the token
+across the application, not within the tenant (`data::table_of`). The
+checker types `<Entity>.redeem(text)` in `Body::entity_redeem` as the
+entity, failing with its not-found failure, and refuses it outside an
+action (`type.redeem_context`). Its fact, `Fact::Redeems`, writes the
+entity's store but reaches no grant, and the flow walk gives the
+redeemed record every field as its caller's own. The plan writes each
+redeem as a query keyed `<Entity>.redeem` (`queries::redeem_plans`): a
+`DELETE ... RETURNING` matching `sha256(convert_to($1, 'UTF8'))` and
+an expiry after the clock's now, behind a signed-in caller condition,
+`Cardinality::One` and `ReadPlan::writes`, so the runtime runs it in the
+action's transaction. `writes::joins` marks a membership create whose
+scope and role are fields of a variable holding a redeem of a matching
+invitation (`Row::New { joins }`), and `policy::in_tenant` lets its
+caller in when the membership names them as its member.
+`crates/jadpo-cli/tests/invitations.rs` runs the guide's project, and
+`compiled.rs` runs it compiled.
+
 **Provisioned external JWT subjects** (area 8).
 `Identity::external_token` reads the issuer's `Url` setting and audience's
 `Text` setting into `ExternalTokenPlan`, together with the subject's JSON

@@ -353,6 +353,19 @@ impl Body<'_> {
                     };
                     return (ty, CallKind::Read(written), reach);
                 }
+                // An invitation used to join its tenant (area 9, "Joining
+                // by an invitation"; chunk F3), unless a lifecycle's
+                // transition has the name.
+                if rest[0] == crate::policy::invitations::REDEEM
+                    && !self
+                        .writes
+                        .write_rules(&head)
+                        .is_some_and(|rules| rules.transition(&rest[0]).is_some())
+                {
+                    self.walk(|walk| walk.member_values(block));
+                    let ty = self.entity_redeem(&head, call, span);
+                    return (ty, CallKind::Effect(written), reach);
+                }
                 if self.context.is_pure() {
                     self.persistence(span, &written);
                     self.args_only(call);

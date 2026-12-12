@@ -1023,8 +1023,8 @@ external token included. See
 [A person the app has not seen](#a-person-the-app-has-not-seen).
 
 You never write a magic-link action. `sessions.start` is only for a person
-your app checks some other way, such as one accepting an invitation it
-sent ([Starting and ending a session](#starting-and-ending-a-session)).
+your app checks some other way, such as by a code it texted
+([Starting and ending a session](#starting-and-ending-a-session)).
 
 ### Providers
 
@@ -2083,8 +2083,8 @@ POST /auth/magic-link
   confirm. An address your action refuses learns so only then, as
   `sign_in_refused`. So an app that limits who may sign up still emails a
   stranger who asks. To email no one without an account, leave
-  `on_first_sign_in:` out and create accounts some other way, such as from
-  an invitation.
+  `on_first_sign_in:` out and create accounts some other way, such as an
+  action of your own that adds them.
 - Sends to one address are limited, counted the same whether or not an
   account has it: one every `resend_after:`, and `codes_per_hour:` an
   hour. Over either limit the answer is the built-in `rate_limited` (429,
@@ -3119,10 +3119,14 @@ test "a newcomer's first token takes them on to wait for approval" {
 <!-- topic: signing-in-from-code-the-app-writes -->
 
 Most apps let `sign_in:` check people. When your app checks a person
-itself, such as someone accepting an invitation it sent, its action calls
+itself, such as by a code it texted, its action calls
 `sessions.start(user_id)` for a browser session or
 `sessions.issue_token(user_id)` for an API token. See
 [Starting and ending a session](#starting-and-ending-a-session).
+
+Redeeming an invitation starts no session: its holder signs in first,
+then joins its tenant
+([Joining by an invitation](09-policy.md#joining-by-an-invitation)).
 
 ## Sign-in events
 <!-- topic: sign-in-events (was events) -->
@@ -4222,15 +4226,15 @@ Magic links, passkeys and providers start the session themselves
 ([Checking the person](#checking-the-person-sign_in)). Jadpo has no
 password sign-in.
 
-When your app checks a person some other way, such as someone accepting
-an invitation it sent, the action that checks them starts the session
-with `sessions.start`. `sessions.end` signs someone out. Jadpo sets and
+When your app checks a person some other way, such as by a code it
+texted, the action that checks them starts the session with
+`sessions.start`. `sessions.end` signs someone out. Jadpo sets and
 clears the cookie and its CSRF token on the route's response:
 
 ```jadpo fragment
-action accept_invitation(token: InvitationToken) fails InvitationExpired -> Welcome {
-    var invitation: Invitation = attempt Invitation.redeem(token)
-    sessions.start(invitation.member_id)
+action sign_in_by_text(input: TextedCode) fails CodeNotRecognised -> Welcome {
+    var member: Member = attempt check_texted_code(input)
+    sessions.start(member.id)
     ...
 }
 
@@ -4239,8 +4243,8 @@ action sign_out() -> Unit {
 }
 ```
 
-`sessions.start(invitation.member_id)` starts a session for that member,
-and the response of the route that ran the action sets its cookie.
+`sessions.start(member.id)` starts a session for that member, and the
+response of the route that ran the action sets its cookie.
 `sessions.end()` ends the session the request came with.
 
 An app signs someone out everywhere by ending each of their browser
@@ -4327,10 +4331,10 @@ action issues one once it has checked the person, and returns it in its
 output. That is the one time anyone sees it:
 
 ```jadpo fragment
-action accept_invitation_in_app(token: InvitationToken) fails InvitationExpired -> AppSignedIn {
-    var invitation: Invitation = attempt Invitation.redeem(token)
+action sign_in_app_by_text(input: TextedCode) fails CodeNotRecognised -> AppSignedIn {
+    var member: Member = attempt check_texted_code(input)
     return AppSignedIn {
-        token: sessions.issue_token(invitation.member_id)
+        token: sessions.issue_token(member.id)
     }
 }
 ```
@@ -5412,10 +5416,10 @@ authentication {
     }
 }
 
-action widget_sign_in(token: InvitationToken) fails InvitationExpired -> AppSignedIn {
-    var invitation: Invitation = attempt Invitation.redeem(token)
+action widget_sign_in(input: TextedCode) fails CodeNotRecognised -> AppSignedIn {
+    var member: Member = attempt check_texted_code(input)
     return AppSignedIn {
-        token: sessions.issue_token(invitation.member_id, scopes: [OAuthScope.notes_read])
+        token: sessions.issue_token(member.id, scopes: [OAuthScope.notes_read])
     }
 }
 ```

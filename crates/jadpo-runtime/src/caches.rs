@@ -1780,6 +1780,7 @@ mod tests {
             redis: None,
             every: None,
             engine: None,
+            writes: false,
         };
         let records = RecordRead {
             entity: "Note".into(),

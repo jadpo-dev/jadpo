@@ -1094,6 +1094,14 @@ impl Decoder<'_> {
                         field,
                     )))
                 }
+                // An invitation's redeem runs as a query does (chunk F3).
+                Callee::Entity { entity, operation }
+                    if operation == jadpo_check::policy::invitations::REDEEM =>
+                {
+                    Decoded::Query((self.query)(&crate::queries::redeem_key(
+                        self.types.name(entity),
+                    )))
+                }
                 Callee::Entity { entity, operation } if operation == "get" => {
                     Decoded::Get((self.entity)(entity))
                 }

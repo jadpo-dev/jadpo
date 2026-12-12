@@ -500,6 +500,7 @@ topics = [
   "a-membership-role",
   "anyone-signed-in-or-anyone",
   "tenancy",
+  "joining-by-an-invitation",
   "action-permissions",
   "field-restrictions",
   "fields-shown-by-role",

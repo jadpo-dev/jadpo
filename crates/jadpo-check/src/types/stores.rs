@@ -61,6 +61,7 @@ pub enum Reach {
 fn reaches_of(fact: &Fact) -> Vec<Reach> {
     vec![match fact {
         Fact::Writes(write) => Reach::Writes(write.entity.clone()),
+        Fact::Redeems(entity) => Reach::Writes(entity.clone()),
         Fact::Action(callee) => Reach::Calls(callee.name().to_string()),
         Fact::Gets(entity) | Fact::LooksUp(entity) => Reach::Reads(entity.clone()),
         Fact::Queries(query) => Reach::Queries(query.clone()),

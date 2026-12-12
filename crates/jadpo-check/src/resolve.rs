@@ -1263,6 +1263,7 @@ impl Names<'_> {
             || name == ERASE
             || name == EXPORT
             || name == jadpo_std::read::LOOKUP
+            || name == crate::policy::invitations::REDEEM
             || name == jadpo_std::audit::HISTORY
             || jadpo_std::files::upload_field(&name).is_some()
         {
