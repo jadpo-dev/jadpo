@@ -724,6 +724,8 @@ fn rules(rules: &Rules, used: &mut BTreeSet<String>) {
         rate_to,
         dimensions,
         distance,
+        countries,
+        kinds,
         // Set only by the standard library, never written in a block.
         standard: _,
         double: _,
@@ -743,6 +745,8 @@ fn rules(rules: &Rules, used: &mut BTreeSet<String>) {
         ("to", rate_to.is_some()),
         ("dimensions", dimensions.is_some()),
         ("distance", distance.is_some()),
+        ("countries", countries.is_some()),
+        ("kinds", kinds.is_some()),
     ];
     for (rule, present) in set {
         if present {
