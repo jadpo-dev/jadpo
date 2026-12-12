@@ -1173,14 +1173,10 @@ plan to show. A database it can't make is
 Tab completes the project's queries and actions. Run without one, it
 fails and lists them.
 
-For a query or a write of an entity kept in a D1 store, it prints the
-SQLite D1 is sent: the same statements, translated as the D1 driver
-translates them ([Actions on D1](05-data.md#actions-on-d1)). Each
-parameter is `?1`, `?2`, with its type and, where SQLite keeps it as
-another, that type too: `uuid as TEXT`. `--json` says `"engine":
-"sqlite"`. `--explain` shows PostgreSQL's plan only, so it refuses a D1
-store's query. A statement SQLite has no form of is
-`cli.sql_arguments`, naming the store.
+For a D1 store it prints the SQLite D1 is sent ([Actions on
+D1](05-data.md#actions-on-d1)), each parameter `?1` with its type and the
+one SQLite keeps it as, `uuid as TEXT`; `--json` adds `"engine":
+"sqlite"`, and `--explain` refuses it.
 
 ### `jadpo ai show` and `jadpo ai record`
 

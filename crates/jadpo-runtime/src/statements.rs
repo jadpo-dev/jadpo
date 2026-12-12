@@ -236,6 +236,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::http::idempotency::CLAIM.to_string(),
         ),
         (
+            "http::idempotency::CLAIM_ALONE",
+            crate::http::idempotency::CLAIM_ALONE.to_string(),
+        ),
+        (
             "http::idempotency::KEPT",
             crate::http::idempotency::KEPT.to_string(),
         ),

@@ -1164,12 +1164,13 @@ pub async fn rows(store: &str, database: &dyn Database) -> Result<Vec<String>, S
 }
 
 /// [`rows`] of a D1 store (chunk Q20): each row as SQLite's
-/// `json_object` writes it, a value as the store holds it.
+/// `json_object` writes it, a value as the store holds it, but the
+/// migrations' own, as [`TABLES`] leaves out, and SQLite's and D1's.
 async fn sqlite_rows(store: &str, database: &dyn Database) -> Result<Vec<String>, String> {
     let mut transaction = database.begin().await.map_err(|e| format!("{e:?}"))?;
     let tables = transaction
         .query(
-            "SELECT \"name\" FROM sqlite_master WHERE \"type\" = 'table' AND substr(\"name\", 1, 7) <> 'sqlite_' AND substr(\"name\", 1, 4) <> '_cf_' ORDER BY \"name\"",
+            "SELECT \"name\" FROM sqlite_master WHERE \"type\" = 'table' AND substr(\"name\", 1, 7) <> 'sqlite_' AND substr(\"name\", 1, 4) <> '_cf_' AND \"name\" <> 'jadpo_migrations' ORDER BY \"name\"",
             &[],
         )
         .await

@@ -82,10 +82,10 @@ pub fn read(stored: Stored, ty: Option<SqlType>) -> Result<SqlValue, String> {
         (Stored::Null, ty) => SqlValue::Null(ty.unwrap_or(SqlType::Text)),
         (Stored::Integer(n), Some(SqlType::Bool)) => SqlValue::Bool(n != 0),
         (Stored::Integer(n), Some(SqlType::Int2)) => {
-            SqlValue::Int2(i16::try_from(n).map_err(|_| wrong("a larger integer"))?)
+            SqlValue::Int2(i16::try_from(n).map_err(|_| wrong("an integer out of its range"))?)
         }
         (Stored::Integer(n), Some(SqlType::Int4)) => {
-            SqlValue::Int4(i32::try_from(n).map_err(|_| wrong("a larger integer"))?)
+            SqlValue::Int4(i32::try_from(n).map_err(|_| wrong("an integer out of its range"))?)
         }
         (Stored::Integer(n), Some(SqlType::Int8) | None) => SqlValue::Int8(n),
         (Stored::Integer(n), Some(SqlType::Numeric)) => SqlValue::Numeric(n.to_string()),

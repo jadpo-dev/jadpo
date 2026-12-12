@@ -1973,10 +1973,7 @@ pub fn migration_sql(
             out.stores.insert(store, statements);
         }
     }
-    match sqlite {
-        Ok(sqlite) => out.sqlite = sqlite.stores,
-        Err(refused) => return Err(refused),
-    }
+    out.sqlite = sqlite?.stores;
     Ok(out)
 }
 

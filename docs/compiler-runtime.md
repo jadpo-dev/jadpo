@@ -4458,9 +4458,8 @@ carried on a raised `Failure` as `rate_limit` for a route of the app's own). The
 store's bindings are numbered from every limit the app writes, and the
 in-memory table drops the counter whose window ends soonest whatever its
 length. Round trips: the sign-in lookup, an idempotency key's claim (one
-`INSERT ... ON CONFLICT`, and only for a key another request holds, a read
-of what it is kept with, since SQLite runs no write inside a `WITH`) and
-its release, the response a failed action keeps, and `SELECT 1` each
+`INSERT ... ON CONFLICT` that also gives back what the key is kept with)
+and its release, the response a failed action keeps, and `SELECT 1` each
 run as one statement on their own (`Database::query_once`, autocommit),
 and the PostgreSQL driver sends a transaction's `BEGIN` with its first
 statement, both written before either answer is read; an idle connection
@@ -5918,9 +5917,11 @@ each statement is sent as it runs, commit and rollback do nothing, and a
 second write in one transaction is refused as a fault (`SECOND_WRITE`)
 until an action's writes go as one checked batch (chunk Q20b); a write to
 a system table, such as the response kept for an idempotency key, isn't
-counted, and goes after the action's own. The idempotency claim is an
-`INSERT ... ON CONFLICT ... RETURNING` and, for a held key, a read,
-rather than one statement with a writing `WITH`, which SQLite lacks. Migrations are
+counted, and goes after the action's own. On a store that
+`speaks_sqlite`, which runs no write inside a `WITH`, an idempotency key
+is claimed by its upsert alone (`CLAIM_ALONE`) and, only for a key another
+request holds, a read of what it is kept with (`KEPT`), where
+PostgreSQL's claim is one statement. Migrations are
 written per store engine (`jadpo_graph::sqlite::migration_sql`, the
 section `sqlite.sql` holds), and `jadpo_runtime::migrate` applies each to
 a store that `speaks_sqlite` as one D1 batch with its row in

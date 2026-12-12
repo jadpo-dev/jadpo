@@ -143,7 +143,7 @@ struct D1Transaction {
 const SYSTEM: &str = "jadpo_";
 
 /// Said of a second write in one transaction.
-pub const SECOND_WRITE: &str = "an action on D1 that writes more than once is not built yet: its writes go together as one batch (roadmap Q20b)";
+pub const SECOND_WRITE: &str = "an action on D1 that writes more than once is not built yet: all its writes go as one batch (roadmap Q20b)";
 
 impl Inner {
     fn statement(&self, sql: &str) -> Result<Rc<Statement>, StoreError> {

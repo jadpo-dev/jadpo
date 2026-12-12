@@ -8,9 +8,10 @@
 //!   row with no response yet, kept only as long as the route's deadline
 //!   (and a margin), so a repeat that arrives meanwhile is told the first
 //!   is still running (409 `conflict`), and a claim a crashed process left
-//!   behind lapses by itself. A key it can't claim is then read for what
-//!   it is already kept with ([`KEPT`]), in a statement of its own too,
-//!   since neither SQLite nor D1 runs a write inside a `WITH`.
+//!   behind lapses by itself. The same statement gives back what the key is
+//!   already kept with when it can't claim it; on a store that speaks
+//!   SQLite, which runs no write inside a `WITH`, that is read in a second
+//!   statement, only for a key another request holds ([`KEPT`]).
 //! - A key already kept answers instead of the action: the stored response
 //!   when the request's digest matches, 422 `idempotency_key_reused` when
 //!   it doesn't.
@@ -135,15 +136,25 @@ pub enum Claim {
     Unavailable,
 }
 
-/// Claims the key: a row with no response yet, written when the key has
-/// none or the one it has is past its `kept_until`, giving back its scope
-/// when it was written.
-pub(crate) const CLAIM: &str = "INSERT INTO \"jadpo_idempotency_keys\" (\"scope\", \"key\", \"request_digest\", \"status\", \"response\", \"stored_at\", \"kept_until\") VALUES ($1, $2, $3, NULL, NULL, $4, $5) ON CONFLICT (\"scope\", \"key\") DO UPDATE SET \"request_digest\" = EXCLUDED.\"request_digest\", \"status\" = NULL, \"response\" = NULL, \"stored_at\" = EXCLUDED.\"stored_at\", \"kept_until\" = EXCLUDED.\"kept_until\" WHERE \"jadpo_idempotency_keys\".\"kept_until\" <= EXCLUDED.\"stored_at\" RETURNING \"scope\"";
+/// Claims the key, or, when another request holds it or kept a response
+/// with it, gives back what it is kept with: a first column `true` when
+/// this request claimed it, otherwise `false` and the kept row's digest,
+/// status and response. A row past its `kept_until` is claimed over. All
+/// of it reads the one snapshot the statement starts with, so a claim
+/// another request made after that is found as neither, which is a request
+/// still running.
+pub(crate) const CLAIM: &str = "WITH \"claimed\" AS (INSERT INTO \"jadpo_idempotency_keys\" (\"scope\", \"key\", \"request_digest\", \"status\", \"response\", \"stored_at\", \"kept_until\") VALUES ($1, $2, $3, NULL, NULL, $4, $5) ON CONFLICT (\"scope\", \"key\") DO UPDATE SET \"request_digest\" = EXCLUDED.\"request_digest\", \"status\" = NULL, \"response\" = NULL, \"stored_at\" = EXCLUDED.\"stored_at\", \"kept_until\" = EXCLUDED.\"kept_until\" WHERE \"jadpo_idempotency_keys\".\"kept_until\" <= EXCLUDED.\"stored_at\" RETURNING \"scope\") SELECT TRUE, NULL::text, NULL::smallint, NULL::jsonb FROM \"claimed\" UNION ALL SELECT FALSE, \"request_digest\", \"status\", \"response\" FROM \"jadpo_idempotency_keys\" WHERE \"scope\" = $1 AND \"key\" = $2 AND \"kept_until\" > $4 AND NOT EXISTS (SELECT 1 FROM \"claimed\")";
 
-/// What a key another request holds is kept with, `$3` the time now: its
-/// digest, its status and its response, or nothing when it has lapsed or
-/// been given up since the claim found it held, which is a request still
-/// running, as far as this one can tell.
+/// [`CLAIM`]'s claim alone, for a store that speaks SQLite (a D1 store;
+/// chunk Q20), which runs no write inside a `WITH`: the row written when
+/// the key has none or the one it has is past its `kept_until`, giving
+/// back its scope when it was written.
+pub(crate) const CLAIM_ALONE: &str = "INSERT INTO \"jadpo_idempotency_keys\" (\"scope\", \"key\", \"request_digest\", \"status\", \"response\", \"stored_at\", \"kept_until\") VALUES ($1, $2, $3, NULL, NULL, $4, $5) ON CONFLICT (\"scope\", \"key\") DO UPDATE SET \"request_digest\" = EXCLUDED.\"request_digest\", \"status\" = NULL, \"response\" = NULL, \"stored_at\" = EXCLUDED.\"stored_at\", \"kept_until\" = EXCLUDED.\"kept_until\" WHERE \"jadpo_idempotency_keys\".\"kept_until\" <= EXCLUDED.\"stored_at\" RETURNING \"scope\"";
+
+/// What a key [`CLAIM_ALONE`] found held is kept with, `$3` the time now:
+/// its digest, its status and its response, or nothing when it has lapsed
+/// or been given up since, which is a request still running, as far as
+/// this one can tell.
 pub(crate) const KEPT: &str = "SELECT \"request_digest\", \"status\", \"response\" FROM \"jadpo_idempotency_keys\" WHERE \"scope\" = $1 AND \"key\" = $2 AND \"kept_until\" > $3";
 
 /// Writes the response over this request's claim, giving back the row it
@@ -158,8 +169,9 @@ fn micros(millis: i64) -> SqlValue {
 }
 
 /// Claims `guard`'s key for a request whose route's deadline is
-/// `deadline_ms`, or, when another request holds it, finds what it is
-/// already kept with.
+/// `deadline_ms`, or finds what it is already kept with: in one statement,
+/// or on a store that speaks SQLite in two, the second only for a key
+/// another request holds.
 pub async fn claim(ctx: &mut Ctx<'_>, guard: &Guard, deadline_ms: u32) -> Claim {
     let Some(database) = ctx.host().database(&guard.store) else {
         return Claim::Unavailable;
@@ -168,51 +180,61 @@ pub async fn claim(ctx: &mut Ctx<'_>, guard: &Guard, deadline_ms: u32) -> Claim 
         .at
         .saturating_add(i64::from(deadline_ms))
         .saturating_add(CLAIM_MARGIN_MS);
-    let found = database
-        .query_once(
-            CLAIM,
-            &[
-                SqlValue::Text(guard.scope.clone()),
-                SqlValue::Text(guard.key.clone()),
-                SqlValue::Text(guard.digest.clone()),
-                micros(guard.at),
-                micros(lease),
-            ],
-        )
-        .await;
-    match found {
+    let scope = SqlValue::Text(guard.scope.clone());
+    let key = SqlValue::Text(guard.key.clone());
+    let params = [
+        scope.clone(),
+        key.clone(),
+        SqlValue::Text(guard.digest.clone()),
+        micros(guard.at),
+        micros(lease),
+    ];
+    if !database.speaks_sqlite() {
+        let Ok(rows) = database.query_once(CLAIM, &params).await else {
+            return Claim::Unavailable;
+        };
+        return match rows.first().map(Vec::as_slice) {
+            Some([SqlValue::Bool(true), ..]) => Claim::Claimed,
+            Some([SqlValue::Bool(false), digest, status, response]) => {
+                held(guard, digest, status, response)
+            }
+            // Claimed by a request the statement's snapshot doesn't see
+            // yet: still running, as far as this request can tell.
+            _ => Claim::InFlight,
+        };
+    }
+    match database.query_once(CLAIM_ALONE, &params).await {
         Ok(rows) if !rows.is_empty() => return Claim::Claimed,
         Ok(_) => {}
         Err(_) => return Claim::Unavailable,
     }
-    let kept = database
-        .query_once(
-            KEPT,
-            &[
-                SqlValue::Text(guard.scope.clone()),
-                SqlValue::Text(guard.key.clone()),
-                micros(guard.at),
-            ],
-        )
-        .await;
-    let Ok(rows) = kept else {
+    let Ok(rows) = database
+        .query_once(KEPT, &[scope, key, micros(guard.at)])
+        .await
+    else {
         return Claim::Unavailable;
     };
     match rows.first().map(Vec::as_slice) {
-        Some([SqlValue::Text(digest), status, response]) => {
-            if *digest != guard.digest {
-                Claim::Reused
-            } else if let Some(answer) = answer(status, response) {
-                answer
-            } else {
-                replay(status, response).map_or(Claim::InFlight, |response| {
-                    Claim::Replay(Box::new(response))
-                })
-            }
-        }
-        // Given up or lapsed since the claim found it held: still
-        // running, as far as this request can tell.
+        Some([digest, status, response]) => held(guard, digest, status, response),
+        // Given up or lapsed since the claim found it held.
         _ => Claim::InFlight,
+    }
+}
+
+/// What a key another request holds says: reused with a different
+/// request, the kept answer or response, or still running.
+fn held(guard: &Guard, digest: &SqlValue, status: &SqlValue, response: &SqlValue) -> Claim {
+    let SqlValue::Text(digest) = digest else {
+        return Claim::InFlight;
+    };
+    if *digest != guard.digest {
+        Claim::Reused
+    } else if let Some(answer) = answer(status, response) {
+        answer
+    } else {
+        replay(status, response).map_or(Claim::InFlight, |response| {
+            Claim::Replay(Box::new(response))
+        })
     }
 }
 
