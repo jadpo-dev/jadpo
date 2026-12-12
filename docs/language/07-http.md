@@ -2319,6 +2319,28 @@ left. A request carrying a revision skips each entry whose read began
 before it, and keeps what it reads instead. A read carries none, and nor
 does a write's repeat answered from its `Idempotency-Key`.
 
+## Actions as tools for agents
+<!-- topic: actions-as-tools-for-agents -->
+
+Not built yet, and its design isn't settled.
+
+An app will be able to serve chosen actions as tools over MCP, the
+protocol coding agents and chat assistants use to call tools, so you can
+build an app for agents as you build one for client apps.
+
+A separate declaration will list which actions are tools. It is
+independent of `routes`, so an action can be reached over HTTP, over MCP,
+both or neither. A tool's name, description, input schema and failures
+come from its action's name, doc comment, input type and declared
+failures, as the [OpenAPI](#openapi) document comes from routes. Policy
+applies to a tool's call as it does to a route's
+([Policy](09-policy.md)).
+
+Still to be decided: how an agent signs in and which scopes it gets, which
+depends on the app acting as an OAuth provider, since MCP's authorization
+uses OAuth; rate limits; how what an agent did is audited; and whether an
+app serves MCP's resources and prompts as well as tools.
+
 ## What is built
 <!-- topic: http-built -->
 
@@ -2352,6 +2374,7 @@ where an app uses it.
 | Conditional headers | Built: `If-Match` and `If-Unmodified-Since` answered 412 `precondition_failed` by the runtime's HTTP component once the route is found, before anything runs, on any method; `If-None-Match` and `If-Modified-Since` change nothing ([Conditional headers](#conditional-headers)). |
 | A `HEAD` keeping no events | Built: a `HEAD` of a `GET` that runs an action runs it and sends its head, keeping none of the events it emits ([A `GET` that runs an action](#a-get-that-runs-an-action)). |
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
+| Actions as tools for agents | Not built yet: an app serving chosen actions as an MCP server ([Actions as tools for agents](#actions-as-tools-for-agents)). |
 
 ## Errors
 

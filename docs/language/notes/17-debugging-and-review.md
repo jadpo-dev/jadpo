@@ -10,7 +10,7 @@ Why [Debugging](../17-debugging-and-review.md) is the way it is: the decisions b
 ## Status
 
 Build order: mapped stacks, the timeline and `trace`, `why`, `test new
---from`, `call`, the review report's order, MCP, the console, then the
+--from`, `call`, the review report's order, the console, then the
 review web view. See [the roadmap](../../roadmap.md).
 
 ## Why it works this way
@@ -34,8 +34,8 @@ review web view. See [the roadmap](../../roadmap.md).
 - **A one-shot `jadpo call` rather than a console.** Rails has
   `rails console`; Jadpo has a one-shot command, which an agent can
   script. An interactive console can come later on the same mechanism.
-- **Command line first.** The console and MCP are product work, after the
-  evidence they read exists. Agents that can run commands (Claude Code,
+- **Command line first.** The console is product work, after the
+  evidence it reads exists. Agents that can run commands (Claude Code,
   Codex, Cursor) use `jadpo` with `--json` and `jadpo help --json`, which
   is enough for building. Production monitoring, including any hosted
   service, is later product work and stays with OpenTelemetry tools; the
@@ -47,8 +47,8 @@ review web view. See [the roadmap](../../roadmap.md).
   they are built, as `jadpo watch`'s and `jadpo calls`' are.
 - **The contract.** The evidence is the contract: `.jadpo` locations,
   build and commit identity on every event, the versioned schemas, and the
-  commands `why`, `trace`, `call` and `test new --from`. The console, MCP
-  server, review web view and any breakpoints are product work built on
+  commands `why`, `trace`, `call` and `test new --from`. The console,
+  review web view and any breakpoints are product work built on
   it. A report is not one of area 19's boundaries because it is never read
   back as data.
 
@@ -83,10 +83,10 @@ review web view. See [the roadmap](../../roadmap.md).
 |---|---|
 | Compiler writes a source map; runtime logs `.jadpo` frames | 4 |
 | Stable identity for actions, queries and routes, beside the schema identity registry | 5 |
-| Commit recorded in the build stamp; `jadpo why`, `trace`, `call`, `test new --from`, `mcp`; `build/dev/` and `build/review/` | 14 |
+| Commit recorded in the build stamp; `jadpo why`, `trace`, `call`, `test new --from`, `incidents`; `build/dev/` and `build/review/` | 14 |
 | The approval report's order and format | 14 |
 | Captured tests: fixtures, `fakes:`, personal fields replaced | 13 |
-| The developer console and MCP server; application graph and overlays; production monitoring | Product work |
+| The developer console; application graph and overlays; production monitoring | Product work |
 | The review web view; interdiff between agent revisions | Product work |
 | Breakpoints in `.jadpo` on the Rust and WebAssembly targets | Roadmap |
 | Path IDs and per-path query counts | 16 |
@@ -112,10 +112,12 @@ review web view. See [the roadmap](../../roadmap.md).
 | Request timeline | Last 500 requests in `jadpo dev`; `jadpo trace <id>`; provider calls with full inputs and answers in development only |
 | Tests from requests | `jadpo test new --from <request id>` writes a replay test |
 | `jadpo call` | One-shot `jadpo call <name> --as <user>`, JSON in and out, local writes with `--rollback`, production refused, policy always applies |
-| Developer console and MCP | Local, read-only console in `jadpo dev`; CLI first for agents; MCP later for agents without a shell, generated from the command reference, read-only, OAuth-protected |
+| Developer console | Local, read-only console in `jadpo dev`; agents use the command line's `--json` |
+| No MCP server for Jadpo's tools (Richard, 2026-12-12) | Jadpo has no MCP server for its own tools: Claude Code and Codex, which most people will use, run the command line's `--json` commands directly, so an MCP copy of the same tools would only duplicate the CLI |
+| A deployment's recent failures | `jadpo incidents --workers <program> [--since <duration>]` fetches `operation.failed` and `failure.rejected` events from a deployment, grouped by place, each ready for `jadpo incident` and `test new --from-event`, `--json`; on Workers from Workers Logs with a read-only API token the developer provides; events read as untrusted. Open: where a native deployment's failures are read from |
 | Review report and view | `jadpo approval` ordered decisions first; Markdown and JSON; the graph web view later; acceptances stay files |
 | Review, in order | Richard, 2026-11-08: a static page opening on the decisions, with a button copying node keys and the reviewer's request; then `jadpo review <pr>`, the report from the base branch's release; then following an agent's edits; then agent adapters; a launcher only if people ask, on the scheme `jadpo-review://`. Open: whether the view stays a file once it follows edits, and whether Jadpo launches agents at all |
-| Contract and order | The evidence and commands are decided; console, MCP, review view and breakpoints are product work; build order as listed under Status |
+| Contract and order | The evidence and commands are decided; console, review view and breakpoints are product work; build order as listed under Status |
 | Coverage by path | Paths run by tests, untested production paths by traffic, paths unseen for 90 days |
 | Production in review | Optional production counts in the approval report |
 | Production replay | Opt-in per deployment, failing requests only, personal fields replaced, recordings expire |
