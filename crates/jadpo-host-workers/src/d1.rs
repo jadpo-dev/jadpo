@@ -132,7 +132,12 @@ impl Client for Binding {
                 let rows = settled(call(&statement, "raw", &Array::new())?).await?;
                 let rows: Vec<Vec<Stored>> = Array::from(&rows)
                     .iter()
-                    .map(|row| Array::from(&row).iter().map(|value| stored(&value)).collect())
+                    .map(|row| {
+                        Array::from(&row)
+                            .iter()
+                            .map(|value| stored(&value))
+                            .collect()
+                    })
                     .collect();
                 let changes = rows.len() as u64;
                 return Ok(Ran { rows, changes });

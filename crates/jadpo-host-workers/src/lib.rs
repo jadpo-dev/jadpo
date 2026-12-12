@@ -67,10 +67,10 @@
     )
 )]
 
-pub mod deployable;
-mod fetch;
 #[cfg(feature = "d1")]
 pub mod d1;
+pub mod deployable;
+mod fetch;
 mod hyperdrive;
 mod js;
 pub mod opening;

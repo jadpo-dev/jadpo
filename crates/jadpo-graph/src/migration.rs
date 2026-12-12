@@ -1026,7 +1026,11 @@ impl Sql {
     }
 
     pub fn count(&self) -> usize {
-        self.stores.values().chain(self.sqlite.values()).map(Vec::len).sum()
+        self.stores
+            .values()
+            .chain(self.sqlite.values())
+            .map(Vec::len)
+            .sum()
     }
 
     /// What its statements do, each kind once, in order of first use.

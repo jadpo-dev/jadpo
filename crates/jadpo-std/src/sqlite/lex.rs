@@ -45,7 +45,10 @@ impl Tok {
 /// A token with the whitespace before it, or a parenthesised group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Node {
-    Tok { pre: String, tok: Tok },
+    Tok {
+        pre: String,
+        tok: Tok,
+    },
     /// `( … )`: the whitespace before `(`, what is inside, and the
     /// whitespace before `)`.
     Group {
@@ -264,8 +267,8 @@ pub(crate) fn parse(sql: &str) -> Result<Vec<Node>, Untranslatable> {
             _ => {
                 // The longest operator that starts here.
                 const OPS: [&str; 22] = [
-                    "->>", "#>>", "::", "<=", ">=", "<>", "!=", "||", "->", "#>", "@>", "<@",
-                    "&&", "!~", "~*", "<->", ",", ".", ";", "=", "<", ">",
+                    "->>", "#>>", "::", "<=", ">=", "<>", "!=", "||", "->", "#>", "@>", "<@", "&&",
+                    "!~", "~*", "<->", ",", ".", ";", "=", "<", ">",
                 ];
                 let rest: String = chars.iter().skip(at).take(3).collect();
                 let op = OPS
@@ -343,7 +346,10 @@ mod tests {
     fn text_comes_back_as_it_was_written() {
         let sql = "SELECT \"id\", ($1 IS NULL OR \"a\" = 'it''s')\n  FROM \"todo\" -- note\n  WHERE \"x\"::text = $15";
         let nodes = parse(sql).unwrap();
-        assert_eq!(write(&nodes), sql.replace("$15", "?15").replace("$1 ", "?1 "));
+        assert_eq!(
+            write(&nodes),
+            sql.replace("$15", "?15").replace("$1 ", "?1 ")
+        );
     }
 
     #[test]

@@ -29,7 +29,11 @@ pub fn is_sqlite(store: &Store) -> bool {
 /// The SQL files a migration to `schema` holds: `postgres.sql` unless
 /// every store is on D1, and `sqlite.sql` when any is.
 pub fn files(schema: &Schema) -> (bool, bool) {
-    let d1 = schema.stores.values().filter(|store| is_sqlite(store)).count();
+    let d1 = schema
+        .stores
+        .values()
+        .filter(|store| is_sqlite(store))
+        .count();
     (d1 == 0 || d1 < schema.stores.len(), d1 > 0)
 }
 
@@ -108,9 +112,11 @@ pub fn migration_sql(before: &Schema, after: &Schema) -> Result<Sql, Vec<Refusal
     let table_in = |schema: &Schema, store: &str, table: &str| -> Option<Table> {
         schema.stores.get(store)?.tables.get(table).cloned()
     };
-    let not_yet = |change: String| Refusal {
+    let not_yet = |change: String| {
+        Refusal {
         change,
         reason: "SQLite changes a table it already holds by making it again, which isn't built for a D1 store yet: a D1 store takes new tables, new optional fields and new indexes.".into(),
+    }
     };
     for change in changes(&before, &after) {
         let (store, _) = change.table();
@@ -155,10 +161,7 @@ pub fn migration_sql(before: &Schema, after: &Schema) -> Result<Sql, Vec<Refusal
                 }
                 match column_def(table, column, &def) {
                     Ok(sql) => statements.push(Statement {
-                        sql: format!(
-                            "ALTER TABLE {} ADD COLUMN {sql}",
-                            sqlite::quoted(table)
-                        ),
+                        sql: format!("ALTER TABLE {} ADD COLUMN {sql}", sqlite::quoted(table)),
                         does: "add column",
                     }),
                     Err(refused) => refusals.push(refused),
@@ -259,7 +262,9 @@ fn column_def(table: &str, column: &str, def: &Table) -> Result<String, Refusal>
         reason: format!("{what}, which a D1 store doesn't hold yet."),
     };
     if col.generated.is_some() {
-        return Err(unsupported("It is worked out by PostgreSQL from other columns"));
+        return Err(unsupported(
+            "It is worked out by PostgreSQL from other columns",
+        ));
     }
     if col.total.is_some() {
         return Err(unsupported("It holds a total the database keeps"));
@@ -598,6 +603,9 @@ mod tests {
     fn a_store_on_postgresql_is_left_to_its_own_sql() {
         let mut schema = todo();
         schema.stores.get_mut("main").unwrap().driver = "postgres".into();
-        assert_eq!(migration_sql(&Schema::default(), &schema).unwrap().count(), 0);
+        assert_eq!(
+            migration_sql(&Schema::default(), &schema).unwrap().count(),
+            0
+        );
     }
 }

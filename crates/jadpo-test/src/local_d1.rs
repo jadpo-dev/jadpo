@@ -103,10 +103,9 @@ impl LocalD1 {
             .port();
         let folder = match keep {
             Some(folder) => folder.join(".workerd"),
-            None => std::env::temp_dir().join(format!(
-                "jadpo-local-d1-{}-{port}",
-                std::process::id()
-            )),
+            None => {
+                std::env::temp_dir().join(format!("jadpo-local-d1-{}-{port}", std::process::id()))
+            }
         };
         fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
         // A Durable Object holds SQLite only on disk: without a folder to
@@ -127,7 +126,8 @@ impl LocalD1 {
             ),
         )
         .map_err(|error| format!("the local D1's configuration wasn't written: {error}"))?;
-        let log = fs::File::create(folder.join("workerd.log")).map_err(|error| error.to_string())?;
+        let log =
+            fs::File::create(folder.join("workerd.log")).map_err(|error| error.to_string())?;
         let child = Command::new(crate::workerd_install::workerd()?)
             .args(["serve", "config.capnp", "--experimental"])
             .current_dir(&folder)
@@ -169,7 +169,11 @@ impl LocalD1 {
     }
 
     /// The D1 store `database`, its `tables` the plan's, over HTTP.
-    pub fn store(&self, database: &str, tables: jadpo_std::sqlite::Tables) -> jadpo_drivers::d1::D1 {
+    pub fn store(
+        &self,
+        database: &str,
+        tables: jadpo_std::sqlite::Tables,
+    ) -> jadpo_drivers::d1::D1 {
         jadpo_drivers::d1::D1::new(client(&self.url(database)), tables)
     }
 

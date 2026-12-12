@@ -1680,7 +1680,8 @@ fn target(
         let address = Address::of(call, loaded, &store, url.to_string())?;
         return Ok(Some((store, Where::Postgres(address))));
     }
-    Ok(configured_url(call, loaded, store)?.map(|(store, address)| (store, Where::Postgres(address))))
+    Ok(configured_url(call, loaded, store)?
+        .map(|(store, address)| (store, Where::Postgres(address))))
 }
 
 /// The address the connection `store` reads from its setting, when a
@@ -1786,20 +1787,22 @@ fn apply(call: &Call) -> Reply {
         with_backfills(program.as_ref(), |backfills| {
             let runtime = jadpo_host_native::Runtime::new()
                 .map_err(|error| jadpo_runtime::StoreError::Fault(error.to_string()))?;
-            url.with(&applying, |database| runtime.block_on(async {
-                let mut filled: Vec<Filled> = Vec::new();
-                let ran = jadpo_runtime::migrate_with(
-                    database,
-                    &migrations,
-                    backfills,
-                    &mut |progress| {
-                        track(&mut filled, progress);
-                        std::ops::ControlFlow::Continue(())
-                    },
-                )
-                .await;
-                ran.map(|ran| (ran, filled))
-            }))
+            url.with(&applying, |database| {
+                runtime.block_on(async {
+                    let mut filled: Vec<Filled> = Vec::new();
+                    let ran = jadpo_runtime::migrate_with(
+                        database,
+                        &migrations,
+                        backfills,
+                        &mut |progress| {
+                            track(&mut filled, progress);
+                            std::ops::ControlFlow::Continue(())
+                        },
+                    )
+                    .await;
+                    ran.map(|ran| (ran, filled))
+                })
+            })
         })
     });
     match ran {

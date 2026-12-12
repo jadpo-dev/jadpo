@@ -253,7 +253,10 @@ mod tests {
     fn an_array_is_read_back_from_its_json() {
         let scopes = SqlValue::Array(
             SqlType::Text,
-            vec![SqlValue::Text("read".into()), SqlValue::Text("write".into())],
+            vec![
+                SqlValue::Text("read".into()),
+                SqlValue::Text("write".into()),
+            ],
         );
         let stored = bind(&scopes).unwrap();
         assert_eq!(read(stored, Some(SqlType::Text.array())).unwrap(), scopes);
@@ -267,7 +270,10 @@ mod tests {
         assert_eq!(instant_text(noon + 1_499), "2026-01-15T12:00:00.001Z");
         assert_eq!(instant_text(noon + 1_500), "2026-01-15T12:00:00.002Z");
         assert_eq!(instant_text(noon + 2_500), "2026-01-15T12:00:00.002Z");
-        assert_eq!(parse_instant("2026-01-15T12:00:00.001Z"), Some(noon + 1_000));
+        assert_eq!(
+            parse_instant("2026-01-15T12:00:00.001Z"),
+            Some(noon + 1_000)
+        );
         assert_eq!(parse_instant("2026-01-15 12:00:00"), Some(noon));
         assert_eq!(instant_text(-1_000), "1969-12-31T23:59:59.999Z");
     }

@@ -444,7 +444,10 @@ impl Remote<'_> {
         };
         let mut stores = BTreeMap::new();
         for (store, (name, url)) in copy.iter().flat_map(|copy| &copy.stores) {
-            if self.databases.is_some_and(|databases| databases.is_d1(store)) {
+            if self
+                .databases
+                .is_some_and(|databases| databases.is_d1(store))
+            {
                 stores.insert(store.clone(), url.clone());
                 continue;
             }

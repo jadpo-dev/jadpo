@@ -828,12 +828,11 @@ pub(crate) fn choose_and_run(
         .iter()
         .filter(|test| !matches!(test.kind, TestKind::Pure | TestKind::Recording))
         .count();
-    let databases = (!steps.is_empty() && users > 0)
-        .then(|| {
-            database::TestDatabases::new(steps.clone(), options.keep_failed)
-                .with_d1(database::d1_stores(prepared.plan().connections()))
-                .for_tests(users)
-        });
+    let databases = (!steps.is_empty() && users > 0).then(|| {
+        database::TestDatabases::new(steps.clone(), options.keep_failed)
+            .with_d1(database::d1_stores(prepared.plan().connections()))
+            .for_tests(users)
+    });
     // A server without an extension the migrations create, or with too
     // old a one, stops the run before any test does.
     if let Some((store, error)) = databases.as_ref().and_then(|databases| databases.refused())

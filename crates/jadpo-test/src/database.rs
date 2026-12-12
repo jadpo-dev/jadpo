@@ -340,8 +340,8 @@ impl Sqlite {
             let migrated = std::thread::scope(|scope| {
                 scope
                     .spawn(|| -> Result<(), String> {
-                        let runtime = jadpo_host_native::Runtime::new()
-                            .map_err(|error| error.to_string())?;
+                        let runtime =
+                            jadpo_host_native::Runtime::new().map_err(|error| error.to_string())?;
                         let database = jadpo_drivers::d1::D1::new(
                             crate::local_d1::client(&url),
                             tables.clone(),
@@ -350,7 +350,9 @@ impl Sqlite {
                             .block_on(jadpo_runtime::migrate(&database, steps))
                             .map(|_| ())
                             .map_err(|error| {
-                                format!("the test database for `{store}` wasn't migrated: {error:?}")
+                                format!(
+                                    "the test database for `{store}` wasn't migrated: {error:?}"
+                                )
                             })
                     })
                     .join()
@@ -1154,10 +1156,11 @@ impl<'d> TestHost<'d> {
         let Some(Held::Holding { stores, .. }) = self.held.get() else {
             return self.caught.files_kept();
         };
-        let mut rows =
-            runtime.block_on(jadpo_runtime::test_run::all_rows(stores.iter().map(
-                |(name, store)| (name.as_str(), store.raw()),
-            )));
+        let mut rows = runtime.block_on(jadpo_runtime::test_run::all_rows(
+            stores
+                .iter()
+                .map(|(name, store)| (name.as_str(), store.raw())),
+        ));
         // The bytes its stores of files keep, after the rows (chunk B3).
         rows.extend(self.caught.files_kept());
         rows
@@ -1183,12 +1186,12 @@ impl<'d> TestHost<'d> {
                         stores.insert(
                             store.clone(),
                             match &self.record {
-                                Some(record) => Store::RecordedD1(
-                                    jadpo_runtime::record::Recorded::new(
+                                Some(record) => {
+                                    Store::RecordedD1(jadpo_runtime::record::Recorded::new(
                                         database,
                                         std::rc::Rc::clone(record),
-                                    ),
-                                ),
+                                    ))
+                                }
                                 None => Store::D1(database),
                             },
                         );

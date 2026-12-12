@@ -1146,7 +1146,9 @@ pub fn serve_unwatched_to(
             return 1;
         }
     };
-    let make_d1 = local_d1.as_ref().map(jadpo_test::local_d1::LocalD1::databases);
+    let make_d1 = local_d1
+        .as_ref()
+        .map(jadpo_test::local_d1::LocalD1::databases);
     // The erasure log replayed, before anything is served (area 15; chunk
     // P4c).
     if let Err(problem) = replay_erasures(&first.prepared, &urls, &secured, &root.join(DEV_FILES)) {
@@ -2327,14 +2329,20 @@ fn check_field_keys(
 fn migrate_all(
     urls: &BTreeMap<String, String>,
     secured: &BTreeMap<String, jadpo_host_native::Security>,
-    d1: Option<(&jadpo_test::local_d1::LocalD1, &BTreeMap<String, jadpo_std::sqlite::Tables>)>,
+    d1: Option<(
+        &jadpo_test::local_d1::LocalD1,
+        &BTreeMap<String, jadpo_std::sqlite::Tables>,
+    )>,
     steps: &BTreeMap<String, Vec<jadpo_std::Migration>>,
     prepared: &Arc<Prepared>,
 ) -> Result<usize, Box<Diagnostic>> {
     let program = Program::new(Arc::clone(prepared));
     crate::migrate::with_backfills(Some(&program), |backfills| {
         let ran = migrate_stores(urls, secured, steps, backfills)?;
-        Ok(ran + d1.map_or(Ok(0), |(local, tables)| migrate_d1(local, tables, steps, backfills))?)
+        Ok(ran
+            + d1.map_or(Ok(0), |(local, tables)| {
+                migrate_d1(local, tables, steps, backfills)
+            })?)
     })
 }
 

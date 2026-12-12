@@ -43,7 +43,11 @@ pub(crate) fn of(
 }
 
 /// A query's columns, each with the name it gives it.
-fn select(nodes: &[Node], tables: &Tables, each: &[(String, usize)]) -> Vec<(Option<String>, Source)> {
+fn select(
+    nodes: &[Node],
+    tables: &Tables,
+    each: &[(String, usize)],
+) -> Vec<(Option<String>, Source)> {
     let Some(start) = nodes.iter().position(|n| n.is("SELECT")) else {
         return Vec::new();
     };
@@ -53,7 +57,9 @@ fn select(nodes: &[Node], tables: &Tables, each: &[(String, usize)]) -> Vec<(Opt
             let end = top(
                 nodes,
                 from + 1,
-                &["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "UNION", "WINDOW"],
+                &[
+                    "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "UNION", "WINDOW",
+                ],
             )
             .unwrap_or(nodes.len());
             scope(nodes.get(from + 1..end).unwrap_or_default(), tables, each)
@@ -61,7 +67,10 @@ fn select(nodes: &[Node], tables: &Tables, each: &[(String, usize)]) -> Vec<(Opt
         None => Vec::new(),
     };
     let mut items = nodes.get(start + 1..end).unwrap_or_default();
-    if items.first().is_some_and(|n| n.is("DISTINCT") || n.is("ALL")) {
+    if items
+        .first()
+        .is_some_and(|n| n.is("DISTINCT") || n.is("ALL"))
+    {
         items = items.get(1..).unwrap_or_default();
     }
     named(items, &scope, tables, each)
@@ -274,7 +283,12 @@ fn typed(
         .position(|n| ["+", "-", "*", "/", "%"].iter().any(|op| n.is_op(op)))
         && at > 0
     {
-        return typed(expression.get(..at).unwrap_or_default(), scope, tables, each);
+        return typed(
+            expression.get(..at).unwrap_or_default(),
+            scope,
+            tables,
+            each,
+        );
     }
     match expression {
         [node] => match node {
@@ -284,7 +298,9 @@ fn typed(
                 Tok::Num(number) if number.contains('.') => Source::Type(SqlType::Numeric),
                 Tok::Num(_) => Source::Type(SqlType::Int4),
                 Tok::Str(_) => Source::Type(SqlType::Text),
-                Tok::Word(word) if word.eq_ignore_ascii_case("true") || word.eq_ignore_ascii_case("false") => {
+                Tok::Word(word)
+                    if word.eq_ignore_ascii_case("true") || word.eq_ignore_ascii_case("false") =>
+                {
                     Source::Type(SqlType::Bool)
                 }
                 Tok::Word(word) if !word.eq_ignore_ascii_case("null") => {
@@ -346,7 +362,12 @@ fn typed(
 
 /// The type of column `column`, of the table `table` names or of whatever
 /// in scope has it.
-fn column_in(table: Option<&str>, column: &str, scope: &[(String, Scoped)], tables: &Tables) -> Source {
+fn column_in(
+    table: Option<&str>,
+    column: &str,
+    scope: &[(String, Scoped)],
+    tables: &Tables,
+) -> Source {
     for (alias, scoped) in scope {
         if table.is_some_and(|table| table != alias) {
             continue;

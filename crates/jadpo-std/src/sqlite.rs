@@ -190,9 +190,7 @@ pub fn column_type(sql_type: &str) -> Option<SqlType> {
     }
     Some(match base.as_str() {
         "uuid" => SqlType::Uuid,
-        "text" | "varchar" | "character varying" | "char" | "character" | "citext" => {
-            SqlType::Text
-        }
+        "text" | "varchar" | "character varying" | "char" | "character" | "citext" => SqlType::Text,
         "boolean" | "bool" => SqlType::Bool,
         "smallint" | "int2" => SqlType::Int2,
         "integer" | "int" | "int4" => SqlType::Int4,
@@ -282,7 +280,9 @@ mod tests {
     #[test]
     fn sql_splits_where_a_statement_ends() {
         assert_eq!(
-            split("-- a comment; not a statement\nCREATE TABLE \"a;b\" (\"x\" TEXT CHECK (\"x\" <> ';'));\nCREATE INDEX \"i\" ON \"a;b\" (\"x\");\n"),
+            split(
+                "-- a comment; not a statement\nCREATE TABLE \"a;b\" (\"x\" TEXT CHECK (\"x\" <> ';'));\nCREATE INDEX \"i\" ON \"a;b\" (\"x\");\n"
+            ),
             vec![
                 "CREATE TABLE \"a;b\" (\"x\" TEXT CHECK (\"x\" <> ';'))".to_string(),
                 "CREATE INDEX \"i\" ON \"a;b\" (\"x\")".to_string(),

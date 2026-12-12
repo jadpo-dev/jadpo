@@ -185,9 +185,10 @@ impl Inner {
         }
         let mut bound = Vec::with_capacity(params.len());
         for param in params {
-            bound.push(value::bind(param).map_err(|what| {
-                StoreError::Fault(format!("D1 holds no form of {what} yet"))
-            })?);
+            bound
+                .push(value::bind(param).map_err(|what| {
+                    StoreError::Fault(format!("D1 holds no form of {what} yet"))
+                })?);
         }
         let query = Query {
             sql: statement.sql.clone(),
@@ -218,9 +219,10 @@ impl Inner {
                         }),
                     Some(Source::Unknown) | None => None,
                 };
-                row.push(value::read(stored, ty).map_err(|why| {
-                    StoreError::Fault(format!("D1 gave back {why}"))
-                })?);
+                row.push(
+                    value::read(stored, ty)
+                        .map_err(|why| StoreError::Fault(format!("D1 gave back {why}")))?,
+                );
             }
             rows.push(row);
         }
@@ -332,12 +334,17 @@ fn classify(error: D1Error, statement: &Statement, tables: &Tables) -> StoreErro
                 named.push(column);
             }
         }
-        let found = table.and_then(|table| tables.table(table)).and_then(|table| {
-            table.unique.iter().find(|constraint| {
-                constraint.columns.len() == named.len()
-                    && constraint.columns.iter().all(|c| named.contains(&c.as_str()))
-            })
-        });
+        let found = table
+            .and_then(|table| tables.table(table))
+            .and_then(|table| {
+                table.unique.iter().find(|constraint| {
+                    constraint.columns.len() == named.len()
+                        && constraint
+                            .columns
+                            .iter()
+                            .all(|c| named.contains(&c.as_str()))
+                })
+            });
         return match found {
             Some(constraint) => StoreError::Conflict {
                 constraint: constraint.name.clone(),
@@ -384,9 +391,14 @@ fn classify(error: D1Error, statement: &Statement, tables: &Tables) -> StoreErro
             )),
         };
     }
-    if ["database is locked", "SQLITE_BUSY", "overloaded", "Network connection lost"]
-        .iter()
-        .any(|busy| message.contains(busy))
+    if [
+        "database is locked",
+        "SQLITE_BUSY",
+        "overloaded",
+        "Network connection lost",
+    ]
+    .iter()
+    .any(|busy| message.contains(busy))
     {
         return StoreError::Unavailable;
     }
@@ -480,9 +492,9 @@ fn json_query(query: &Query) -> serde_json::Value {
             Stored::Integer(n) => serde_json::Value::from(*n),
             Stored::Real(f) => serde_json::Value::from(*f),
             Stored::Text(text) => serde_json::Value::String(text.clone()),
-            Stored::Blob(bytes) => {
-                serde_json::Value::Array(bytes.iter().map(|b| serde_json::Value::from(*b)).collect())
-            }
+            Stored::Blob(bytes) => serde_json::Value::Array(
+                bytes.iter().map(|b| serde_json::Value::from(*b)).collect(),
+            ),
         })
         .collect();
     serde_json::json!({ "sql": query.sql, "params": params })
@@ -600,7 +612,8 @@ mod tests {
 
     #[test]
     fn a_refusal_names_the_constraint_as_postgresql_would() {
-        let insert = statement("INSERT INTO \"user\" (\"id\", \"authentication_subject\") VALUES ($1, $2)");
+        let insert =
+            statement("INSERT INTO \"user\" (\"id\", \"authentication_subject\") VALUES ($1, $2)");
         assert_eq!(
             classify(
                 D1Error::Refused("D1_ERROR: UNIQUE constraint failed: user.authentication_subject: SQLITE_CONSTRAINT".into()),
@@ -701,7 +714,10 @@ mod tests {
     fn a_row_s_json_is_read_as_sqlite_held_it() {
         assert_eq!(stored_from_json(&serde_json::json!(3)), Stored::Integer(3));
         assert_eq!(stored_from_json(&serde_json::json!(1.5)), Stored::Real(1.5));
-        assert_eq!(stored_from_json(&serde_json::json!([0, 255])), Stored::Blob(vec![0, 255]));
+        assert_eq!(
+            stored_from_json(&serde_json::json!([0, 255])),
+            Stored::Blob(vec![0, 255])
+        );
         assert_eq!(
             json_query(&Query {
                 sql: "SELECT ?1".into(),

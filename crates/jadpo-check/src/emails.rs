@@ -417,12 +417,10 @@ pub fn bulk_store(db: &dyn Db, project: Project) -> Option<String> {
         .and_then(|(_, member)| member.value())
         .map(|value| tree::written(value.syntax()));
     match written {
-        Some(store) => {
-            connections
-                .kind(&store)
-                .is_some_and(ConnectionKind::is_database)
-                .then_some(store)
-        }
+        Some(store) => connections
+            .kind(&store)
+            .is_some_and(ConnectionKind::is_database)
+            .then_some(store),
         None => match connections.databases().as_slice() {
             [only] => Some(only.clone()),
             _ => None,
