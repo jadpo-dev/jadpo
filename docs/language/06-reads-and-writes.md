@@ -1698,7 +1698,7 @@ use tracking/types { DeviceId }
 /// One reading from a device.
 entity Scan {
     id: Uuid
-    device: DeviceId
+    scanner_ref: DeviceId
 }
 ```
 
@@ -1708,7 +1708,7 @@ use tracking/entities { Scan }
 /// Every scan, grouped by the device that made it.
 query scans_by_device() -> List<Scan> {
     from: Scan
-    order: [Scan.device asc]
+    order: [Scan.scanner_ref asc]
     limit: 100
 }
 ```
@@ -1719,7 +1719,7 @@ use tracking/entities { Scan }
 /// The scans a page at a time, the highest device first.
 query scan_page(after: PageCursor?) -> Page<Scan> {
     from: Scan
-    order: [Scan.device desc]
+    order: [Scan.scanner_ref desc]
     page: {
         size: 1
         after: after
@@ -1731,11 +1731,11 @@ query scan_page(after: PageCursor?) -> Page<Scan> {
 use tracking/entities { Scan }
 use tracking/types { DeviceId }
 
-/// Records a scan from `device`.
-action add_scan(device: DeviceId) -> Scan {
+/// Records a scan from `scanner_ref`.
+action add_scan(scanner_ref: DeviceId) -> Scan {
     return Scan.create {
         set: {
-            device: device
+            scanner_ref: scanner_ref
         }
     }
 }
@@ -1748,8 +1748,8 @@ use tracking/queries { scan_page, scans_by_device }
 
 test "scans sort by device, in a list and on a page" {
     var late: Scan = add_scan(DeviceId("0190a000-0000-7000-8000-000000000002"))
-    var early: Scan = add_scan(DeviceId("0190a000-0000-7000-8000-000000000001"))
-    assert list.map(scans_by_device(), scan -> scan.id) == [early.id, late.id]
+    var first_scan: Scan = add_scan(DeviceId("0190a000-0000-7000-8000-000000000001"))
+    assert list.map(scans_by_device(), scan -> scan.id) == [first_scan.id, late.id]
     var first: Page<Scan> = scan_page(none)
     assert list.map(first.items, scan -> scan.id) == [late.id]
     match first.next {
@@ -1758,7 +1758,7 @@ test "scans sort by device, in a list and on a page" {
         }
         some(cursor) -> {
             var second: Page<Scan> = scan_page(cursor)
-            assert list.map(second.items, scan -> scan.id) == [early.id]
+            assert list.map(second.items, scan -> scan.id) == [first_scan.id]
             assert second.next == none
         }
     }

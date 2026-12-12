@@ -3400,14 +3400,14 @@ test "a second link is sent once the wait has passed" {
     assert too_soon.status == 429
     assert too_soon.code == "rate_limited"
     clock.advance(1m)
-    var again: Response = request {
+    var later: Response = request {
         method: HttpMethod.post
         path: "/auth/magic-link"
         input: MagicLinkAsk {
             address: "ada@notes.example"
         }
     }
-    assert again.status == 202
+    assert later.status == 202
     assert list.count(email.sent) == 2
 }
 ```
