@@ -4,9 +4,9 @@ You ran `jadpo ci init` in a project that already has the CI file it writes.
 
 ## Why Jadpo refuses it
 
-Those files are the workflow that runs `jadpo ci` and, on GitHub, for an
-app whose contract run sends through a connection, the scheduled contract
-run, `.github/workflows/jadpo-contract.yml`. When only some are there, it
+It writes the workflow that runs `jadpo ci` and, on GitHub, for an app
+whose contract run sends through a connection, the scheduled contract run,
+`.github/workflows/jadpo-contract.yml`. When only some are there, it
 writes the others and leaves those as they are.
 
 A file `jadpo ci init` writes is the project's once it is written: you
