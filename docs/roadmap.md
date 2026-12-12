@@ -607,21 +607,7 @@ work below (Richard, 2026-11-08).
     - [x] **W3 What a failed test reports**: area 13, "What a failed test reports" and its notes; compiler-runtime §2.5, "What a failed test reports".
     - [x] **J5 Publishing to Cloudflare Queues**: area 12, "Publishing events outward", and its notes; area 11, "The Cloudflare Queues driver"; area 14, "The Wrangler file"; compiler-runtime, "Publishing to Cloudflare Queues".
     - [x] **J5b Publishing through a package**: area 12, "Publishing events outward", and its notes, "Publishing through a package: the connection" and "How a package's send ends a delivery"; area 11, "How a package provides a capability" and "Proving a package works", and its notes, "`provide publishing`"; compiler-runtime, "Publishing through a package".
-    - [ ] **J6 A provider's list walked by an action that calls out**
-      `opus · xhigh` **needs a maintainer** to decide how one item at a time
-      is read from a list that comes a page at a time: area 12, "Items that
-      make outside calls" and "Walking records or a provider's list:
-      `batches.each`"; area 11, "Pages of results". A `batches.each` over a
-      provider's list operation whose `each:` action makes outside calls,
-      each item a batch of its own with its calls keyed from the run and its
-      place. Done when such a run resumes after a crash at each item
-      boundary with no call sent twice under a new key.
-      Recommended: keep the page being walked in the run's saved state, take
-      its items one batch each at the place (the page's cursor and the
-      item's position) their keys are made from, and fetch the next page
-      only once its last item commits.
-      Rows: area 12, "`batches.each`"; area 11, "Walking a list operation's
-      pages".
+    - [x] **J6 A provider's list walked by an action that calls out**: area 12, "Walking records or a provider's list: `batches.each`" and "Items that make outside calls", and its notes; area 11, "Pages of results"; `docs/errors/type.batch_from_invalid.md`; compiler-runtime, "A batch's items that make calls".
 12. Sign-in and scopes (areas 8, 9 and 19), added by the audit of
     2026-11-08.
     - [x] **N1 GitHub sign-in**: area 8, "GitHub" and its notes; compiler-runtime, "Sign-in providers".

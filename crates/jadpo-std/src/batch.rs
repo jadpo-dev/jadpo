@@ -357,6 +357,10 @@ pub struct Listed {
     /// The field of its input the cursor of the page before is put in:
     /// the input's one `PageCursor` field.
     pub cursor: Vec<String>,
+    /// The JSON codec of its page's item type, which a run whose `each:`
+    /// action makes outside calls keeps a copy of each item in while it
+    /// is started and not yet committed (chunk J6).
+    pub item: Option<u32>,
 }
 
 impl BatchFrom {

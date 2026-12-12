@@ -355,10 +355,15 @@ fn several_from_a_schedule_are_refused_at_the_schedule() {
 /// A provider's list operation, `members.list`, taking `input` and giving
 /// a `Page` of replies, with `keys` after `output:`.
 fn members(input: &str, keys: &str) -> (String, String) {
+    members_of(input, "PayReply", keys)
+}
+
+/// [`members`], giving a `Page` of `item`.
+fn members_of(input: &str, item: &str, keys: &str) -> (String, String) {
     (
         "shared/providers/acme_pay/v1/resources/members.jadpo".to_string(),
         format!(
-            "public resource members {{\n    list: {{\n        method: HttpMethod.get\n        path: \"/v1/members\"\n        input: {input}\n        output: Page<PayReply>\n{keys}        source: PackageSource.written\n    }}\n}}\n"
+            "public resource members {{\n    list: {{\n        method: HttpMethod.get\n        path: \"/v1/members\"\n        input: {input}\n        output: Page<{item}>\n{keys}        source: PackageSource.written\n    }}\n}}\n"
         ),
     )
 }
@@ -439,30 +444,89 @@ fn a_run_over_a_providers_list_walks_it_by_its_cursor() {
     );
 }
 
-/// An `each:` action that makes outside calls would need each item of a
-/// provider's page read on its own.
+/// An `each:` action that makes outside calls takes a provider's list one
+/// item at a time, each item's calls keyed by its `id` and the run's place
+/// on its page kept by it (area 12, "Items that make outside calls"; chunk
+/// J6): a list whose items have a required `id` walks, and one whose items
+/// have none, or an optional one, is refused at `from:`. A walk whose
+/// action makes no outside calls takes each page as one batch and needs
+/// no `id`.
 #[test]
-fn a_run_over_a_providers_list_whose_items_call_out_is_not_built_yet() {
-    let keep = format!(
-        "/// Renews one member.\naction keep(member: AcmePay.PayReply) fails PaymentRefused -> Unit {{\n{}    assert renewed.id == member.id\n}}\n",
-        keyed("renewed", "subscriptions.create", "member.id"),
-    );
+fn a_run_over_a_providers_list_whose_items_call_out_needs_their_id() {
+    let renew = |item: &str, field: &str| {
+        format!(
+            "/// Renews one member.\naction keep(member: AcmePay.{item}) fails PaymentRefused -> Unit {{\n{}    assert renewed.id == renewed.id\n}}\n",
+            keyed(
+                "renewed",
+                "subscriptions.create",
+                &format!("member.{field}")
+            ),
+        )
+    };
     let each = "use app { pay }\nuse billing/actions { keep }\nuse shared/providers/acme_pay\n\n/// Renews each member.\naction keep_each() -> BatchRun {\n    return batches.each(from: pay.members.list(AcmePay.MemberPage {\n        reference: \"all\"\n        after: none\n    }), each: member -> keep(member))\n}\n";
-    let listed = members("MemberPage", "        changes: false\n");
     let path = "domains/billing/actions/keep_each.jadpo";
-    let found = found(
-        &keep,
+    let listed = members("MemberPage", "        changes: false\n");
+    assert_eq!(
+        problems(
+            &renew("PayReply", "id"),
+            &[
+                (listed.0.as_str(), listed.1.as_str()),
+                MEMBER_PAGE,
+                (path, each),
+            ],
+        ),
+        Vec::<String>::new()
+    );
+    // Items with no `id`: nothing to key their calls or keep the run's
+    // place by.
+    let unkeyed = members_of("MemberPage", "PayRequest", "        changes: false\n");
+    let refused = found(
+        &renew("PayRequest", "reference"),
         &[
-            (listed.0.as_str(), listed.1.as_str()),
+            (unkeyed.0.as_str(), unkeyed.1.as_str()),
             MEMBER_PAGE,
             (path, each),
         ],
-        "toolchain.not_built_yet",
+        "type.batch_from_invalid",
     );
-    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(refused.len(), 1, "{refused:?}");
     assert_eq!(
-        found[0].message,
-        "`batches.each` over a provider's list with an `each:` action that makes outside calls isn't built yet"
+        refused[0].message,
+        "`batches.each` can't take `pay.members.list`'s items one at a time: `AcmePay.PayRequest` has no `id` field"
+    );
+    // An `id` the provider may leave out.
+    let loose = (
+        "shared/providers/acme_pay/v1/types/loose_member.jadpo",
+        "/// A member whose reference may be missing.\npublic type LooseMember = Object {\n    id: Reference?\n    reference: Reference\n}\n",
+    );
+    let optional = members_of("MemberPage", "LooseMember", "        changes: false\n");
+    let loosely = found(
+        &renew("LooseMember", "reference"),
+        &[
+            (optional.0.as_str(), optional.1.as_str()),
+            MEMBER_PAGE,
+            loose,
+            (path, each),
+        ],
+        "type.batch_from_invalid",
+    );
+    assert_eq!(loosely.len(), 1, "{loosely:?}");
+    assert_eq!(
+        loosely[0].message,
+        "`batches.each` can't take `pay.members.list`'s items one at a time: `AcmePay.LooseMember`'s `id` may be left out"
+    );
+    // An action that makes no outside calls takes each page whole.
+    let keep = "/// Keeps one member.\naction keep(member: AcmePay.PayRequest) -> Unit {\n    assert member.reference == member.reference\n}\n";
+    assert_eq!(
+        problems(
+            keep,
+            &[
+                (unkeyed.0.as_str(), unkeyed.1.as_str()),
+                MEMBER_PAGE,
+                (path, each),
+            ],
+        ),
+        Vec::<String>::new()
     );
 }
 

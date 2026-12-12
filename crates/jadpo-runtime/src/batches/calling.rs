@@ -28,7 +28,8 @@
 //!
 //! `finished:` whose action makes outside calls runs the same way
 //! ([`finished`]), keyed from the run, and the run's end commits with its
-//! writes.
+//! writes. A provider's list's items are taken from the page the runner
+//! holds, keyed by their `id`s ([`super::listed::item`]; chunk J6).
 
 use std::ops::ControlFlow;
 
@@ -53,11 +54,11 @@ use super::BatchStart;
 pub(crate) const PEEK: &str = "SELECT \"state\", \"position\", \"read_all\", \"items_done\", \"problems\", EXISTS (SELECT 1 FROM \"jadpo_batch_cancels\" WHERE \"run_id\" = $1) FROM \"jadpo_batch_runs\" WHERE \"id\" = $1";
 
 /// The scope a run's calls' keys are derived in (area 11, "Calling").
-const SCOPE: &str = "batch";
+pub(super) const SCOPE: &str = "batch";
 
 /// The key a run's call is derived from, beside its scope: the run's id
 /// and `place`, the item's place in its walk or `finished`.
-fn key(start: &BatchStart, place: &str) -> String {
+pub(super) fn key(start: &BatchStart, place: &str) -> String {
     format!("{}/{place}", jadpo_value::encoding::to_hex(&start.run))
 }
 
@@ -385,7 +386,7 @@ pub(super) struct Next<'a> {
 
 /// Runs `callable` with `args` as one item of `open`, its own batch: what
 /// becomes of it.
-async fn run(
+pub(super) async fn run(
     executor: &dyn Executor,
     open: &mut Batch<'_, '_>,
     callable: u32,
@@ -417,7 +418,7 @@ fn unavailable(outcome: &Outcome) -> bool {
 /// is locked and held to `position`, where it was when the item was read;
 /// then the item's problem, if its action failed, and the run's next
 /// position commit with its writes.
-async fn committed(
+pub(super) async fn committed(
     mut open: Batch<'_, '_>,
     plan: &BatchPlan,
     id: &SqlValue,
