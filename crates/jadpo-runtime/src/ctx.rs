@@ -85,7 +85,7 @@ pub(crate) struct ItemStart {
 
 /// Marks a batch item started: the run's place, held to where it was as
 /// the item was read, given the item's copy.
-const ITEM_STARTED: &str = "UPDATE \"jadpo_batch_runs\" SET \"position\" = $2 WHERE \"id\" = $1 AND \"state\" = 'running' AND \"position\" IS NOT DISTINCT FROM $3 RETURNING \"id\"";
+pub(crate) const ITEM_STARTED: &str = "UPDATE \"jadpo_batch_runs\" SET \"position\" = $2 WHERE \"id\" = $1 AND \"state\" = 'running' AND \"position\" IS NOT DISTINCT FROM $3 RETURNING \"id\"";
 
 /// Why a sign-in was refused (area 8, "Events"; chunk 7.3b4), which the
 /// log keeps while the person sees only the refusal's own failure: a
