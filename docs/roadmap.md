@@ -595,6 +595,7 @@ work below (Richard, 2026-11-08).
     - [x] **Q17 Totals the runtime keeps**: area 5, "Totals the runtime keeps", and its notes, "Totals the runtime keeps, as built"; area 6, "A one-step update that refuses"; area 9, "What else shows a field"; area 18, "Acceptances"; compiler-runtime §2.6, "The runtime"; `docs/errors/data.total_invalid.md` and `docs/errors/data.total_type.md`.
     - [x] **Q18 Backfills held to rules, and money backfilled**: area 5, "Rules across an entity's fields" and "How a backfill runs", and its notes, "Backfills held to rules across an entity's fields, as built"; area 19, "Storing money", and its notes, "A new required amount of money, as built".
     - [x] **Q19 The rest of a swap under stored data**: area 19, "Swap to the standard type", and its notes, "The rest of a swap under stored data"; area 5, "Changing a column's type" and "Migrating structured values".
+    - [x] **T10 A phone number's calling code, region and kind, and the numbers a type takes**: [A number's country and kind](language/19-standard-library.md#a-numbers-country-and-kind), `PhoneKind` in the standard types, the decisions of 2026-12-11 in [area 19's notes](language/notes/19-standard-library.md), and `countries` and `kinds` in [Constraints](language/02-values-and-types.md#constraints).
 11. Background work and tests (areas 12 and 13), added by the audit of
     2026-11-08.
     - [x] **J3 Delivery and operator gaps**: area 12, "How long between tries", "Running background work" and "Watching schedules", and its notes; `cli.signal_handler_failed`'s page.
@@ -672,17 +673,7 @@ work below (Richard, 2026-11-08).
     - [x] **O5 What a backup service reads**: area 15, "What a backup service reads" and "What a restore needs", and its notes; area 19, "Encrypted fields"; area 14, "Starting".
     - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
     - [x] **O7 Background work in telemetry**: area 16, "What is sent" and its notes, "Background work in telemetry, as built"; area 12, "Watching schedules" and "How a delivery runs"; compiler-runtime §2.6, "Background work in telemetry".
-    - [ ] **O8 Trace context on Jadpo's own calls** `opus · high`
-      **needs a maintainer** to decide which calls carry it: area 16, "Trace
-      context and request IDs from outside"; area 11, "How provider calls
-      are made". A `traceparent` on Jadpo's own outgoing calls, so one Jadpo
-      app's call continues in another that trusts it. Done when a trace
-      crosses two example apps.
-      Recommended: every call through the one HTTP component sends
-      `traceparent` for its span, as W3C Trace Context advises, since it
-      carries only random IDs; a Jadpo app continues it only from callers
-      its `trusted_callers:` lists, as now.
-      Rows: area 16, "The `telemetry:` section".
+    - [x] **O8 Trace context on Jadpo's own calls**: area 16, "Jadpo's own calls to the apps it trusts" and its notes' decisions of 2026-12-12; area 11, "How provider calls are made"; compiler-runtime §2.6, "Trace context on Jadpo's own calls".
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
     - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".

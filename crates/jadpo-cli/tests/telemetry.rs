@@ -809,11 +809,12 @@ fn a_personal_field_given_as_a_label_is_refused() {
     assert!(rules.contains(&"telemetry.personal_data"), "{rules:?}");
 }
 
-/// `trusted_callers:` lists services by their subject (chunk O2): an app
-/// whose services can't sign in has none to trust, and a list of anything
+/// `trusted_callers:` lists services by their subject (chunk O2) and
+/// connections by their name (chunk O8): in an app whose services can't
+/// sign in, a name no connection has names nothing, and a list of anything
 /// but text is refused, each where it is written.
 #[test]
-fn trusted_callers_name_services_that_sign_in() {
+fn trusted_callers_name_services_that_sign_in_or_connections() {
     let titles = |trusted: &str| {
         let dir = tempdir::Dir::new("telemetry-trusted");
         project_at(
@@ -836,10 +837,12 @@ fn trusted_callers_name_services_that_sign_in() {
     };
     assert_eq!(
         titles("[\"orders\"]"),
-        ["`trusted_callers:` names services, but no service signs in"]
+        [
+            "`trusted_callers:` names `orders`, but no service signs in and no connection is called that"
+        ]
     );
     assert_eq!(
         titles("[orders, 3]"),
-        ["`telemetry:`'s `trusted_callers:` must list services by their subject"]
+        ["`telemetry:`'s `trusted_callers:` must list services and connections by name"]
     );
 }

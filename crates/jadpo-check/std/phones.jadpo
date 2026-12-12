@@ -1,0 +1,25 @@
+// The `phones` namespace (area 19, "Phone numbers"). Each operation is
+// listed, typed, in `jadpo-std`'s operation table, which names the Rust
+// function in `jadpo-value` that runs it; a test holds these stubs to that
+// table.
+//
+// Each reads what a `PhoneNumber` is from libphonenumber's data, the same
+// data that checks it. A `PhoneNumber` is always valid, so none fails.
+
+public library phones {
+    /// The number's calling code: `+44` for `+447400123456`, `+1` for
+    /// any number of the North American plan.
+    function calling_code(number: PhoneNumber) -> CallingCode {}
+
+    /// What the number is for, as libphonenumber's number types say:
+    /// `PhoneKind.mobile` for `+447400123456`. A number its region's
+    /// patterns can't tell between a fixed line and a mobile, as every
+    /// US number, is `PhoneKind.fixed_line_or_mobile`.
+    function kind(number: PhoneNumber) -> PhoneKind {}
+
+    /// The country libphonenumber assigns the number: `Country.je` for a
+    /// Jersey number, though `+44` is the UK's. `none` for a
+    /// non-geographic number, such as `+800`'s, and for Kosovo's, which
+    /// `Country` has no variant for.
+    function region(number: PhoneNumber) -> Country? {}
+}

@@ -1,0 +1,13 @@
+PhoneKind: every form its examples take (Standard library, "Changing a standard type's encoding")
+encoding 2
+column text
+
+example mobile
+text mobile
+json "mobile"
+stored 'mobile'
+
+example toll_free
+text toll_free
+json "toll_free"
+stored 'toll_free'

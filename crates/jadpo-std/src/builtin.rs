@@ -131,6 +131,8 @@ static RECORD_VERSION_RULES: crate::Rules = crate::Rules {
     rate_to: None,
     dimensions: None,
     distance: None,
+    countries: None,
+    kinds: None,
     standard: None,
     double: false,
 };
@@ -167,6 +169,8 @@ static PAGE_SIZE_RULES: crate::Rules = crate::Rules {
     rate_to: None,
     dimensions: None,
     distance: None,
+    countries: None,
+    kinds: None,
     standard: None,
     double: false,
 };

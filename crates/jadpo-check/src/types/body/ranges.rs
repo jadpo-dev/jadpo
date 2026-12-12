@@ -345,6 +345,10 @@ struct Combined {
     /// The standard type held as text whose own check the chain makes
     /// (area 19, chunk 5.5i), which counts as `format`.
     standard: Option<&'static str>,
+    /// A `PhoneNumber` type's regions and kinds (chunk T10), the most
+    /// specific type's, which a type built on another only narrows.
+    countries: Option<Vec<String>>,
+    kinds: Option<Vec<String>>,
 }
 
 /// A validated built-in text type: its own check of the text is what
@@ -397,6 +401,12 @@ fn combine<'r>(chain: impl Iterator<Item = &'r Rules>) -> Combined {
         out.dimensions = out.dimensions.or(rules.dimensions);
         out.distance = out.distance.or(rules.distance);
         out.standard = out.standard.or(rules.standard);
+        if out.countries.is_none() {
+            out.countries.clone_from(&rules.countries);
+        }
+        if out.kinds.is_none() {
+            out.kinds.clone_from(&rules.kinds);
+        }
     }
     out
 }
@@ -499,6 +509,24 @@ impl Combined {
                         jadpo_std::money::variant(code).unwrap_or("?")
                     ),
                 ));
+            }
+        }
+        // A `PhoneNumber` type's regions and kinds (chunk T10).
+        for (key, host, listed) in [
+            (
+                "countries",
+                jadpo_std::standard::places::COUNTRY,
+                &self.countries,
+            ),
+            (
+                "kinds",
+                jadpo_std::standard::phones::PHONE_KIND,
+                &self.kinds,
+            ),
+        ] {
+            if let Some(listed) = listed {
+                let each: Vec<String> = listed.iter().map(|v| format!("{host}.{v}")).collect();
+                out.push((key, format!("{key}: [{}]", each.join(", "))));
             }
         }
         out
@@ -871,6 +899,21 @@ impl Body<'_> {
         for (key, fixed) in [("from", needs.rate_from), ("to", needs.rate_to)] {
             if let Some(code) = fixed
                 && !self.rate_in_currency(value, key, code)
+            {
+                out.push(key.to_string());
+            }
+        }
+        // A `PhoneNumber` type's regions and kinds (chunk T10): only the
+        // value's own type listing no more than the target does proves
+        // them, as only a type's `currency:` proves an amount's here.
+        for (key, wanted, given) in [
+            ("countries", &needs.countries, &has.countries),
+            ("kinds", &needs.kinds, &has.kinds),
+        ] {
+            if let Some(wanted) = wanted
+                && !given
+                    .as_ref()
+                    .is_some_and(|given| given.iter().all(|v| wanted.contains(v)))
             {
                 out.push(key.to_string());
             }

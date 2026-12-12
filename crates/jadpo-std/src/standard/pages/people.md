@@ -111,6 +111,29 @@ PhoneNumber("+447400123456")
   the `+44` on yourself.
 - `text.format` shows the number the way its own country writes it, which for
   this one is `07400 123456`.
+- `phones.region` and `phones.kind` say where a number is from and what kind
+  it is, and a type built on it can take only some numbers:
+  `PhoneNumber { countries: [Country.gb] kinds: [PhoneKind.mobile] }`.
+
+# PhoneKind
+
+What kind of number a phone number is: `mobile`, `fixed_line`, `toll_free` and
+eight more.
+
+Use it to tell a number you can text from one you can only call, with
+`phones.kind(number)`, or in `kinds:` on a type built on `PhoneNumber` so it
+takes only mobiles. It comes from the number itself, not from its network, so
+it doesn't follow a number ported to another kind.
+
+```jadpo
+PhoneKind.mobile
+```
+
+- A US or Canadian number is `fixed_line_or_mobile`, since its digits don't say
+  which it is. It is a kind of its own: `kinds: [PhoneKind.mobile]` doesn't
+  take it.
+- `universal_access` is a number one business uses across a country, which
+  libphonenumber calls UAN.
 
 # PhoneExtension
 

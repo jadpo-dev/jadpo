@@ -487,6 +487,8 @@ function catalogue_name(name: ShortProductName) -> ProductName {
 | `format` | `Text` | `email` | The text must be an email address |
 | `dimensions` | a type built on `Vector` | whole number, 1 to 16,000 | Exactly that many items ([AI types](19-standard-library.md#ai-types)) |
 | `distance` | a type built on `Vector` | a `VectorDistance`: `cosine` (the default), `euclidean` or `inner_product` | How its vectors are compared: `ai.distance` and its index follow it ([Storing a vector](21-ai.md#storing-a-vector)) |
+| `countries` | a type built on `PhoneNumber` | a list of one or more `Country` values | The regions its numbers may be from, as `phones.region` gives them ([A number's country and kind](19-standard-library.md#a-numbers-country-and-kind)) |
+| `kinds` | a type built on `PhoneNumber` | a list of one or more `PhoneKind` values | The kinds its numbers may be, as `phones.kind` gives them |
 
 Each constraint is written `name: value`, one per line. There are no other
 constraints and no custom validation functions.
@@ -673,7 +675,8 @@ function from_count(n: Count) fails OrderEmpty, OrderTooLarge -> CakeCount {
 - **The keys are rules.** Each key names a rule of the type, or of a type it
   builds on, that neither the declared ranges nor a condition proves holds: `min`, `max`,
   `min_length`, `max_length`, `pattern`, `format`, `version`, a `Money`
-  type's `currency`, or, for an object literal, a rule the object's type
+  type's `currency`, a `PhoneNumber` type's `countries` and `kinds`, or,
+  for an object literal, a rule the object's type
   names ([Rules across fields](#rules-across-fields)). Each such rule needs
   exactly one arm.
 - **`invalid:` is the catch-all.** It covers every rule that can break and

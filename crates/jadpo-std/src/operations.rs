@@ -293,6 +293,9 @@ pub enum Op {
     MoneyOf,
     MoneySplit,
     MoneySum,
+    PhonesCallingCode,
+    PhonesKind,
+    PhonesRegion,
     PostalArea,
     PostalDistrict,
     PostalInwardCode,
@@ -978,6 +981,25 @@ const fn postal(op: Op, name: &'static str, rust: &'static str) -> Operation {
         result: TEXT,
         at_least: None,
         conditions: &[ON_NOT_UK_FORMAT],
+        rust,
+    }
+}
+
+/// The one parameter of each `phones` operation.
+const PHONE: &[Param] = &[param("number", Kind::Std("PhoneNumber"))];
+
+/// A `phones` operation (area 19, "Phone numbers"; chunk T10): what a
+/// `PhoneNumber` is by libphonenumber's data, each one function in
+/// `jadpo-value`'s `phones` module over `jadpo_std::standard::phones`.
+const fn phones(op: Op, name: &'static str, result: Kind, rust: &'static str) -> Operation {
+    Operation {
+        op,
+        namespace: "phones",
+        name,
+        params: PHONE,
+        result,
+        at_least: None,
+        conditions: &[],
         rust,
     }
 }
@@ -2263,6 +2285,27 @@ pub const OPERATIONS: &[Operation] = &[
         conditions: &[],
         rust: "names::registry_part",
     },
+    // What a phone number is (area 19, "Phone numbers"; chunk T10), by
+    // libphonenumber's data; `region` is `none` for a non-geographic
+    // number. None fails: a `PhoneNumber` is always valid.
+    phones(
+        Op::PhonesCallingCode,
+        "calling_code",
+        Kind::Std("CallingCode"),
+        "phones::calling_code",
+    ),
+    phones(
+        Op::PhonesKind,
+        "kind",
+        Kind::Enum(crate::standard::phones::PHONE_KIND),
+        "phones::kind",
+    ),
+    phones(
+        Op::PhonesRegion,
+        "region",
+        Kind::Enum(crate::standard::places::COUNTRY),
+        "phones::region",
+    ),
     // A UK postcode's parts (area 19, "A UK postcode's parts"), by Royal
     // Mail's format; `sub_district` is `none` where there isn't one.
     postal(Op::PostalArea, "area", "postal::area"),
