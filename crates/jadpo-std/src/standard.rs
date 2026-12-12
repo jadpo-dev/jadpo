@@ -3479,11 +3479,18 @@ mod tests {
         // feature.
         let this = version(env!("CARGO_PKG_VERSION"));
         let next = vec![this[0], this[1] + 1, 0];
-        for entry in STANDARD_TYPES {
-            let release = version(entry.release);
-            assert_eq!(release.len(), 3, "{}: `major.minor.patch`", entry.name);
-            assert!(release <= next, "{} is from a later release", entry.name);
-        }
+        let late: Vec<usize> = STANDARD_TYPES
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                let release = version(entry.release);
+                release.len() != 3 || release > next
+            })
+            .map(|(index, _)| index)
+            .collect();
+        // Indexes into STANDARD_TYPES of entries whose release isn't
+        // `major.minor.patch` or is later than the next minor release.
+        assert!(late.is_empty(), "standard types out of range: {late:?}");
         let all: usize = releases().iter().map(|(_, names)| names.len()).sum();
         assert_eq!(all, STANDARD_TYPES.len());
     }
