@@ -31,7 +31,8 @@ use super::Source;
 
 /// Functions SQLite has, which mean what they mean in PostgreSQL for the
 /// values Jadpo gives them.
-const FUNCTIONS: [&str; 30] = [
+const FUNCTIONS: [&str; 31] = [
+    "pragma_table_info",
     "count",
     "sum",
     "min",
@@ -167,6 +168,35 @@ fn rewrite(
                         },
                     ];
                     nodes.splice(at..at + 2, replacement);
+                }
+                // Whether a table exists: SQLite's schema names it.
+                "to_regclass" => {
+                    let Some(Node::Group { inner, .. }) = nodes.get(at + 1).cloned() else {
+                        return Err(refused("`to_regclass` without its argument"));
+                    };
+                    let pre = nodes.get(at).map(|n| n.pre().to_string()).unwrap_or_default();
+                    let mut name = inner;
+                    if let Some(first) = name.first_mut() {
+                        first.set_pre(" ");
+                    }
+                    let mut lookup = vec![
+                        Node::bare(Tok::Word("SELECT".into())),
+                        Node::tok(Tok::Quoted("name".into())),
+                        Node::word("FROM"),
+                        Node::word("sqlite_master"),
+                        Node::word("WHERE"),
+                        Node::tok(Tok::Quoted("name".into())),
+                        Node::tok(Tok::Op("=".into())),
+                    ];
+                    lookup.extend(name);
+                    nodes.splice(
+                        at..at + 2,
+                        [Node::Group {
+                            pre,
+                            inner: lookup,
+                            close: String::new(),
+                        }],
+                    );
                 }
                 "greatest" | "least" | "char_length" | "jsonb_build_object" => {
                     let to = match name.as_str() {
@@ -1052,10 +1082,12 @@ mod tests {
                     unique: vec![Constraint {
                         name: "todo_pkey".into(),
                         columns: vec!["id".into()],
+                        table: None,
                     }],
                     references: vec![Constraint {
                         name: "todo_owner_id_fkey".into(),
                         columns: vec!["owner_id".into()],
+                        table: Some("user".into()),
                     }],
                 },
                 Table {
@@ -1068,6 +1100,7 @@ mod tests {
                     unique: vec![Constraint {
                         name: "user_authentication_subject_key".into(),
                         columns: vec!["authentication_subject".into()],
+                        table: None,
                     }],
                     references: Vec::new(),
                 },
@@ -1211,6 +1244,20 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn whether_a_table_exists_is_asked_of_sqlite_s_schema() {
+        let exists = translate(
+            "SELECT to_regclass('jadpo_migrations') IS NOT NULL",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            exists.sql,
+            "SELECT (SELECT \"name\" FROM sqlite_master WHERE \"name\" = 'jadpo_migrations') IS NOT NULL"
+        );
+        assert_eq!(exists.columns, vec![Source::Type(SqlType::Bool)]);
     }
 
     #[test]

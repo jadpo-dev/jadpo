@@ -105,6 +105,8 @@ pub struct Column {
 pub struct Constraint {
     pub name: String,
     pub columns: Vec<String>,
+    /// For a foreign key, the table it refers to.
+    pub table: Option<String>,
 }
 
 impl Tables {
@@ -146,6 +148,7 @@ impl Tables {
                     unique: vec![Constraint {
                         name: format!("{name}_pkey"),
                         columns: vec!["name".into()],
+                        table: None,
                     }],
                     references: Vec::new(),
                 });
@@ -216,6 +219,53 @@ pub fn declared(ty: SqlType) -> &'static str {
     }
 }
 
+/// The statements of `sql`, SQL written for SQLite such as a migration's,
+/// each without its `;`: split where a `;` ends one, outside strings,
+/// quoted names and comments.
+pub fn split(sql: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                current.push(c);
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    current.push(c);
+                }
+                '-' if chars.peek() == Some(&'-') => {
+                    for c in chars.by_ref() {
+                        if c == '\n' {
+                            current.push('\n');
+                            break;
+                        }
+                    }
+                }
+                ';' => {
+                    let statement = current.trim();
+                    if !statement.is_empty() {
+                        out.push(statement.to_string());
+                    }
+                    current.clear();
+                }
+                _ => current.push(c),
+            },
+        }
+    }
+    let statement = current.trim();
+    if !statement.is_empty() {
+        out.push(statement.to_string());
+    }
+    out
+}
+
 /// `name` quoted as an identifier.
 pub fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
@@ -224,6 +274,17 @@ pub fn quoted(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sql_splits_where_a_statement_ends() {
+        assert_eq!(
+            split("-- a comment; not a statement\nCREATE TABLE \"a;b\" (\"x\" TEXT CHECK (\"x\" <> ';'));\nCREATE INDEX \"i\" ON \"a;b\" (\"x\");\n"),
+            vec![
+                "CREATE TABLE \"a;b\" (\"x\" TEXT CHECK (\"x\" <> ';'))".to_string(),
+                "CREATE INDEX \"i\" ON \"a;b\" (\"x\")".to_string(),
+            ]
+        );
+    }
 
     #[test]
     fn a_column_is_read_as_its_postgresql_type_says() {

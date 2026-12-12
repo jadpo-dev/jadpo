@@ -1107,6 +1107,9 @@ const TABLES: &str = "SELECT c.relname::text, a.attname::text, format_type(a.att
 /// Each row `database`, store `store` of a test, holds, as [`TABLES`]
 /// reads them: `<store>.<table> <row as JSON>`; or why it couldn't be read.
 pub async fn rows(store: &str, database: &dyn Database) -> Result<Vec<String>, String> {
+    if database.speaks_sqlite() {
+        return sqlite_rows(store, database).await;
+    }
     let mut transaction = database.begin().await.map_err(|e| format!("{e:?}"))?;
     // Times read the same whatever zone the server is in.
     transaction
@@ -1150,6 +1153,65 @@ pub async fn rows(store: &str, database: &dyn Database) -> Result<Vec<String>, S
             .into_iter()
             .filter_map(|row| match row.into_iter().next() {
                 Some(SqlValue::Text(json)) => Some(json),
+                _ => None,
+            })
+            .collect();
+        rows.sort();
+        out.extend(rows.into_iter().map(|row| format!("{store}.{table} {row}")));
+    }
+    let _ = transaction.rollback().await;
+    Ok(out)
+}
+
+/// [`rows`] of a D1 store (chunk Q20): each row as SQLite's
+/// `json_object` writes it, a value as the store holds it.
+async fn sqlite_rows(store: &str, database: &dyn Database) -> Result<Vec<String>, String> {
+    let mut transaction = database.begin().await.map_err(|e| format!("{e:?}"))?;
+    let tables = transaction
+        .query(
+            "SELECT \"name\" FROM sqlite_master WHERE \"type\" = 'table' AND substr(\"name\", 1, 7) <> 'sqlite_' AND substr(\"name\", 1, 4) <> '_cf_' ORDER BY \"name\"",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let mut out = Vec::new();
+    for table in tables {
+        let Some(SqlValue::Text(table)) = table.into_iter().next() else {
+            continue;
+        };
+        let columns = transaction
+            .query(
+                "SELECT \"name\", \"type\" FROM pragma_table_info($1) ORDER BY \"cid\"",
+                &[SqlValue::Text(table.clone())],
+            )
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let mut pairs = Vec::new();
+        for column in columns {
+            let [SqlValue::Text(name), SqlValue::Text(ty)] = column.as_slice() else {
+                continue;
+            };
+            let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+            let value = if ty == "BLOB" {
+                format!("'<' || length({quoted}) || ' bytes>'")
+            } else {
+                quoted
+            };
+            pairs.push(format!("'{}', {value}", name.replace('\'', "''")));
+        }
+        let sql = format!(
+            "SELECT json_object({}) FROM \"{}\"",
+            pairs.join(", "),
+            table.replace('"', "\"\"")
+        );
+        let read = transaction
+            .query(&sql, &[])
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        let mut rows: Vec<String> = read
+            .into_iter()
+            .filter_map(|row| match row.into_iter().next() {
+                Some(SqlValue::Json(json) | SqlValue::Text(json)) => Some(json),
                 _ => None,
             })
             .collect();
