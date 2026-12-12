@@ -201,6 +201,84 @@ Not scheduled: a way to write a query the language can't express. Richard
 will work through it and other solutions later; don't design or build one
 until then.
 
+## What building an app on 0.7.0 found
+
+Richard, 2026-12-12: gaps found while building an offline-first app with
+web, iOS, Android and desktop clients. Taken in this order, before the
+chunks below.
+
+- [ ] **F5 Two small fixes** `sonnet · high`: a sign-in send limit
+  (area 8, the magic-link table's `resend_after:` and `codes_per_hour:`)
+  follows `jadpo test`'s clock (area 13, "Controlling time"), so a test
+  that signs in twice advances the clock instead of waiting; and `order:`
+  by a `Uuid` is allowed, as `query.order_field` and area 6, "Order and
+  pages", already say (`<` and `>` on a `Uuid` stay refused). Done when a
+  test signs in twice with no wait and a query ordered by a `Uuid` field
+  runs on both executors and PostgreSQL.
+- [ ] **F1 Calls from another origin** `opus · high`: area 7 and area 8,
+  "`browser_session`". An API's `allowed_origins:` lists the origins a
+  browser may call it from; Jadpo answers preflight requests and sends
+  the CORS headers, with `Vary: Origin`, only to a listed origin, and
+  never a wildcard with credentials. The `browser_session` cookie stays
+  `SameSite=Strict`: an origin on the same site (`app.example.com` calling
+  `api.example.com`) sends it; an origin on another site (a desktop
+  webview's `tauri://localhost`) signs in with a token instead, and
+  `jadpo check` says so when it lists one with `browser_session` as the
+  only sign-in. Record the setting's exact shape on area 7. Done when a
+  same-site page signed in by cookie, and a cross-site origin with a
+  token, each call the API from a browser test, and an unlisted origin
+  gets no CORS headers.
+- [ ] **F2 An id the caller supplies** `opus · xhigh`: reopens area 5's
+  notes, "Identity" question 1, for offline-first clients that must know
+  a new record's id before they reach the server. An entity opts in; the
+  id is a UUID v7, refused when its time is far in the future (record the
+  window); a taken id fails as a conflict, the same failure whether the
+  row is in this tenant or another, so it reveals nothing; generated ids
+  stay the default. Update area 5, area 6 and their notes. Done when a
+  record created with a supplied id is then updated by that id, and a
+  second create with the same id is refused, on both executors.
+- [ ] **F3 Joining by an invitation** `opus · high`: decided by Richard
+  on 2026-12-12, since no area page said how someone who isn't a member
+  joins a tenant: an `invitation:` section on an app-written entity, as
+  `membership:` is, naming its scope, a unique hashed token, a role and an
+  expiry, and a generated `<Entity>.redeem(token)` that deletes the
+  matching unexpired invitation and lets the caller's membership with its
+  role join, with the same failure for a wrong, used or expired token.
+  Record it on area 9, "Founding a tenant", and area 8, "Starting and
+  ending a session". The entity, its routes, the link or code and the
+  email stay the app's, written in a guide. Done when the guide's code
+  passes `jadpo test` on both executors, including an expired, a used and
+  a wrong-tenant invitation.
+- [ ] **F4 A generated TypeScript client** `opus · xhigh` **needs a
+  maintainer** to approve the design first: the first chunk of item 7
+  below. The app's public contract as the compiler derives it, and a
+  TypeScript client generated from it (types for inputs, outputs and
+  failures, one function per route, sign-in by cookie or token), with a
+  React example. Done when the golden todo's web client is written
+  against the generated client and its tests pass.
+- [ ] **F6 Readers chosen per record** `opus · xhigh` **needs a
+  maintainer** to approve the design first: area 9, "Grants" and "How
+  roles combine". Grants only add up, so an app can't say "everyone in
+  the household, unless this list is private, then only the people it
+  names", nor give an item that sits on several lists the readers of all
+  of them. Design, for approval: a role grant that holds only when the
+  record's own fields say so; a grant naming a list of accounts the record
+  holds; and readers reached through a link to other records (an item's
+  lists), without copying readers onto each record. Proved as every grant
+  is (what reaches an output, a stored copy, a query's `where:`), on both
+  executors and in the SQL a read becomes. Done when a list shared with
+  chosen people, and an item on two such lists, are read only by the
+  people they name, in a test on PostgreSQL.
+- [ ] **F7 Pointing to the right name** `sonnet · high`: when a name isn't
+  declared but a standard operation means the same (`list.length` for
+  `list.count`), `semantic.unknown_name` says which, from a list of the
+  common names from other languages kept beside the standard library
+  (area 19), and Jadpo keeps one name per operation. And the warning that
+  a driver connection keeps a person's data after erasure (area 15,
+  "Erasure at providers") names the acceptance that allows it,
+  `ErasureNotPossible.data_stays`. Done when both show in `jadpo check`'s
+  output and their error pages' examples.
+
 ## The public registry
 
 The registry at jadpo.dev ([External services](language/11-integrations.md#the-public-registry)).
@@ -343,21 +421,7 @@ work below (Richard, 2026-11-08).
    - [x] **T6 Ledger lines checked against the base**: area 18, "Checking a record"; its notes, "Which ledger lines the base can judge".
    - [x] **T7 A domain split that moves its thresholds and wording**: area 14, "`jadpo domain`", and its notes, "How a split divides a domain's thresholds and wording"; area 16, "Writing a threshold"; area 10, "Where translations live".
    - [x] **T9 Values on Workers**: [Values on Workers: `jadpo config push`](language/10-configuration-and-time.md#values-on-workers-jadpo-config-push) and its decision in [the notes](language/notes/10-configuration-and-time.md), [`jadpo config push`](language/14-tooling.md#jadpo-config-push), the [Workers guide](guides/11-deploy-to-workers.md), and the error pages of [`cli.config_push_failed`](errors/cli.config_push_failed.md) and [`cli.config_reset_refused`](errors/cli.config_reset_refused.md).
-   - [ ] **T8 A scheduled contract run in generated CI** `opus · high`
-     **needs a maintainer** to decide what the generated workflow holds,
-     since today it holds no secrets: area 14, "Generated CI"; area 11,
-     "Against the sandbox: the contract run"; area 21, "The conformance
-     suite". The app's own integrations' conformance suites run on a
-     schedule against their sandboxes. Done when `jadpo ci init github`
-     writes it for a project with an own integration and actionlint passes
-     it.
-     Recommended: a second file, `jadpo-contract.yml`, written only when the
-     app has a provider package or an own integration: weekly and by hand,
-     never on a pull request, read-only permissions, running `jadpo test
-     --kind contract --live` with each connection's sandbox settings read
-     from repository secrets named as `jadpo config` names them.
-     Rows: area 21, "Running the conformance suite"; area 19, "The rest of
-     geospatial and AI".
+   - [x] **T8 A scheduled contract run in generated CI**: area 14, "Generated CI", and its notes, "The scheduled contract run in generated CI"; area 11, "The scheduled contract run"; area 21, "The conformance suite"; the outside-API guide.
 5. Packages and capabilities after the first build (decided 2026-10-16),
    each capability with its fake and its conformance suite: services run
    by Jadpo, the `search`, `bot_check`, `documents` and `scanning`
@@ -401,19 +465,7 @@ work below (Richard, 2026-11-08).
      when a run walks a provider's list for an organisation through its
      grant on both executors.
      Rows: area 11, "OAuth grants".
-   - [ ] **K14 Keeping a streamed prompt's calls** `opus · high`
-     **needs a maintainer** to decide when a stream's call is written, since
-     the route reads the stream after its action has ended: area 21,
-     "Keeping prompts and answers" and the notes' "A streamed prompt in
-     `keep_content:`". `keep_content:` listing a prompt `ai.stream` asks.
-     Done when a streamed answer is kept as a whole one is, on both
-     executors.
-     Recommended: write the kept call in a transaction of its own once the
-     stream ends, holding what was streamed and how it ended (finished, cut
-     off by the client, failed), retried as a delivery is, and leave the
-     budget charged when the stream opens, as now.
-     Rows: area 21, "Keeping a streamed prompt's calls"; area 19, "The rest
-     of geospatial and AI".
+   - [x] **K14 Keeping a streamed prompt's calls**: [Keeping prompts and answers](language/21-ai.md#keeping-prompts-and-answers), the decision of 2026-12-12 in [area 21's notes](language/notes/21-ai.md), and compiler-runtime, "Kept prompts and answers".
    - [ ] **C7 Image variants** `opus · high`, when an app needs them: area
      16, "Image variants and scanning". `variants: { thumb: 200x200 }` on a
      `File` field, made by the runtime over any store, an image's pixel
@@ -528,24 +580,17 @@ work below (Richard, 2026-11-08).
      under policy.
      Rows: area 7, "Actions as tools for agents".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
-   - [ ] **Q20b Actions on D1** `opus · xhigh` **needs a maintainer** to
-     decide how `jadpo migrate apply` reaches a D1 database on Cloudflare.
-     Recommended: through Cloudflare's D1 HTTP API, with the account and
-     token Wrangler reads (`CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`)
-     and the database id `JADPO_D1_<binding>` gives `jadpo build`.
-     Area 5, "Actions
-     on D1"; area 6, "All-or-nothing actions and concurrent changes". An
-     action's reads first, then its writes, its callees', its outbox and its
-     deliveries as one batch, each write checked against the row version it
-     read and a mismatch failing the batch whole, a conflict rerunning the
-     action within its three attempts, and `jadpo check` refusing, for D1
-     only, an action whose writes can't all wait until the end. Also what
-     Q20 left: the response kept for a request's `Idempotency-Key` in the
-     same batch, `jadpo check` refusing a statement SQLite has no form of,
-     a migration on D1 that makes a table again, runs a backfill or checks
-     a rule across fields or a decimal's bounds, and `jadpo migrate apply`
-     and `status` against Cloudflare's D1. Done when
-     the golden todo passes on D1 under workerd.
+   - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
+   - [ ] **Q20c Events, schedules and table rebuilds on D1** `opus · xhigh`
+     Area 5, "Actions on D1"; area 12, "Events" and "Schedules". What Q20b
+     left: the runtime's statements that deliver an event, claim a
+     schedule's run, hold a circuit breaker and sweep the system tables
+     given a SQLite form (a write inside a `WITH`, an interval, `extract`,
+     a lateral join), so a test that delivers an event or runs a schedule
+     passes on a D1 store; and a migration on D1 that makes a table again,
+     runs a backfill, or checks a rule across fields or a decimal's
+     bounds. Done when the golden todo's schedule and subscribers run on D1
+     under workerd.
      Rows: area 5, "D1".
 7. A versioned application contract for frontend clients: a public contract
    derived by the compiler, client consumption declarations and generated
@@ -687,6 +732,7 @@ work below (Richard, 2026-11-08).
     - [x] **O6 When the collector can't be reached**: area 16, "When the collector can't be reached", and its notes; area 14, "What it logs"; compiler-runtime §2.6, "When the collector can't be reached".
     - [x] **O7 Background work in telemetry**: area 16, "What is sent" and its notes, "Background work in telemetry, as built"; area 12, "Watching schedules" and "How a delivery runs"; compiler-runtime §2.6, "Background work in telemetry".
     - [x] **O8 Trace context on Jadpo's own calls**: area 16, "Jadpo's own calls to the apps it trusts" and its notes' decisions of 2026-12-12; area 11, "How provider calls are made"; compiler-runtime §2.6, "Trace context on Jadpo's own calls".
+    - [x] **O9 Trace context on published events, and `trusted_apps:`**: area 16, "Jadpo's own calls to the apps it trusts", "Outgoing webhooks" and its notes' decisions of 2026-12-12; area 12, "Publishing events outward"; `telemetry.settings_invalid`; compiler-runtime §2.6, "Trace context on Jadpo's own calls".
 14. What waits on someone else, added by the audit of 2026-11-08. These
     can't start until what each names has happened.
     - [x] **L1 Lists that need a licence**: area 19, "Checking a code against its list", "Bank accounts" and "UN/LOCODEs", and its notes, Decisions ("Lists Jadpo doesn't ship") and "The published forms the unlisted codes are checked by"; area 11, "Capabilities".

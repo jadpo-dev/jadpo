@@ -396,6 +396,10 @@ pub struct FieldModel {
     pub reference: Option<Reference>,
     /// `immutable: true`: no ordinary update changes it (area 9).
     pub immutable: bool,
+    /// `supplied: true` on an entity's `id` (area 5, "Ids the client
+    /// makes"; chunk F2): a create may give the record's id, a version 7
+    /// UUID; one that doesn't gets a generated one.
+    pub supplied: bool,
     /// What its type allows beyond its column type, which a migration
     /// snapshot records.
     pub allows: physical::Allows,
@@ -1274,7 +1278,7 @@ impl Reader<'_> {
                     format!("`{name}` has no `id` field"),
                 )
                 .at(name_span.clone(), "no `id`")
-                .reason("Every entity's identity is one field, `id`, based on `Uuid`: generated when a record is created and never supplied by callers, so other code can refer to it as `Entity.id`.")
+                .reason("Every entity's identity is one field, `id`, based on `Uuid`, which Jadpo generates when a record is created, so other code can refer to it as `Entity.id`.")
                 .next("Add `id: Uuid` as the entity's first field"),
             ),
             Some(at) => {
@@ -1291,6 +1295,32 @@ impl Reader<'_> {
                 } else {
                     None
                 };
+                // A supplied id is a version 7 UUID (chunk F2), so a type
+                // pinning another version can't be one.
+                let pinned = if problem.is_none() && id.supplied {
+                    let typed = Ty::Field(name.to_string(), vec!["id".to_string()]);
+                    self.lookup
+                        .rule_chain(&typed)
+                        .iter()
+                        .filter_map(|(_, rules)| rules.version)
+                        .find(|version| *version != jadpo_std::UuidVersion::V7)
+                } else {
+                    None
+                };
+                if let Some(version) = pinned {
+                    self.out.push(
+                        Diagnostic::new(
+                            &rule::DATA_IDENTITY_TYPE,
+                            format!("`{name}.id` is supplied, so it must be a version 7 `Uuid`"),
+                        )
+                        .at(
+                            self.spans.fields[at].clone(),
+                            format!("pins version {}", version.digit()),
+                        )
+                        .reason("A supplied `id` is a version 7 UUID, which a client makes from its clock and random bits, so records sort by when they were made; its type can't pin another version.")
+                        .next("Write `id: Uuid { supplied: true }`"),
+                    );
+                }
                 if let Some((label, reason)) = problem {
                     self.out.push(
                         Diagnostic::new(
@@ -1632,7 +1662,17 @@ impl Reader<'_> {
             );
         }
         for (field, at) in entity.fields.iter().zip(&self.spans.fields) {
-            if field.file.is_some() {
+            // A supplied id (chunk F2): a create's id that is taken is the
+            // database's own refusal, and Redis keeps none.
+            if field.supplied {
+                refuse(
+                    out,
+                    at,
+                    "a supplied `id`",
+                    "a supplied `id`",
+                    "A create that gives its record's `id` is refused when another record holds it, which a database's primary key says in the create's own statement; a record in Redis is written by its `id`, with nothing to refuse it.",
+                );
+            } else if field.file.is_some() {
                 refuse(
                     out,
                     at,
@@ -1937,6 +1977,7 @@ impl Reader<'_> {
             generated: None,
             reference: None,
             immutable: false,
+            supplied: false,
             allows: physical::Allows::default(),
             compound: None,
             range_item: None,
@@ -2336,6 +2377,26 @@ impl Reader<'_> {
                     Some(Const::Bool(true)) => field.immutable = true,
                     Some(Const::Bool(false)) => {}
                     _ => self.setting_value(value_span, "immutable", "`true` or `false`"),
+                },
+                // A create may give the record's `id` (area 5, "Ids the
+                // client makes"; chunk F2): a setting of `id` alone.
+                "supplied" if name != "id" => {
+                    self.out.push(
+                        Diagnostic::new(
+                            &rule::TYPE_UNKNOWN_SETTING,
+                            "`supplied` is a setting of an entity's `id`",
+                        )
+                        .at(key_span, "not the `id`")
+                        .reason(format!(
+                            "`supplied: true` lets a create give its record's `id`, which a client made; `{entity}.{name}` is another field, which a create gives or Jadpo generates."
+                        ))
+                        .next("Remove `supplied:`"),
+                    );
+                }
+                "supplied" => match member.value().as_ref().map(Const::from_expr) {
+                    Some(Const::Bool(true)) => field.supplied = true,
+                    Some(Const::Bool(false)) => {}
+                    _ => self.setting_value(value_span, "supplied", "`true` or `false`"),
                 },
                 // A field's own grants narrow its entity's (area 9, "Field
                 // restrictions"), read by `crate::policy`.
@@ -5007,6 +5068,17 @@ impl EntityModel {
         self.fields.iter().find(|field| field.version())
     }
 
+    /// Whether a create may give its record's `id`, `supplied: true` (area
+    /// 5, "Ids the client makes"; chunk F2); never in Redis, which refuses
+    /// it.
+    pub fn supplied(&self) -> bool {
+        !self.redis
+            && self
+                .fields
+                .iter()
+                .any(|field| field.name == "id" && field.supplied)
+    }
+
     /// Whether erasing one of its records keeps it field by field (area
     /// 15, "The person's own record"; chunk P4b): it is a person, and a
     /// field of theirs that isn't a reference says `erase:
@@ -5124,6 +5196,10 @@ pub struct WriteRules {
     pub counted_in: Vec<CountedIn>,
     /// Every field of its that holds a total, which no write sets.
     pub totals: Vec<String>,
+    /// Whether its `id` says `supplied: true` (area 5, "Ids the client
+    /// makes"; chunk F2): a create may give it, and one that does can be
+    /// refused by the identity, keyed `Note.id` in `conflict:`.
+    pub supplied: bool,
 }
 
 /// A total with a bound that counts an entity's records (chunk Q17): a
@@ -5225,6 +5301,9 @@ pub fn write_rules<'db>(
     for field in &found.fields {
         if field.immutable {
             rules.immutable.push(field.name.clone());
+        }
+        if field.supplied && field.name == "id" && !found.redis {
+            rules.supplied = true;
         }
         if field.total.is_some() {
             rules.totals.push(field.name.clone());

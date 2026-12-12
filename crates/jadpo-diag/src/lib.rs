@@ -433,6 +433,8 @@ rules! {
         "A constant has the same type and value as another constant";
     CONSTANT_VALUE_NOT_FIXED: "constant.value_not_fixed", area 3, Error, Agent,
         "A constant's value is only known while the app runs, because it comes from a call, `config` or `clock`";
+    DATA_BATCH_WRITE_ORDER: "data.batch_write_order", area 5, Error, Agent,
+        "An action on D1 reads after a write, uses what an earlier write gave back, or carries on after a write is refused";
     DATA_CACHE_INVALID: "data.cache_invalid", area 5, Error, Agent,
         "An entity's `caches:` names no cache, keeps its records too long or too briefly, or caches records whose policy a cached copy can't be held to";
     DATA_CLEARED_REQUIRED_REFERENCE: "data.cleared_required_reference", area 5, Error, Agent,
@@ -488,7 +490,7 @@ rules! {
     DATA_IDENTITY_MISSING: "data.identity_missing", area 5, Error, Agent,
         "An entity has no `id` field";
     DATA_IDENTITY_TYPE: "data.identity_type", area 5, Error, Agent,
-        "An entity's `id` isn't a required `Uuid`, or has data settings of its own";
+        "An entity's `id` isn't a required `Uuid`, has data settings of its own, or is supplied and pins a version other than 7";
     DATA_LIFECYCLE_CONDITION: "data.lifecycle_condition", area 5, Error, Agent,
         "A lifecycle's `visible:` or `when:` condition isn't a plain test of the record's own fields against fixed values";
     DATA_LIFECYCLE_HARD_DELETE: "data.lifecycle_hard_delete", area 6, Error, Human,
@@ -569,6 +571,8 @@ rules! {
         "A rule across an entity's fields reads a field that erasure or retention clears, so erasing a person could break it";
     DATA_SET_GENERATED_FIELD: "data.set_generated_field", area 6, Error, Agent,
         "A write, a patch or a lifecycle sets `id` or a field the store generates";
+    DATA_SQLITE_UNSUPPORTED: "data.sqlite_unsupported", area 5, Error, Human,
+        "A query or a write of a store on D1 needs a statement SQLite has no form of";
     DATA_STORE_REQUIRED: "data.store_required", area 5, Error, Human,
         "An entity names no database to live in, and the app declares databases but none called `main`";
     DATA_STORE_UNKNOWN: "data.store_unknown", area 5, Error, Agent,

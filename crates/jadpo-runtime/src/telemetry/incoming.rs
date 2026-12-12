@@ -6,7 +6,7 @@
 //!
 //! - [`traceparent`]: the W3C trace context a request names. Jadpo's own
 //!   trace stays primary: only a caller [`trusted`] by `telemetry: {
-//!   trusted_callers: }` has it continued, and every other request starts a
+//!   trusted_apps: }` has it continued, and every other request starts a
 //!   trace of its own with a span link to it.
 //! - [`external_ids`]: the IDs other tracing and request-ID schemes carry
 //!   (B3, Jaeger, AWS X-Ray, Google Cloud, `X-Request-Id`,
@@ -143,11 +143,11 @@ pub fn traceparent(request: &Request) -> Option<Trace> {
     one_line(request, "traceparent").and_then(Trace::parse)
 }
 
-/// Whether `caller` is one `plan`'s `trusted_callers:` lists: a service
+/// Whether `caller` is one `plan`'s `trusted_apps:` lists: a service
 /// signed in with its key whose text subject is written there. A person, or a
 /// service the list doesn't name, never is.
 pub fn trusted(plan: Option<&TelemetryPlan>, caller: &Caller) -> bool {
-    let Some(plan) = plan.filter(|plan| !plan.trusted_callers.is_empty()) else {
+    let Some(plan) = plan.filter(|plan| !plan.trusted_apps.is_empty()) else {
         return false;
     };
     if !caller.key.starts_with("service ") {
@@ -160,7 +160,7 @@ pub fn trusted(plan: Option<&TelemetryPlan>, caller: &Caller) -> bool {
     let Some(jadpo_value::Value::Text(subject)) = record.get("subject") else {
         return false;
     };
-    plan.trusted_callers
+    plan.trusted_apps
         .iter()
         .any(|listed| listed.as_str() == &**subject)
 }
@@ -411,7 +411,7 @@ mod tests {
     fn only_a_listed_service_is_trusted() {
         use jadpo_std::http::PrincipalKind;
         let plan = TelemetryPlan {
-            trusted_callers: vec!["orders".into()],
+            trusted_apps: vec!["orders".into()],
             ..TelemetryPlan::default()
         };
         let caller = |kind: PrincipalKind, subject: &str| Caller {

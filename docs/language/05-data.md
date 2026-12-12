@@ -452,18 +452,39 @@ A batch counts as one query against D1's limit per invocation, but each
 statement in it keeps D1's own limits: 100 bound parameters and 100 KB of
 SQL. The whole batch has 30 seconds.
 
-Not built yet: an action's writes as one checked batch, and `jadpo check`
-refusing an action that can't be written that way. Until then each
-statement is sent as the action runs it, so an action that makes one
-write runs as it does on PostgreSQL, but for the response kept for its
-request's `Idempotency-Key`, which is written after that write rather
-than with it, so a crash between the two runs a retry's action again. A
-second write in the same action is a fault that says so. Also not built: `jadpo check` refusing a
-statement SQLite has no form of, which the driver refuses before sending
-it; a migration that makes a table again, runs a backfill, or checks a
-rule across fields or a decimal's bounds in a D1 store's database; and
-applying migrations to a D1 database on Cloudflare, which `jadpo
-migrate` does only on your machine.
+**How each write is checked.** The driver reads what each write would
+do before it joins the batch: the rows it would change, with their
+versions, what its `RETURNING` would give, and whether it would break a
+unique rule, a reference or a restricted delete. A refusal is given back
+then, as PostgreSQL would give it, and what the write returns is known
+as the action runs. In the batch each write follows a guard that reads
+the same again and fails the batch unless it is unchanged, so a row
+another request changed, or a refusal it brought, is a concurrent
+change. A write to a row the action loaded is held to the version it
+was loaded at. A write that would change no row joins the batch as its
+guard alone.
+
+**What it refuses.** [`data.batch_write_order`](../errors/data.batch_write_order.md)
+is the action whose writes can't all wait. A statement SQLite has no
+form of yet, such as ordering by an enum's declared order, is
+[`data.sqlite_unsupported`](../errors/data.sqlite_unsupported.md) at the query or
+write that needs it, once the project has no other error.
+
+**Fixtures.** A fixture only sets up a test's database, so on D1 its
+writes are sent as they come, each committed on its own, and it may
+create records that refer to one another.
+
+**On Cloudflare.** `jadpo migrate apply --remote` applies a D1 store's
+migrations to its database on Cloudflare
+([`jadpo migrate`](14-tooling.md#jadpo-migrate)).
+
+Not built yet: delivering events and running schedules on D1. An
+action's outbox and delivery records go in its batch, but the runtime's
+statements that deliver them, claim a schedule's run or sweep its system
+tables don't all have a SQLite form yet, so a test that delivers an
+event or runs a schedule on a D1 store fails. Also not built: a
+migration that makes a table again, runs a backfill, or checks a rule
+across fields or a decimal's bounds in a D1 store's database.
 
 ## Entities and the `id`
 <!-- topic: entities-and-the-id -->
@@ -496,7 +517,8 @@ type only this file uses lives in this file.
 
 Every entity's identity is one field, `id`, based on `Uuid`. Jadpo
 generates it as a version 7 UUID when the record is created, or as the
-version its named type pins, and callers never supply it. Other code
+version its named type pins. Callers don't supply it, unless the entity
+says they may ([Ids the client makes](#ids-the-client-makes)). Other code
 refers to the field as `Project.id`.
 
 There is no compound identity. A link between two entities is an entity
@@ -504,6 +526,72 @@ of its own, with its own `id` and a unique rule over the two references.
 
 An entity value is a snapshot that never changes: reading one of its
 fields never touches the database.
+
+### Ids the client makes
+
+An app whose clients create records while offline, such as a phone with
+no signal, needs each new record's id before the record reaches the
+server. A note written on a train is shown, changed and linked to straight
+away, and sent when the phone is back online. An entity whose `id` says
+`supplied: true` takes that id from its create:
+
+`domains/notes/entities/note.jadpo`:
+
+```jadpo check project=supplied-ids file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=supplied-ids file=domains/notes/entities/note.jadpo migrate=initial
+type NoteBody = Text {
+    max_length: 2000
+}
+
+/// A note, made on a phone that may be offline.
+entity Note {
+    id: Uuid {
+        supplied: true  // a create may give it
+    }
+    body: NoteBody
+}
+```
+
+The create gives the id in its `set:` like any other field, and maps a
+taken one in `conflict:`
+([A create that gives its `id`](06-reads-and-writes.md#a-create-that-gives-its-id)).
+
+- **A version 7 UUID.** The client makes it from its clock and random
+  bits, as RFC 9562 describes, so records sort by when they were made,
+  as generated ones do. A create given another version is refused. An
+  `id` whose type pins another version can't say `supplied: true`
+  ([`data.identity_type`](../errors/data.identity_type.md)).
+- **No more than a day ahead.** The time an id holds may be at most a day
+  after the server's clock. A phone whose clock is a time zone or a few
+  hours out still creates, while an id from far ahead, which would sort
+  after every record made until then, is refused. An id made offline
+  reaches the server after its time, so its age never matters.
+- **Unique in the whole store.** A create is refused when another record
+  holds its id, hidden or not, in any tenant, and an id of another
+  version or from more than a day ahead is refused the same way. The refusal says nothing about the
+  record that holds the id, and the random part of a version 7 UUID
+  means nobody finds a taken id by guessing. Once a record is deleted,
+  or purged after its lifecycle hid it, its id is free again.
+- **Generated when left out.** A create that gives no `id` gets a
+  generated one, as on any entity, so a client that is online can leave
+  it to the server. An entity without `supplied: true` never takes one.
+- **Never changed.** Only a create gives an id. An update, a patch, a
+  lifecycle and a test's data builder never set one
+  ([`data.set_generated_field`](../errors/data.set_generated_field.md)).
+- **Who may choose it.** Whoever the entity's `create:` lets in. Saying
+  `supplied: true` on an entity that already exists lets callers choose
+  what only the store chose before, a widening a person accepts,
+  `PolicyChange.restriction_removed`
+  ([Protecting policy](09-policy.md#protecting-policy)).
+- **What else stays the same.** The id is its table's primary key on
+  PostgreSQL and on D1, so `supplied: true` changes no column and needs
+  no migration. `Note.id` is still a `Uuid` to every route and `Input`
+  that takes one, so the API record and OpenAPI don't change, and a
+  route by id answers as before. An entity in Redis can't take a supplied id
+  ([`data.redis_unsupported`](../errors/data.redis_unsupported.md)).
 
 ## Fields and their settings
 <!-- topic: fields-and-their-settings -->
@@ -4440,7 +4528,8 @@ can't turn back into the secret.
   sign-in ([A person the app has not seen](08-identity.md#a-person-the-app-has-not-seen)).
   Only in the store the principal's user entity lives in.
 - `jadpo_ai_content`: each model call `ai: { keep_content: }` keeps, by
-  the caller it was made for, with its messages and answer sealed
+  the caller it was made for, with its messages and answer sealed and
+  whether a streamed answer was given up before its end
   ([Keeping prompts and answers](21-ai.md#keeping-prompts-and-answers)).
   Beside the sessions, so it goes with them.
 
@@ -4595,9 +4684,10 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Feature | Status |
 |---|---|
 | Entities, their fields, references, unique rules, indexes and stores | Built. |
+| Ids the client makes (`supplied: true`) | Built: a create's `id`, held to version 7 and to a day ahead of the clock, a taken one refused in any tenant, on PostgreSQL and D1 ([Ids the client makes](#ids-the-client-makes)). |
 | Migrations, computed backfills and the test database | Built. |
 | PostgreSQL over TLS and through Hyperdrive | Partly built: both connect. Not built yet: checking a Hyperdrive configuration's caching on a real deploy. |
-| D1, and actions on it as reads first and one checked batch of writes | Partly built: a D1 store's reads and single writes, on Cloudflare and on workerd's local D1, with its migrations in SQLite ([Actions on D1](#actions-on-d1)). Not built yet: an action's writes as one checked batch, a migration that makes a table again or runs a backfill, and applying migrations on Cloudflare. |
+| D1, and actions on it as reads first and one checked batch of writes | Partly built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare ([Actions on D1](#actions-on-d1)). Not built yet: delivering events and running schedules on D1, and a migration that makes a table again, runs a backfill or checks a rule across fields or a decimal's bounds. |
 | Lifecycles | Built. |
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |
