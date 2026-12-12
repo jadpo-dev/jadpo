@@ -2871,7 +2871,11 @@ impl Planner<'_> {
             record = *inner;
         }
         let Node::Expr(Expr::Call {
-            callee: jadpo_graph::body::Callee::Entity { entity: invited, operation },
+            callee:
+                jadpo_graph::body::Callee::Entity {
+                    entity: invited,
+                    operation,
+                },
             ..
         }) = &body.site(record).node
         else {

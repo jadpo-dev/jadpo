@@ -1257,7 +1257,11 @@ impl Plan {
         // invitation"; chunk F3), run as a query is.
         let redeemed: std::collections::BTreeSet<String> = found
             .iter()
-            .flat_map(|(_, _, _, body)| body.calls().map(|(_, callee)| callee.clone()).collect::<Vec<_>>())
+            .flat_map(|(_, _, _, body)| {
+                body.calls()
+                    .map(|(_, callee)| callee.clone())
+                    .collect::<Vec<_>>()
+            })
             .filter_map(|callee| match callee {
                 jadpo_graph::body::Callee::Entity { entity, operation }
                     if operation == jadpo_check::policy::invitations::REDEEM =>

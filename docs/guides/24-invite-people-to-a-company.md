@@ -8,50 +8,16 @@ joins with that role. Jadpo keeps only a digest of what the link or code carries
 invitation be used once and only before it expires, and lets no one choose their own role or
 company.
 
-You start from the app in [Keep customers' data apart](21-keep-customers-data-apart.md):
-people sign in as a `Member`, `Company` is the tenant, `CompanyMembership` says who holds which
-`CompanyRole` where, and `found_company` makes its founder the owner. `show_company` shows a
-company to the people in it. Everything else this page uses is shown.
+You start from the app in [Keep customers' data apart](21-keep-customers-data-apart.md), with
+an action called `register` that stores a new `Member` and `show_company`, which shows a company
+to the people in it. Everything else this page uses is shown, starting with the files of that
+app it builds on.
 
 ```jadpo check project=guide-invitations file=authentication.jadpo hidden
 authentication {
     browser_session: {
         cookie: "work_session"
     }
-}
-```
-
-```jadpo check project=guide-invitations file=policy.jadpo hidden
-use work/entities { Company }
-use work
-
-policy {
-    tenant: Company
-    actions: {
-        work.found_company: [Access.authenticated]
-    }
-}
-```
-
-```jadpo check project=guide-invitations file=domains/work/types/handle.jadpo hidden
-type Handle = Text {
-    min_length: 3
-    max_length: 40
-}
-```
-
-```jadpo check project=guide-invitations file=domains/work/types/label.jadpo hidden
-type Label = Text {
-    min_length: 1
-    max_length: 80
-}
-```
-
-```jadpo check project=guide-invitations file=domains/work/types/company_role.jadpo hidden
-/// What someone may do in a company.
-type CompanyRole = Enum {
-    owner
-    member
 }
 ```
 
@@ -80,7 +46,103 @@ type HandleTaken = Failure {
 }
 ```
 
-```jadpo check project=guide-invitations file=domains/work/entities/member.jadpo hidden
+```jadpo check project=guide-invitations file=domains/work/actions/register.jadpo hidden
+use work/entities { Member }
+use work/types { Handle }
+use work/failures { HandleTaken }
+
+/// Signs a new member up; anyone may.
+action register(handle: Handle) fails HandleTaken -> Member {
+    return attempt Member.create {
+        set: {
+            handle: handle
+        }
+        conflict: {
+            Member.handle: HandleTaken
+        }
+    }
+}
+```
+
+```jadpo check project=guide-invitations file=domains/work/actions/show_company.jadpo hidden
+use work/entities { Company, CompanyNotFound }
+use work/types { CompanyCard }
+
+/// A company, to the people in it.
+action show_company(company_id: Company.id) fails CompanyNotFound -> CompanyCard {
+    var company: Company = attempt Company.get(company_id)
+    return CompanyCard {
+        id: company.id
+        name: company.name
+    }
+}
+```
+
+## Start from a company and its people
+
+These are the files [Keep customers' data apart](21-keep-customers-data-apart.md) writes.
+`Company` is the tenant, a membership gives a member a role in one, and founding a company
+makes its founder the owner.
+
+`app.jadpo`:
+
+```jadpo check project=guide-invitations file=app.jadpo
+use work/entities { Member }
+
+application {}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+`policy.jadpo`:
+
+```jadpo check project=guide-invitations file=policy.jadpo
+use work/entities { Company }
+use work
+
+policy {
+    tenant: Company
+    actions: {
+        work.found_company: [Access.authenticated]
+    }
+}
+```
+
+`domains/work/types/handle.jadpo`:
+
+```jadpo check project=guide-invitations file=domains/work/types/handle.jadpo
+type Handle = Text {
+    min_length: 3
+    max_length: 40
+}
+```
+
+`domains/work/types/label.jadpo`:
+
+```jadpo check project=guide-invitations file=domains/work/types/label.jadpo
+type Label = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+`domains/work/types/company_role.jadpo`:
+
+```jadpo check project=guide-invitations file=domains/work/types/company_role.jadpo
+/// What someone may do in a company.
+type CompanyRole = Enum {
+    owner
+    member
+}
+```
+
+`domains/work/entities/member.jadpo`:
+
+```jadpo check project=guide-invitations file=domains/work/entities/member.jadpo
 use work/types { Handle }
 
 /// Someone who signs in.
@@ -98,7 +160,9 @@ entity Member {
 }
 ```
 
-```jadpo check project=guide-invitations file=domains/work/entities/company.jadpo hidden
+`domains/work/entities/company.jadpo`:
+
+```jadpo check project=guide-invitations file=domains/work/entities/company.jadpo
 use work/types { CompanyRole, Label }
 
 /// A customer: the tenant every other record belongs to.
@@ -112,7 +176,9 @@ entity Company {
 }
 ```
 
-```jadpo check project=guide-invitations file=domains/work/entities/company_membership.jadpo hidden
+`domains/work/entities/company_membership.jadpo`:
+
+```jadpo check project=guide-invitations file=domains/work/entities/company_membership.jadpo
 use work/entities { Company, Member }
 use work/types { CompanyRole }
 
@@ -141,25 +207,9 @@ entity CompanyMembership {
 }
 ```
 
-```jadpo check project=guide-invitations file=domains/work/actions/register.jadpo hidden
-use work/entities { Member }
-use work/types { Handle }
-use work/failures { HandleTaken }
+`domains/work/actions/found_company.jadpo`:
 
-/// Signs a new member up; anyone may.
-action register(handle: Handle) fails HandleTaken -> Member {
-    return attempt Member.create {
-        set: {
-            handle: handle
-        }
-        conflict: {
-            Member.handle: HandleTaken
-        }
-    }
-}
-```
-
-```jadpo check project=guide-invitations file=domains/work/actions/found_company.jadpo hidden
+```jadpo check project=guide-invitations file=domains/work/actions/found_company.jadpo
 use work/entities { Company, CompanyMembership }
 use work/types { CompanyRole, Label }
 
@@ -179,32 +229,6 @@ action found_company(name: Label, founder: Principal.user) -> Company {
     }
     assert owner.role == CompanyRole.owner
     return company
-}
-```
-
-```jadpo check project=guide-invitations file=domains/work/actions/show_company.jadpo hidden
-use work/entities { Company, CompanyNotFound }
-use work/types { CompanyCard }
-
-/// A company, to the people in it.
-action show_company(company_id: Company.id) fails CompanyNotFound -> CompanyCard {
-    var company: Company = attempt Company.get(company_id)
-    return CompanyCard {
-        id: company.id
-        name: company.name
-    }
-}
-```
-
-```jadpo check project=guide-invitations file=app.jadpo hidden
-use work/entities { Member }
-
-application {}
-
-principal {
-    user: {
-        subject: Member.handle
-    }
 }
 ```
 

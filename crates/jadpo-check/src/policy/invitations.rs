@@ -94,7 +94,11 @@ pub fn invitation_read<'db>(
             if let MemberItem::Elision(_) = item {
                 continue;
             }
-            problems.push(unknown_part(&path, item.syntax(), &tree::written(item.syntax())));
+            problems.push(unknown_part(
+                &path,
+                item.syntax(),
+                &tree::written(item.syntax()),
+            ));
             continue;
         };
         let Some(key) = member.member_key() else {
@@ -177,7 +181,10 @@ pub fn invitation_read<'db>(
     // Its not-found failure, raised for a wrong, used or expired token,
     // names no record, so a declared one carries nothing.
     let missing = format!("{}NotFound", entity.name);
-    if lookup.fields(&missing).is_some_and(|fields| !fields.is_empty()) {
+    if lookup
+        .fields(&missing)
+        .is_some_and(|fields| !fields.is_empty())
+    {
         problems.push(invalid(
             at.clone(),
             format!("`{missing}` has fields, and `{}` is an invitation", entity.name),

@@ -1916,7 +1916,10 @@ impl Planner<'_> {
             text::equal(&token.column, &digest),
             format!("{} > {now}", text::column(&expires.column)),
         ];
-        let signed = crate::policy::CallerBind::caller(&mut statement, jadpo_std::policy::CallerPart::Signed);
+        let signed = crate::policy::CallerBind::caller(
+            &mut statement,
+            jadpo_std::policy::CallerPart::Signed,
+        );
         let write = |conditions: &[String]| {
             let mut sql = text::delete(&entity.table);
             text::where_clause(&mut sql, conditions, "");

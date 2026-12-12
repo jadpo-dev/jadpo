@@ -146,16 +146,6 @@ entity TeamInvitation {
 ```
 
 ```text output
-error: No migration creates these entities' tables yet
- --> domains/team/entities/team.jadpo:4:8
-  |
-4 | entity Team {
-  |        ^^^^ no table yet
-  reason: `jadpo check` compares the database schema the entities ask for with the migrations in `database/migrations/`, and there are none: new entity `Team`, new entity `TeamInvitation`, new entity `TeamMembership`, new entity `User`, new system table for circuit breakers, and 6 more.
-  next: Run `jadpo migrate new initial` (agent)
-  rule: migration.out_of_date
-  help: https://jadpo.dev/docs/errors/migration.out_of_date
-
 error: `TeamInvitation` is an invitation kept in D1
  --> domains/team/entities/team_invitation.jadpo:16:5
    |
@@ -166,7 +156,7 @@ error: `TeamInvitation` is an invitation kept in D1
   rule: policy.invitation_store_unsupported
   help: https://jadpo.dev/docs/errors/policy.invitation_store_unsupported
 
-check failed: 2 errors, 8 files
+check failed: 1 error, 8 files
 ```
 
 `(agent)` at the end of the `next:` line means your coding agent can make

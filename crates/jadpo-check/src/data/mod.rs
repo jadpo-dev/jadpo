@@ -3763,7 +3763,13 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
         // invitation"; chunk F3).
         let token = crate::policy::invitations::invitation(db, project, &entity.name)
             .map(|invitation| invitation.token);
-        let mut table = table_of(entity, &by_name, within.as_deref(), token.as_deref(), totals);
+        let mut table = table_of(
+            entity,
+            &by_name,
+            within.as_deref(),
+            token.as_deref(),
+            totals,
+        );
         // What an engine keeps of its records, whose changes a trigger
         // notes for it, and the table it notes them in (area 16, "An
         // engine instead of PostgreSQL"; chunk C4).
