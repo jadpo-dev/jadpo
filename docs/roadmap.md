@@ -249,13 +249,7 @@ chunks below.
   email stay the app's, written in a guide. Done when the guide's code
   passes `jadpo test` on both executors, including an expired, a used and
   a wrong-tenant invitation.
-- [ ] **F4 A generated TypeScript client** `opus · xhigh` **needs a
-  maintainer** to approve the design first: the first chunk of item 7
-  below. The app's public contract as the compiler derives it, and a
-  TypeScript client generated from it (types for inputs, outputs and
-  failures, one function per route, sign-in by cookie or token), with a
-  React example. Done when the golden todo's web client is written
-  against the generated client and its tests pass.
+- [x] **F4 A generated TypeScript client**: [A TypeScript client](language/07-http.md#a-typescript-client), [`jadpo client`](language/14-tooling.md#jadpo-client), the guide [Call your API from a web app](guides/24-call-your-api-from-a-web-app.md), the golden todo's web client in [benchmarks/golden-todo/web](../benchmarks/golden-todo/web/), and the decisions in the notes pages of areas 7 and 14.
 - [ ] **F6 Readers chosen per record** `opus · xhigh` **needs a
   maintainer** to approve the design first: area 9, "Grants" and "How
   roles combine". Grants only add up, so an app can't say "everyone in
@@ -592,10 +586,11 @@ work below (Richard, 2026-11-08).
      bounds. Done when the golden todo's schedule and subscribers run on D1
      under workerd.
      Rows: area 5, "D1".
-7. A versioned application contract for frontend clients: a public contract
-   derived by the compiler, client consumption declarations and generated
-   TypeScript bindings (a React example first); presentation stays in
-   ordinary frontend code.
+7. Client consumption declarations: a frontend saying which routes and
+   fields it uses, so a change to the API knows which clients it breaks.
+   The contract and the generated TypeScript client are built
+   ([A TypeScript client](language/07-http.md#a-typescript-client));
+   presentation stays in ordinary frontend code.
 8. `jadpo docs` serving the bundle offline
    ([documentation](documentation.md), "Not decided yet").
 9. [x] **D18 Areas by name**: the compiler and its pages name areas as the [language index](language/README.md) does; `tools/docs/language_docs.py` fails an error page or `jadpo help --json` text that names one by number.

@@ -1092,6 +1092,23 @@ uses and raises from the app's own code, and `type_shape` reduces a type as a
 fingerprint does. Tests run them against `jadpo-registry`'s local registry, and
 a stand-in in front of it that changes its answers.
 
+**The TypeScript client** (chunk F4, area 7, "A TypeScript client") is
+`jadpo-cli`'s `client_ts`. It reads one API's OpenAPI document through
+`package_app::folder_api` or `served_document`, as `jadpo package add` does,
+and names operations with `package_import::openapi::client_operations`, the
+importer's own names. `client_ts::emit` writes `index.js`, `index.d.ts`,
+`package.json`, `failures/<locale>.json` and `jadpo-client.json` from the
+document; `runtime.js` and `runtime.d.ts` are fixed files compiled in with
+`include_str!`, one per release, numbered by `PROTOCOL`. `jadpo check`'s
+`across_apps` runs `client_ts::in_repository`, which finds each
+`jadpo-client.json` git lists, compares its digests, and writes the client
+again in memory to say whether it is out of date. Tests are
+`crates/jadpo-cli/tests/client_ts.rs`: the market fixture's golden copy and
+its injected-fetch test on Node and Bun, and the golden todo's web client
+against `jadpo dev`; `cross_origin.rs` runs the client in Chrome with a
+browser session, and `benchmarks/harness/check_web_client.py` checks the
+types in the gate's `lint` group.
+
 **Suggestions from the registry** (chunk R8, area 14, "Functions that
 already exist") are `jadpo_check::suggest::functions`: `own_functions`
 works out each own function's and action's source fingerprint with

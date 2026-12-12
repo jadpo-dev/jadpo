@@ -12,7 +12,9 @@
 //! - one not listed can't read any answer.
 //!
 //! Each page posts what it saw to its own server and moves on to the next,
-//! so all three run in one browser. The server is the one
+//! so all three run in one browser. A fourth, on the API's site, calls it
+//! through the client `jadpo client ts` writes, signed in by browser
+//! session (chunk F4). The server is the one
 //! `JADPO_TEST_DATABASE_URL` names or one started from the machine's
 //! PostgreSQL tools; `JADPO_SKIP_POSTGRES=1` skips the test. Chrome is the
 //! one `JADPO_CHROME` names, or the usual install; `JADPO_SKIP_BROWSER=1`
@@ -342,6 +344,28 @@ try {
 }
 "#;
 
+/// A listed page on the API's site calling it through the client
+/// `jadpo client ts` wrote (area 7, "A TypeScript client"), signed in by
+/// browser session: the client sends the CSRF token on each write itself.
+const CLIENT_PAGE: &str = r#"
+const out = {};
+try {
+    const { browserSession, createClient } = await import("/api/index.js");
+    const api = createClient({ baseUrl: API + "/", signIn: browserSession() });
+    const signed = await api.account.create({ input: { handle: "cy" } });
+    out.signed_up = signed.ok;
+    const wrote = await api.notes.create({ input: { text: "through the client" } });
+    out.wrote = wrote.ok ? wrote.value.text : wrote.failure.code;
+    const again = await api.notes.create({ input: { text: "and again" } });
+    out.again = again.ok ? again.value.text : again.failure.code;
+    const unsigned = createClient({ baseUrl: API + "/" });
+    const refused = await unsigned.notes.create({ input: { text: "with no session" } });
+    out.without_session = refused.ok ? "written" : refused.failure.code;
+} catch (error) {
+    out.error = String(error);
+}
+"#;
+
 /// A page's server: `GET /` is the page, running `script` against the API
 /// and posting what it saw to `POST /result`, which this hands on to
 /// `results`, before going to `next`.
@@ -351,6 +375,19 @@ fn page_server(
     script: &'static str,
     next: Option<String>,
     results: mpsc::Sender<(u16, String)>,
+) {
+    page_server_with(listener, api, script, next, results, Vec::new());
+}
+
+/// As [`page_server`], also serving each of `modules`, a path and its
+/// JavaScript.
+fn page_server_with(
+    listener: TcpListener,
+    api: String,
+    script: &'static str,
+    next: Option<String>,
+    results: mpsc::Sender<(u16, String)>,
+    modules: Vec<(String, String)>,
 ) {
     let port = listener.local_addr().expect("an address").port();
     let next = next.map_or_else(String::new, |next| format!("location.href = {next:?};"));
@@ -386,6 +423,14 @@ fn page_server(
                 format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}",
                     page.len()
+                )
+            } else if let Some((_, module)) = modules
+                .iter()
+                .find(|(path, _)| line.starts_with(&format!("GET {path} ")))
+            {
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/javascript\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{module}",
+                    module.len()
                 )
             } else if line.starts_with("POST /result ") {
                 let _ = results.send((port, String::from_utf8_lossy(&body).into_owned()));
@@ -554,6 +599,87 @@ fn a_same_site_page_signs_in_by_cookie_and_another_site_by_token() {
     );
     // Not listed: the browser keeps the answer from the page.
     assert_eq!(not_listed, serde_json::json!({ "refused": "TypeError" }));
+}
+
+/// Headless Chrome opening `url`, until the result from `port` comes.
+fn browse(
+    chrome: &std::path::Path,
+    url: &str,
+    results: &mpsc::Receiver<(u16, String)>,
+    port: u16,
+) -> serde_json::Value {
+    let profile = tempdir::Dir::new("cross-origin-chrome");
+    let mut browser = std::process::Command::new(chrome)
+        .args([
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-extensions",
+            "--disable-background-networking",
+        ])
+        .arg(format!("--user-data-dir={}", profile.path().display()))
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("Chrome starts");
+    let got = result(results, &mut Vec::new(), port);
+    let _ = browser.kill();
+    let _ = browser.wait();
+    got
+}
+
+#[test]
+fn a_page_signs_in_by_cookie_through_the_generated_client() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let Some(chrome) = chrome() else {
+        assert!(
+            std::env::var("JADPO_SKIP_BROWSER").as_deref() == Ok("1"),
+            "no Chrome found: name one with JADPO_CHROME, or set JADPO_SKIP_BROWSER=1"
+        );
+        return;
+    };
+    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
+    let port = listener.local_addr().expect("an address").port();
+    let origin = format!("http://127.0.0.1:{port}");
+    let (dir, root) = project(&origin, "http://localhost:1420");
+    let out = dir.path().join("client");
+    let written = jadpo(
+        &root,
+        &["client", "ts", ".", "--out", out.to_str().expect("a path")],
+    );
+    assert_eq!(written.code, 0, "{}{}", written.stdout, written.stderr);
+    let modules = ["index.js", "runtime.js"]
+        .into_iter()
+        .map(|name| {
+            let text = std::fs::read_to_string(out.join(name)).expect("the client");
+            (format!("/api/{name}"), text)
+        })
+        .collect();
+    let dev = Dev::start(&root);
+    let api = format!("http://127.0.0.1:{}", dev.port);
+    let (sender, results) = mpsc::channel();
+    page_server_with(listener, api, CLIENT_PAGE, None, sender, modules);
+
+    let seen = browse(&chrome, &format!("{origin}/"), &results, port);
+    // Signed up, the session's cookie goes with each call, and the client
+    // sends the CSRF token with each write; with no session the write is
+    // refused, as a value.
+    assert_eq!(
+        seen,
+        serde_json::json!({
+            "signed_up": true,
+            "wrote": "through the client",
+            "again": "and again",
+            "without_session": "authentication_required",
+        }),
+        "{}",
+        dev.log()
+    );
 }
 
 #[test]

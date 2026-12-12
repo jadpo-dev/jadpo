@@ -367,7 +367,7 @@ fn edited_file(folder: &str, file: &str, api: &str, missing: bool) -> Diagnostic
             if missing { "missing" } else { "not what Jadpo wrote" },
         )
         .reason(format!(
-            "`jadpo client ts` writes this client from the API, and `{folder}/{MANIFEST}` records each file's digest, so a change to it always means the API changed; an edit would be lost the next time it is written."
+            "`jadpo client ts` writes this client from the API, and `{folder}/{MANIFEST}` records each file's digest. A change made by hand would be lost the next time it is written, without anyone seeing it go."
         ))
         .next(format!(
             "Run `jadpo client ts . --api {api} --out {folder}`, which writes it again; make the change in the API or in code beside the client"

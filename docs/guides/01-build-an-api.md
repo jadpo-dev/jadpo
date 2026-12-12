@@ -362,8 +362,9 @@ gets:
 `build/openapi/main.json`, and the app serves the same document at
 `/openapi.json`. It lists every route with its input, its output, its
 success status and the failures it can reach, and each `///` comment
-becomes a description. Generate a client from it, or open it in any
-OpenAPI viewer.
+becomes a description. Write a typed client from it
+([Call your API from a web app](24-call-your-api-from-a-web-app.md)), or
+open it in any OpenAPI viewer.
 
 ## Read more
 

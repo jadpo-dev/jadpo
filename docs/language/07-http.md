@@ -2168,7 +2168,7 @@ jadpo client ts ../todo-api --out src/api
 
 ```text
 Wrote the TypeScript client to src/api
-    from      ../../todo-api
+    from      ../../../todo-api
     api       main
     contract  d7acd63e4a6a
     wording   en_gb
