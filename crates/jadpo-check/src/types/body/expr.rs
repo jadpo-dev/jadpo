@@ -27,6 +27,10 @@ use crate::config::CONFIG;
 pub(super) enum Required {
     /// Every field: an object, a variant's data, a created record.
     All,
+    /// Every field but `id`: a created record whose entity takes a
+    /// supplied `id` (area 5, "Ids the client makes"; chunk F2), which
+    /// Jadpo generates when the create leaves it out.
+    AllButId,
     /// Every field an `Input` can't leave out.
     Input,
     /// None: an update's `set:` gives the fields it changes.
@@ -2395,6 +2399,7 @@ impl Body<'_> {
             .filter(|f| !given.contains_key(&f.name))
             .filter(|f| match required {
                 Required::All => true,
+                Required::AllButId => f.name != "id",
                 Required::Input => !(f.optional || f.default.is_some()),
                 Required::None => false,
             })

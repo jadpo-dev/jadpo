@@ -52,6 +52,9 @@ pub(crate) fn rules_kept(
     inputs: &[Value],
     site: u32,
 ) -> Result<Option<Written>, Interrupt> {
+    if let Some(refused) = supplied_kept(ctx, plan, inputs, site)? {
+        return Ok(Some(refused));
+    }
     if plan.rules.is_empty() {
         return Ok(None);
     }
@@ -82,6 +85,61 @@ pub(crate) fn rules_kept(
         return Ok(Some(Written::Refused { at, cause }));
     }
     Ok(None)
+}
+
+/// The `id` a create gives, held before anything is sent (area 5, "Ids the
+/// client makes"; chunk F2): a version 7 UUID whose time is at most
+/// [`SUPPLIED_ID_AHEAD_MS`](jadpo_std::write::SUPPLIED_ID_AHEAD_MS) after
+/// the operation's clock. One that isn't is refused with the arm a taken
+/// one raises, its internal cause saying why, so the caller learns nothing
+/// a taken id wouldn't tell it.
+fn supplied_kept(
+    ctx: &mut Ctx<'_>,
+    plan: &WritePlan,
+    inputs: &[Value],
+    site: u32,
+) -> Result<Option<Written>, Interrupt> {
+    let Some(supplied) = &plan.supplied else {
+        return Ok(None);
+    };
+    let now = ctx.now();
+    let id = source_value(ctx, &supplied.source, inputs, site, now)?;
+    let Value::Uuid(text) = &id else {
+        return Err(defect(ctx, "a supplied id that isn't a `Uuid`", site));
+    };
+    let why = match supplied_id_time(text) {
+        None => "it isn't a version 7 UUID".to_string(),
+        Some(time) if time > now.saturating_add(jadpo_std::write::SUPPLIED_ID_AHEAD_MS) => {
+            format!(
+                "its time is {} ms after the clock, more than a day",
+                time.saturating_sub(now)
+            )
+        }
+        Some(_) => return Ok(None),
+    };
+    let mut cause = Failure::new("runtime refused", "IdRefused", "id_refused");
+    cause.kind = Some("conflict".to_string());
+    cause.status = Some(409);
+    cause.internal.push((
+        "rule".to_string(),
+        Value::text(&format!("{}.id", plan.entity)),
+    ));
+    cause.internal.push(("why".to_string(), Value::text(&why)));
+    let cause = ctx.fail(cause, site);
+    Ok(Some(Written::Refused {
+        at: supplied.refusal,
+        cause,
+    }))
+}
+
+/// The time a version 7 UUID holds, its first 48 bits, in milliseconds
+/// since 1970; `None` for another version (chunk F2).
+fn supplied_id_time(text: &str) -> Option<i64> {
+    if jadpo_std::uuid_version(text) != Some(7) {
+        return None;
+    }
+    let hex: String = text.chars().filter(|c| *c != '-').take(12).collect();
+    i64::from_str_radix(&hex, 16).ok()
 }
 
 /// The value a field of the record a write would store takes, for a rule
@@ -919,6 +977,22 @@ mod tests {
             file_type,
             None,
         )
+    }
+
+    #[test]
+    fn a_supplied_id_s_time_is_its_first_48_bits() {
+        // 2026-12-12T12:00:00Z.
+        assert_eq!(
+            supplied_id_time("01a26a1f-d200-7c1a-9d2e-4f6a8b0c1d2e"),
+            Some(1_797_076_800_000)
+        );
+        assert_eq!(
+            supplied_id_time("01A26A1F-D200-7C1A-9D2E-4F6A8B0C1D2E"),
+            Some(1_797_076_800_000)
+        );
+        // Another version holds no time Jadpo reads.
+        assert_eq!(supplied_id_time("0192f0c4-3b5e-4c1a-9d2e-4f6a8b0c1d2e"), None);
+        assert_eq!(supplied_id_time("not a uuid"), None);
     }
 
     #[test]

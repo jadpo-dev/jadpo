@@ -3132,7 +3132,12 @@ reads carry a `KeptRule` (`WritePlan::rules`): each field's value as
 the record would be written, from the write's inputs, the loaded record,
 the clock or a lifecycle's `initial:`, run by
 `jadpo_runtime::write::rules_kept` before the statement on both
-executors. Any other change by `id`, and a transition, hold the rule's
+executors. A create that gives a supplied `id` (area 5, "Ids the client
+makes"; chunk F2) carries a `SuppliedId` (`WritePlan::supplied`): where
+the id comes from and the position of its identity's refusal, the
+table's primary key `<table>_pkey`, which `rules_kept` raises first for
+an id that isn't version 7 or whose time is more than
+`SUPPLIED_ID_AHEAD_MS` after the clock. Any other change by `id`, and a transition, hold the rule's
 exact SQL form (`jadpo_check::data::entity_rules::rule_sql`, each field
 the write sets replaced by its new value) in the `WHERE`, and the `Guard`
 selects it after a one-step update's rules and a guarded transition's

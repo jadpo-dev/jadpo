@@ -178,10 +178,14 @@ fn entries(db: &dyn Db, project: Project) -> Vec<Entry> {
         // so, so a change that lets callers set it is a widening.
         if let Some(model) = models.get(&policy.entity) {
             for field in &model.fields {
+                // An `id` a create may give (chunk F2) says so: every other
+                // `id` only the store sets, which the record leaves unsaid.
                 let fact = if field.generated.is_some() {
                     "generated"
                 } else if field.immutable {
                     "immutable"
+                } else if field.supplied {
+                    "supplied"
                 } else {
                     continue;
                 };

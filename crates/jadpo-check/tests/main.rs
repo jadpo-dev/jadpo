@@ -157,6 +157,7 @@ mod standard_types;
 mod steps;
 mod stores;
 mod suggest;
+mod supplied_ids;
 mod surfaces;
 mod tenant_keys;
 mod tenant_proofs;

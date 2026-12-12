@@ -163,6 +163,9 @@ pub const ACCESS: Kind = Kind {
         // record exists (chunk 10.4b): removing either lets callers set it.
         "generated",
         "immutable",
+        // An `id` a create may give (chunk F2): adding it lets callers
+        // choose a new record's id.
+        "supplied",
     ],
     older: &[],
 };

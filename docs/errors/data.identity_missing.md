@@ -25,7 +25,7 @@ error: `Note` has no `id` field
   |
 1 | entity Note {
   |        ^^^^ no `id`
-  reason: Every entity's identity is one field, `id`, based on `Uuid`: generated when a record is created and never supplied by callers, so other code can refer to it as `Entity.id`.
+  reason: Every entity's identity is one field, `id`, based on `Uuid`, which Jadpo generates when a record is created, so other code can refer to it as `Entity.id`.
   next: Add `id: Uuid` as the entity's first field (agent)
   rule: data.identity_missing
   help: https://jadpo.dev/docs/errors/data.identity_missing

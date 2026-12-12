@@ -667,6 +667,11 @@ impl Body<'_> {
                 let Some(field) = tree::name_text(&name) else {
                     continue;
                 };
+                // A supplied `id` (chunk F2), which the identity can refuse.
+                if field == "id" && op == WriteOp::Create && rules.supplied {
+                    sets.fields.insert(field);
+                    continue;
+                }
                 if !settable.iter().any(|f| f.name == field) {
                     continue;
                 }
@@ -1319,9 +1324,12 @@ impl Body<'_> {
         written: &str,
         rules: &WriteRules,
     ) -> Vec<String> {
+        // A create of an entity whose `id` says `supplied: true` may give it
+        // (area 5, "Ids the client makes"; chunk F2).
+        let supplied = op == WriteOp::Create && rules.supplied;
         let generated: BTreeSet<&str> = fields
             .iter()
-            .filter(|field| field.name == "id" || field.generated)
+            .filter(|field| (field.name == "id" && !supplied) || field.generated)
             .map(|field| field.name.as_str())
             .collect();
         let given = tree::members(set.block());
@@ -1372,10 +1380,24 @@ impl Body<'_> {
                 }
             }
         }
-        let required = if op == WriteOp::Create {
-            super::expr::Required::All
+        let required = match op {
+            WriteOp::Create if supplied => super::expr::Required::AllButId,
+            WriteOp::Create => super::expr::Required::All,
+            _ => super::expr::Required::None,
+        };
+        // The id it may give is checked as the field's type, as any field
+        // is, so its version is.
+        let identity: Vec<FieldDef>;
+        let settable = if supplied {
+            identity = fields
+                .iter()
+                .filter(|field| field.name == "id")
+                .chain(settable)
+                .cloned()
+                .collect();
+            identity.as_slice()
         } else {
-            super::expr::Required::None
+            settable
         };
         let stored = by_id.then(|| entity.to_string());
         let outer = std::mem::replace(&mut self.stored, stored);
@@ -1632,9 +1654,17 @@ impl Body<'_> {
             );
             return;
         }
-        let why = if field == "id" {
+        let supplied = self
+            .writes
+            .write_rules(entity)
+            .is_some_and(|rules| rules.supplied);
+        let why = if field == "id" && supplied {
             format!(
-                "`{entity}.id` is generated when the record is created and never supplied by callers."
+                "`{entity}.id` is the record's identity: only a create's `set:` gives it, and nothing changes it once the record exists."
+            )
+        } else if field == "id" {
+            format!(
+                "`{entity}.id` is generated when the record is created; only an entity whose `id` says `supplied: true` takes one from its create."
             )
         } else {
             format!(
@@ -2922,6 +2952,14 @@ impl Body<'_> {
     /// `holder`, or one of its references.
     fn breach(&self, holder: &str, name: &str) -> Option<Breach> {
         let rules = self.writes.write_rules(holder)?;
+        // The identity, when a create may give it (chunk F2).
+        if name == "id" && rules.supplied {
+            return Some(Breach::Unique {
+                entity: holder.to_string(),
+                name: name.to_string(),
+                field: true,
+            });
+        }
         if let Some(rule) = rules.unique(name) {
             return Some(Breach::Unique {
                 entity: holder.to_string(),
@@ -2995,7 +3033,7 @@ impl Body<'_> {
         )
         .at(arm.key_span.clone(), "not a rule")
         .reason(format!(
-            "A `conflict:` arm is keyed by the rule the store refuses, written `Entity.name`: a field with `unique: true`, a rule named in `unique:`, a rule across the entity's fields, a `restricted` reference that refuses a delete, a lifecycle transition whose `when:` can refuse it, or a total whose type has a bound. {rules_line}{}",
+            "A `conflict:` arm is keyed by the rule the store refuses, written `Entity.name`: a field with `unique: true`, a rule named in `unique:`, a rule across the entity's fields, a `restricted` reference that refuses a delete, a lifecycle transition whose `when:` can refuse it, a total whose type has a bound, or an `id` a create gives. {rules_line}{}",
             did_you_mean(near.as_deref())
         ));
         self.out.push(match near {
@@ -3129,6 +3167,13 @@ impl Body<'_> {
             (Breach::Unique { entity: holder, .. }, _) if holder != entity => format!(
                 "`{written}` writes `{entity}`, so it can break only `{entity}`'s unique rules."
             ),
+            // The identity (chunk F2): only a create that gives it.
+            (Breach::Unique { name, .. }, WriteOp::Create) if name == "id" => format!(
+                "`{written}` gives no `id`, so Jadpo generates one, which no record holds."
+            ),
+            (Breach::Unique { name, .. }, _) if name == "id" => format!(
+                "`{written}` changes a record that is there, and nothing changes a record's `id`."
+            ),
             (Breach::Unique { .. }, _) => format!(
                 "`{written}` sets none of the fields `{}` covers, so it can't break it.",
                 rule.written()
@@ -3254,16 +3299,31 @@ pub(crate) fn breakable(
         }
         return out;
     }
+    // A create that gives its record's `id` can find it taken (area 5,
+    // "Ids the client makes"; chunk F2): the identity, keyed `Note.id`.
+    let identity = (op == WriteOp::Create && rules.supplied && sets.contains("id")).then(|| {
+        Breach::Unique {
+            entity: entity.to_string(),
+            name: "id".to_string(),
+            field: true,
+        }
+    });
     match op {
-        WriteOp::Create | WriteOp::Update => rules
-            .unique
-            .iter()
-            .filter(|rule| op == WriteOp::Create || rule.fields.iter().any(|f| sets.contains(f)))
-            .map(|rule| Breach::Unique {
-                entity: entity.to_string(),
-                name: rule.name.clone(),
-                field: rule.field,
-            })
+        WriteOp::Create | WriteOp::Update => identity
+            .into_iter()
+            .chain(
+                rules
+                    .unique
+                    .iter()
+                    .filter(|rule| {
+                        op == WriteOp::Create || rule.fields.iter().any(|f| sets.contains(f))
+                    })
+                    .map(|rule| Breach::Unique {
+                        entity: entity.to_string(),
+                        name: rule.name.clone(),
+                        field: rule.field,
+                    }),
+            )
             // A total with a bound counting the record: a create adds it,
             // and a change to what moves a record into it may (chunk Q17).
             .chain(

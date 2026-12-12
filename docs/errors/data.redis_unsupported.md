@@ -21,6 +21,9 @@ written, naming the reason:
   Redis is applied to the record once it is read, by what it holds.
 - **`retention:`, `audit:`, `search:`, `webhooks:` and `person: true`**,
   and a `File` or sealed field: each keeps what it needs in a database.
+- **A supplied `id`** (`supplied: true`): a create that gives a taken id
+  is refused by a database's primary key, in the create's own statement,
+  and a record in Redis is written by its `id` with nothing to refuse it.
 - **In a write**, a value worked out from what is stored other than
   whole numbers added and taken away, or a construction that refuses;
   and an action that writes one and also emits an event, keeps a record

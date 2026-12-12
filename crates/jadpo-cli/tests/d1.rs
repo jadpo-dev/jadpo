@@ -195,3 +195,59 @@ fn the_golden_todo_s_reads_and_single_writes_run_on_the_local_d1() {
     assert_eq!(tested.code, 0, "{}{}", tested.stdout, tested.stderr);
     assert!(tested.stdout.contains("1 passed"), "{}", tested.stdout);
 }
+
+/// A note whose `id` its phone made (area 5, "Ids the client makes";
+/// chunk F2), its `main` store on D1: created with the id it gives,
+/// changed by that id, a second create with it refused by the table's
+/// primary key as the create's own conflict, and an id from two days
+/// ahead or of version 4 refused with that conflict too.
+const SUPPLIED_ID: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        "application {\n    connections: {\n        main: {\n            driver: Driver.d1\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/notes/types/note_body.jadpo",
+        "type NoteBody = Text {\n    min_length: 1\n    max_length: 2000\n}\n",
+    ),
+    (
+        "domains/notes/entities/note.jadpo",
+        "use notes/types { NoteBody }\n\n/// A note, made on a phone that may be offline.\nentity Note {\n    id: Uuid {\n        supplied: true\n    }\n    body: NoteBody\n}\n",
+    ),
+    (
+        "domains/notes/failures/note_id_taken.jadpo",
+        "type NoteIdTaken = Failure {\n    kind: FailureKind.conflict\n}\n",
+    ),
+    (
+        "domains/notes/types/new_note.jadpo",
+        "use notes/entities { Note }\n\n/// A note as the phone made it, with its id.\ntype NewNote = Input {\n    pick: [Note.id, Note.body]\n}\n",
+    ),
+    (
+        "domains/notes/actions/save_note.jadpo",
+        "use notes/entities { Note }\nuse notes/types { NewNote }\nuse notes/failures { NoteIdTaken }\n\naction save_note(note: NewNote) fails NoteIdTaken -> Note {\n    return attempt Note.create {\n        set: {\n            id: note.id\n            body: note.body\n        }\n        conflict: {\n            Note.id: NoteIdTaken\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/notes/actions/edit_note.jadpo",
+        "use notes/entities { Note, NoteNotFound }\n\naction edit_note(note_id: Note.id, body: Note.body) fails NoteNotFound -> Note {\n    return attempt Note.update(note_id) {\n        set: {\n            body: body\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/notes/actions/save_note.test.jadpo",
+        "use notes/entities { Note }\nuse notes/types { NewNote }\nuse notes/failures { NoteIdTaken }\nuse notes/actions { edit_note }\n\ntest \"a note keeps the id its phone made on D1\" {\n    clock: \"2026-12-12T12:00:00Z\"\n    var saved: Note = attempt save_note(NewNote {\n        id: \"01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e\"\n        body: \"Buy milk\"\n    })\n    var edited: Note = attempt edit_note(saved.id, \"Buy oat milk\")\n    assert edited.id == \"01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e\"\n    assert edited.body == \"Buy oat milk\"\n    assert save_note(NewNote {\n        id: \"01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e\"\n        body: \"Buy milk\"\n    }) fails NoteIdTaken\n    assert save_note(NewNote {\n        id: \"01a2746c-8a00-7c1a-9d2e-4f6a8b0c1d2e\"\n        body: \"Pay rent\"\n    }) fails NoteIdTaken\n    assert save_note(NewNote {\n        id: \"0b9a5f8e-3c1d-4e2f-8a7b-6c5d4e3f2a1b\"\n        body: \"Pay rent\"\n    }) fails NoteIdTaken\n}\n",
+    ),
+];
+
+#[test]
+fn a_supplied_id_is_created_changed_and_refused_again_on_the_local_d1() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("d1-supplied-id");
+    let _ = fs::remove_dir_all(&root);
+    for (path, text) in SUPPLIED_ID {
+        let file = root.join(path);
+        fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        fs::write(&file, text).expect("a file");
+    }
+    let migrated = jadpo(&root, &["migrate", "new", "initial"]);
+    assert_eq!(migrated.code, 0, "{}{}", migrated.stdout, migrated.stderr);
+    let tested = jadpo(&root, &["test"]);
+    assert_eq!(tested.code, 0, "{}{}", tested.stdout, tested.stderr);
+    assert!(tested.stdout.contains("1 passed"), "{}", tested.stdout);
+}
