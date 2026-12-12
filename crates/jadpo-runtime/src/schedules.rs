@@ -1559,11 +1559,11 @@ async fn by_hand_apart(
     params: &[SqlValue],
 ) -> Result<Vec<crate::Row>, StoreError> {
     let mut tx = database.begin().await?;
-    let rows = by_hand_in(&mut *tx, params).await;
+    let rows = by_hand_rows(&mut *tx, params).await;
     finish(tx, rows).await
 }
 
-async fn by_hand_in(
+async fn by_hand_rows(
     tx: &mut dyn crate::Transaction,
     params: &[SqlValue],
 ) -> Result<Vec<crate::Row>, StoreError> {
