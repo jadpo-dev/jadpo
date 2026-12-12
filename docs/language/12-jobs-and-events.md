@@ -3394,12 +3394,13 @@ off with `settle:`
 An outside queue is never how events reach your subscribers. A
 connection can *publish* chosen public events outward, so other systems
 can react to them. That is a bridge fed from the outbox after the
-commit, at least once, with the trace context attached, to a webhook,
-from a Worker to a queue on Cloudflare Queues, or through a package, to
-SQS, Pub/Sub or Cloudflare Queues from a native server. Reading a queue the
-other way, through `receiving`, turns each message into one of the app's
-own events in its own outbox ([Events from outside](#events-from-outside)),
-so the runtime still delivers it to subscribers.
+commit, at least once, to a webhook, from a Worker to a queue on
+Cloudflare Queues, or through a package, to SQS, Pub/Sub or Cloudflare
+Queues from a native server, with the trace context attached for an app
+you trust. Reading a queue the other way, through `receiving`, turns each
+message into one of the app's own events in its own outbox
+([Events from outside](#events-from-outside)), so the runtime still
+delivers it to subscribers.
 
 ### Publishing events outward
 
@@ -3571,14 +3572,19 @@ routes Parcels {
   `webhook-signature` is `v1,` and the Base64 of the HMAC-SHA-256 of
   `<id>.<timestamp>.<body>` under the secret: the Base64 after `whsec_`,
   or the secret's own bytes. A Jadpo app receives it with
-  `SignatureScheme.standard_webhooks`. `traceparent` carries the trace of
-  the work that emitted it.
+  `SignatureScheme.standard_webhooks`.
+- **Trace context only to an app you trust.** A connection
+  `telemetry: { trusted_apps: }` names, another app of the installation,
+  is sent `traceparent` naming the delivery's span in the trace of the
+  work that emitted the event; any other is sent none, and never
+  `tracestate`
+  ([Jadpo's own calls to the apps it trusts](16-built-in-services.md#jadpos-own-calls-to-the-apps-it-trusts)).
 - **On a queue, one message.** A queue is sent the same JSON as one
   message, unsigned, since only the Worker's binding can send to it, its
   content type `json`, so a Worker consuming it is handed
-  the object; a message carries no headers, so the trace context is its
-  `traceparent` member, after `data`, as CloudEvents carries it. Through
-  a package, that JSON is `event.message`, sent where the mapping puts it:
+  the object; a message carries no headers, so the trace context, for an
+  app you trust, is its `traceparent` member, after `data`, as
+  CloudEvents carries it. Through a package, that JSON is `event.message`, sent where the mapping puts it:
   SQS's `MessageBody` as text, Pub/Sub's `data` as its bytes.
 - **At least once, then retried.** Each event's delivery to each
   connection is tried as a subscriber's is: 10 attempts within 24 hours,

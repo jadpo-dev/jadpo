@@ -645,6 +645,26 @@ impl Transaction for Watched {
         })
     }
 
+    fn query_loading<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+        table: &'a str,
+        id: u32,
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        Box::pin(async move {
+            let variants = std::mem::take(&mut self.variants);
+            let rows = self.inner.query_loading(sql, params, table, id).await;
+            let count = rows.as_ref().ok().map(|rows| rows.len() as u64);
+            self.watch.statement(sql, params, count, &variants);
+            rows
+        })
+    }
+
+    fn version_read(&self, table: &str, id: &SqlValue) -> Option<String> {
+        self.inner.version_read(table, id)
+    }
+
     fn batch<'a>(&'a mut self, sql: &'a str) -> LocalFuture<'a, Result<(), StoreError>> {
         self.inner.batch(sql)
     }

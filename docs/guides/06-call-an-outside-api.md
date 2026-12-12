@@ -323,29 +323,26 @@ recording confirms it yet, so the run also fails if no test sends it to
 the sandbox. A recording, or a test that calls it unscripted, settles
 that.
 
-Jadpo writes no CI of its own. Run the contract run on a schedule in
-the CI you already have, with the sandbox key as a secret. In GitHub
-Actions, `.github/workflows/contract.yml`:
+`jadpo ci init github` writes the scheduled job for you, beside the
+workflow that runs your checks on every push:
+`.github/workflows/jadpo-contract.yml` runs the contract run every Monday
+and when you start it by hand, never on a pull request. It names the
+sandbox key as a repository secret and holds no value itself:
 
 ```yaml
-name: Contract run
-on:
-  schedule:
-    - cron: "0 6 * * *"
-  workflow_dispatch:
-jobs:
-  contract:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install jadpo
-        run: npm install -g @jadpo/jadpo
-      - name: Run the tests against the sandbox
+      - name: Run the tests against the sandboxes
         run: jadpo test --kind contract
         env:
-          OPEN_SHELF_API_KEY: ${{ secrets.OPEN_SHELF_SANDBOX_KEY }}
-          OPEN_SHELF_ENVIRONMENT: sandbox
+          OPEN_SHELF_API_KEY: ${{ secrets.OPEN_SHELF_API_KEY }}
+          OPEN_SHELF_ENVIRONMENT: ${{ secrets.OPEN_SHELF_ENVIRONMENT }}
 ```
+
+The command lists each secret to add, under Settings → Secrets and
+variables → Actions in GitHub. Add `OPEN_SHELF_API_KEY` with the sandbox
+key; the environment has a default, so its secret can be left out. A run
+with the key's secret missing fails, naming `OPEN_SHELF_API_KEY`, and
+sends nothing. On another CI service, run `jadpo test --kind contract` on
+a schedule with the same variables set from its secrets.
 
 A failed run is a failed job, so the service's change reaches you as a
 failing check rather than as your users' errors. An app with tables

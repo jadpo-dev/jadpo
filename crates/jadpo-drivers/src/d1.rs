@@ -1,4 +1,4 @@
-//! The D1 driver (area 5, "Actions on D1"; chunk Q20): a store on
+//! The D1 driver (area 5, "Actions on D1"; chunks Q20 and Q20b): a store on
 //! Cloudflare's D1, SQLite, through a [`Client`] the host gives. On
 //! Workers that is the D1 binding the Wrangler file names; off Cloudflare,
 //! on a developer's machine and in tests, workerd's own local D1, reached
@@ -11,16 +11,11 @@
 //! expression says ([`jadpo_std::sqlite::value`]).
 //!
 //! D1 has no interactive transaction, so a transaction here sends each
-//! statement as it comes, a read on its own: a read sees what is committed
-//! when it runs. A transaction writes at most once, its one write
-//! committed as it is sent; an action that writes more than once, which
-//! needs all its writes sent together as one batch, is roadmap Q20b, and
-//! until then its second write is refused before it is sent. Jadpo's own
-//! bookkeeping beside that write, such as the response kept for the
-//! request's idempotency key, is sent on its own after it, so a crash
-//! between the two can run a retried request's action again. A
-//! migration's SQL, written for SQLite, goes as one batch with its
-//! record, so it commits whole.
+//! read as it comes and holds each write for its commit, which sends them
+//! all, Jadpo's own bookkeeping among them, as one batch: D1 runs a batch
+//! as one transaction (chunk Q20b; see [`D1Transaction`]). A migration's
+//! SQL, written for SQLite, goes as one batch with its record, so it
+//! commits whole.
 //!
 //! A refusal names the constraint as PostgreSQL would: SQLite's
 //! `UNIQUE constraint failed: user.authentication_subject` is the unique
@@ -29,12 +24,12 @@
 //! write could have broken when there is only one.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use jadpo_runtime::{Database, LocalFuture, Row, SqlValue, StoreError, Transaction};
 use jadpo_std::sqlite::value::{self, Stored};
-use jadpo_std::sqlite::{Source, Statement, Tables};
+use jadpo_std::sqlite::{Preview, Source, Statement, Tables};
 use jadpo_std::{Isolation, SqlType};
 
 /// One statement, its parameters written as D1 holds them.
@@ -115,35 +110,381 @@ impl Database for D1 {
         _isolation: Isolation,
     ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
         let inner = self.inner.clone();
+        Box::pin(
+            async move { Ok(Box::new(D1Transaction::new(inner, true)) as Box<dyn Transaction>) },
+        )
+    }
+
+    /// A transaction that only reads holds no row versions.
+    fn begin_read_only(
+        &self,
+        _isolation: Isolation,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        let inner = self.inner.clone();
+        Box::pin(
+            async move { Ok(Box::new(D1Transaction::new(inner, false)) as Box<dyn Transaction>) },
+        )
+    }
+
+    /// A fixture's writes are sent as they come, each committed on its
+    /// own: it sets up a test's database, and nothing runs beside it.
+    fn begin_each_alone(
+        &self,
+        _isolation: Isolation,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        let inner = self.inner.clone();
         Box::pin(async move {
-            Ok(Box::new(D1Transaction {
-                inner,
-                wrote: false,
-                savepoints: Vec::new(),
-            }) as Box<dyn Transaction>)
+            let mut transaction = D1Transaction::new(inner, true);
+            transaction.alone = true;
+            Ok(Box::new(transaction) as Box<dyn Transaction>)
         })
     }
 
     fn speaks_sqlite(&self) -> bool {
         true
     }
+
+    /// One statement on its own commits on its own, as D1 runs it: sent
+    /// now, read or write, with nothing held for a batch.
+    fn query_once<'a>(
+        &'a self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        Box::pin(async move {
+            let statement = self.inner.statement(sql)?;
+            if statement.sql.is_empty() {
+                return Ok(Vec::new());
+            }
+            let bound = bind(params)?;
+            Ok(self.inner.send(&statement, &bound, params).await?.0)
+        })
+    }
 }
 
-/// A transaction on D1: each statement sent as it comes, at most one of
-/// them a write.
+/// A transaction on D1 (area 5, "Actions on D1"; chunk Q20b). D1 has no
+/// interactive transaction, so a read is sent as it comes, and each write
+/// is held for the commit, which sends them all as one batch: D1 runs a
+/// batch in order as one transaction, rolled back whole when a statement
+/// in it fails.
+///
+/// What a held write gives back, and how many rows it changes, is read
+/// first, by its preview ([`jadpo_std::sqlite::preview`]): the rows it
+/// would change with what its `RETURNING` would give, and what it would
+/// break, a refusal given back now as PostgreSQL would give it. In the
+/// batch each write follows a guard that reads its preview again and fails
+/// the batch unless the database is as it was read, so a write whose rows,
+/// values or refusals changed in between never commits: that is a
+/// concurrent change, and the action runs again.
+///
+/// A row an action loads is read with its version
+/// ([`Transaction::query_loading`]), and a write to it holds it to that
+/// version: one that has moved since is a concurrent change at once.
 struct D1Transaction {
     inner: Rc<Inner>,
-    wrote: bool,
-    /// Whether it had written when each savepoint was made.
-    savepoints: Vec<bool>,
+    /// Whether it may write, and so keeps the versions of what it loads.
+    writes: bool,
+    /// Whether each write is sent as it comes, a fixture's.
+    alone: bool,
+    /// The writes held for the commit, each with its guard.
+    queued: Vec<Queued>,
+    /// What `queued` and `written` held at each savepoint.
+    savepoints: Vec<(usize, HashSet<(String, String)>)>,
+    /// The version each row of an entity's table was first loaded at, by
+    /// table and `id`.
+    read: HashMap<(String, String), i64>,
+    /// The rows a held write changes, by table and `id`.
+    written: HashSet<(String, String)>,
+    /// The number the next held write's guard names.
+    marker: usize,
 }
 
-/// What every one of Jadpo's own tables' names starts with (area 5,
-/// "System tables").
-const SYSTEM: &str = "jadpo_";
+/// A write held for the commit.
+struct Queued {
+    marker: usize,
+    /// The table it changes, if it changes a row.
+    table: Option<String>,
+    /// Its guard, the preview read again, and the write itself, if it
+    /// changes a row.
+    guard: Query,
+    write: Option<Query>,
+    /// Its preview with its fingerprint, to read again when its guard
+    /// fails, and the fingerprint it gave.
+    preview: Query,
+    fingerprint: String,
+}
 
-/// Said of a second write in one transaction.
-pub const SECOND_WRITE: &str = "an action on D1 that writes more than once is not built yet: all its writes go as one batch (roadmap Q20b)";
+impl D1Transaction {
+    fn new(inner: Rc<Inner>, writes: bool) -> D1Transaction {
+        D1Transaction {
+            inner,
+            writes,
+            alone: false,
+            queued: Vec::new(),
+            savepoints: Vec::new(),
+            read: HashMap::new(),
+            written: HashSet::new(),
+            marker: 0,
+        }
+    }
+
+    /// The tables its held writes change.
+    fn tables_written(&self) -> HashSet<&str> {
+        self.queued
+            .iter()
+            .filter_map(|q| q.table.as_deref())
+            .collect()
+    }
+
+    /// Runs `sql`: a read now, a write held for the commit.
+    async fn run(&mut self, sql: &str, params: &[SqlValue]) -> Result<(Vec<Row>, u64), StoreError> {
+        let statement = self.inner.statement(sql)?;
+        if statement.sql.is_empty() {
+            return Ok((Vec::new(), 0));
+        }
+        let bound = bind(params)?;
+        let Some(table) = statement.writes.clone() else {
+            self.reads_before_writes(&statement)?;
+            return self.inner.send(&statement, &bound, params).await;
+        };
+        if self.alone {
+            return self.inner.send(&statement, &bound, params).await;
+        }
+        self.hold(&statement, &table, bound, params).await
+    }
+
+    /// A read after a write of the same table would read what the batch
+    /// hasn't written yet (area 5: an action's reads come first).
+    fn reads_before_writes(&self, statement: &Statement) -> Result<(), StoreError> {
+        for table in self.tables_written() {
+            if statement.sql.contains(&jadpo_std::sqlite::quoted(table)) {
+                return Err(StoreError::Fault(format!(
+                    "an action on D1 read `{table}` after writing it: its writes are sent at its end, so its reads come first"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads what the write `statement` would do and holds it for the
+    /// commit, giving back what it would give.
+    async fn hold(
+        &mut self,
+        statement: &Statement,
+        table: &str,
+        bound: Vec<Stored>,
+        params: &[SqlValue],
+    ) -> Result<(Vec<Row>, u64), StoreError> {
+        let preview = match &statement.preview {
+            Some(Ok(preview)) => preview,
+            Some(Err(why)) => {
+                return Err(StoreError::Fault(format!(
+                    "D1 can't send this write with an action's others: {why}"
+                )));
+            }
+            None => return Err(StoreError::Fault("a write with no preview".into())),
+        };
+        let read = Query {
+            sql: preview.sql(),
+            params: bound.clone(),
+            rows: true,
+        };
+        let ran = self
+            .inner
+            .client
+            .run(&read)
+            .await
+            .map_err(|error| classify(error, statement, &self.inner.tables))?;
+        let fingerprint = ran
+            .rows
+            .first()
+            .and_then(|row| row.last())
+            .and_then(|last| match last {
+                Stored::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| Preview::NONE.to_string());
+        let flags_at = preview.returning + usize::from(preview.id) + usize::from(preview.version);
+        let truthy =
+            |row: &[Stored], at: usize| matches!(row.get(at), Some(Stored::Integer(n)) if *n != 0);
+        // What it would break, as PostgreSQL would refuse it.
+        for (place, constraint) in preview.refusals.iter().enumerate() {
+            if ran.rows.iter().any(|row| {
+                truthy(row, flags_at + place)
+                    && !(preview.skips && truthy(row, flags_at + preview.refusals.len()))
+            }) {
+                return Err(StoreError::Conflict {
+                    constraint: constraint.clone(),
+                });
+            }
+        }
+        let mut rows = Vec::new();
+        let mut written = Vec::new();
+        for row in &ran.rows {
+            if preview.skips && truthy(row, flags_at + preview.refusals.len()) {
+                continue;
+            }
+            if preview.id {
+                let id = match row.get(preview.returning) {
+                    Some(Stored::Text(id)) => id.clone(),
+                    _ => return Err(StoreError::Fault("a preview's row with no id".into())),
+                };
+                let key = (table.to_string(), id);
+                if self.written.contains(&key) || written.contains(&key) {
+                    return Err(StoreError::Fault(format!(
+                        "an action on D1 wrote a row of `{table}` twice: its writes are sent at its end, so each reads the database as it was before any of them"
+                    )));
+                }
+                if preview.version {
+                    let found = match row.get(preview.returning + 1) {
+                        Some(Stored::Integer(version)) => *version,
+                        _ => {
+                            return Err(StoreError::Fault(
+                                "a preview's row with no version".into(),
+                            ));
+                        }
+                    };
+                    if self.read.get(&key).is_some_and(|loaded| *loaded != found) {
+                        return Err(StoreError::ConcurrentChange);
+                    }
+                }
+                written.push(key);
+            }
+            rows.push(read_row(
+                row.iter().take(preview.returning).cloned().collect(),
+                &statement.columns,
+                params,
+            )?);
+        }
+        let changes = u64::try_from(rows.len()).unwrap_or(u64::MAX);
+        let marker = self.marker;
+        self.marker += 1;
+        let mut guarded = bound.clone();
+        guarded.push(Stored::Text(fingerprint.clone()));
+        self.queued.push(Queued {
+            marker,
+            // A write that changes nothing is held only by its guard, and
+            // its table may still be read.
+            table: (changes > 0).then(|| table.to_string()),
+            guard: Query {
+                sql: preview.guard(marker),
+                params: guarded,
+                rows: false,
+            },
+            write: (changes > 0).then(|| Query {
+                sql: statement.sql.clone(),
+                params: bound,
+                rows: false,
+            }),
+            preview: read,
+            fingerprint,
+        });
+        self.written.extend(written);
+        Ok((rows, changes))
+    }
+
+    /// A read that loads rows of `table`, their `id` its column `id`, each
+    /// row's version read in the same statement and kept, the first time
+    /// it is loaded, for the writes after it.
+    async fn load(
+        &mut self,
+        sql: &str,
+        params: &[SqlValue],
+        table: &str,
+        id: u32,
+    ) -> Result<Vec<Row>, StoreError> {
+        let statement = self.inner.statement(sql)?;
+        let versioned = self.inner.tables.table(table).is_some_and(|t| t.versioned);
+        if !self.writes
+            || self.alone
+            || !versioned
+            || statement.sql.is_empty()
+            || statement.writes.is_some()
+        {
+            return Ok(self.run(sql, params).await?.0);
+        }
+        self.reads_before_writes(&statement)?;
+        let width = statement.columns.len();
+        let names: Vec<String> = (1..=width).map(|n| format!("\"jadpo_{n}\"")).collect();
+        let loading = Statement {
+            sql: format!(
+                "WITH \"jadpo_loaded\"({}) AS ({}) SELECT {}, (SELECT {} FROM {} WHERE \"id\" = \"jadpo_loaded\".\"jadpo_{}\") FROM \"jadpo_loaded\"",
+                names.join(", "),
+                statement.sql,
+                names.join(", "),
+                jadpo_std::sqlite::quoted(jadpo_std::sqlite::VERSION),
+                jadpo_std::sqlite::quoted(table),
+                id + 1
+            ),
+            columns: {
+                let mut columns = statement.columns.clone();
+                columns.push(Source::Type(SqlType::Int8));
+                columns
+            },
+            writes: None,
+            preview: None,
+        };
+        let bound = bind(params)?;
+        let (mut rows, _) = self.inner.send(&loading, &bound, params).await?;
+        for row in &mut rows {
+            let version = row.pop();
+            let id = row.get(id as usize);
+            if let (Some(SqlValue::Int8(version)), Some(id)) = (version, id) {
+                let id = match id {
+                    SqlValue::Uuid(bytes) => jadpo_std::sqlite::value::uuid_text(bytes),
+                    SqlValue::Text(text) => text.clone(),
+                    _ => continue,
+                };
+                self.read.entry((table.to_string(), id)).or_insert(version);
+            }
+        }
+        Ok(rows)
+    }
+}
+
+/// `params` as D1 holds them.
+fn bind(params: &[SqlValue]) -> Result<Vec<Stored>, StoreError> {
+    let mut bound = Vec::with_capacity(params.len());
+    for param in params {
+        bound.push(
+            value::bind(param)
+                .map_err(|what| StoreError::Fault(format!("D1 holds no form of {what} yet")))?,
+        );
+    }
+    Ok(bound)
+}
+
+/// A row D1 gave back, each column read as the type `columns` says.
+fn read_row(
+    stored: Vec<Stored>,
+    columns: &[Source],
+    params: &[SqlValue],
+) -> Result<Row, StoreError> {
+    let mut row = Vec::with_capacity(stored.len());
+    for (at, stored) in stored.into_iter().enumerate() {
+        let ty = match columns.get(at) {
+            Some(Source::Type(ty)) => Some(*ty),
+            Some(Source::Param(n)) => n
+                .checked_sub(1)
+                .and_then(|at| params.get(at))
+                .map(SqlValue::ty),
+            Some(Source::Element(n)) => {
+                n.checked_sub(1)
+                    .and_then(|at| params.get(at))
+                    .and_then(|param| match param.ty() {
+                        SqlType::Array(inner) => Some(*inner),
+                        _ => None,
+                    })
+            }
+            Some(Source::Unknown) | None => None,
+        };
+        row.push(
+            value::read(stored, ty)
+                .map_err(|why| StoreError::Fault(format!("D1 gave back {why}")))?,
+        );
+    }
+    Ok(row)
+}
 
 impl Inner {
     fn statement(&self, sql: &str) -> Result<Rc<Statement>, StoreError> {
@@ -159,76 +500,35 @@ impl Inner {
         Ok(statement)
     }
 
-    /// Runs `sql` with `params`: its rows, read as their columns' types,
-    /// and how many rows it changed.
-    async fn run(
+    /// Sends `statement` now: its rows, read as their columns' types, and
+    /// how many rows it changed.
+    async fn send(
         &self,
-        sql: &str,
+        statement: &Statement,
+        bound: &[Stored],
         params: &[SqlValue],
-        wrote: &mut bool,
     ) -> Result<(Vec<Row>, u64), StoreError> {
-        let statement = self.statement(sql)?;
-        if statement.sql.is_empty() {
-            return Ok((Vec::new(), 0));
-        }
-        // Jadpo's own bookkeeping beside the write, such as the response
-        // kept for its idempotency key, goes on its own until Q20b.
-        if statement
-            .writes
-            .as_deref()
-            .is_some_and(|table| !table.starts_with(SYSTEM))
-        {
-            if *wrote {
-                return Err(StoreError::Fault(SECOND_WRITE.into()));
-            }
-            *wrote = true;
-        }
-        let mut bound = Vec::with_capacity(params.len());
-        for param in params {
-            bound
-                .push(value::bind(param).map_err(|what| {
-                    StoreError::Fault(format!("D1 holds no form of {what} yet"))
-                })?);
-        }
         let query = Query {
             sql: statement.sql.clone(),
-            params: bound,
+            params: bound.to_vec(),
             rows: !statement.columns.is_empty(),
         };
         let ran = self
             .client
             .run(&query)
             .await
-            .map_err(|error| classify(error, &statement, &self.tables))?;
+            .map_err(|error| classify(error, statement, &self.tables))?;
         let mut rows = Vec::with_capacity(ran.rows.len());
         for stored in ran.rows {
-            let mut row = Vec::with_capacity(stored.len());
-            for (at, stored) in stored.into_iter().enumerate() {
-                let ty = match statement.columns.get(at) {
-                    Some(Source::Type(ty)) => Some(*ty),
-                    Some(Source::Param(n)) => n
-                        .checked_sub(1)
-                        .and_then(|at| params.get(at))
-                        .map(SqlValue::ty),
-                    Some(Source::Element(n)) => n
-                        .checked_sub(1)
-                        .and_then(|at| params.get(at))
-                        .and_then(|param| match param.ty() {
-                            SqlType::Array(inner) => Some(*inner),
-                            _ => None,
-                        }),
-                    Some(Source::Unknown) | None => None,
-                };
-                row.push(
-                    value::read(stored, ty)
-                        .map_err(|why| StoreError::Fault(format!("D1 gave back {why}")))?,
-                );
-            }
-            rows.push(row);
+            rows.push(read_row(stored, &statement.columns, params)?);
         }
         Ok((rows, ran.changes))
     }
 }
+
+/// Said of a batch whose guard failed because of a write before it in the
+/// same batch, rather than another request's.
+pub const DEPENDENT_WRITES: &str = "an action on D1 made a write that depends on one before it: its writes are sent at its end, so each reads the database as it was before any of them";
 
 impl Transaction for D1Transaction {
     fn query<'a>(
@@ -236,10 +536,7 @@ impl Transaction for D1Transaction {
         sql: &'a str,
         params: &'a [SqlValue],
     ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
-        Box::pin(async move {
-            let inner = self.inner.clone();
-            Ok(inner.run(sql, params, &mut self.wrote).await?.0)
-        })
+        Box::pin(async move { Ok(self.run(sql, params).await?.0) })
     }
 
     fn execute<'a>(
@@ -248,11 +545,31 @@ impl Transaction for D1Transaction {
         params: &'a [SqlValue],
     ) -> LocalFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
-            let inner = self.inner.clone();
-            let (rows, changes) = inner.run(sql, params, &mut self.wrote).await?;
+            let (rows, changes) = self.run(sql, params).await?;
             // A statement with rows changes as many as it gives back.
             Ok(changes.max(u64::try_from(rows.len()).unwrap_or(u64::MAX)))
         })
+    }
+
+    fn query_loading<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+        table: &'a str,
+        id: u32,
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        Box::pin(async move { self.load(sql, params, table, id).await })
+    }
+
+    fn version_read(&self, table: &str, id: &SqlValue) -> Option<String> {
+        let id = match id {
+            SqlValue::Uuid(bytes) => jadpo_std::sqlite::value::uuid_text(bytes),
+            SqlValue::Text(text) => text.clone(),
+            _ => return None,
+        };
+        self.read
+            .get(&(table.to_string(), id))
+            .map(|version| version.to_string())
     }
 
     /// SQL written for SQLite, a migration's, as one batch: it commits
@@ -270,10 +587,11 @@ impl Transaction for D1Transaction {
             if queries.is_empty() {
                 return Ok(());
             }
-            if self.wrote {
-                return Err(StoreError::Fault(SECOND_WRITE.into()));
+            if !self.queued.is_empty() {
+                return Err(StoreError::Fault(
+                    "a migration's SQL in a transaction that holds writes".into(),
+                ));
             }
-            self.wrote = true;
             self.inner
                 .client
                 .batch(&queries)
@@ -286,7 +604,8 @@ impl Transaction for D1Transaction {
     }
 
     fn savepoint(&mut self) -> LocalFuture<'_, Result<(), StoreError>> {
-        self.savepoints.push(self.wrote);
+        self.savepoints
+            .push((self.queued.len(), self.written.clone()));
         Box::pin(async { Ok(()) })
     }
 
@@ -295,27 +614,82 @@ impl Transaction for D1Transaction {
         Box::pin(async { Ok(()) })
     }
 
-    /// Nothing written since the savepoint has nothing to undo; a write
-    /// since, already committed, can't be undone until Q20b sends an
-    /// action's writes together.
+    /// Nothing held since the savepoint has been sent, so it is let go.
     fn rollback_to_savepoint(&mut self) -> LocalFuture<'_, Result<(), StoreError>> {
-        let had = self.savepoints.pop().unwrap_or(false);
-        let wrote = self.wrote;
-        Box::pin(async move {
-            if wrote && !had {
-                return Err(StoreError::Fault(SECOND_WRITE.into()));
-            }
-            Ok(())
-        })
+        if let Some((held, written)) = self.savepoints.pop() {
+            self.queued.truncate(held);
+            self.written = written;
+        }
+        Box::pin(async { Ok(()) })
     }
 
+    /// Sends every held write as one batch, each after its guard.
     fn commit(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async move {
+            if self.queued.is_empty() {
+                return Ok(());
+            }
+            let mut batch = Vec::with_capacity(self.queued.len() * 2);
+            for queued in &self.queued {
+                batch.push(queued.guard.clone());
+                batch.extend(queued.write.clone());
+            }
+            let message = match self.inner.client.batch(&batch).await {
+                Ok(()) => return Ok(()),
+                Err(D1Error::Unavailable(_)) => return Err(StoreError::Unavailable),
+                Err(D1Error::Refused(message)) => message,
+            };
+            let Some(failed) = jadpo_std::sqlite::preview::guard_failed(&message)
+                .and_then(|marker| self.queued.iter().find(|q| q.marker == marker))
+            else {
+                return Err(refused_with_others(message, &self.inner.tables));
+            };
+            // Read on its own, the database is as the write's preview read
+            // it: what changed was a write before it in the same batch.
+            let now = self.inner.client.run(&failed.preview).await;
+            match now {
+                Ok(ran)
+                    if ran.rows.first().and_then(|row| row.last()).map_or(
+                        Preview::NONE.to_string(),
+                        |last| match last {
+                            Stored::Text(text) => text.clone(),
+                            _ => String::new(),
+                        },
+                    ) == failed.fingerprint =>
+                {
+                    Err(StoreError::Fault(DEPENDENT_WRITES.into()))
+                }
+                _ => Err(StoreError::ConcurrentChange),
+            }
+        })
     }
 
     fn rollback(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+/// What a refusal of the batch at a write, rather than its guard, means:
+/// a constraint its preview doesn't read, such as a check.
+fn refused_with_others(message: String, tables: &Tables) -> StoreError {
+    if let Some(name) = after(&message, "CHECK constraint failed: ") {
+        return StoreError::Conflict {
+            constraint: name.trim().to_string(),
+        };
+    }
+    if [
+        "database is locked",
+        "SQLITE_BUSY",
+        "overloaded",
+        "Network connection lost",
+    ]
+    .iter()
+    .any(|busy| message.contains(busy))
+    {
+        return StoreError::Unavailable;
+    }
+    let _ = tables;
+    StoreError::Statement(message)
 }
 
 /// What SQLite's refusal of `statement` means to the runtime.
@@ -560,6 +934,190 @@ impl Client for Http {
     }
 }
 
+/// A D1 database on Cloudflare, through Cloudflare's HTTP API (area 14,
+/// `jadpo migrate`; chunk Q20b): what `jadpo migrate apply --remote` and
+/// `status --remote` reach. Each statement is posted to the database's
+/// `raw` endpoint with the account's API token; a batch, a migration's
+/// statements and its record, goes as one text, the statements joined,
+/// which D1 runs as one batch, as Wrangler applies its own migrations.
+/// The token is never written out, by `Debug` or in a refusal.
+pub struct Cloudflare {
+    fetch: Rc<dyn crate::package::Fetch>,
+    /// `https://api.cloudflare.com/client/v4/accounts/<account>/d1/database/<id>`.
+    database: String,
+    token: String,
+}
+
+impl std::fmt::Debug for Cloudflare {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cloudflare")
+            .field("database", &self.database)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How long a statement on Cloudflare's D1 waits for its answer: a batch
+/// has 30 seconds there, and the request a little more.
+const CLOUDFLARE_TIMEOUT_MS: u64 = 60_000;
+
+impl Cloudflare {
+    /// Database `database` of account `account`, at the API `base`
+    /// (`https://api.cloudflare.com/client/v4`), reached with `token`.
+    pub fn new(
+        fetch: Rc<dyn crate::package::Fetch>,
+        base: &str,
+        account: &str,
+        database: &str,
+        token: String,
+    ) -> Cloudflare {
+        Cloudflare {
+            fetch,
+            database: format!(
+                "{}/accounts/{account}/d1/database/{database}",
+                base.trim_end_matches('/')
+            ),
+            token,
+        }
+    }
+
+    /// The account the token reaches, when it reaches exactly one: the
+    /// account ids `GET <base>/accounts` lists.
+    pub async fn accounts(
+        fetch: &dyn crate::package::Fetch,
+        base: &str,
+        token: &str,
+    ) -> Result<Vec<String>, D1Error> {
+        let answer = send(
+            fetch,
+            jadpo_std::HttpMethod::Get,
+            format!("{}/accounts", base.trim_end_matches('/')),
+            token,
+            None,
+        )
+        .await?;
+        Ok(answer
+            .as_array()
+            .map(|accounts| {
+                accounts
+                    .iter()
+                    .filter_map(|account| account.get("id")?.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    async fn post(&self, body: serde_json::Value) -> Result<Vec<serde_json::Value>, D1Error> {
+        let answer = send(
+            &*self.fetch,
+            jadpo_std::HttpMethod::Post,
+            format!("{}/raw", self.database),
+            &self.token,
+            Some(body.to_string()),
+        )
+        .await?;
+        match answer {
+            serde_json::Value::Array(results) => Ok(results),
+            _ => Err(D1Error::Unavailable(
+                "D1 on Cloudflare answered with no results".into(),
+            )),
+        }
+    }
+}
+
+/// Sends one request to Cloudflare's API with `token`: its `result`, or
+/// what its `errors` say.
+async fn send(
+    fetch: &dyn crate::package::Fetch,
+    method: jadpo_std::HttpMethod,
+    url: String,
+    token: &str,
+    body: Option<String>,
+) -> Result<serde_json::Value, D1Error> {
+    let request = jadpo_runtime::provider::Request {
+        method,
+        url,
+        headers: vec![
+            ("content-type".into(), "application/json".into()),
+            ("authorization".into(), format!("Bearer {token}")),
+        ],
+        body,
+        raw_body: None,
+        timeout_ms: CLOUDFLARE_TIMEOUT_MS,
+        reading: Default::default(),
+        repeatable: false,
+        answered: Default::default(),
+    };
+    let response = fetch
+        .fetch(&request)
+        .await
+        .map_err(|error| D1Error::Unavailable(format!("{error:?}")))?;
+    let answer: serde_json::Value = serde_json::from_slice(&response.body).map_err(|_| {
+        D1Error::Unavailable(format!(
+            "Cloudflare answered {} with no JSON",
+            response.status
+        ))
+    })?;
+    let said: Vec<String> = answer
+        .get("errors")
+        .and_then(|errors| errors.as_array())
+        .map(|errors| {
+            errors
+                .iter()
+                .filter_map(|error| error.get("message")?.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let succeeded = answer.get("success").and_then(|s| s.as_bool()) == Some(true);
+    if !succeeded || !(200..300).contains(&response.status) {
+        let said = if said.is_empty() {
+            format!("Cloudflare answered {}", response.status)
+        } else {
+            said.join("; ")
+        };
+        // The token or the account refused is no statement's fault.
+        return Err(
+            if matches!(response.status, 401 | 403 | 404) || response.status >= 500 {
+                D1Error::Unavailable(said)
+            } else {
+                D1Error::Refused(said)
+            },
+        );
+    }
+    Ok(answer
+        .get("result")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null))
+}
+
+impl Client for Cloudflare {
+    fn run<'a>(&'a self, query: &'a Query) -> LocalFuture<'a, Result<Ran, D1Error>> {
+        Box::pin(async move {
+            let results = self.post(json_query(query)).await?;
+            results
+                .first()
+                .map(ran_from_json)
+                .ok_or_else(|| D1Error::Unavailable("D1 gave back no result".into()))
+        })
+    }
+
+    fn batch<'a>(&'a self, queries: &'a [Query]) -> LocalFuture<'a, Result<(), D1Error>> {
+        Box::pin(async move {
+            if queries.iter().any(|query| !query.params.is_empty()) {
+                return Err(D1Error::Refused(
+                    "a batch with parameters goes through a Worker's D1 binding".into(),
+                ));
+            }
+            let sql: Vec<&str> = queries
+                .iter()
+                .map(|query| query.sql.trim().trim_end_matches(';'))
+                .collect();
+            self.post(serde_json::json!({ "sql": format!("{};", sql.join(";\n")) }))
+                .await
+                .map(|_| ())
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -574,10 +1132,12 @@ mod tests {
                         Column {
                             name: "id".into(),
                             ty: SqlType::Uuid,
+                            default: None,
                         },
                         Column {
                             name: "authentication_subject".into(),
                             ty: SqlType::Text,
+                            default: None,
                         },
                     ],
                     versioned: true,
@@ -585,6 +1145,7 @@ mod tests {
                         name: "user_authentication_subject_key".into(),
                         columns: vec!["authentication_subject".into()],
                         table: None,
+                        restricts: false,
                     }],
                     references: Vec::new(),
                 },
@@ -593,6 +1154,7 @@ mod tests {
                     columns: vec![Column {
                         name: "owner_id".into(),
                         ty: SqlType::Uuid,
+                        default: None,
                     }],
                     versioned: true,
                     unique: Vec::new(),
@@ -600,6 +1162,7 @@ mod tests {
                         name: "todo_owner_id_fkey".into(),
                         columns: vec!["owner_id".into()],
                         table: Some("user".into()),
+                        restricts: false,
                     }],
                 },
             ],
@@ -653,61 +1216,172 @@ mod tests {
         );
     }
 
-    /// A client that answers every statement with nothing, keeping what
-    /// it was sent.
+    /// A client that answers each preview with one row whose fingerprint
+    /// it is told, and anything else with nothing, keeping what it was
+    /// sent, and refuses a batch as it is told.
     #[derive(Default)]
-    struct Sent(RefCell<Vec<String>>);
+    struct Sent {
+        run: RefCell<Vec<String>>,
+        batches: RefCell<Vec<Vec<String>>>,
+        fingerprint: RefCell<String>,
+        refuse: RefCell<Option<String>>,
+    }
 
     impl Client for Sent {
         fn run<'a>(&'a self, query: &'a Query) -> LocalFuture<'a, Result<Ran, D1Error>> {
-            self.0.borrow_mut().push(query.sql.clone());
-            Box::pin(async { Ok(Ran::default()) })
+            self.run.borrow_mut().push(query.sql.clone());
+            let rows = if query.sql.contains("json_group_array") {
+                vec![vec![
+                    Stored::Integer(0),
+                    Stored::Text(self.fingerprint.borrow().clone()),
+                ]]
+            } else {
+                Vec::new()
+            };
+            Box::pin(async move { Ok(Ran { rows, changes: 0 }) })
         }
 
-        fn batch<'a>(&'a self, _: &'a [Query]) -> LocalFuture<'a, Result<(), D1Error>> {
-            Box::pin(async { Ok(()) })
+        fn batch<'a>(&'a self, queries: &'a [Query]) -> LocalFuture<'a, Result<(), D1Error>> {
+            self.batches
+                .borrow_mut()
+                .push(queries.iter().map(|q| q.sql.clone()).collect());
+            let refused = self.refuse.borrow().clone();
+            Box::pin(async move { refused.map_or(Ok(()), |m| Err(D1Error::Refused(m))) })
         }
     }
 
-    #[test]
-    fn an_action_writes_once_beside_jadpo_s_own_bookkeeping() {
+    fn with_bookkeeping() -> Tables {
         let mut tables = tables();
         tables.tables.push(Table {
             name: "jadpo_idempotency_keys".into(),
             columns: vec![Column {
                 name: "scope".into(),
                 ty: SqlType::Text,
+                default: None,
             }],
             versioned: false,
             unique: Vec::new(),
             references: Vec::new(),
         });
-        let sent = Rc::new(Sent::default());
-        let d1 = D1::new(sent.clone(), tables);
-        let owner = [SqlValue::Uuid([1; 16])];
-        let faults = tokio::runtime::Builder::new_current_thread()
+        tables
+    }
+
+    fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("a runtime")
-            .block_on(async {
+            .block_on(future)
+    }
+
+    #[test]
+    fn an_action_s_writes_and_its_bookkeeping_go_as_one_batch_at_its_end() {
+        let sent = Rc::new(Sent::default());
+        *sent.fingerprint.borrow_mut() = "[[0]]".into();
+        let d1 = D1::new(sent.clone(), with_bookkeeping());
+        let owner = [SqlValue::Uuid([1; 16])];
+        let committed = block_on(async {
+            let mut transaction = d1.begin_at(Isolation::ReadCommitted).await.unwrap();
+            for _ in 0..2 {
+                let changed = transaction
+                    .execute("INSERT INTO \"todo\" (\"owner_id\") VALUES ($1)", &owner)
+                    .await;
+                assert_eq!(changed, Ok(1));
+            }
+            // The response kept for its idempotency key goes too.
+            transaction
+                .execute(
+                    "UPDATE \"jadpo_idempotency_keys\" SET \"scope\" = $1",
+                    &[SqlValue::Text("user".into())],
+                )
+                .await
+                .unwrap();
+            assert!(
+                sent.run
+                    .borrow()
+                    .iter()
+                    .all(|sql| sql.contains("json_group_array")),
+                "only previews are sent before the commit"
+            );
+            transaction.commit().await
+        });
+        assert_eq!(committed, Ok(()));
+        let batches = sent.batches.borrow();
+        let [batch] = batches.as_slice() else {
+            panic!("one batch: {batches:?}");
+        };
+        assert_eq!(batch.len(), 6, "each write after its guard");
+        assert!(batch[0].contains("'jadpo_concurrent_change_0'"));
+        assert!(batch[1].starts_with("INSERT INTO \"todo\""));
+        assert!(batch[5].starts_with("UPDATE \"jadpo_idempotency_keys\""));
+    }
+
+    #[test]
+    fn a_rolled_back_action_sends_no_write() {
+        let sent = Rc::new(Sent::default());
+        *sent.fingerprint.borrow_mut() = "[[0]]".into();
+        let d1 = D1::new(sent.clone(), tables());
+        block_on(async {
+            let mut transaction = d1.begin_at(Isolation::ReadCommitted).await.unwrap();
+            transaction
+                .execute(
+                    "INSERT INTO \"todo\" (\"owner_id\") VALUES ($1)",
+                    &[SqlValue::Uuid([1; 16])],
+                )
+                .await
+                .unwrap();
+            transaction.rollback().await.unwrap();
+        });
+        assert!(sent.batches.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_failed_guard_is_a_concurrent_change_unless_the_action_s_own_write_moved_it() {
+        for (now, expected) in [
+            ("[[1]]", StoreError::ConcurrentChange),
+            ("[[0]]", StoreError::Fault(DEPENDENT_WRITES.into())),
+        ] {
+            let sent = Rc::new(Sent::default());
+            *sent.fingerprint.borrow_mut() = "[[0]]".into();
+            *sent.refuse.borrow_mut() =
+                Some("D1_ERROR: bad JSON path: 'jadpo_concurrent_change_0': SQLITE_ERROR".into());
+            let d1 = D1::new(sent.clone(), tables());
+            let committed = block_on(async {
                 let mut transaction = d1.begin_at(Isolation::ReadCommitted).await.unwrap();
                 transaction
-                    .execute("INSERT INTO \"todo\" (\"owner_id\") VALUES ($1)", &owner)
-                    .await
-                    .unwrap();
-                // The response kept for its idempotency key goes too.
-                transaction
                     .execute(
-                        "UPDATE \"jadpo_idempotency_keys\" SET \"scope\" = $1",
-                        &[SqlValue::Text("user".into())],
+                        "INSERT INTO \"todo\" (\"owner_id\") VALUES ($1)",
+                        &[SqlValue::Uuid([1; 16])],
                     )
                     .await
                     .unwrap();
-                transaction
-                    .execute("INSERT INTO \"todo\" (\"owner_id\") VALUES ($1)", &owner)
-                    .await
+                *sent.fingerprint.borrow_mut() = now.into();
+                transaction.commit().await
             });
-        assert_eq!(faults, Err(StoreError::Fault(SECOND_WRITE.into())));
-        assert_eq!(sent.0.borrow().len(), 2, "the second write isn't sent");
+            assert_eq!(committed, Err(expected));
+        }
+    }
+
+    #[test]
+    fn a_read_of_a_table_the_action_has_written_is_refused() {
+        let sent = Rc::new(Sent::default());
+        *sent.fingerprint.borrow_mut() = "[[0]]".into();
+        let d1 = D1::new(sent.clone(), tables());
+        let read = block_on(async {
+            let mut transaction = d1.begin_at(Isolation::ReadCommitted).await.unwrap();
+            transaction
+                .execute(
+                    "INSERT INTO \"todo\" (\"owner_id\") VALUES ($1)",
+                    &[SqlValue::Uuid([1; 16])],
+                )
+                .await
+                .unwrap();
+            transaction
+                .query("SELECT \"owner_id\" FROM \"todo\"", &[])
+                .await
+        });
+        assert!(
+            matches!(read, Err(StoreError::Fault(why)) if why.contains("read `todo` after writing it"))
+        );
     }
 
     #[test]

@@ -708,6 +708,19 @@ impl<D: Database> Database for Recorded<D> {
         })
     }
 
+    fn begin_each_alone(
+        &self,
+        isolation: Isolation,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        Box::pin(async move {
+            let inner = self.inner.begin_each_alone(isolation).await?;
+            Ok(Box::new(RecordedTransaction {
+                inner,
+                record: Rc::clone(&self.record),
+            }) as Box<dyn Transaction>)
+        })
+    }
+
     fn speaks_sqlite(&self) -> bool {
         self.inner.speaks_sqlite()
     }
@@ -759,6 +772,24 @@ impl Transaction for RecordedTransaction {
             self.record.statement(sql, params, ran);
             changed
         })
+    }
+
+    fn query_loading<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+        table: &'a str,
+        id: u32,
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        Box::pin(async move {
+            let rows = self.inner.query_loading(sql, params, table, id).await;
+            self.record.statement(sql, params, read(&rows));
+            rows
+        })
+    }
+
+    fn version_read(&self, table: &str, id: &SqlValue) -> Option<String> {
+        self.inner.version_read(table, id)
     }
 
     fn batch<'a>(&'a mut self, sql: &'a str) -> LocalFuture<'a, Result<(), StoreError>> {

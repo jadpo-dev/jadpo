@@ -129,7 +129,7 @@ pub struct Span {
     /// package names (chunk O2); `None` for anything else.
     pub request_id: Option<String>,
     /// The span id a call's `traceparent` named it by, sent to a host
-    /// `telemetry: { trusted_callers: }` lists (chunk O8), which its trace
+    /// `telemetry: { trusted_apps: }` lists (chunk O8), which its trace
     /// is sent under so the host's own spans nest beneath it; `None` for
     /// anything else, given an id as its trace is sent.
     pub sent_as: Option<[u8; 8]>,

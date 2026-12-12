@@ -28,7 +28,7 @@
 use std::path::PathBuf;
 
 use jadpo_check::data::queries::{Include, IncludeKind, QueryModel, query_models};
-use jadpo_diag::{Diagnostic, rule};
+use jadpo_diag::{Diagnostic, Span, rule};
 use jadpo_graph::Kind;
 use jadpo_graph::body::{Body, Expr, Node, SiteId};
 use jadpo_plan::{CallablePlan, Decoded, Plan, QueryPlan, Raises, WriteSitePlan};
@@ -1198,6 +1198,113 @@ fn on_sqlite_write(
         }
     }
     Ok(())
+}
+
+/// Each query and action reading or writing a store on D1 that needs a
+/// statement SQLite has no form of, as `jadpo check` reports it once the
+/// project has no other error (area 5, "Actions on D1"; chunk Q20b): its
+/// statements are worked out with the plan, so the checker alone can't
+/// tell. A write is held to its preview too, since an action's writes are
+/// read before they go in its batch.
+pub(crate) fn sqlite_unsupported(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    graph: &jadpo_graph::Graph,
+) -> Vec<Diagnostic> {
+    let connections = jadpo_check::data::connections(db, project);
+    if !connections
+        .declared
+        .iter()
+        .any(|(_, kind)| *kind == jadpo_check::data::ConnectionKind::D1)
+    {
+        return Vec::new();
+    }
+    let plan = Plan::build(db, project);
+    let mut out = Vec::new();
+    for query in plan.queries() {
+        let Some(tables) = d1_tables(&plan, &query.read.store) else {
+            continue;
+        };
+        let mut read = query.read.clone();
+        let mut selects = vec![&mut read.select];
+        if let Some(decided) = read.decided.as_mut() {
+            selects.push(&mut decided.select);
+        }
+        let refused = selects
+            .into_iter()
+            .find_map(|select| on_sqlite_select(select, tables).err());
+        if let Some(problem) = refused
+            && let Some(place) = graph.get(&query.key).and_then(|node| node.place.clone())
+        {
+            out.push(d1_refused(
+                &query.name,
+                "reads",
+                &query.read.store,
+                &problem,
+                Span::new(&place.file, place.start, place.end),
+                "the query",
+            ));
+        }
+    }
+    for callable in plan.callables() {
+        for (at, site) in callable.sites.iter().enumerate() {
+            let Decoded::Write { plan: Some(id), .. } = &site.decoded else {
+                continue;
+            };
+            let Some(write) = plan.write(*id) else {
+                continue;
+            };
+            if write.plan.redis.is_some() {
+                continue;
+            }
+            let Some(tables) = d1_tables(&plan, &write.plan.store) else {
+                continue;
+            };
+            let mut written = write.plan.clone();
+            let mut refused = on_sqlite_write(&mut written, tables).err();
+            if refused.is_none() && callable.kind == jadpo_graph::Kind::Action {
+                refused = jadpo_std::sqlite::translate(&write.plan.sql, tables)
+                    .ok()
+                    .and_then(|statement| statement.preview)
+                    .and_then(Result::err);
+            }
+            if let Some(problem) = refused {
+                let body_site = callable.body.site(SiteId(at as u32));
+                out.push(d1_refused(
+                    callable.key.name(),
+                    "writes",
+                    &write.plan.store,
+                    &problem,
+                    Span::new(&callable.file, body_site.start, body_site.end),
+                    "the write",
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The error for `name`, which `does` (reads or writes) D1 store `store`
+/// with a statement SQLite can't run, `problem`.
+fn d1_refused(
+    name: &str,
+    does: &str,
+    store: &str,
+    problem: &jadpo_std::sqlite::Untranslatable,
+    span: Span,
+    label: &str,
+) -> Diagnostic {
+    Diagnostic::new(
+        &rule::DATA_SQLITE_UNSUPPORTED,
+        format!("`{name}` {does} the D1 store `{store}` with a statement SQLite can't run"),
+    )
+    .at(span, label)
+    .reason(format!(
+        "A D1 store runs the statements a PostgreSQL store runs, translated to SQLite, and {problem}."
+    ))
+    .next(format!(
+        "Keep these records in a store with `driver: Driver.postgres`, or change `{name}` to do without it"
+    ))
 }
 
 /// A statement of `name`'s the translation can't write for SQLite.
