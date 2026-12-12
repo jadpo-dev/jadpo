@@ -7,7 +7,7 @@
 //! [`LocalD1::start`] serves every database at
 //! `http://127.0.0.1:<port>/<database>`, each a SQLite-backed Durable
 //! Object answering what D1's own binding posts (`local_d1.mjs`), kept in
-//! a folder, or in memory for a test. [`LocalD1::url`] is the address the
+//! a folder, a test's in a folder of its own removed when it stops. [`LocalD1::url`] is the address the
 //! D1 driver's HTTP client posts to ([`jadpo_drivers::d1::Http`]).
 //! [`services`] are the same services in another workerd configuration,
 //! for a Worker whose D1 binding reaches them.
@@ -45,22 +45,18 @@ impl std::fmt::Debug for LocalD1 {
 }
 
 /// The services and the Worker a workerd configuration needs for local D1
-/// databases, kept at `keep` (a folder) or in memory (`None`): a service
-/// named [`SERVICE`] serving every database at `/<database>`, and, for
+/// databases, kept in the folder `keep`, since a Durable Object holds
+/// SQLite only on disk: a service named [`SERVICE`] serving every database
+/// at `/<database>`, and, for
 /// each of `bindings` (a binding's name and its database's), a service
 /// named `jadpo-d1-<binding>` a Worker's wrapped D1 binding reaches it
 /// through. `MODULE_NAME` must be written beside the configuration.
-pub fn services(keep: Option<&Path>, bindings: &[(String, String)]) -> (String, String) {
-    let storage = match keep {
-        Some(folder) => {
-            let path = folder.display().to_string().replace('"', "\\\"");
-            (
-                format!("    (name = \"{SERVICE}-disk\", disk = (path = \"{path}\", writable = true)),\n"),
-                format!("durableObjectStorage = (localDisk = \"{SERVICE}-disk\"),"),
-            )
-        }
-        None => (String::new(), "durableObjectStorage = (inMemory = void),".to_string()),
-    };
+pub fn services(keep: &Path, bindings: &[(String, String)]) -> (String, String) {
+    let path = keep.display().to_string().replace('"', "\\\"");
+    let storage = (
+        format!("    (name = \"{SERVICE}-disk\", disk = (path = \"{path}\", writable = true)),\n"),
+        format!("durableObjectStorage = (localDisk = \"{SERVICE}-disk\"),"),
+    );
     let date = jadpo_codegen::workers::COMPATIBILITY_DATE;
     let mut services = format!(
         "    (name = \"{SERVICE}\", worker = (\n\
@@ -98,7 +94,8 @@ pub fn services(keep: Option<&Path>, bindings: &[(String, String)]) -> (String, 
 }
 
 impl LocalD1 {
-    /// Serves local D1 databases kept in `keep`, or in memory when `None`.
+    /// Serves local D1 databases kept in `keep`, or in a folder of its own,
+    /// removed when it stops, when `None`.
     pub fn start(keep: Option<&Path>) -> Result<LocalD1, String> {
         let port = TcpListener::bind("127.0.0.1:0")
             .and_then(|listener| listener.local_addr())
@@ -112,10 +109,11 @@ impl LocalD1 {
             )),
         };
         fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-        if let Some(keep) = keep {
-            fs::create_dir_all(keep).map_err(|error| format!("{}: {error}", keep.display()))?;
-        }
-        let (services, _) = services(keep, &[]);
+        // A Durable Object holds SQLite only on disk: without a folder to
+        // keep them in, the databases are kept in its own, removed with it.
+        let kept = keep.map_or_else(|| folder.join("databases"), Path::to_path_buf);
+        fs::create_dir_all(&kept).map_err(|error| format!("{}: {error}", kept.display()))?;
+        let (services, _) = services(&kept, &[]);
         fs::write(folder.join(MODULE_NAME), MODULE).map_err(|error| error.to_string())?;
         fs::write(
             folder.join("config.capnp"),

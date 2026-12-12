@@ -16,7 +16,7 @@ use jadpo_std::{HttpMethod, Idempotency, SuccessStatus};
 use jadpo_value::Value;
 use jadpo_value::json::Codecs;
 
-use super::idempotency::{CLAIM, RELEASE, STORE};
+use super::idempotency::{CLAIM, KEPT, RELEASE, STORE};
 use super::{App, Request, Response, handle};
 use crate::{
     ActionBody, Ctx, Database, Env, Executor, Failure, Host, Isolation, LocalFuture, Outcome,
@@ -101,19 +101,19 @@ impl Tx {
             if free {
                 let kept = (text(params.get(2)), None, None, at, time(params.get(4)));
                 state.keys.insert(id, kept);
-                return Ok(vec![vec![
-                    SqlValue::Bool(true),
-                    SqlValue::Null(crate::SqlType::Text),
-                    SqlValue::Null(crate::SqlType::Int2),
-                    SqlValue::Null(crate::SqlType::Json),
-                ]]);
+                return Ok(vec![vec![SqlValue::Text(scope)]]);
             }
+            return Ok(Vec::new());
+        }
+        if sql == KEPT {
+            state.lines.push("kept".into());
+            let at = time(params.get(2));
             return Ok(state
                 .keys
                 .get(&id)
+                .filter(|kept| kept.4 > at)
                 .map(|kept| {
                     vec![vec![
-                        SqlValue::Bool(false),
                         SqlValue::Text(kept.0.clone()),
                         kept.1
                             .map_or(SqlValue::Null(crate::SqlType::Int2), SqlValue::Int2),

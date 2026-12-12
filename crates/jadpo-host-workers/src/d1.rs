@@ -24,6 +24,12 @@ pub struct WorkersD1 {
     pub(crate) env: JsValue,
 }
 
+impl std::fmt::Debug for WorkersD1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkersD1").finish_non_exhaustive()
+    }
+}
+
 impl WorkersD1 {
     /// The D1 bindings of the Worker whose `env` this is.
     pub fn new(env: JsValue) -> WorkersD1 {

@@ -393,7 +393,7 @@ store on workerd's own local D1, the SQLite engine D1 runs, on the workerd
 Jadpo already runs Workers tests on, so there is nothing else to install.
 `jadpo dev` and `jadpo migrate` keep each store's database under
 `.jadpo/d1/`, named after its connection. Each test gets a fresh database
-of its own, kept in memory.
+of its own, removed when the run ends.
 
 **The same statements, in SQLite.** A D1 store runs the statements a
 PostgreSQL store runs, translated to SQLite in one place, so a query reads
@@ -455,11 +455,14 @@ SQL. The whole batch has 30 seconds.
 Not built yet: an action's writes as one checked batch, and `jadpo check`
 refusing an action that can't be written that way. Until then each
 statement is sent as the action runs it, so an action that makes one
-write runs as it does on PostgreSQL, and a second write in the same
-action is a fault that says so. Also not built: `jadpo check` refusing a
+write runs as it does on PostgreSQL, but for the response kept for its
+request's `Idempotency-Key`, which is written after that write rather
+than with it, so a crash between the two runs a retry's action again. A
+second write in the same action is a fault that says so. Also not built: `jadpo check` refusing a
 statement SQLite has no form of, which the driver refuses before sending
-it; a migration that makes a table again or runs a backfill on a D1 store;
-and applying migrations to a D1 database on Cloudflare, which `jadpo
+it; a migration that makes a table again, runs a backfill, or checks a
+rule across fields or a decimal's bounds in a D1 store's database; and
+applying migrations to a D1 database on Cloudflare, which `jadpo
 migrate` does only on your machine.
 
 ## Entities and the `id`

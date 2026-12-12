@@ -15,7 +15,8 @@ use std::collections::BTreeMap;
 use jadpo_std::sqlite::{self, Constraint, Tables};
 
 use crate::migration::{Refusal, Sql, Statement};
-use crate::schema::{Change, Holds, OnDelete, Schema, Store, Table, changes};
+use crate::schema::{Change, Check, Holds, OnDelete, Schema, Store, Table, changes};
+use jadpo_std::SqlType;
 
 /// The driver's name a D1 store's snapshot records.
 pub const DRIVER: &str = "d1";
@@ -336,24 +337,16 @@ fn create_table(name: &str, def: &Table) -> Result<String, Vec<Refusal>> {
         ));
     }
     for (constraint, check) in &def.checks {
-        if check.geography || check.rules.is_some() || check.values.is_empty() {
-            refusals.push(Refusal {
+        match check_condition(check, def) {
+            Some(condition) => lines.push(format!(
+                "CONSTRAINT {} CHECK ({condition})",
+                sqlite::quoted(constraint)
+            )),
+            None => refusals.push(Refusal {
                 change: format!("check `{constraint}` on `{name}`"),
-                reason: "It checks a field's rules in the database, which a D1 store doesn't yet: only a column holding one of a few values is checked there.".into(),
-            });
-            continue;
+                reason: "It checks a rule across fields, a geometry's type or a decimal's bounds in the database, which a D1 store doesn't yet: a column's variants, a number's bounds and a text's or bytes' lengths are checked there.".into(),
+            }),
         }
-        let values: Vec<String> = check
-            .values
-            .iter()
-            .map(|value| format!("'{}'", value.replace('\'', "''")))
-            .collect();
-        lines.push(format!(
-            "CONSTRAINT {} CHECK ({} IN ({}))",
-            sqlite::quoted(constraint),
-            sqlite::quoted(&check.column),
-            values.join(", ")
-        ));
     }
     if !refusals.is_empty() {
         return Err(refusals);
@@ -363,6 +356,55 @@ fn create_table(name: &str, def: &Table) -> Result<String, Vec<Refusal>> {
         sqlite::quoted(name),
         lines.join(",\n    ")
     ))
+}
+
+/// What `check` holds, as SQLite writes it: a column's variants, an
+/// integer's or a real's bounds, and a text's or bytes' lengths, which
+/// SQLite's `length` counts as Jadpo does, in characters for text and in
+/// bytes for a blob. `None` for what it can't hold yet: a rule across
+/// fields, a geometry's type, a decimal's bounds (a decimal is text on
+/// SQLite, which a bound would compare as text), and a check of nothing.
+fn check_condition(check: &Check, def: &Table) -> Option<String> {
+    if check.geography || check.rule.is_some() || check.column.is_empty() {
+        return None;
+    }
+    let column = sqlite::quoted(&check.column);
+    let mut parts = Vec::new();
+    if !check.values.is_empty() {
+        let values: Vec<String> = check
+            .values
+            .iter()
+            .map(|value| format!("'{}'", value.replace('\'', "''")))
+            .collect();
+        parts.push(format!("{column} IN ({})", values.join(", ")));
+    }
+    if let Some(rules) = &check.rules {
+        let ty = def
+            .columns
+            .get(&check.column)
+            .and_then(|col| sqlite::column_type(&col.sql_type));
+        if rules.min.is_some() || rules.max.is_some() {
+            if !matches!(
+                ty,
+                Some(SqlType::Int2 | SqlType::Int4 | SqlType::Int8 | SqlType::Float8)
+            ) {
+                return None;
+            }
+            if let Some(min) = &rules.min {
+                parts.push(format!("{column} >= {min}"));
+            }
+            if let Some(max) = &rules.max {
+                parts.push(format!("{column} <= {max}"));
+            }
+        }
+        if let Some(n) = rules.min_length {
+            parts.push(format!("length({column}) >= {n}"));
+        }
+        if let Some(n) = rules.max_length {
+            parts.push(format!("length({column}) <= {n}"));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" AND "))
 }
 
 /// `CREATE INDEX` for index `name` of `def`.

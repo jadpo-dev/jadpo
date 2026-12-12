@@ -4458,8 +4458,9 @@ carried on a raised `Failure` as `rate_limit` for a route of the app's own). The
 store's bindings are numbered from every limit the app writes, and the
 in-memory table drops the counter whose window ends soonest whatever its
 length. Round trips: the sign-in lookup, an idempotency key's claim (one
-`INSERT ... ON CONFLICT` that also gives back what the key is kept with)
-and its release, the response a failed action keeps, and `SELECT 1` each
+`INSERT ... ON CONFLICT`, and only for a key another request holds, a read
+of what it is kept with, since SQLite runs no write inside a `WITH`) and
+its release, the response a failed action keeps, and `SELECT 1` each
 run as one statement on their own (`Database::query_once`, autocommit),
 and the PostgreSQL driver sends a transaction's `BEGIN` with its first
 statement, both written before either answer is read; an idle connection
@@ -5900,8 +5901,8 @@ Every statement Jadpo writes, `jadpo-sql`'s and the runtime's own, is
 PostgreSQL text; `jadpo_std::sqlite::translate` rewrites it for SQLite in
 one place (`$n` as `?n`, `xmin` as the `jadpo_version` column every
 entity's table keeps and every `UPDATE` moves on, an array parameter read
-through `json_each`, PostgreSQL's functions as SQLite's), and refuses what
-it can't (`Untranslatable`). The D1 driver
+through `json_each`, PostgreSQL's functions as SQLite's, a lateral join
+as a plain one), and refuses what it can't (`Untranslatable`). The D1 driver
 (`jadpo_drivers::d1`) translates each statement once and caches it, binds
 each value as SQLite keeps it (`jadpo_std::sqlite::value`: a boolean 0 or
 1, a uuid its text, an instant ISO text to the millisecond, a list JSON
@@ -5915,15 +5916,20 @@ the statement could break, and a busy or unreachable database as
 unavailable. D1 has no interactive transaction, so `begin` holds nothing:
 each statement is sent as it runs, commit and rollback do nothing, and a
 second write in one transaction is refused as a fault (`SECOND_WRITE`)
-until an action's writes go as one checked batch (chunk Q20b). Migrations are
+until an action's writes go as one checked batch (chunk Q20b); a write to
+a system table, such as the response kept for an idempotency key, isn't
+counted, and goes after the action's own. The idempotency claim is an
+`INSERT ... ON CONFLICT ... RETURNING` and, for a held key, a read,
+rather than one statement with a writing `WITH`, which SQLite lacks. Migrations are
 written per store engine (`jadpo_graph::sqlite::migration_sql`, the
 section `sqlite.sql` holds), and `jadpo_runtime::migrate` applies each to
 a store that `speaks_sqlite` as one D1 batch with its row in
 `jadpo_migrations`. Off Cloudflare D1 runs on workerd's local D1
 (`jadpo_test::local_d1`): a workerd with `local_d1.mjs`, each database a
 SQLite-backed Durable Object answering D1's HTTP protocol, kept under
-`.jadpo/d1/` for `jadpo dev` and `jadpo migrate`, in memory for a test,
-whose databases are made and migrated per test. *Rejected:* SQLite linked
+`.jadpo/d1/` for `jadpo dev` and `jadpo migrate`, and for a run of tests
+in a folder of its own, removed when it ends, each test's database made
+and migrated for it (a Durable Object keeps SQLite only on disk). *Rejected:* SQLite linked
 into Jadpo for the local form, which would be a second engine beside the
 one D1 runs; and a second set of SQL written for SQLite by `jadpo-sql`,
 which every query and write would have to keep in step with PostgreSQL's.

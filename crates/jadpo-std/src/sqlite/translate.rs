@@ -12,7 +12,9 @@
 //!   `unnest($1) AS "key"("id")` reads it, through `json_each`;
 //! - an include's `CROSS JOIN LATERAL`, the first few related records of
 //!   each key, is a join on the related records numbered within each key
-//!   by `row_number()`, since SQLite has no lateral join;
+//!   by `row_number()`, since SQLite has no lateral join, and one that
+//!   only filters a table by the row before it, as an identity's user is
+//!   found beside its session, is a join whose `ON` holds those terms;
 //! - `IS [NOT] DISTINCT FROM` is `IS [NOT]`, `now()` the time as D1 holds
 //!   an instant, `greatest` and `least` SQLite's `max` and `min`, and
 //!   `ON CONFLICT ON CONSTRAINT` names the constraint's columns;
@@ -644,11 +646,13 @@ fn lateral(
         return Ok(());
     };
     // `unnest(…) AS "key"("id") CROSS JOIN LATERAL (…) AS "row"`.
-    let start = at
+    let Some(start) = at
         .checked_sub(7)
-        .ok_or_else(|| refused("a lateral join"))?;
-    let pattern_holds = nodes.get(start).is_some_and(|n| n.is("unnest"))
-        && nodes.get(at - 2).is_some_and(|n| n.is("CROSS"))
+        .filter(|start| nodes.get(*start).is_some_and(|n| n.is("unnest")))
+    else {
+        return filtering_lateral(nodes, at);
+    };
+    let pattern_holds = nodes.get(at - 2).is_some_and(|n| n.is("CROSS"))
         && nodes.get(at - 1).is_some_and(|n| n.is("JOIN"))
         && nodes.get(at + 2).is_some_and(|n| n.is("AS"));
     if !pattern_holds {
@@ -851,6 +855,195 @@ fn lateral(
     });
     each.push((key, param));
     Ok(())
+}
+
+/// A lateral join that only filters one table's records by the row
+/// before it, as an identity's user is found beside its session:
+///
+/// ```text
+/// FROM "jadpo_sessions" AS s
+/// CROSS JOIN LATERAL (
+///   SELECT "id", … FROM "user" WHERE "id" = s."principal_id" AND …
+/// ) AS u
+/// ```
+///
+/// is a join on the table's records, each term naming the row before
+/// moved to its `ON`, the column it compares read through the join:
+///
+/// ```text
+/// JOIN (SELECT "id", … FROM "user" WHERE …) AS u ON u."id" = s."principal_id"
+/// ```
+///
+/// One whose records are grouped, ordered, limited or counted, or that
+/// compares a column it doesn't give, is refused.
+fn filtering_lateral(nodes: &mut Vec<Node>, at: usize) -> Result<(), Untranslatable> {
+    const AGGREGATES: [&str; 9] = [
+        "count", "sum", "avg", "min", "max", "array_agg", "json_agg", "string_agg", "every",
+    ];
+    let joined = at >= 2
+        && nodes.get(at - 2).is_some_and(|n| n.is("CROSS"))
+        && nodes.get(at - 1).is_some_and(|n| n.is("JOIN"))
+        && nodes.get(at + 2).is_some_and(|n| n.is("AS"));
+    if !joined {
+        return Err(refused("a lateral join"));
+    }
+    let alias = match nodes.get(at + 3).and_then(Node::as_tok) {
+        Some(tok @ (Tok::Quoted(_) | Tok::Word(_))) => tok.clone(),
+        _ => return Err(refused("a lateral join without its alias")),
+    };
+    let Some(Node::Group {
+        pre: sub_pre,
+        inner: mut sub,
+        close: sub_close,
+    }) = nodes.get(at + 1).cloned()
+    else {
+        return Err(refused("a lateral join"));
+    };
+    let filters_only = sub.first().is_some_and(|n| n.is("SELECT"))
+        && !sub.iter().any(|n| {
+            ["GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "UNION", "DISTINCT", "JOIN"]
+                .iter()
+                .chain(AGGREGATES.iter())
+                .any(|w| n.is(w))
+        });
+    if !filters_only {
+        return Err(refused(
+            "a lateral join whose records are grouped, ordered or limited",
+        ));
+    }
+    let (from_at, from_end) = clause(&sub, "FROM").ok_or_else(|| refused("a lateral join"))?;
+    let table = match sub.get(from_at + 1..from_end) {
+        Some([table]) => match table.as_tok() {
+            Some(Tok::Quoted(name) | Tok::Word(name)) => name.clone(),
+            _ => return Err(refused("a lateral join on more than one table")),
+        },
+        _ => return Err(refused("a lateral join on more than one table")),
+    };
+    // The columns the join gives by their own names.
+    let given: Vec<String> = sub
+        .get(1..from_at)
+        .unwrap_or_default()
+        .split(|n| n.is_op(","))
+        .filter_map(|item| {
+            let item: Vec<&Node> = item.iter().filter(|n| !n.is_op("")).collect();
+            match item.as_slice() {
+                [column] => match column.as_tok() {
+                    Some(Tok::Quoted(column)) => Some(column.clone()),
+                    _ => None,
+                },
+                [column, as_, name] if as_.is("AS") => match (column.as_tok(), name.as_tok()) {
+                    (Some(Tok::Quoted(column)), Some(Tok::Quoted(name))) if column == name => {
+                        Some(column.clone())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            }
+        })
+        .collect();
+    let mut on: Vec<Node> = Vec::new();
+    if let Some((where_at, where_end)) = clause(&sub, "WHERE") {
+        let mut kept: Vec<Vec<Node>> = Vec::new();
+        for (term_start, term_end) in and_terms(&sub, where_at + 1, where_end) {
+            let term = sub.get(term_start..term_end).unwrap_or_default();
+            if !names_a_row(term) {
+                kept.push(term.to_vec());
+                continue;
+            }
+            on.push(Node::word(if on.is_empty() { "ON" } else { "AND" }));
+            on.extend(moved_term(term, &alias, &table, &given)?);
+        }
+        let mut terms = Vec::new();
+        for term in kept {
+            if !terms.is_empty() {
+                terms.push(Node::word("AND"));
+            }
+            terms.extend(term);
+        }
+        if terms.is_empty() {
+            sub.drain(where_at..where_end);
+        } else {
+            sub.splice(where_at + 1..where_end, terms);
+        }
+    }
+    // `CROSS JOIN LATERAL (…) AS u` is `JOIN (…) AS u ON …`, or a
+    // `CROSS JOIN` when nothing names the row before.
+    let cross_pre = nodes.get(at - 2).map(|n| n.pre().to_string()).unwrap_or_default();
+    let mut replacement = if on.is_empty() {
+        vec![
+            Node::Tok {
+                pre: cross_pre,
+                tok: Tok::Word("CROSS".into()),
+            },
+            Node::word("JOIN"),
+        ]
+    } else {
+        vec![Node::Tok {
+            pre: cross_pre,
+            tok: Tok::Word("JOIN".into()),
+        }]
+    };
+    replacement.push(Node::Group {
+        pre: sub_pre,
+        inner: sub,
+        close: sub_close,
+    });
+    replacement.extend(nodes.get(at + 2..at + 4).unwrap_or_default().iter().cloned());
+    replacement.extend(on);
+    nodes.splice(at - 2..at + 4, replacement);
+    Ok(())
+}
+
+/// A lateral join's term that names the row before, its own columns read
+/// through the join's `alias`: `"id" = s."principal_id"` is
+/// `u."id" = s."principal_id"`.
+fn moved_term(
+    term: &[Node],
+    alias: &Tok,
+    table: &str,
+    given: &[String],
+) -> Result<Vec<Node>, Untranslatable> {
+    let mut moved = Vec::new();
+    for (i, node) in term.iter().enumerate() {
+        let qualified = (i > 0 && term.get(i - 1).is_some_and(|n| n.is_op(".")))
+            || term.get(i + 1).is_some_and(|n| n.is_op("."));
+        match node {
+            Node::Group { .. } => return Err(refused("a lateral join on a key it works out")),
+            Node::Tok {
+                tok: Tok::Quoted(name) | Tok::Word(name),
+                ..
+            } if qualified && name == table => {
+                return Err(refused("a lateral join on a key it works out"));
+            }
+            Node::Tok {
+                pre,
+                tok: Tok::Quoted(column),
+            } if !qualified => {
+                if !given.contains(column) {
+                    return Err(refused("a lateral join on a column it doesn't give"));
+                }
+                moved.push(Node::Tok {
+                    pre: pre.clone(),
+                    tok: alias.clone(),
+                });
+                moved.push(Node::bare(Tok::Op(".".into())));
+                moved.push(Node::bare(Tok::Quoted(column.clone())));
+            }
+            node => moved.push(node.clone()),
+        }
+    }
+    if let Some(first) = moved.first_mut() {
+        first.set_pre(" ");
+    }
+    Ok(moved)
+}
+
+/// Whether `nodes` name a column of another table, `s."principal_id"`.
+fn names_a_row(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Tok { tok, .. } => tok.is_op("."),
+        Node::Group { inner, .. } => names_a_row(inner),
+    })
 }
 
 /// The clause starting with `keyword` at the top of `nodes`, up to the
@@ -1193,6 +1386,45 @@ mod tests {
                 Source::Type(SqlType::Uuid),
                 Source::Type(SqlType::Text)
             ]
+        );
+    }
+
+    #[test]
+    fn a_lateral_join_that_only_filters_is_a_join_on_its_key() {
+        let lookup = translate(
+            "SELECT s.\"id\", u.\"id\", u.\"active\", s.\"ends_at\", u.\"subject\" FROM \"jadpo_sessions\" AS s CROSS JOIN LATERAL (SELECT \"id\", (\"status\" = 'active') IS TRUE AS \"active\", \"authentication_subject\" AS \"subject\" FROM \"user\" WHERE \"id\" = s.\"principal_id\" AND \"deleted_at\" IS NULL) AS u WHERE s.\"verifier\" = $1 AND s.\"ends_at\" > $2",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            lookup.sql,
+            "SELECT s.\"id\", u.\"id\", u.\"active\", s.\"ends_at\", u.\"subject\" FROM \"jadpo_sessions\" AS s JOIN (SELECT \"id\", (\"status\" = 'active') IS TRUE AS \"active\", \"authentication_subject\" AS \"subject\" FROM \"user\" WHERE \"deleted_at\" IS NULL) AS u ON u.\"id\" = s.\"principal_id\" WHERE s.\"verifier\" = ?1 AND s.\"ends_at\" > ?2"
+        );
+        assert_eq!(
+            lookup.columns,
+            vec![
+                Source::Type(SqlType::Uuid),
+                Source::Type(SqlType::Uuid),
+                Source::Type(SqlType::Bool),
+                Source::Type(SqlType::Timestamp),
+                Source::Type(SqlType::Text)
+            ]
+        );
+        // A key the join's records don't give can't be moved out.
+        assert!(
+            translate(
+                "SELECT u.\"id\" FROM \"jadpo_sessions\" AS s CROSS JOIN LATERAL (SELECT \"id\" FROM \"user\" WHERE \"authentication_subject\" = s.\"subject\") AS u",
+                &tables(),
+            )
+            .is_err()
+        );
+        // Nor one whose records are limited.
+        assert!(
+            translate(
+                "SELECT u.\"id\" FROM \"jadpo_sessions\" AS s CROSS JOIN LATERAL (SELECT \"id\" FROM \"user\" WHERE \"id\" = s.\"principal_id\" LIMIT 1) AS u",
+                &tables(),
+            )
+            .is_err()
         );
     }
 

@@ -99,7 +99,15 @@ impl Bed {
         )
         .expect("the stand-in rate-limiting binding");
         let port = free_port();
-        std::fs::write(dir.join("config.capnp"), config(port, https, plain)).expect("the config");
+        // The local D1's databases, on disk, where a Durable Object keeps
+        // SQLite.
+        let d1 = dir.join("d1");
+        std::fs::create_dir_all(&d1).expect("the local D1's folder");
+        std::fs::write(
+            dir.join("config.capnp"),
+            config(port, https, plain, &d1.display().to_string()),
+        )
+        .expect("the config");
 
         let log = dir.join("workerd.log");
         let out = std::fs::File::create(&log).expect("workerd's log");
@@ -170,8 +178,8 @@ impl Bed {
 /// Cloudflare's rate-limiting binding (tools/fixtures/workers/ratelimit-binding.mjs):
 /// one allowing a request a minute, one that throws, and one that never
 /// answers (chunk 8.4b); and a D1 binding, `MAIN`, to a local D1 database
-/// kept in memory (chunk Q20).
-fn config(port: u16, https: u16, echo: u16) -> String {
+/// kept in the bed's folder (chunk Q20).
+fn config(port: u16, https: u16, echo: u16, d1: &str) -> String {
     format!(
         r#"using Workerd = import "/workerd/workerd.capnp";
 
@@ -187,9 +195,10 @@ const config :Workerd.Config = (
       modules = [(name = "local-d1.mjs", esModule = embed "local-d1.mjs")],
       compatibilityDate = "2026-09-01",
       durableObjectNamespaces = [(className = "Database", uniqueKey = "jadpo-local-d1", enableSql = true)],
-      durableObjectStorage = (inMemory = void),
+      durableObjectStorage = (localDisk = "jadpo-d1-disk"),
       bindings = [(name = "DATABASES", durableObjectNamespace = "Database")],
     )),
+    (name = "jadpo-d1-disk", disk = (path = "{d1}", writable = true)),
     (name = "jadpo-d1-MAIN", worker = (
       modules = [(name = "local-d1.mjs", esModule = embed "local-d1.mjs")],
       compatibilityDate = "2026-09-01",

@@ -172,8 +172,9 @@ impl Table {
 }
 
 /// The type a column PostgreSQL declares as `sql_type` (`uuid`,
-/// `timestamptz(3)`, `numeric(10, 2)`) is read as on D1; `None` for one
-/// D1 doesn't hold yet: an array, a range, a vector, a geography.
+/// `timestamptz(3)`, `numeric(10, 2)`, `uuid[]`) is read as on D1; `None`
+/// for one D1 doesn't hold yet: a range, a vector, a geography, an array
+/// of floats.
 pub fn column_type(sql_type: &str) -> Option<SqlType> {
     let base = sql_type
         .split('(')
@@ -295,7 +296,8 @@ mod tests {
         assert_eq!(column_type("timestamptz(3)"), Some(SqlType::Timestamp));
         assert_eq!(column_type("numeric(10, 2)"), Some(SqlType::Numeric));
         assert_eq!(column_type("bigint"), Some(SqlType::Int8));
-        assert_eq!(column_type("uuid[]"), None);
+        assert_eq!(column_type("uuid[]"), Some(SqlType::Uuid.array()));
+        assert_eq!(column_type("float8[]"), None);
         assert_eq!(column_type("geography(Point, 4326)"), None);
         assert_eq!(declared(SqlType::Bool), "INTEGER");
         assert_eq!(declared(SqlType::Timestamp), "TEXT");

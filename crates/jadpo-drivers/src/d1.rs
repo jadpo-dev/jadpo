@@ -15,7 +15,10 @@
 //! when it runs. A transaction writes at most once, its one write
 //! committed as it is sent; an action that writes more than once, which
 //! needs all its writes sent together as one batch, is roadmap Q20b, and
-//! until then its second write is refused before it is sent. A
+//! until then its second write is refused before it is sent. Jadpo's own
+//! bookkeeping beside that write, such as the response kept for the
+//! request's idempotency key, is sent on its own after it, so a crash
+//! between the two can run a retried request's action again. A
 //! migration's SQL, written for SQLite, goes as one batch with its
 //! record, so it commits whole.
 //!
@@ -135,6 +138,10 @@ struct D1Transaction {
     savepoints: Vec<bool>,
 }
 
+/// What every one of Jadpo's own tables' names starts with (area 5,
+/// "System tables").
+const SYSTEM: &str = "jadpo_";
+
 /// Said of a second write in one transaction.
 pub const SECOND_WRITE: &str = "an action on D1 that writes more than once is not built yet: its writes go together as one batch (roadmap Q20b)";
 
@@ -164,7 +171,13 @@ impl Inner {
         if statement.sql.is_empty() {
             return Ok((Vec::new(), 0));
         }
-        if statement.writes.is_some() {
+        // Jadpo's own bookkeeping beside the write, such as the response
+        // kept for its idempotency key, goes on its own until Q20b.
+        if statement
+            .writes
+            .as_deref()
+            .is_some_and(|table| !table.starts_with(SYSTEM))
+        {
             if *wrote {
                 return Err(StoreError::Fault(SECOND_WRITE.into()));
             }
@@ -387,8 +400,9 @@ fn after<'m>(message: &'m str, prefix: &str) -> Option<&'m str> {
 }
 
 /// A D1 database reached over HTTP, as workerd's local D1 serves one off
-/// Cloudflare: each statement posted to `<url>/query` as D1's own binding
-/// posts it, `{ "sql", "params" }`, or a list of them for a batch, and the
+/// Cloudflare: each statement posted to
+/// `<url>/query?resultsFormat=ROWS_AND_COLUMNS` as D1's own binding posts
+/// it for `raw()`, `{ "sql", "params" }`, or a list of them for a batch, and the
 /// answer each one's `{ "success", "results": { "columns", "rows" },
 /// "meta": { "changes" } }`.
 #[derive(Clone)]
@@ -418,7 +432,10 @@ impl Http {
     async fn post(&self, body: serde_json::Value) -> Result<Vec<serde_json::Value>, D1Error> {
         let request = jadpo_runtime::provider::Request {
             method: jadpo_std::HttpMethod::Post,
-            url: format!("{}/query", self.url.trim_end_matches('/')),
+            url: format!(
+                "{}/query?resultsFormat=ROWS_AND_COLUMNS",
+                self.url.trim_end_matches('/')
+            ),
             headers: vec![("content-type".into(), "application/json".into())],
             body: Some(body.to_string()),
             raw_body: None,
@@ -621,6 +638,63 @@ mod tests {
             classify(D1Error::Unavailable("gone".into()), &delete, &tables()),
             StoreError::Unavailable
         );
+    }
+
+    /// A client that answers every statement with nothing, keeping what
+    /// it was sent.
+    #[derive(Default)]
+    struct Sent(RefCell<Vec<String>>);
+
+    impl Client for Sent {
+        fn run<'a>(&'a self, query: &'a Query) -> LocalFuture<'a, Result<Ran, D1Error>> {
+            self.0.borrow_mut().push(query.sql.clone());
+            Box::pin(async { Ok(Ran::default()) })
+        }
+
+        fn batch<'a>(&'a self, _: &'a [Query]) -> LocalFuture<'a, Result<(), D1Error>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[test]
+    fn an_action_writes_once_beside_jadpo_s_own_bookkeeping() {
+        let mut tables = tables();
+        tables.tables.push(Table {
+            name: "jadpo_idempotency_keys".into(),
+            columns: vec![Column {
+                name: "scope".into(),
+                ty: SqlType::Text,
+            }],
+            versioned: false,
+            unique: Vec::new(),
+            references: Vec::new(),
+        });
+        let sent = Rc::new(Sent::default());
+        let d1 = D1::new(sent.clone(), tables);
+        let owner = [SqlValue::Uuid([1; 16])];
+        let faults = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime")
+            .block_on(async {
+                let mut transaction = d1.begin_at(Isolation::ReadCommitted).await.unwrap();
+                transaction
+                    .execute("INSERT INTO \"todo\" (\"owner_id\") VALUES ($1)", &owner)
+                    .await
+                    .unwrap();
+                // The response kept for its idempotency key goes too.
+                transaction
+                    .execute(
+                        "UPDATE \"jadpo_idempotency_keys\" SET \"scope\" = $1",
+                        &[SqlValue::Text("user".into())],
+                    )
+                    .await
+                    .unwrap();
+                transaction
+                    .execute("INSERT INTO \"todo\" (\"owner_id\") VALUES ($1)", &owner)
+                    .await
+            });
+        assert_eq!(faults, Err(StoreError::Fault(SECOND_WRITE.into())));
+        assert_eq!(sent.0.borrow().len(), 2, "the second write isn't sent");
     }
 
     #[test]
