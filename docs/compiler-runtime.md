@@ -62,7 +62,7 @@ How it is built, so it stays honest:
 | Path coverage, production in review, query cost per path | Path enumeration; queries per path | Area 17, "Coverage by path", "Production in review" and "Query cost of a change" |
 | Production replay | Every effect boundary (clock, random, integration, store read) as a node | Area 17, "Production replay" |
 | Exact review paths | Branch-level reachability instead of may-call | Area 17, "Review report and view" |
-| Application graph, console and MCP | The graph itself as versioned JSON | Area 17, "Developer console and MCP" |
+| Application graph and console | The graph itself as versioned JSON | Area 17, "The developer console and the application graph" |
 | More than one target (native, Wasm) | A target-independent graph | §1.2 |
 
 | From | Needs in the graph |

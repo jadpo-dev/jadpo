@@ -1224,6 +1224,7 @@ language.
 | `jadpo config move <constant>` | Makes a constant a setting |
 | `jadpo config set <field>` / `check` | Sets or checks your local settings in `.env.local` |
 | `jadpo config generate <field>` | Writes a new key into a pipe, never to a terminal |
+| `jadpo config push --workers <program>` | Stores the values a Workers program lacks on Cloudflare |
 | `jadpo config rotation` | Counts the sealed rows still under the previous field key |
 | `jadpo translations missing` / `unused` / `update` / `accept` | Shows and records the state of each language's wording |
 | `jadpo translations builtin` | Lists Jadpo's own messages your app can show |
@@ -1343,6 +1344,42 @@ a problem. It answers either way, exiting 0, and its `--json` holds
 `can_remove_previous`. It never prints a key
 ([Rotating the key](15-personal-data.md#rotating-the-key)). A database it can't
 read is `cli.config_rotation_unavailable`.
+
+### `jadpo config push`
+
+`push --workers <program>` stores a Workers program's values on Cloudflare
+([Values on Workers](10-configuration-and-time.md#values-on-workers-jadpo-config-push)).
+The settings are the ones its Wrangler file is built from: each one the
+program reads, except a database's address, which is a Hyperdrive binding.
+It lists the Worker's secrets with `wrangler secret list`, which gives no
+values, and asks, as `set` asks, for each setting with no default that
+Cloudflare lacks. A key, an `EncryptionKey` or a `PrivateKey`, is made
+instead. It checks each value against its type, asking again up to three
+times, then stores them all as secrets with one `wrangler secret bulk`
+reading JSON from its standard input, and lists again to check they
+arrived. It deletes nothing, and lists a secret the app doesn't declare as
+`left as it is`.
+
+The Worker is `<app>-<deployable>`, as `jadpo build` names it, given to
+Wrangler as `--name`. Wrangler is the `wrangler` on `PATH`, else 4.155.0
+through `npx`.
+
+- `--set <setting>` also asks for a setting with a default that Cloudflare
+  lacks, and `--reset <setting>` for one Cloudflare holds, replacing it.
+  Each may be given more than once.
+- `--env <name>` is handed to Wrangler, which names the Worker
+  `<worker>-<name>`.
+- `--dry-run` lists each setting as `set`, `missing`, `reset` or `default`,
+  with its variable, and asks nothing. It takes `--json`, whose `ready`
+  says whether nothing is missing.
+
+With nothing to ask for it needs no terminal and takes `--json`. With
+something to ask for it needs a terminal (`cli.config_tty_required`) and
+refuses `--json`. Wrangler absent, signed out or failing is
+`cli.config_push_failed`, with Wrangler's own reason, and a `--reset` of the
+field key while the Worker holds no `FIELD_ENCRYPTION_KEY_PREVIOUS` is
+`cli.config_reset_refused`. A program not built for Workers, and a `--set`
+or `--reset` naming a setting it doesn't hold, are `cli.config_arguments`.
 
 ### `jadpo translations`
 
@@ -2660,7 +2697,7 @@ nearest, and a timeout before enough runs is
 
 Not built yet: the debugging commands of [Debugging and
 review](17-debugging-and-review.md), which are proposed there:
-`jadpo console` and `jadpo mcp`.
+`jadpo console` and `jadpo incidents`.
 
 ## Formatting
 <!-- topic: formatting -->
@@ -4568,7 +4605,8 @@ for another. Its fields:
   `default:`. A binding on Workers is a variable or a secret, and a
   required secret is Wrangler's one way to name a binding that must be set
   without giving its value. So `wrangler deploy` refuses until each is
-  set. A setting with a default is left to it.
+  set, which [`jadpo config push`](#jadpo-config-push) does. A setting with
+  a default is left to it.
 - **`hyperdrive: [ ]`**: each database's address setting as a Hyperdrive
   binding by its variable. Hyperdrive is Cloudflare's connection pool in
   front of your database ([PostgreSQL through
@@ -4823,7 +4861,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `configuration.move_name_taken` | `config move`, the editor | A constant `jadpo config move` was asked to make a setting has the name of a setting `config { }` already declares |
 | `configuration.move_read_unsupported` | `config move`, the editor | A constant `jadpo config move` was asked to make a setting is read where a setting can't be: in a query, an update by `id`, a backfill or another constant's value |
 | `configuration.move_type_unsupported` | `config move`, the editor | A constant `jadpo config move` was asked to make a setting has a type one environment variable can't hold, such as a list or an object |
-| `configuration.value_invalid` | `config`, `dev` | A setting's value on this machine, from the environment or `.env.local`, doesn't fit the type `config.jadpo` gives it |
+| `configuration.value_invalid` | `config`, `dev` | A setting's value on this machine, from the environment or `.env.local`, or one typed for `jadpo config push`, doesn't fit the type `config.jadpo` gives it |
 | `configuration.value_missing` | `config`, `dev` | A setting `config.jadpo` declares without a `default:` has no value on this machine, in the environment or `.env.local` |
 | `email.browser_failed` | `email open` | A `jadpo email open` command couldn't start the browser to open a mail's link |
 | `format.changes_required` | `fmt` | A file `jadpo fmt --check` read isn't laid out as `jadpo fmt` would write it |
@@ -4972,11 +5010,13 @@ other commands replace.
 | `cli.check_arguments` | `check` | A `jadpo check` command names a path that isn't there or isn't a `.jadpo` file, or a `--before` git doesn't know |
 | `cli.ci_arguments` | `ci` | A `jadpo ci` command names an action other than `init`, or `init` names no host or one it doesn't write for |
 | `cli.completions_arguments` | `completions` | A `jadpo completions` command names no shell, or one Jadpo writes no completions for |
-| `cli.config_arguments` | `config` | A `jadpo config` command names no action, an action it doesn't have, or a setting `config.jadpo` doesn't declare |
+| `cli.config_arguments` | `config` | A `jadpo config` command names no action, an action it doesn't have, a setting `config.jadpo` doesn't declare, or a program `config push` can't store values for |
 | `cli.config_generate_refused` | `config` | A new key would be written where a person could read it, by `jadpo config generate`, or `--generate` would replace a key already set |
-| `cli.config_prompt_failed` | `config` | Nothing was typed at the prompt of `jadpo config set`, or the terminal couldn't hide what you type there |
+| `cli.config_prompt_failed` | `config` | Nothing was typed at the prompt of `jadpo config set` or `jadpo config push`, or the terminal couldn't hide what you type there |
+| `cli.config_push_failed` | `config` | Wrangler couldn't be run for `jadpo config push`, or couldn't list the Worker's secrets or store the values typed |
+| `cli.config_reset_refused` | `config` | A `jadpo config push --reset` would replace the key sealed fields are read with while the Worker holds no `_PREVIOUS` key to read them by |
 | `cli.config_rotation_unavailable` | `config` | The sealed rows `jadpo config rotation` counts couldn't be counted, because their database can't be reached or has no table for them yet |
-| `cli.config_tty_required` | `config` | You ran `jadpo config set` where there is no terminal to type the value at, such as from a coding agent or a script |
+| `cli.config_tty_required` | `config` | You ran `jadpo config set`, or `jadpo config push` with values to ask for, where there is no terminal to type them at, such as from a coding agent or a script |
 | `cli.declines_arguments` | `declines` | A `jadpo declines` command names no action, one it doesn't have, or a rule or path that isn't the project's |
 | `cli.deliveries_arguments` | `deliveries` | A `jadpo deliveries` command names an action it doesn't have, no id for one that needs it, or a state or page it doesn't list |
 | `cli.dev_arguments` | `dev` | A `jadpo dev` command names an action it doesn't have, `token` without a user's id, or a `--url` the project's several stores can't share |
@@ -5089,7 +5129,7 @@ Each row says what is built and what is specified but not built yet.
 | Error messages | Built: one error per mistake, in the field order [Error messages](#error-messages) gives, `impact` only when it says something, edits on the next step where one exists, and help links to each error's page on the site. |
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
-| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `mcp`. |
+| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `incidents`. |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init` ([Generated CI](#generated-ci)). |

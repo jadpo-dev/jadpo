@@ -59,6 +59,7 @@ mod client_address;
 mod cloudflare_queues;
 mod compiled;
 mod config;
+mod config_push;
 mod conformance_runs;
 mod connections;
 mod contract_reports;
