@@ -6622,10 +6622,21 @@ carries `AiPlan::keep`. After an `ai.generate` call a model answered,
 `jadpo_runtime::ai_keep::keep` writes one row with `KEEP`, its messages
 and answer sealed with `Started::field_ring` under
 `KEPT_MESSAGES_BOUND` and `KEPT_ANSWER_BOUND`, and the caller's record by
-its principal's `id`. The table is one of `purge::SIGN_IN_STATE`, so
+its principal's `id`. An `ai.stream` call seals its messages as it opens
+(`ai_keep::pending`, drawing the answer's nonce then, since the rest runs
+with no invocation) and its `stream::Reply` adds up the pieces it reads;
+the reply writes the row (`Pending::write`) before its last event, or,
+given up, through `Events::abandon`, with `partial` set. A stream is
+given up by the native host's `pump` once the client has gone, by
+`EventStream`'s drop in the host's deferred work (`waitUntil` on
+Workers), and by `stream::abandon_left` for one its action opened and
+never returned; `EventStream::next_on` puts the reply back when a read
+is dropped unfinished, so a client leaving mid-read loses nothing. The
+`partial` column (`SystemColumn::default`, `false`) is added `NOT NULL
+DEFAULT false` to a table that already holds rows. The table is one of `purge::SIGN_IN_STATE`, so
 erasure and retention delete it with the caller's sessions; the export
 plan reads it as an `AiContent` part (`export::kept_part`, two
-`Column::Sealed` columns); `purge::reseals` re-seals both columns; the
+`Column::Sealed` columns and `partial`); `purge::reseals` re-seals both columns; the
 tick deletes rows past `keep:` (`SchedulesPlan::ai_content`,
 `ai_keep::OLD_CONTENT`); and `personal_held::kept_prompts` adds the
 report's section. `crates/jadpo-cli/tests/kept_ai_calls.rs` runs it

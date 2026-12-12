@@ -665,10 +665,8 @@ topics = [
 title = "AI"
 status = [
   "21-ai: Everything else on this page",
-  "21-ai: Keeping a streamed prompt's calls",
   "21-ai: `jadpo call`",
 ]
-missing = "keeping a streamed prompt's calls"
 topics = [
   "ai",
   "the-ai-capability",

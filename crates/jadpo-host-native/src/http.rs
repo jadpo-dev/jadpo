@@ -888,7 +888,9 @@ impl hyper::body::Body for Pumped {
 
 /// Reads `stream` on the worker's thread, handing each event to `sender`
 /// as it comes, until the last or until the client has gone, whichever is
-/// first: waiting on the model stops as soon as no one is listening.
+/// first: waiting on the model stops as soon as no one is listening, and
+/// the stream is given up, so what it keeps is kept, marked partial
+/// (chunk K14).
 async fn pump(
     stream: jadpo_runtime::stream::EventStream,
     sender: tokio::sync::mpsc::Sender<Bytes>,
@@ -896,12 +898,13 @@ async fn pump(
     loop {
         let next = unless(stream.next_written(), sender.closed()).await;
         let Some(event) = next.flatten() else {
-            return;
+            break;
         };
         if sender.send(Bytes::from(event)).await.is_err() {
-            return;
+            break;
         }
     }
+    stream.abandon().await;
 }
 
 /// The runtime's response as hyper's.

@@ -12,7 +12,9 @@
 //! (workerd once it next writes to the client). Where the platform
 //! cancels the stream instead, the read in hand is dropped and with it
 //! the model's answer, whose `fetch()` is aborted, as natively when hyper
-//! drops the body.
+//! drops the body; letting go of the stream gives it up in the host's
+//! `waitUntil`, so an answer `keep_content:` keeps is kept, marked partial
+//! (chunk K14).
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
