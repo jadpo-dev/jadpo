@@ -1,6 +1,6 @@
 # `toolchain.ci_file_exists`
 
-You ran `jadpo ci init` in a project that already has every CI file it writes.
+You ran `jadpo ci init` in a project that already has the CI file it writes.
 
 ## Why Jadpo refuses it
 
