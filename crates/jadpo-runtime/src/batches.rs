@@ -43,6 +43,7 @@ pub(crate) mod listed;
 pub mod operator;
 
 pub use file::MAX_ROW_BYTES;
+pub use listed::ITEM_GONE;
 
 use std::ops::ControlFlow;
 use std::rc::Rc;
@@ -797,12 +798,17 @@ async fn run_inner(
         }
     };
     let mut pages = 0;
+    // Items committed on their own, their page still in hand (chunk J6):
+    // progress, though not a page a test's runner stops after.
+    let mut items = 0;
     let mut attempts = 0;
     // A file helper's file, opened at its first page in this invocation.
     let mut opened: Option<file::Opened> = None;
+    // The page of a provider's list being taken one item at a time.
+    let mut in_hand: Option<listed::InHand> = None;
     loop {
         if budget.spent() {
-            return handed_on(database, budget, start, &lease, pages, left).await;
+            return handed_on(database, budget, start, &lease, pages + items, left).await;
         }
         // A cancel kept in another store is copied beside the run, where
         // its next batch finds it (chunk J2).
@@ -822,7 +828,7 @@ async fn run_inner(
                 plan,
                 start,
                 saved,
-                (&mut opened, left),
+                (&mut opened, &mut in_hand, left),
             ))
             .await;
         match stepped {
@@ -830,8 +836,12 @@ async fn run_inner(
                 pages += 1;
                 attempts = 0;
                 if most_pages.is_some_and(|most| pages >= most) {
-                    return handed_on(database, budget, start, &lease, pages, left).await;
+                    return handed_on(database, budget, start, &lease, pages + items, left).await;
                 }
+            }
+            Ok(Step::Item) => {
+                items += 1;
+                attempts = 0;
             }
             Ok(Step::Changed) if attempts + 1 < BATCH_ATTEMPTS => attempts += 1,
             Ok(Step::Changed) => {
@@ -841,7 +851,9 @@ async fn run_inner(
             // the run is handed on as at any budget's end.
             Ok(Step::Ended(Ran::Paused(_))) if budget.spent() => {}
             Ok(Step::Ended(ran)) => return ran,
-            Err(_) => return handed_on(database, budget, start, &lease, pages, left).await,
+            Err(_) => {
+                return handed_on(database, budget, start, &lease, pages + items, left).await;
+            }
         }
     }
 }
@@ -906,6 +918,11 @@ async fn handed_on(
 enum Step {
     /// It committed: on to the next.
     Next,
+    /// An item of a provider's page committed on its own, the page still
+    /// in hand (chunk J6): on to its next item. A test's runner, which
+    /// stops after a batch, stops after a page rather than an item, since
+    /// a page's scripted answer is given once.
+    Item,
     /// A concurrent change undid it: try it again.
     Changed,
     Ended(Ran),
@@ -929,7 +946,11 @@ async fn step(
     plan: &BatchPlan,
     start: &BatchStart,
     saved: Saved<'_>,
-    (opened, left): (&mut Option<file::Opened>, &mut Vec<Deferred>),
+    (opened, in_hand, left): (
+        &mut Option<file::Opened>,
+        &mut Option<listed::InHand>,
+        &mut Vec<Deferred>,
+    ),
 ) -> Step {
     let host = budget.host();
     let Some(now) = now_on(host) else {
@@ -992,6 +1013,22 @@ async fn step(
                 plan,
                 start,
                 saved,
+                (now, lease_until),
+            ))
+            .await
+        }
+        // A provider's list whose `each:` action makes outside calls,
+        // taken one item at a time from the page in hand (chunk J6).
+        (BatchFrom::Listed(listed), None) if calling::calls(plan.each.action()) => {
+            Box::pin(listed::item(
+                executor,
+                &mut ctx,
+                batches,
+                plan,
+                listed,
+                start,
+                saved,
+                in_hand,
                 (now, lease_until),
             ))
             .await

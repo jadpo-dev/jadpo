@@ -617,7 +617,8 @@ such a field, as `after: PageCursor?`, and an input with none is
 `type.batch_from_invalid`. A page may be asked for again when its batch
 is undone before it commits, so the operation must be one its package
 marks `changes: false`. Each page is one batch, whatever its size, since
-the provider says where its pages end.
+the provider says where its pages end, unless `each:`'s action makes
+outside calls, as below.
 
 Here a club greets every member Acme Clubs lists, a page at a time, and
 keeps how many it went through. The list operation gives a `Page` of
@@ -833,6 +834,222 @@ The test scripts the provider's two pages. The run asks for the first
 with the input as it was saved, and for the second with the first page's
 `next`, `"page-2"`, in `after:`.
 
+When `each:`'s action makes outside calls, the run takes the list one
+item at a time, each item a batch of its own
+([Items that make outside calls](#items-that-make-outside-calls)). The
+list's items then need an `id` field holding the provider's own ID for
+each item. The item's calls are keyed by it, and it marks how far
+through its page the run has got. `Member` above has one. Here the club
+sends each member a welcome pack through Acme Clubs, whose
+`welcome_packs.create` takes an idempotency key:
+
+```jadpo check project=batches-provider-calls file=app.jadpo hidden
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+        }
+        clubs: {
+            package: AcmeClubs.v1
+            domains: [club]
+            environment: config.clubs_environment
+        }
+    }
+}
+```
+
+```jadpo check project=batches-provider-calls file=config.jadpo hidden
+config {
+    clubs_environment: ProviderEnvironment {
+        default: ProviderEnvironment.sandbox
+    }
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/package.jadpo hidden
+/// Acme Clubs' membership API.
+package AcmeClubs.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/provider.jadpo hidden
+/// Acme Clubs' membership API.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://api.acme-clubs.example"
+        sandbox: "https://sandbox.acme-clubs.example"
+    }
+    idempotency: {
+        header: "Idempotency-Key"
+        window: 24h
+        max_length: 255
+    }
+    error_code: "error.code"
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/resources/members.jadpo hidden
+public resource members {
+    list: {
+        method: HttpMethod.get
+        path: "/v1/members"
+        input: MembersAsked
+        output: Page<Member>
+        changes: false
+        source: PackageSource.written
+        docs: "https://docs.acme-clubs.example/members"
+    }
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/types/member_id.jadpo hidden
+/// The club's reference for a member.
+public type MemberId = Text {
+    max_length: 40
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/types/member.jadpo hidden
+/// One member of the club.
+public type Member = Object {
+    id: MemberId
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/types/members_asked.jadpo hidden
+/// Which page of the club's members to list.
+public type MembersAsked = Object {
+    after: PageCursor? {
+        personal: none
+    }
+}
+```
+
+`shared/providers/acme_clubs/v1/resources/welcome_packs.jadpo`:
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/resources/welcome_packs.jadpo
+public resource welcome_packs {
+    create: {
+        method: HttpMethod.post
+        path: "/v1/welcome-packs"
+        input: WelcomePackAsked
+        output: WelcomePack
+        changes: true
+        idempotent: true
+        source: PackageSource.written
+        docs: "https://docs.acme-clubs.example/welcome-packs"
+    }
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/types/welcome_pack_asked.jadpo hidden
+/// Which member a welcome pack goes to.
+public type WelcomePackAsked = Object {
+    member: MemberId {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=batches-provider-calls file=shared/providers/acme_clubs/v1/types/welcome_pack.jadpo hidden
+/// A welcome pack on its way.
+public type WelcomePack = Object {
+    id: Text
+}
+```
+
+```jadpo check project=batches-provider-calls file=domains/club/actions/welcome_progress.jadpo hidden
+/// How far sending the welcome packs has got.
+action welcome_progress(welcomes: BatchRun) -> BatchProgress {
+    return batches.status(welcomes)
+}
+```
+
+`domains/club/actions/send_welcome.jadpo`:
+
+```jadpo check project=batches-provider-calls file=domains/club/actions/send_welcome.jadpo
+use app { clubs }
+use shared/providers/acme_clubs
+
+/// Sends one member a welcome pack.
+action send_welcome(member: AcmeClubs.Member) -> Unit {
+    var asked: AcmeClubs.WelcomePackAsked = AcmeClubs.WelcomePackAsked {
+        member: member.id
+    }
+    var pack: AcmeClubs.WelcomePack = clubs.welcome_packs.create(asked)
+    assert pack.id == pack.id
+}
+```
+
+`domains/club/actions/send_welcome_packs.jadpo`:
+
+```jadpo check project=batches-provider-calls file=domains/club/actions/send_welcome_packs.jadpo migrate=initial
+use app { clubs }
+use club/actions { send_welcome }
+use shared/providers/acme_clubs
+
+/// Starts sending every member of the club a welcome pack, one at a time.
+action send_welcome_packs() -> BatchRun {
+    var asked_for: AcmeClubs.MembersAsked = AcmeClubs.MembersAsked {
+        after: none
+    }
+    return batches.each(
+        from: clubs.members.list(asked_for),
+        each: member -> send_welcome(member)
+    )
+}
+```
+
+`domains/club/actions/send_welcome_packs.test.jadpo`:
+
+```jadpo check project=batches-provider-calls file=domains/club/actions/send_welcome_packs.test.jadpo
+use app { clubs }
+use club/actions { welcome_progress }
+use shared/providers/acme_clubs
+
+test "every member is sent one welcome pack" {
+    fakes: {
+        clubs.members.list: [
+            Page {
+                items: [
+                    AcmeClubs.Member {
+                        id: "m-1"
+                    },
+                    AcmeClubs.Member {
+                        id: "m-2"
+                    }
+                ]
+                next: "page-2"
+            },
+            Page {
+                items: [
+                    AcmeClubs.Member {
+                        id: "m-3"
+                    }
+                ]
+                next: none
+            }
+        ]
+    }
+    var welcomes: BatchRun = send_welcome_packs()
+    var progress: BatchProgress = welcome_progress(welcomes)
+    assert progress.items_done == 3
+    assert progress.state == BatchState.finished
+    assert list.map(clubs.welcome_packs.create.requests, sent -> sent.member) == ["m-1", "m-2", "m-3"]
+}
+```
+
+Each member's pack is sent under a key made from the run and the
+member's `id`. A run that stops partway through a page asks for that
+page again and carries on after the member it did last, so a member the
+club adds or removes in the meantime never makes another be sent a
+second pack or be passed over. A list whose items have no `id` can't be
+walked this way, and is
+[`type.batch_from_invalid`](../errors/type.batch_from_invalid.md).
+
 ### `each:` and `finished:`
 
 `each:` and `finished:` are written in the inline `->` form that
@@ -891,7 +1108,8 @@ problem, while the rest carry on.
 item, since an action can't make outside calls inside `for`
 ([Loops](03-logic.md#loops)). When `each:`'s action makes outside calls,
 each item is a batch of its own, run as a subscriber's delivery is. Its
-calls go first, under keys made from the run and the item's position.
+calls go first, under keys made from the run and the item's place: its
+position in a query's walk or a file, or its `id` in a provider's list.
 Then its writes and the run's position commit together. So an item run
 again replays its calls rather than sending them again.
 
@@ -1176,7 +1394,9 @@ Each item goes like this:
 
 1. The run's place is read in a statement of its own, locking nothing.
 2. The item is read in a snapshot: a query's page of one item, or a
-   file's next row. Its first call closes the snapshot.
+   file's next row. Its first call closes the snapshot. A provider's
+   list's item is the next on the page the runner holds, asked for
+   once with no transaction open.
 3. Its action runs as the system, as a subscriber's delivery does.
 4. In the transaction its writes are in, the run's row is locked and
    held to the position the item was read at. The item's problem, if it
@@ -1189,6 +1409,32 @@ item's cursor, or where its row begins in the file), so the item's calls
 go out again under the keys they were first sent with. A change by
 another transaction runs the item again, up to three times, as it would
 a page.
+
+A provider's list keeps its place by its items' own IDs, since the
+provider, not the run, says what each page holds. The item's type needs
+an `id` field that every item has, holding text, a whole number or a
+`Uuid`. When the provider spells it another way, its package names the
+provider's field with `wire_name:`. A run whose `each:` action makes
+outside calls over items with no such field is
+[`type.batch_from_invalid`](../errors/type.batch_from_invalid.md).
+
+- **Its place** is the cursor the page in hand was asked with and the
+  `id` of the item done last. Once the page's last item commits, it is
+  the next page's cursor, with no item of that page done.
+- **Each item's calls** are keyed from the run and the item's `id`,
+  never its position on the page.
+- **A run taken up partway through a page**, after a crash, a deploy, a
+  paused item or the end of an invocation's budget, asks for that page
+  again and carries on after the item with that `id`. An item the
+  provider added or removed in the meantime never shifts the run's
+  place, so no item is done twice and none still to do is passed over.
+  An item added before the place the run had reached isn't done, as a
+  record added behind a query's walk isn't.
+- **When the item done last is no longer on that page**, the run can't
+  tell which of the page's other items it did. It ends `failed` and says
+  why, rather than doing any of them again or passing any over.
+- **A page that lists one `id` twice** ends the run `failed` too, since
+  its place and its keys couldn't tell the two items apart.
 
 A `finished:` whose action makes outside calls runs the same way: its
 calls are keyed from the run, and the run's end commits with its writes.
@@ -1322,12 +1568,6 @@ never deleted, however old.
 
 `batches` is a standard namespace, so, as with every standard namespace,
 no variable may be named `batches`.
-
-### Not built yet
-
-A provider's list walked with an `each:` action that makes outside calls
-is `toolchain.not_built_yet`: such an item is a batch of its own, read on
-its own, and a provider's list gives a page at a time.
 
 ## How a file's run is kept
 <!-- topic: file-batch-runs (was how-a-file-s-run-is-kept) -->
@@ -4331,7 +4571,7 @@ These limits may change once they have been measured on real runs.
 |---|---|
 | Everything else on this page | Built. |
 | Publishing chosen public events outward | Built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried; through `Driver.cloudflare_queues` to a queue from a Worker; and through a package that provides `publishing`, such as SQS's, on every target ([Publishing events outward](#publishing-events-outward)). |
-| `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Partly built: both walk the list a page at a time. Not built yet: a `batches.each` whose `each:` action makes outside calls, which is `toolchain.not_built_yet` ([How a run is kept](#how-a-run-is-kept)). |
+| `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Items that make outside calls](#items-that-make-outside-calls)). |
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |

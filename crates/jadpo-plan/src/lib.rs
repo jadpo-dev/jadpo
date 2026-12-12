@@ -1807,9 +1807,21 @@ impl Plan {
                 })
                 .max()
                 .unwrap_or(Isolation::ReadCommitted);
+            // A provider's list whose `each:` action makes outside calls
+            // keeps its place by its items' `id`s rather than by its next
+            // page's cursor (chunk J6), so a deploy that makes `each:`
+            // start or stop calling out changes what a run's position
+            // means, and ends a run started the other way.
+            let shape = match (&from, &each) {
+                (
+                    jadpo_std::batch::BatchFrom::Listed(_),
+                    jadpo_std::batch::BatchEach::Action(call),
+                ) if call.calls => format!("{} item by id", site.shape),
+                _ => site.shape,
+            };
             Some(jadpo_std::batch::BatchPlan {
                 name: site.name,
-                shape: site.shape,
+                shape,
                 store,
                 isolation,
                 from,

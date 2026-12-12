@@ -3520,6 +3520,11 @@ background and resumes where it stopped
 and a file helper's write, such as `json_lines.write`, takes the same
 `from:` to write every page into a file
 ([Data formats](19-standard-library.md#reading-and-writing-a-files-rows)).
+When `batches.each`'s `each:` action makes outside calls, the run takes
+the list one item at a time, so the page's item type needs an `id` field
+holding the provider's own ID for each item, which keys the item's calls
+and keeps the run's place on its page
+([Items that make outside calls](12-jobs-and-events.md#items-that-make-outside-calls)).
 
 ### Calls and writes
 
@@ -10732,7 +10737,7 @@ package's name, as its types are.
 | [Packages from other Jadpo apps](#packages-from-other-jadpo-apps): `add` in one step, `update` making one again, `jadpo check`'s alert when one is out of date and the called app's report of the calls a change breaks | Built. |
 | Provider calls, decoding, `wire_parts:` and retries | Built, with the provider's request ID from `request_id_header:` on each call's span ([How provider calls are made](#how-provider-calls-are-made)). |
 | A provider's failures read by `wire_status:` and `wire_name:` ([A provider's failures](#a-providers-failures)) | Built. |
-| Walking a list operation's pages with `batches.each` or a file helper's write ([Pages of results](#pages-of-results)) | Partly built: both walk the list a page at a time. Not built yet: a `batches.each` whose `each:` action makes outside calls ([Jobs and events](12-jobs-and-events.md#walking-records-or-a-providers-list-batcheseach)). |
+| Walking a list operation's pages with `batches.each` or a file helper's write ([Pages of results](#pages-of-results)) | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Jobs and events](12-jobs-and-events.md#items-that-make-outside-calls)). |
 | No transaction open during a call, and several changing calls in one action | Built. |
 | Fakes, recordings and provider calls faked in development | Built. |
 | The contract run, `jadpo test --kind contract` ([Tests and fakes](#tests-and-fakes)) | Built: the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox with the settings `jadpo dev` reads, a live or unset connection refused; an unconfirmed written operation no case sends failing the run; each of the app's own integrations' suites taken through `--live`; and, with `report_decode_failures: true`, each answer a package from the registry can't decode sent to `POST decode-failures` by its shape. |

@@ -10,6 +10,15 @@ commits. The run keeps the cursor of the next page, so a crash or a
 deploy carries on where it stopped. A query that gives a `List`, or a page already read, has no
 cursor to keep, so the run couldn't keep its place.
 
+`from:` may also call a provider's list operation, walked by the cursor
+each page gives. Its input needs one `PageCursor` field to send that
+cursor in, and its package must mark it `changes: false`, since a page
+may be asked for again. When `each:`'s action makes outside calls, the
+run takes the list one item at a time, keying each item's calls and
+keeping its place on the page by the item's `id`, so the list's item
+type needs an `id` field that every item has, holding text, a whole
+number or a `Uuid`.
+
 ## What it looks like
 
 main.jadpo, beside a `stock.jadpo` that declares `Item`, a paged query
@@ -162,9 +171,16 @@ When there is only a list's query, make it give a `Page` instead: an
 `order:` it can page through and a `page:` with its size and cursor, in
 place of `limit:`. That is the shape of `items` in `stock.jadpo`.
 
+**If a provider's list's items have no `id`**, give the item type in the
+package an `id` field holding the provider's own ID for each item, with
+`wire_name:` when the provider spells it another way. When the provider
+gives its items no ID at all, emit an event for each item in `each:`'s
+action instead, and make the calls in its subscriber.
+
 ## Related
 
 - [Walking records or a provider's list: `batches.each`](../language/12-jobs-and-events.md#walking-records-or-a-providers-list-batcheseach)
+- [Items that make outside calls](../language/12-jobs-and-events.md#items-that-make-outside-calls)
 - [A batch is a page](../language/12-jobs-and-events.md#a-batch-is-a-page)
 - [Named queries](../language/06-reads-and-writes.md#named-queries)
 - [Order and pages](../language/06-reads-and-writes.md#order-and-pages)
