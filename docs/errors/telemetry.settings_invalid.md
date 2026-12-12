@@ -49,7 +49,7 @@ publishes to as well as its callers:
 ```jadpo check project=e-telemetry-trusted-callers file=app.jadpo expect=telemetry.settings_invalid
 application {
     telemetry: {
-        trusted_callers: ["orders"]
+        trusted_callers: ["invoicing"]
     }
 }
 ```
@@ -58,13 +58,13 @@ application {
 error: `trusted_callers:` is now `trusted_apps:`
  --> app.jadpo:3:9
   |
-3 |         trusted_callers: ["orders"]
+3 |         trusted_callers: ["invoicing"]
   |         ^^^^^^^^^^^^^^^ renamed
   reason: `trusted_apps:` lists the other apps of the same installation: each a service, by its `subject:`, or a connection, by its name. A request a listed service signs in with its key continues the trace its `traceparent` names, and a call or a published event through a listed connection sends `traceparent` for its own span. Any other caller's request starts a trace of its own, linked to the one it named, and any other connection is sent no trace context, since a header anyone can send would otherwise decide which trace a request joins, and a provider has no use for your trace.
   next: Rename `trusted_callers:` to `trusted_apps:` (agent)
   fix:
-    3 - trusted_callers: ["orders"]
-    3 + trusted_apps: ["orders"]
+    3 - trusted_callers: ["invoicing"]
+    3 + trusted_apps: ["invoicing"]
   rule: telemetry.settings_invalid
   help: https://jadpo.dev/docs/errors/telemetry.settings_invalid
 
@@ -102,12 +102,61 @@ With no `endpoint:`, the runtime sends to the collector
 
 ```jadpo fragment
     telemetry: {
-        trusted_apps: ["orders"]
+        trusted_apps: ["invoicing"]
     }
 ```
 
+```jadpo check project=e-telemetry-trusted-apps-fix file=app.jadpo hidden
+use orders/events { OrderPlaced }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        invoicing: {
+            driver: Driver.webhook
+            url: config.invoicing_hook_url
+            secret: config.invoicing_hook_secret
+        }
+    }
+    events: {
+        store: main
+    }
+    publishing: {
+        invoicing: {
+            events: [OrderPlaced]
+        }
+    }
+    telemetry: {
+        trusted_apps: ["invoicing"]
+    }
+}
+```
+
+```jadpo check project=e-telemetry-trusted-apps-fix file=config.jadpo hidden
+config {
+    /// What each order is signed with, which the invoicing app holds too.
+    invoicing_hook_secret: Text {
+        secret: true
+    }
+    /// Where the invoicing app hears of each order.
+    invoicing_hook_url: Url
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=e-telemetry-trusted-apps-fix file=domains/orders/events/order_placed.jadpo hidden
+/// An order was placed.
+public type OrderPlaced = Event {
+    placed_at: Instant
+}
+```
+
 Each name is still another app of the installation: a service by its
-`subject:`, or a connection your app calls or publishes to.
+`subject:`, or a connection your app calls or publishes to, as
+`invoicing` is here, so each order it publishes goes with its trace.
 
 ## Related
 
