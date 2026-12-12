@@ -480,3 +480,190 @@ fn a_contract_run_doesnt_watch_and_is_named_among_the_kinds() {
         said(&out)
     );
 }
+
+/// The scheduled contract run `jadpo ci init github` writes (area 14,
+/// "Generated CI"; chunk T8): each sandbox setting given from the
+/// repository secret of its name, `${{ secrets.NAME }}`, which the user
+/// adds in GitHub, and no value in the file.
+fn workflow_env(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .skip_while(|line| line.trim() != "env:")
+        .skip(1)
+        .take_while(|line| line.starts_with("          "))
+        .map(|line| {
+            let (name, value) = line.trim().split_once(": ").expect("NAME: value");
+            (name.to_string(), value.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn ci_init_github_schedules_the_contract_run_with_its_settings_as_secrets() {
+    let root = desk("ci-init", "https://sandbox.acme-couriers.example", false);
+    let out = jadpo(&root, &["ci", "init", "github"]);
+    assert_eq!(out.code, 0, "{}", said(&out));
+    assert_eq!(
+        out.stdout,
+        "Wrote .github/workflows/jadpo.yml and .github/workflows/jadpo-contract.yml
+    runs      jadpo ci on every push and pull request
+    contract  jadpo test --kind contract every Monday and by hand
+
+Secrets to add under Settings → Secrets and variables → Actions
+  COURIERS_API_KEY      couriers
+  COURIERS_ENVIRONMENT  couriers  optional, has a default
+
+next: git add .github/workflows  GitHub runs them from the next push
+"
+    );
+    let text = fs::read_to_string(root.join(".github/workflows/jadpo-contract.yml"))
+        .expect("the contract workflow");
+    // Every Monday and by hand; never on a push or a pull request.
+    assert!(
+        text.contains("\non:\n  schedule:\n    - cron: \"0 6 * * 1\"\n  workflow_dispatch:\n\n"),
+        "{text}"
+    );
+    assert!(!text.contains("pull_request"), "{text}");
+    assert!(!text.contains("\n  push:"), "{text}");
+    // Read access and nothing else, each action pinned to a commit.
+    assert!(
+        text.contains("\npermissions:\n  contents: read\n"),
+        "{text}"
+    );
+    assert!(!text.contains("write"), "{text}");
+    for line in text.lines().filter(|line| line.contains("uses: ")) {
+        let pin = line.split('@').nth(1).expect("a pin");
+        let sha = pin.split_whitespace().next().expect("a commit");
+        assert!(
+            sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
+            "{line}"
+        );
+    }
+    assert!(
+        text.contains("        run: jadpo test --kind contract\n        env:\n"),
+        "{text}"
+    );
+    // Each setting from the secret of its name; no value in the file.
+    assert_eq!(
+        workflow_env(&text),
+        [
+            (
+                "COURIERS_API_KEY".to_string(),
+                "${{ secrets.COURIERS_API_KEY }}".to_string()
+            ),
+            (
+                "COURIERS_ENVIRONMENT".to_string(),
+                "${{ secrets.COURIERS_ENVIRONMENT }}".to_string()
+            ),
+        ]
+    );
+    assert_eq!(text.matches("secrets.").count(), 2, "{text}");
+    assert!(!text.contains("sandbox_key"), "{text}");
+    assert!(
+        !text.contains("{release}") && !text.contains("{env}"),
+        "{text}"
+    );
+
+    // Both files there: nothing is written, and both are named.
+    let again = jadpo(&root, &["ci", "init", "github"]);
+    assert_eq!(again.code, 1, "{}", said(&again));
+    assert!(
+        again.stderr.contains(
+            "error: `.github/workflows/jadpo.yml` and `.github/workflows/jadpo-contract.yml` are already there"
+        ),
+        "{}",
+        again.stderr
+    );
+    assert!(again.stderr.contains("rule: toolchain.ci_file_exists"));
+
+    // The main workflow kept, the contract one written beside it.
+    fs::remove_file(root.join(".github/workflows/jadpo-contract.yml")).expect("removed");
+    let out = jadpo(&root, &["ci", "init", "github", "--json"]);
+    assert_eq!(out.code, 0, "{}", said(&out));
+    let document = json(&out);
+    assert_eq!(
+        document["data"]["written"],
+        serde_json::json!([".github/workflows/jadpo-contract.yml"])
+    );
+    assert_eq!(
+        document["data"]["kept"],
+        serde_json::json!([".github/workflows/jadpo.yml"])
+    );
+    assert_eq!(
+        document["data"]["contract"],
+        ".github/workflows/jadpo-contract.yml"
+    );
+    assert_eq!(
+        document["data"]["secrets"],
+        serde_json::json!([
+            {"variable": "COURIERS_API_KEY", "connection": "couriers", "default": false},
+            {"variable": "COURIERS_ENVIRONMENT", "connection": "couriers", "default": true},
+        ])
+    );
+    assert_eq!(
+        fs::read_to_string(root.join(".github/workflows/jadpo-contract.yml"))
+            .expect("the contract workflow"),
+        text
+    );
+}
+
+/// The scheduled run as GitHub runs it: each variable the workflow names
+/// set from its secret, and set empty when the secret wasn't added, as
+/// GitHub gives a missing one. A missing secret with no default fails the
+/// run naming it, before anything is sent; with it added, the run reaches
+/// the sandbox with its value.
+#[test]
+fn the_scheduled_contract_run_fails_naming_a_secret_not_added() {
+    let api = FakeProvider::start();
+    let root = desk("ci-secrets", &api.url, false);
+    let init = jadpo(&root, &["ci", "init", "github"]);
+    assert_eq!(init.code, 0, "{}", said(&init));
+    let text = fs::read_to_string(root.join(".github/workflows/jadpo-contract.yml"))
+        .expect("the contract workflow");
+    let env = workflow_env(&text);
+    let scheduled = |secrets: &[(&str, &str)]| {
+        let mut environment = Environment::empty().with_cwd(&root).with_var("CI", "true");
+        for (name, value) in &env {
+            let secret = value
+                .strip_prefix("${{ secrets.")
+                .and_then(|rest| rest.strip_suffix(" }}"))
+                .expect("a secret");
+            let given = secrets
+                .iter()
+                .find(|(name, _)| *name == secret)
+                .map_or("", |(_, value)| value);
+            environment = environment.with_var(name, given);
+        }
+        let args: Vec<String> = ["test", "--kind", "contract", "--seed", "1"]
+            .iter()
+            .map(|arg| arg.to_string())
+            .collect();
+        run(&args, &environment)
+    };
+
+    let out = scheduled(&[]);
+    assert_eq!(out.code, 1, "{}", said(&out));
+    assert!(
+        out.stdout
+            .contains("error: `couriers` has nothing set for the provider's sandbox"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("nothing sets `COURIERS_API_KEY`"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("rule: test.contract_refused"));
+    assert!(api.requests().is_empty());
+
+    api.answer(200, "{\"id\":\"bk_sandbox_1\"}");
+    let out = scheduled(&[("COURIERS_API_KEY", "sandbox_key_t8")]);
+    assert_eq!(out.code, 0, "{}", said(&out));
+    assert_eq!(timeless(&out.stdout), "tested: 2 passed, 2 contract cases");
+    let requests = api.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(
+        requests[0].header("authorization"),
+        Some("Bearer sandbox_key_t8")
+    );
+}
