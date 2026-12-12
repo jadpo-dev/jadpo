@@ -507,6 +507,7 @@ fn table(keys: Option<&str>, required: bool) -> RouteTable {
                 Idempotency::Optional
             },
             methods: Vec::new(),
+            origins: Vec::new(),
         }],
         routes: vec![RoutePlan {
             cache: None,

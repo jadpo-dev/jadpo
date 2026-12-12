@@ -3243,7 +3243,14 @@ runtime's action boundary, or the query through `store`, and writes the
 output, or the failure envelope with the client fields' codecs, the status
 the failure's kind sets and `request_id`, which `x-request-id` repeats; a
 fault is 500 `internal_fault` and travels on the response for the host's
-log. The component is the same for both executors and every host; route
+log. An API that lists origins (`allowed_origins:`, area 7) gets its CORS
+headers from `http::cors` as the answer leaves the component: the
+request's scope (its route's API, else the longest prefix's; a store of
+files' address any API's; none for the runtime's own paths) is found before
+it runs, each API's origins are read from their settings once as the
+program starts (`Started::origins`), and a listed origin's preflight is the
+`OPTIONS` answer with the CORS headers added from its `Allow`. The
+component is the same for both executors and every host; route
 tests (§2.5) drive it with a request built from typed values.
 `jadpo-host-native` serves it (`http::serve`): one listener whose thread
 hands each connection to a worker, and one current-thread tokio runtime
@@ -6437,7 +6444,37 @@ position, committed with its writes. A query's run is then at the item's
 cursor; once a page of one finds none, the run is `read_all`. A
 `finished:` whose action makes outside calls runs the same way
 (`calling::finished`), keyed `finished`, the run's end committed with its
-writes, for a query's, a file's and an export's run alike.
+writes, for a query's, a file's and an export's run alike. A provider's
+list's items (`batches::listed::item`; chunk J6) are taken from the page
+the runner asked for once with no transaction open and holds across its
+items (`listed::InHand`), each item's `id` read as its canonical text
+by `jadpo_value::standard::from` (the checker holds the item type to a
+required `id` of text, a whole number or a `Uuid`,
+`Checked::unkeyed_lists` keeping a list without one for
+`file_run_problems`, which knows whether `each:` calls out). The run's
+position is the JSON triple of the cursor the page in hand was asked
+with, the `id`s of its items done so far and the item started and not
+committed, `[cursor, [id, ...], started]`; each item's calls are keyed
+`id <id>`. The item is the started one if there is one, from the page
+while it lists it and otherwise from its copy, read by the item type's
+JSON codec (`Listed::item`); else the page's first whose `id` isn't
+among those done (`listed::left`). A new item's first outside call
+writes `started`, its `id` and its copy as that codec writes it, in a
+statement of its own held to the position the item was read at
+(`ctx::ItemStart`, from `outside::exchange`), and the item's commit is
+then held to that position. An item started before writes nothing, and
+the same seam refuses its changing calls with no key
+(`Repeat::Unkeyed`) as `outcome_unknown` without sending them. Once no
+other item is left, the commit moves the position to the next page's
+cursor with no `id`s, or sets `read_all`. A runner that doesn't hold the
+page asks for it again and does what is left of it the same way; a page
+with an item lacking its `id`, or one `id` twice, ends the run
+`failed`. Such an item's commit is `Step::Item`,
+which a test's runner, stopping after a page (`run_a_batch`), doesn't
+count, so a page's scripted answer is asked for once. The plan adds
+`item by id` to such a run's shape, so a deploy that makes `each:` start
+or stop calling out ends a run started the other way rather than reading
+its position as the other kind.
 
 **Provider calls** (area 11). A
 provider operation's call is `Callee::Provider` (its connection and

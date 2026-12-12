@@ -147,6 +147,11 @@ pub struct Checked {
     pub streams: Vec<String>,
     /// How many `ai.embed` and `ai.embed_all` calls it makes (chunk 5.5v4).
     pub embeds: u32,
+    /// Each `from:` walking a provider's list whose item type has no `id`
+    /// a run could take its items one at a time by (area 12, "Items that
+    /// make outside calls"; chunk J6): refused by `file_run_problems`
+    /// once the project knows `each:`'s action makes outside calls.
+    pub unkeyed_lists: Vec<UnkeyedList>,
     /// For a function, action or library function: its name
     /// (`library.function` for a library's) and the failures that can
     /// leave it.
@@ -159,6 +164,18 @@ pub struct Checked {
     pub body: std::sync::Arc<jadpo_graph::body::Body>,
     /// What the editor's completion reads of it (area 14, "Completion").
     pub(crate) view: std::sync::Arc<BodyView>,
+}
+
+/// A provider's list walked by `from:` whose items have no `id` (chunk
+/// J6): where `from:` is, the operation, the item type and why its `id`
+/// can't be one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnkeyedList {
+    pub start: u32,
+    pub end: u32,
+    pub operation: String,
+    pub item: String,
+    pub why: String,
 }
 
 /// What the editor's completion reads of a checked body (area 14,
@@ -361,6 +378,7 @@ pub fn typed_body<'db>(db: &'db dyn Db, project: Project, callable: Callable<'db
         generates: std::mem::take(&mut checker.generates),
         streams: std::mem::take(&mut checker.streams),
         embeds: checker.embeds,
+        unkeyed_lists: std::mem::take(&mut checker.unkeyed_lists),
         set: checker.set,
         key,
         body: std::sync::Arc::new(body),
@@ -629,6 +647,8 @@ struct Body<'a> {
     streams: Vec<String>,
     /// See [`Checked::embeds`].
     embeds: u32,
+    /// See [`Checked::unkeyed_lists`].
+    unkeyed_lists: Vec<UnkeyedList>,
     /// Whether the `attempt` whose arms are being checked renders a PDF
     /// (chunk C6b), which words a mapping's kind for a render.
     rendering: bool,
@@ -715,6 +735,7 @@ impl<'a> Body<'a> {
             generates: Vec::new(),
             streams: Vec::new(),
             embeds: 0,
+            unkeyed_lists: Vec::new(),
             rendering: false,
             resolved: Vec::new(),
             loops: 0,

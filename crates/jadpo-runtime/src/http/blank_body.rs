@@ -117,6 +117,7 @@ fn table() -> RouteTable {
             prefix: Vec::new(),
             idempotency: Idempotency::Optional,
             methods: Vec::new(),
+            origins: Vec::new(),
         }],
         routes: ROUTES.into_iter().map(route).collect(),
         ..RouteTable::default()
