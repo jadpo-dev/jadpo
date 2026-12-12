@@ -254,6 +254,28 @@ chunks below.
   failures, one function per route, sign-in by cookie or token), with a
   React example. Done when the golden todo's web client is written
   against the generated client and its tests pass.
+- [ ] **F6 Readers chosen per record** `opus · xhigh` **needs a
+  maintainer** to approve the design first: area 9, "Grants" and "How
+  roles combine". Grants only add up, so an app can't say "everyone in
+  the household, unless this list is private, then only the people it
+  names", nor give an item that sits on several lists the readers of all
+  of them. Design, for approval: a role grant that holds only when the
+  record's own fields say so; a grant naming a list of accounts the record
+  holds; and readers reached through a link to other records (an item's
+  lists), without copying readers onto each record. Proved as every grant
+  is (what reaches an output, a stored copy, a query's `where:`), on both
+  executors and in the SQL a read becomes. Done when a list shared with
+  chosen people, and an item on two such lists, are read only by the
+  people they name, in a test on PostgreSQL.
+- [ ] **F7 Pointing to the right name** `sonnet · high`: when a name isn't
+  declared but a standard operation means the same (`list.length` for
+  `list.count`), `semantic.unknown_name` says which, from a list of the
+  common names from other languages kept beside the standard library
+  (area 19), and Jadpo keeps one name per operation. And the warning that
+  a driver connection keeps a person's data after erasure (area 15,
+  "Erasure at providers") names the acceptance that allows it,
+  `ErasureNotPossible.data_stays`. Done when both show in `jadpo check`'s
+  output and their error pages' examples.
 
 ## The public registry
 
