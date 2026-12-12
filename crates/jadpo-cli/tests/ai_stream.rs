@@ -68,12 +68,16 @@ fn desk_keeping(name: &str, kept: bool) -> PathBuf {
     write(
         &root,
         "app.jadpo",
-        &format!("application {{\n    connections: {{\n        local_model: {{\n            driver: Driver.openai_compatible\n            url: config.model_url\n        }}\n    }}\n{key}    ai: {{\n        connection: local_model\n        models: {{\n            default: config.drafting_model\n        }}\n        limits: {{\n            per_day: {{\n                tokens: 2000000\n            }}\n        }}\n{keep}    }}\n}}\n"),
+        &format!(
+            "application {{\n    connections: {{\n        local_model: {{\n            driver: Driver.openai_compatible\n            url: config.model_url\n        }}\n    }}\n{key}    ai: {{\n        connection: local_model\n        models: {{\n            default: config.drafting_model\n        }}\n        limits: {{\n            per_day: {{\n                tokens: 2000000\n            }}\n        }}\n{keep}    }}\n}}\n"
+        ),
     );
     write(
         &root,
         "config.jadpo",
-        &format!("config {{\n    model_url: Url {{\n        default: \"http://localhost:11434/v1\"\n    }}\n    drafting_model: ModelId {{\n        default: \"local/llama3.2\"\n    }}\n{setting}}}\n"),
+        &format!(
+            "config {{\n    model_url: Url {{\n        default: \"http://localhost:11434/v1\"\n    }}\n    drafting_model: ModelId {{\n        default: \"local/llama3.2\"\n    }}\n{setting}}}\n"
+        ),
     );
     write(
         &root,
