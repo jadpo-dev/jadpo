@@ -5163,8 +5163,13 @@ pub struct WriteRules {
     pub immutable: Vec<String>,
     /// The fields only an action listed in root `policy { actions: }`
     /// changes: those policy reaches the caller or the tenant through
-    /// (area 9, "A user field on the record").
+    /// (area 9, "A user field on the record"), and those that decide who
+    /// may reach a record (`decides`).
     pub fixed: Vec<String>,
+    /// Of `fixed`, those a grant's `when:` tests or another record's grant
+    /// goes through, its own or one a link entity's carries (area 9,
+    /// "Readers chosen per record"; chunk F6).
+    pub decides: Vec<String>,
     /// Whether the entity is a person (`person: true`), whose generated
     /// `erase` deletes their record and decides what happens to every
     /// record of theirs (area 15, "Erasure"; chunk P3).
@@ -5283,6 +5288,7 @@ pub fn write_rules<'db>(
     let found = entity_model(db, project, entity).as_deref()?;
     let mut rules = WriteRules {
         fixed: crate::policy::fixed_fields(db, project, &found.name),
+        decides: crate::policy::deciding_fields(db, project, &found.name),
         person: found.person,
         audited: found.audit.is_some(),
         redis: found.redis,

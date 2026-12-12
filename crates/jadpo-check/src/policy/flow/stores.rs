@@ -491,19 +491,16 @@ fn loose(facts: &Facts) -> Facts {
     let mut out: Facts = Vec::new();
     for fact in facts {
         let kept = match fact {
-            Fact::Grant(grant @ (Grant::Public | Grant::Signed | Grant::System)) => {
-                Some(Fact::Grant(grant.clone()))
-            }
-            Fact::Grant(grant @ Grant::Role { via: None, .. }) => Some(Fact::Grant(grant.clone())),
-            Fact::Grant(Grant::Caller { .. } | Grant::Role { .. }) | Fact::Member(_) => {
-                Some(Fact::Grant(Grant::Signed))
-            }
-            Fact::Tenant | Fact::Fresh | Fact::MaybeHidden => None,
+            Fact::Grant(grant) => crate::policy::proof::caller_facts(grant),
+            Fact::Member(_) => vec![Fact::Grant(Grant::Signed)],
+            // What a record's own fields or another record decide says
+            // nothing of a record of any other entity (chunk F6).
+            Fact::Tenant | Fact::Fresh | Fact::MaybeHidden | Fact::Passed(_) => Vec::new(),
         };
-        if let Some(fact) = kept
-            && !out.contains(&fact)
-        {
-            out.push(fact);
+        for fact in kept {
+            if !out.contains(&fact) {
+                out.push(fact);
+            }
         }
     }
     out

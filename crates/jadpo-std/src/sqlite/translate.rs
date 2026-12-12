@@ -1618,6 +1618,29 @@ mod tests {
     }
 
     #[test]
+    fn another_records_grant_and_a_grants_condition_translate_as_written() {
+        // `owner_id` and `User.read(owner_id)` with a `when:` inside (chunk
+        // F6): an `EXISTS` of the other record, its condition unqualified.
+        let read = sql(
+            "SELECT \"id\", \"title\"\n  FROM \"todo\"\n  WHERE (\"todo\".\"owner_id\" = $1 OR EXISTS (SELECT 1 FROM \"user\" WHERE \"user\".\"id\" = \"todo\".\"owner_id\" AND (\"authentication_subject\" = $2 AND $3)))",
+        );
+        assert_eq!(
+            read,
+            "SELECT \"id\", \"title\"\n  FROM \"todo\"\n  WHERE (\"todo\".\"owner_id\" = ?1 OR EXISTS (SELECT 1 FROM \"user\" WHERE \"user\".\"id\" = \"todo\".\"owner_id\" AND (\"authentication_subject\" = ?2 AND ?3)))"
+        );
+        // A `when:` on a create, over a row of the new record's values.
+        let create = translate(
+            "INSERT INTO \"todo\" (\"id\", \"owner_id\", \"title\", \"status\")\nSELECT $1, $2, $3, $4\nWHERE (EXISTS (SELECT 1 FROM (SELECT $4 AS \"status\") AS \"jadpo_row\" WHERE \"status\" = $5) AND $6)\nRETURNING \"id\"",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            create.sql,
+            "INSERT INTO \"todo\" (\"id\", \"owner_id\", \"title\", \"status\")\nSELECT ?1, ?2, ?3, ?4\nWHERE (EXISTS (SELECT 1 FROM (SELECT ?4 AS \"status\") AS \"jadpo_row\" WHERE \"status\" = ?5) AND ?6)\nRETURNING \"id\""
+        );
+    }
+
+    #[test]
     fn a_permission_column_is_read_as_a_boolean() {
         let read = translate(
             "SELECT \"id\", (\"todo\".\"owner_id\" = $2 OR $3) IS TRUE AS \"jadpo_permitted\"\n  FROM \"todo\"\n  WHERE \"id\" = $1",

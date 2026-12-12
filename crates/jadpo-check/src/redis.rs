@@ -515,6 +515,28 @@ pub fn redis_entity_problems(db: &dyn Db, project: Project, file: File) -> Vec<D
                     "A role is a membership, read from a database as policy is checked; a record in Redis is held only to what it holds itself.",
                 ));
             }
+            // A grant's `when:` joins a statement's `WHERE`, and another
+            // record's grant reads that record as policy is checked
+            // (chunk F6): neither is how a record read whole is tested.
+            if let Some(grant) = policy
+                .model
+                .grants(effect)
+                .iter()
+                .find(|grant| grant.record_dependent())
+            {
+                let (label, what) = if grant.through().is_some() {
+                    ("another record's grant", "another record's grant")
+                } else {
+                    ("a condition", "a grant's `when:`")
+                };
+                out.push(redis_unsupported(
+                    entity,
+                    place(effect.word()),
+                    label,
+                    &format!("{what} in its `{}:` grants", effect.word()),
+                    "A record in Redis is held to its grants in Jadpo's own code once it is read, by who the caller is and the user fields it holds; a grant's `when:` and another record's grant are part of a database statement's `WHERE`.",
+                ));
+            }
         }
         if policy.model.tenancy.is_some() {
             out.push(redis_unsupported(
