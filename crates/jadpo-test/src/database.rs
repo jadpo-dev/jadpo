@@ -283,10 +283,84 @@ impl Copy {
     }
 }
 
+/// The stores on D1 among `connections`, a plan's, with their tables
+/// (chunk Q20).
+pub fn d1_stores(
+    connections: &[jadpo_std::connections::Connection],
+) -> BTreeMap<String, jadpo_std::sqlite::Tables> {
+    connections
+        .iter()
+        .filter_map(|connection| match &connection.driver {
+            jadpo_std::connections::ConnectionDriver::D1 { tables } => {
+                Some((connection.name.clone(), tables.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The test databases of one run.
 pub struct TestDatabases {
     shared: Arc<Shared>,
     worker: Mutex<Option<JoinHandle<()>>>,
+    /// Its stores on D1 (chunk Q20), each test's a database of its own on
+    /// workerd's local D1, migrated when the test takes it.
+    sqlite: Option<Sqlite>,
+}
+
+/// A run's stores on D1: each store's tables and migrations, and the local
+/// D1 every test's databases are on, started the first time a test asks
+/// and stopped with the run.
+struct Sqlite {
+    stores: BTreeMap<String, (jadpo_std::sqlite::Tables, Vec<Migration>)>,
+    local: Mutex<Option<Result<Arc<crate::local_d1::LocalD1>, String>>>,
+    made: AtomicU64,
+}
+
+impl Sqlite {
+    /// A database of each store's, migrated, for one test: each store's
+    /// database name and URL.
+    fn databases(&self) -> Result<BTreeMap<String, (String, String)>, String> {
+        let local = {
+            let mut local = self.local.lock().map_err(|_| poisoned())?;
+            local
+                .get_or_insert_with(|| crate::local_d1::LocalD1::start(None).map(Arc::new))
+                .clone()?
+        };
+        let mut out = BTreeMap::new();
+        for (store, (tables, steps)) in &self.stores {
+            let name = format!(
+                "test-{}-{store}-{}",
+                std::process::id(),
+                self.made.fetch_add(1, Ordering::Relaxed)
+            );
+            let url = local.url(&name);
+            // Migrated on a thread of its own, since a test asks from
+            // inside its runtime.
+            let migrated = std::thread::scope(|scope| {
+                scope
+                    .spawn(|| -> Result<(), String> {
+                        let runtime = jadpo_host_native::Runtime::new()
+                            .map_err(|error| error.to_string())?;
+                        let database = jadpo_drivers::d1::D1::new(
+                            crate::local_d1::client(&url),
+                            tables.clone(),
+                        );
+                        runtime
+                            .block_on(jadpo_runtime::migrate(&database, steps))
+                            .map(|_| ())
+                            .map_err(|error| {
+                                format!("the test database for `{store}` wasn't migrated: {error:?}")
+                            })
+                    })
+                    .join()
+                    .map_err(|_| "migrating a test's D1 database panicked".to_string())?
+            });
+            migrated?;
+            out.insert(store.clone(), (name, url));
+        }
+        Ok(out)
+    }
 }
 
 impl std::fmt::Debug for TestDatabases {
@@ -395,7 +469,43 @@ impl TestDatabases {
                 changed: Condvar::new(),
             }),
             worker: Mutex::new(None),
+            sqlite: None,
         }
+    }
+
+    /// The same databases, the stores `d1` names on D1 with their tables
+    /// (chunk Q20): those take a database of their own on workerd's local
+    /// D1 for each test, and no PostgreSQL server starts for them.
+    pub fn with_d1(mut self, d1: BTreeMap<String, jadpo_std::sqlite::Tables>) -> TestDatabases {
+        let mut stores = BTreeMap::new();
+        // Before any test takes one, nothing else holds the shared part.
+        if let Some(shared) = Arc::get_mut(&mut self.shared) {
+            for (store, tables) in d1 {
+                if let Some(steps) = shared.steps.remove(&store) {
+                    stores.insert(store, (tables, steps));
+                }
+            }
+        }
+        if !stores.is_empty() {
+            self.sqlite = Some(Sqlite {
+                stores,
+                local: Mutex::new(None),
+                made: AtomicU64::new(0),
+            });
+        }
+        self
+    }
+
+    /// Whether `store` is on D1.
+    pub fn is_d1(&self, store: &str) -> bool {
+        self.sqlite
+            .as_ref()
+            .is_some_and(|sqlite| sqlite.stores.contains_key(store))
+    }
+
+    /// The tables of `store` on D1.
+    fn d1_tables(&self, store: &str) -> Option<&jadpo_std::sqlite::Tables> {
+        Some(&self.sqlite.as_ref()?.stores.get(store)?.0)
     }
 
     /// The databases for a run of `tests` tests that may use a store: no
@@ -422,6 +532,20 @@ impl TestDatabases {
     /// background where it can be. It waits, the first time, for the
     /// server and the templates.
     pub fn acquire(&self) -> Result<Copy, String> {
+        let mut copy = if self.shared.steps.is_empty() {
+            Copy {
+                stores: BTreeMap::new(),
+            }
+        } else {
+            self.acquire_postgres()?
+        };
+        if let Some(sqlite) = &self.sqlite {
+            copy.stores.extend(sqlite.databases()?);
+        }
+        Ok(copy)
+    }
+
+    fn acquire_postgres(&self) -> Result<Copy, String> {
         self.start_workers();
         let shared = &self.shared;
         let mut state = shared.state.lock().map_err(|_| poisoned())?;
@@ -445,9 +569,15 @@ impl TestDatabases {
     /// where its templates allow, otherwise dropped; unless the test
     /// failed and the run keeps failed tests' databases, when its names
     /// are given back to report.
-    pub fn release(&self, copy: Copy, failed: bool) -> Vec<String> {
+    pub fn release(&self, mut copy: Copy, failed: bool) -> Vec<String> {
         if failed && self.shared.keep_failed {
             return copy.names().collect();
+        }
+        // A test's D1 databases go with the local D1, at the end of the
+        // run.
+        copy.stores.retain(|store, _| !self.is_d1(store));
+        if copy.stores.is_empty() {
+            return Vec::new();
         }
         if let Ok(mut state) = self.shared.state.lock() {
             if state.reusable {
@@ -467,6 +597,9 @@ impl TestDatabases {
     /// be used is [`TestDatabases::unavailable`]'s; any other trouble is
     /// left for the tests that need a database to report.
     pub fn refused(&self) -> Option<(String, MigrateError)> {
+        if self.shared.steps.is_empty() {
+            return None;
+        }
         self.start_workers();
         let mut state = self.shared.state.lock().ok()?;
         while state.ready.is_none() {
@@ -480,6 +613,9 @@ impl TestDatabases {
     /// used, if it can't: `jadpo test` says so once, before any test runs,
     /// rather than every test faulting on it (chunk A13).
     pub fn unavailable(&self) -> Option<ServerError> {
+        if self.shared.steps.is_empty() {
+            return None;
+        }
         self.start_workers();
         let mut state = self.shared.state.lock().ok()?;
         while state.ready.is_none() {
@@ -942,10 +1078,13 @@ enum Held {
 }
 
 /// One of a test's stores: its own copy, whose statements are kept in the
-/// run's record when it keeps one (chunk 8.1c).
+/// run's record when it keeps one (chunk 8.1c); or its own database on
+/// the local D1 (chunk Q20).
 enum Store {
     Plain(jadpo_host_native::Postgres),
     Recorded(jadpo_runtime::record::Recorded<jadpo_host_native::Postgres>),
+    D1(jadpo_drivers::d1::D1),
+    RecordedD1(jadpo_runtime::record::Recorded<jadpo_drivers::d1::D1>),
 }
 
 impl Store {
@@ -953,14 +1092,18 @@ impl Store {
         match self {
             Store::Plain(database) => database,
             Store::Recorded(recorded) => recorded,
+            Store::D1(database) => database,
+            Store::RecordedD1(recorded) => recorded,
         }
     }
 
     /// The copy itself, whose statements no record keeps.
-    fn raw(&self) -> &jadpo_host_native::Postgres {
+    fn raw(&self) -> &dyn jadpo_runtime::Database {
         match self {
             Store::Plain(database) => database,
             Store::Recorded(recorded) => recorded.inner(),
+            Store::D1(database) => database,
+            Store::RecordedD1(recorded) => recorded.inner(),
         }
     }
 }
@@ -1013,7 +1156,7 @@ impl<'d> TestHost<'d> {
         };
         let mut rows =
             runtime.block_on(jadpo_runtime::test_run::all_rows(stores.iter().map(
-                |(name, store)| (name.as_str(), store.raw() as &dyn jadpo_runtime::Database),
+                |(name, store)| (name.as_str(), store.raw()),
             )));
         // The bytes its stores of files keep, after the rows (chunk B3).
         rows.extend(self.caught.files_kept());
@@ -1032,6 +1175,25 @@ impl<'d> TestHost<'d> {
             Ok(copy) => {
                 let mut stores = BTreeMap::new();
                 for (store, (_, url)) in &copy.stores {
+                    if let Some(tables) = self.databases.d1_tables(store) {
+                        let database = jadpo_drivers::d1::D1::new(
+                            crate::local_d1::client(url),
+                            tables.clone(),
+                        );
+                        stores.insert(
+                            store.clone(),
+                            match &self.record {
+                                Some(record) => Store::RecordedD1(
+                                    jadpo_runtime::record::Recorded::new(
+                                        database,
+                                        std::rc::Rc::clone(record),
+                                    ),
+                                ),
+                                None => Store::D1(database),
+                            },
+                        );
+                        continue;
+                    }
                     match jadpo_host_native::postgres(url) {
                         Ok(database) => {
                             let database = match &self.record {

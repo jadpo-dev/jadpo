@@ -589,12 +589,12 @@ fn finished(decide: &Decide<'_>, before: &Schema, after: &Schema, migration: &Mi
     let decide = |need: &Needed| decide.decided(need);
     match migration_sql(before, after, &decide) {
         Ok(sql) => {
-            migration
-                .sql
-                .as_ref()
-                .and_then(|s| s.as_ref().ok())
-                .map(String::as_str)
-                == Some(sql.to_document(&migration.name).as_str())
+            let (postgres, sqlite) = jadpo_graph::sqlite::files(after);
+            let holds = |document: &Option<Result<String, String>>, written: String| {
+                document.as_ref().and_then(|s| s.as_ref().ok()) == Some(&written)
+            };
+            (!postgres || holds(&migration.sql, sql.to_document(&migration.name)))
+                && (!sqlite || holds(&migration.sqlite, sql.to_sqlite_document(&migration.name)))
         }
         Err(_) => false,
     }
@@ -886,33 +886,46 @@ fn write(
 ) -> std::io::Result<Written> {
     std::fs::create_dir_all(folder)?;
     std::fs::write(folder.join("snapshot.json"), after.to_document())?;
-    std::fs::write(folder.join("postgres.sql"), sql.to_document(name))?;
-    let count = sql.count();
-    let summary = sql.summary().join(", ");
-    let mut files = vec![
-        (
-            "snapshot.json".to_string(),
-            "the whole schema at this point".to_string(),
-        ),
-        (
-            "postgres.sql".to_string(),
-            if count == 0 {
-                // Only what the application checks changed, such as a
-                // variant added: the snapshot records it, and the store
-                // has nothing to do.
-                "no statements: nothing in the database changes".to_string()
-            } else {
-                format!(
-                    "{count} {}: {summary}",
-                    if count == 1 {
-                        "statement"
-                    } else {
-                        "statements"
-                    }
-                )
-            },
-        ),
-    ];
+    let mut files = vec![(
+        "snapshot.json".to_string(),
+        "the whole schema at this point".to_string(),
+    )];
+    // `postgres.sql` unless every store is on D1, and `sqlite.sql`, written
+    // for SQLite, when any is (chunk Q20).
+    let (postgres, sqlite) = jadpo_graph::sqlite::files(after);
+    let described = |statements: &BTreeMap<String, Vec<jadpo_graph::migration::Statement>>| {
+        let count: usize = statements.values().map(Vec::len).sum();
+        let mut summary: Vec<&str> = Vec::new();
+        for statement in statements.values().flatten() {
+            if !summary.contains(&statement.does) {
+                summary.push(statement.does);
+            }
+        }
+        if count == 0 {
+            // Only what the application checks changed, such as a
+            // variant added: the snapshot records it, and the store has
+            // nothing to do.
+            "no statements: nothing in the database changes".to_string()
+        } else {
+            format!(
+                "{count} {}: {}",
+                if count == 1 {
+                    "statement"
+                } else {
+                    "statements"
+                },
+                summary.join(", ")
+            )
+        }
+    };
+    if postgres {
+        std::fs::write(folder.join("postgres.sql"), sql.to_document(name))?;
+        files.push(("postgres.sql".to_string(), described(&sql.stores)));
+    }
+    if sqlite {
+        std::fs::write(folder.join("sqlite.sql"), sql.to_sqlite_document(name))?;
+        files.push(("sqlite.sql".to_string(), described(&sql.sqlite)));
+    }
     let mut lines = BTreeMap::new();
     if !needed.is_empty() {
         let path = folder.join("changes.jadpo");
@@ -1578,16 +1591,60 @@ fn change_groups(
 
 // --- apply and status --------------------------------------------------------
 
+/// Where `apply` and `status` find a store's database: a PostgreSQL
+/// database at its address, or a D1 store's on this machine, workerd's
+/// local D1 kept under `.jadpo/d1/`, where `jadpo dev` and `jadpo test`
+/// run it too (chunk Q20).
+enum Where {
+    Postgres(Address),
+    LocalD1 {
+        folder: PathBuf,
+        tables: jadpo_std::sqlite::Tables,
+    },
+}
+
+impl Where {
+    /// Runs `work` on store `store`'s database.
+    fn with<T>(
+        &self,
+        store: &str,
+        work: impl FnOnce(&dyn jadpo_runtime::Database) -> T,
+    ) -> Result<T, jadpo_runtime::StoreError> {
+        match self {
+            Where::Postgres(address) => Ok(work(&address.open()?)),
+            Where::LocalD1 { folder, tables } => {
+                let local = jadpo_test::local_d1::LocalD1::start(Some(folder))
+                    .map_err(jadpo_runtime::StoreError::Fault)?;
+                Ok(work(&local.store(store, tables.clone())))
+            }
+        }
+    }
+}
+
+/// The local D1 database of store `store`, when it is kept in D1.
+fn local_d1(loaded: &Loaded, store: &str) -> Option<Where> {
+    let schema = jadpo_check::data::schema(&loaded.db, loaded.project);
+    let held = schema
+        .stores
+        .get(store)
+        .filter(|held| jadpo_graph::sqlite::is_sqlite(held))?;
+    Some(Where::LocalD1 {
+        folder: loaded.root.join(".jadpo").join("d1"),
+        tables: jadpo_graph::sqlite::tables(held),
+    })
+}
+
 /// The store `apply` and `status` run against, with its URL: `--url` if
 /// given, otherwise the address the store's connection reads from its
 /// setting (area 10), from the environment over `.env.local`, secured as
 /// its connection says either way (chunk 8.1n). `--store` picks the store
-/// when the project has several.
+/// when the project has several. A D1 store's is its local D1 database
+/// (chunk Q20).
 fn target(
     call: &Call,
     loaded: &Loaded,
     steps: &BTreeMap<String, Vec<jadpo_runtime::Migration>>,
-) -> Result<Option<(String, Address)>, Reply> {
+) -> Result<Option<(String, Where)>, Reply> {
     let url = call.value("--url");
     let store = match call.value("--store") {
         Some(store) => store.to_string(),
@@ -1607,11 +1664,23 @@ fn target(
             }
         },
     };
+    if let Some(local) = local_d1(loaded, &store) {
+        if url.is_some() {
+            return Err(Reply::failed(arguments(
+                format!("`{store}` is a D1 store, and `--url` names a PostgreSQL database"),
+                format!(
+                    "`{store}`'s connection has `driver: Driver.d1`; off Cloudflare its database is the local D1 kept under `.jadpo/d1/`, which `jadpo migrate` applies to without an address."
+                ),
+                "Leave out `--url`".to_string(),
+            )));
+        }
+        return Ok(Some((store, local)));
+    }
     if let Some(url) = url {
         let address = Address::of(call, loaded, &store, url.to_string())?;
-        return Ok(Some((store, address)));
+        return Ok(Some((store, Where::Postgres(address))));
     }
-    configured_url(call, loaded, store)
+    Ok(configured_url(call, loaded, store)?.map(|(store, address)| (store, Where::Postgres(address))))
 }
 
 /// The address the connection `store` reads from its setting, when a
@@ -1711,16 +1780,16 @@ fn apply(call: &Call) -> Reply {
     let latest = set.list.last().map(|migration| migration.name.clone());
     // The interpreter's values never cross threads, so the program is made
     // on the thread that runs it, with the stack its recursion needs.
+    let applying = store.clone();
     let ran = jadpo_interp::on_large_stack(move || {
         let program = prepared.map(jadpo_interp::Program::new);
         with_backfills(program.as_ref(), |backfills| {
             let runtime = jadpo_host_native::Runtime::new()
                 .map_err(|error| jadpo_runtime::StoreError::Fault(error.to_string()))?;
-            let database = url.open()?;
-            Ok(runtime.block_on(async {
+            url.with(&applying, |database| runtime.block_on(async {
                 let mut filled: Vec<Filled> = Vec::new();
                 let ran = jadpo_runtime::migrate_with(
-                    &database,
+                    database,
                     &migrations,
                     backfills,
                     &mut |progress| {
@@ -1982,13 +2051,13 @@ fn applied(
 
 /// Runs `work` against the database at `url`, on a runtime of its own.
 fn run<T>(
-    url: &Address,
+    at: &Where,
+    store: &str,
     work: impl for<'d> FnOnce(&'d dyn jadpo_runtime::Database) -> jadpo_runtime::LocalFuture<'d, T>,
 ) -> Result<T, jadpo_runtime::StoreError> {
     let runtime = jadpo_host_native::Runtime::new()
         .map_err(|error| jadpo_runtime::StoreError::Fault(error.to_string()))?;
-    let database = url.open()?;
-    Ok(runtime.block_on(work(&database)))
+    at.with(store, |database| runtime.block_on(work(database)))
 }
 
 /// What an extension a migration creates is for, as an error about it
@@ -2335,7 +2404,7 @@ fn status(call: &Call) -> Reply {
     if let Some((store, url)) = &target {
         let list = steps.get(store).map(Vec::as_slice).unwrap_or_default();
         let migrations = list.to_vec();
-        let standing = run(url, |database| {
+        let standing = run(url, store, |database| {
             Box::pin(async move { jadpo_runtime::standing(database, &migrations).await })
         });
         match standing {

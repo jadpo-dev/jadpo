@@ -69,6 +69,8 @@
 
 pub mod deployable;
 mod fetch;
+#[cfg(feature = "d1")]
+pub mod d1;
 mod hyperdrive;
 mod js;
 pub mod opening;
@@ -294,7 +296,7 @@ impl WorkersHost {
     pub fn supplies(&self) -> Supplies {
         let transport =
             WorkersTransport::counted(Rc::clone(&self.opening)).tracking(Rc::clone(&self.tasks));
-        Supplies::on(Target::Workers)
+        let supplies = Supplies::on(Target::Workers)
             .with_transport(Rc::new(transport))
             .with_fetch(Rc::new(WorkersFetch::counted(Rc::clone(&self.opening))))
             // The addresses customers register, only under the runtime's
@@ -305,7 +307,13 @@ impl WorkersHost {
             // through (chunk J5).
             .with_queues(Rc::new(queues::WorkersQueues {
                 env: self.env.clone(),
-            }))
+            }));
+        // Each D1 store's binding (chunk Q20).
+        #[cfg(feature = "d1")]
+        let supplies = supplies.with_d1(Rc::new(d1::WorkersD1 {
+            env: self.env.clone(),
+        }));
+        supplies
     }
 
     /// The invocation's places for connections being opened.
@@ -446,19 +454,10 @@ impl Host for WorkersHost {
         self.drivers().capability(connection)
     }
 
-    /// The PostgreSQL store the factory built, with the `postgres`
-    /// feature; none without it.
+    /// The store the factory built: PostgreSQL with the `postgres`
+    /// feature, D1 with the `d1` feature (chunk Q20).
     fn database(&self, store: &str) -> Option<&dyn Database> {
-        #[cfg(feature = "postgres")]
-        return self
-            .drivers()
-            .database(store)
-            .map(|store| store as &dyn Database);
-        #[cfg(not(feature = "postgres"))]
-        {
-            let _ = store;
-            None
-        }
+        self.drivers().store(store)
     }
 
     fn outbound(&self) -> Option<&dyn Outbound> {

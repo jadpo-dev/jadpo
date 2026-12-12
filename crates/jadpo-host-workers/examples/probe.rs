@@ -83,6 +83,8 @@ pub async fn fetch(
         }
         #[cfg(feature = "postgres")]
         "/postgres" => postgres(number("port")).await,
+        #[cfg(feature = "d1")]
+        "/d1" => d1(&env).await,
         "/unix" => match WorkersTransport::default()
             .connect(&Endpoint::Unix {
                 dir: "/tmp".to_string(),
@@ -831,4 +833,84 @@ async fn slot(host: &WorkersHost, url: &str, connection: &str) -> String {
     .await;
     drop(held);
     format!("waited:{waited} {}", short(&answer))
+}
+
+/// A D1 store through the Worker's binding (chunk Q20): `MAIN`, the
+/// binding `main`'s connection is given, a table made, a row written with
+/// a uuid and read back as one, and a second row with the same key refused
+/// as the conflict its primary key names.
+#[cfg(feature = "d1")]
+async fn d1(env: &JsValue) -> String {
+    use jadpo_drivers::factory::D1Databases;
+    use jadpo_runtime::{Database, SqlValue, StoreError};
+    use jadpo_std::SqlType;
+    use jadpo_std::sqlite::{Column, Constraint, Table, Tables};
+    let Some(client) = jadpo_host_workers::d1::WorkersD1::new(env.clone()).database("main") else {
+        return "no MAIN binding".to_string();
+    };
+    let column = |name: &str, ty: SqlType| Column {
+        name: name.to_string(),
+        ty,
+    };
+    let tables = Tables {
+        tables: vec![Table {
+            name: "note".to_string(),
+            columns: vec![
+                column("id", SqlType::Uuid),
+                column("body", SqlType::Text),
+                column("jadpo_version", SqlType::Int8),
+            ],
+            versioned: true,
+            unique: vec![Constraint {
+                name: "note_pkey".to_string(),
+                columns: vec!["id".to_string()],
+                table: None,
+            }],
+            references: Vec::new(),
+        }],
+    };
+    let store = jadpo_drivers::d1::D1::new(client, tables);
+    let id = SqlValue::Uuid([7; 16]);
+    let ran = async {
+        let mut made = store.begin().await?;
+        made.batch(
+            "CREATE TABLE IF NOT EXISTS \"note\" (\"id\" TEXT NOT NULL, \"body\" TEXT NOT NULL, \"jadpo_version\" INTEGER NOT NULL DEFAULT 1, CONSTRAINT \"note_pkey\" PRIMARY KEY (\"id\"))",
+        )
+        .await?;
+        made.commit().await?;
+        let mut written = store.begin().await?;
+        let changed = written
+            .execute(
+                "INSERT INTO \"note\" (\"id\", \"body\") VALUES ($1, $2)",
+                &[id.clone(), SqlValue::Text("first".into())],
+            )
+            .await?;
+        written.commit().await?;
+        let mut read = store.begin().await?;
+        let rows = read
+            .query(
+                "SELECT \"id\", \"body\", \"xmin\" FROM \"note\" WHERE \"id\" = $1",
+                &[id.clone()],
+            )
+            .await?;
+        read.commit().await?;
+        let mut again = store.begin().await?;
+        let refused = again
+            .execute(
+                "INSERT INTO \"note\" (\"id\", \"body\") VALUES ($1, $2)",
+                &[id.clone(), SqlValue::Text("second".into())],
+            )
+            .await;
+        Ok::<_, StoreError>((changed, rows, refused))
+    };
+    match ran.await {
+        Ok((changed, rows, refused)) => format!(
+            "changed={changed} rows={rows:?} again={}",
+            match refused {
+                Err(StoreError::Conflict { constraint }) => format!("conflict:{constraint}"),
+                other => format!("{other:?}"),
+            }
+        ),
+        Err(error) => format!("failed: {error:?}"),
+    }
 }

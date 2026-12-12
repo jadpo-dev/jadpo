@@ -93,6 +93,25 @@ pub fn read(stored: Stored, ty: Option<SqlType>) -> Result<SqlValue, String> {
         (Stored::Integer(n), Some(SqlType::Float8)) => SqlValue::Float8((n as f64).to_bits()),
         (Stored::Real(f), Some(SqlType::Float8) | None) => SqlValue::Float8(f.to_bits()),
         (Stored::Real(f), Some(SqlType::Numeric)) => SqlValue::Numeric(f.to_string()),
+        (Stored::Text(text), Some(SqlType::Array(inner))) => {
+            let items: Vec<serde_json::Value> =
+                serde_json::from_str(&text).map_err(|_| wrong("text that isn't a JSON array"))?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let stored = match item {
+                    serde_json::Value::Null => Stored::Null,
+                    serde_json::Value::Bool(b) => Stored::Integer(i64::from(b)),
+                    serde_json::Value::Number(n) => match n.as_i64() {
+                        Some(n) => Stored::Integer(n),
+                        None => Stored::Real(n.as_f64().unwrap_or(0.0)),
+                    },
+                    serde_json::Value::String(text) => Stored::Text(text),
+                    other => Stored::Text(other.to_string()),
+                };
+                out.push(read(stored, Some(*inner))?);
+            }
+            SqlValue::Array(*inner, out)
+        }
         (Stored::Text(text), Some(ty)) => match ty {
             SqlType::Text => SqlValue::Text(text),
             SqlType::Json => SqlValue::Json(text),
@@ -229,6 +248,16 @@ fn parse_time(text: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_array_is_read_back_from_its_json() {
+        let scopes = SqlValue::Array(
+            SqlType::Text,
+            vec![SqlValue::Text("read".into()), SqlValue::Text("write".into())],
+        );
+        let stored = bind(&scopes).unwrap();
+        assert_eq!(read(stored, Some(SqlType::Text.array())).unwrap(), scopes);
+    }
 
     #[test]
     fn an_instant_is_utc_text_to_the_millisecond() {

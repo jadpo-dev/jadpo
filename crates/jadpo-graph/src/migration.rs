@@ -1002,6 +1002,9 @@ fn table_in<'s>(schema: &'s Schema, store: &str, table: &str) -> Option<&'s Tabl
 pub struct Sql {
     /// Each store's statements, in the order they run.
     pub stores: BTreeMap<String, Vec<Statement>>,
+    /// Each D1 store's statements, written for SQLite, its `sqlite.sql`
+    /// (chunk Q20).
+    pub sqlite: BTreeMap<String, Vec<Statement>>,
 }
 
 /// One statement and what it does, in words: `add column`.
@@ -1014,33 +1017,44 @@ pub struct Statement {
 impl Sql {
     /// The `postgres.sql` document.
     pub fn to_document(&self, name: &str) -> String {
-        let mut out = format!(
-            "-- {name}: written by `jadpo migrate new` from the snapshots; never edit it by hand.\n"
-        );
-        for (store, statements) in &self.stores {
-            out.push_str(&format!("\n-- store: {store}\n"));
-            for statement in statements {
-                out.push_str(&statement.sql);
-                out.push_str(";\n");
-            }
-        }
-        out
+        document(name, &self.stores)
+    }
+
+    /// The `sqlite.sql` document, for the D1 stores (chunk Q20).
+    pub fn to_sqlite_document(&self, name: &str) -> String {
+        document(name, &self.sqlite)
     }
 
     pub fn count(&self) -> usize {
-        self.stores.values().map(Vec::len).sum()
+        self.stores.values().chain(self.sqlite.values()).map(Vec::len).sum()
     }
 
     /// What its statements do, each kind once, in order of first use.
     pub fn summary(&self) -> Vec<&'static str> {
         let mut out: Vec<&'static str> = Vec::new();
-        for statement in self.stores.values().flatten() {
+        for statement in self.stores.values().chain(self.sqlite.values()).flatten() {
             if !out.contains(&statement.does) {
                 out.push(statement.does);
             }
         }
         out
     }
+}
+
+/// A migration's SQL document: each store's section, opened by `-- store:
+/// <name>`.
+fn document(name: &str, stores: &BTreeMap<String, Vec<Statement>>) -> String {
+    let mut out = format!(
+        "-- {name}: written by `jadpo migrate new` from the snapshots; never edit it by hand.\n"
+    );
+    for (store, statements) in stores {
+        out.push_str(&format!("\n-- store: {store}\n"));
+        for statement in statements {
+            out.push_str(&statement.sql);
+            out.push_str(";\n");
+        }
+    }
+    out
 }
 
 /// A store's section of a `postgres.sql`, as `migrate apply` runs it.
@@ -1085,6 +1099,11 @@ pub fn migration_sql(
     after: &Schema,
     decided: &dyn Fn(&Needed) -> Option<Decided>,
 ) -> Result<Sql, Vec<Refusal>> {
+    // A store on D1 takes SQL written for SQLite, its `sqlite.sql`
+    // (chunk Q20).
+    let sqlite = crate::sqlite::migration_sql(before, after);
+    let before = &crate::sqlite::stores_on(before, false);
+    let after = &crate::sqlite::stores_on(after, false);
     let all = changes(before, after);
     let needed = decisions_needed(before, after);
     // Each decision worked out once: a computed backfill's is a body
@@ -1949,6 +1968,10 @@ pub fn migration_sql(
         if !statements.is_empty() {
             out.stores.insert(store, statements);
         }
+    }
+    match sqlite {
+        Ok(sqlite) => out.sqlite = sqlite.stores,
+        Err(refused) => return Err(refused),
     }
     Ok(out)
 }

@@ -73,6 +73,9 @@ pub const MAIN: &str = "main";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConnectionKind {
     Postgres,
+    /// Cloudflare's D1, SQLite, `Driver.d1` (area 5, "Actions on D1";
+    /// chunk Q20): a database, as PostgreSQL is.
+    D1,
     Redis,
     /// A cache in each server's own memory, `Driver.memory` (area 16;
     /// chunk Q9).
@@ -103,6 +106,14 @@ pub enum ConnectionKind {
     Other,
 }
 
+impl ConnectionKind {
+    /// Whether it is a database, which keeps entities in tables and the
+    /// runtime's own records: PostgreSQL, or D1 (chunk Q20).
+    pub fn is_database(self) -> bool {
+        matches!(self, ConnectionKind::Postgres | ConnectionKind::D1)
+    }
+}
+
 /// The connections `application { connections: { } }` declares, and
 /// whether `main` on PostgreSQL is implied because none of them is a
 /// database (area 5, "Stores").
@@ -123,12 +134,12 @@ impl Connections {
             .map(|(_, kind)| *kind)
     }
 
-    /// The PostgreSQL stores, by name.
+    /// The databases, PostgreSQL or D1, by name.
     pub fn databases(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .declared
             .iter()
-            .filter(|(_, kind)| *kind == ConnectionKind::Postgres)
+            .filter(|(_, kind)| kind.is_database())
             .map(|(name, _)| name.clone())
             .collect();
         if self.implied_main {
@@ -180,9 +191,7 @@ pub fn connections(db: &dyn Db, project: Project) -> Connections {
             }
         }
     }
-    let implied_main = !declared
-        .iter()
-        .any(|(_, kind)| *kind == ConnectionKind::Postgres);
+    let implied_main = !declared.iter().any(|(_, kind)| kind.is_database());
     Connections {
         declared,
         implied_main,
@@ -277,6 +286,7 @@ pub(crate) fn connection_kind(list: Option<ast::MemberList>) -> ConnectionKind {
                 return match names.as_slice() {
                     [host, variant] if host == Driver::NAME => match Driver::from_name(variant) {
                         Some(Driver::Postgres) => ConnectionKind::Postgres,
+                        Some(Driver::D1) => ConnectionKind::D1,
                         Some(Driver::Redis) => ConnectionKind::Redis,
                         Some(Driver::Memory) => ConnectionKind::Memory,
                         Some(Driver::Disk | Driver::S3) => ConnectionKind::Files,
@@ -1802,7 +1812,11 @@ impl Reader<'_> {
     ) -> Option<String> {
         let databases = self.connections.databases();
         let Some((name, span)) = store else {
-            if self.connections.kind(MAIN) == Some(ConnectionKind::Postgres) {
+            if self
+                .connections
+                .kind(MAIN)
+                .is_some_and(ConnectionKind::is_database)
+            {
                 return Some(MAIN.to_string());
             }
             self.out.push(
@@ -1823,7 +1837,7 @@ impl Reader<'_> {
             return None;
         };
         match self.connections.kind(&name) {
-            Some(ConnectionKind::Postgres) => Some(name),
+            Some(ConnectionKind::Postgres | ConnectionKind::D1) => Some(name),
             // A vector needs pgvector, which only PostgreSQL has (area 21,
             // "Without pgvector"): said before Redis entities' own gap,
             // since it stays when they are built.
@@ -3807,7 +3821,9 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
     let cancelling = crate::types::cancelling(db, project);
     for action in emitting.keys().chain(cancelling.iter()) {
         if let Some(store) = crate::events::outbox_store(db, project, action)
-            && databases.kind(&store) == Some(ConnectionKind::Postgres)
+            && databases
+                .kind(&store)
+                .is_some_and(ConnectionKind::is_database)
         {
             schema
                 .stores
@@ -4069,7 +4085,7 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
     }
     // The erasure log goes in the database `privacy: { erasure_log: }`
     // names, which may hold no entity (area 15; chunk P4c).
-    if let Some((store, crate::data::ConnectionKind::Postgres)) =
+    if let Some((store, crate::data::ConnectionKind::Postgres | crate::data::ConnectionKind::D1)) =
         &crate::privacy::privacy(db, project).log
     {
         schema
@@ -4138,6 +4154,13 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             system::HOUSEKEEPING.table.to_string(),
             columns::system_table(&system::HOUSEKEEPING),
         );
+    }
+    // A store on D1 is SQLite, whose migrations are written for it
+    // (chunk Q20).
+    for (name, store) in &mut schema.stores {
+        if databases.kind(name) == Some(ConnectionKind::D1) {
+            store.driver = Driver::D1.name().to_string();
+        }
     }
     Arc::new(schema)
 }

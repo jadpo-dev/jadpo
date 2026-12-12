@@ -1,0 +1,256 @@
+//! workerd's local D1 (area 5, "Actions on D1"; chunk Q20): off
+//! Cloudflare, a D1 store runs here, on the workerd Jadpo pins in
+//! `tools/fixtures/workers/` ([`crate::workerd_install`]), so a developer's
+//! machine, a test and a Worker under workerd run the same SQLite D1 does,
+//! with nothing else installed.
+//!
+//! [`LocalD1::start`] serves every database at
+//! `http://127.0.0.1:<port>/<database>`, each a SQLite-backed Durable
+//! Object answering what D1's own binding posts (`local_d1.mjs`), kept in
+//! a folder, or in memory for a test. [`LocalD1::url`] is the address the
+//! D1 driver's HTTP client posts to ([`jadpo_drivers::d1::Http`]).
+//! [`services`] are the same services in another workerd configuration,
+//! for a Worker whose D1 binding reaches them.
+
+use std::fs;
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// The Durable Object every database is, and the entry that routes to it.
+pub const MODULE: &str = include_str!("local_d1.mjs");
+
+/// The module's file name in a configuration.
+pub const MODULE_NAME: &str = "jadpo-local-d1.mjs";
+
+/// The service holding every database, in a configuration [`services`]
+/// writes.
+pub const SERVICE: &str = "jadpo-d1";
+
+/// workerd serving local D1 databases, stopped when dropped.
+pub struct LocalD1 {
+    child: Child,
+    port: u16,
+    folder: PathBuf,
+    /// Whether `folder` is its own, removed when it stops.
+    own: bool,
+}
+
+impl std::fmt::Debug for LocalD1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalD1").field("port", &self.port).finish()
+    }
+}
+
+/// The services and the Worker a workerd configuration needs for local D1
+/// databases, kept at `keep` (a folder) or in memory (`None`): a service
+/// named [`SERVICE`] serving every database at `/<database>`, and, for
+/// each of `bindings` (a binding's name and its database's), a service
+/// named `jadpo-d1-<binding>` a Worker's wrapped D1 binding reaches it
+/// through. `MODULE_NAME` must be written beside the configuration.
+pub fn services(keep: Option<&Path>, bindings: &[(String, String)]) -> (String, String) {
+    let storage = match keep {
+        Some(folder) => {
+            let path = folder.display().to_string().replace('"', "\\\"");
+            (
+                format!("    (name = \"{SERVICE}-disk\", disk = (path = \"{path}\", writable = true)),\n"),
+                format!("durableObjectStorage = (localDisk = \"{SERVICE}-disk\"),"),
+            )
+        }
+        None => (String::new(), "durableObjectStorage = (inMemory = void),".to_string()),
+    };
+    let date = jadpo_codegen::workers::COMPATIBILITY_DATE;
+    let mut services = format!(
+        "    (name = \"{SERVICE}\", worker = (\n\
+         \x20     modules = [(name = \"{MODULE_NAME}\", esModule = embed \"{MODULE_NAME}\")],\n\
+         \x20     compatibilityDate = \"{date}\",\n\
+         \x20     durableObjectNamespaces = [(className = \"Database\", uniqueKey = \"jadpo-local-d1\", enableSql = true)],\n\
+         \x20     {}\n\
+         \x20     bindings = [(name = \"DATABASES\", durableObjectNamespace = \"Database\")],\n\
+         \x20   )),\n{}",
+        storage.1, storage.0
+    );
+    for (binding, database) in bindings {
+        services.push_str(&format!(
+            "    (name = \"{SERVICE}-{binding}\", worker = (\n\
+             \x20     modules = [(name = \"{MODULE_NAME}\", esModule = embed \"{MODULE_NAME}\")],\n\
+             \x20     compatibilityDate = \"{date}\",\n\
+             \x20     bindings = [\n\
+             \x20       (name = \"DATABASE\", text = \"{database}\"),\n\
+             \x20       (name = \"DATABASES\", durableObjectNamespace = (className = \"Database\", serviceName = \"{SERVICE}\")),\n\
+             \x20     ],\n\
+             \x20   )),\n"
+        ));
+    }
+    let binding = |name: &str| {
+        format!(
+            "(name = \"{name}\", wrapped = (moduleName = \"cloudflare-internal:d1-api\", innerBindings = [(name = \"fetcher\", service = \"{SERVICE}-{name}\")]))"
+        )
+    };
+    let wrapped = bindings
+        .iter()
+        .map(|(name, _)| binding(name))
+        .collect::<Vec<_>>()
+        .join(",\n      ");
+    (services, wrapped)
+}
+
+impl LocalD1 {
+    /// Serves local D1 databases kept in `keep`, or in memory when `None`.
+    pub fn start(keep: Option<&Path>) -> Result<LocalD1, String> {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .map_err(|error| format!("no port for the local D1: {error}"))?
+            .port();
+        let folder = match keep {
+            Some(folder) => folder.join(".workerd"),
+            None => std::env::temp_dir().join(format!(
+                "jadpo-local-d1-{}-{port}",
+                std::process::id()
+            )),
+        };
+        fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+        if let Some(keep) = keep {
+            fs::create_dir_all(keep).map_err(|error| format!("{}: {error}", keep.display()))?;
+        }
+        let (services, _) = services(keep, &[]);
+        fs::write(folder.join(MODULE_NAME), MODULE).map_err(|error| error.to_string())?;
+        fs::write(
+            folder.join("config.capnp"),
+            format!(
+                "# The local D1, written by Jadpo.\n\
+                 using Workerd = import \"/workerd/workerd.capnp\";\n\n\
+                 const config :Workerd.Config = (\n\
+                 \x20 services = [\n{services}  ],\n\
+                 \x20 sockets = [(name = \"http\", address = \"127.0.0.1:{port}\", http = (), service = \"{SERVICE}\")],\n\
+                 );\n"
+            ),
+        )
+        .map_err(|error| format!("the local D1's configuration wasn't written: {error}"))?;
+        let log = fs::File::create(folder.join("workerd.log")).map_err(|error| error.to_string())?;
+        let child = Command::new(crate::workerd_install::workerd()?)
+            .args(["serve", "config.capnp", "--experimental"])
+            .current_dir(&folder)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().map_err(|error| error.to_string())?)
+            .stderr(log)
+            .spawn()
+            .map_err(|error| format!("workerd didn't start: {error}"))?;
+        let mut local = LocalD1 {
+            child,
+            port,
+            folder,
+            own: keep.is_none(),
+        };
+        let until = Instant::now() + Duration::from_secs(60);
+        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+            if let Ok(Some(status)) = local.child.try_wait() {
+                return Err(format!("the local D1 ended ({status}):\n{}", local.log()));
+            }
+            if Instant::now() > until {
+                return Err(format!(
+                    "the local D1 didn't listen within a minute:\n{}",
+                    local.log()
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(local)
+    }
+
+    /// Where database `database` is: `http://127.0.0.1:<port>/<database>`.
+    pub fn url(&self, database: &str) -> String {
+        format!("http://127.0.0.1:{}/{database}", self.port)
+    }
+
+    /// What workerd has logged.
+    pub fn log(&self) -> String {
+        fs::read_to_string(self.folder.join("workerd.log")).unwrap_or_default()
+    }
+
+    /// The D1 store `database`, its `tables` the plan's, over HTTP.
+    pub fn store(&self, database: &str, tables: jadpo_std::sqlite::Tables) -> jadpo_drivers::d1::D1 {
+        jadpo_drivers::d1::D1::new(client(&self.url(database)), tables)
+    }
+
+    /// Every database it serves, for the driver factory: each D1
+    /// connection's the database named after it, as `jadpo dev` and
+    /// `jadpo migrate` keep them.
+    pub fn databases(&self) -> Databases {
+        Databases {
+            base: format!("http://127.0.0.1:{}", self.port),
+        }
+    }
+}
+
+/// The databases a [`LocalD1`] serves, each D1 connection's named after
+/// it: what `jadpo dev` gives the driver factory ([`LocalD1::databases`]).
+#[derive(Clone, Debug)]
+pub struct Databases {
+    base: String,
+}
+
+impl jadpo_drivers::factory::D1Databases for Databases {
+    fn database(&self, connection: &str) -> Option<Rc<dyn jadpo_drivers::d1::Client>> {
+        Some(client(&format!("{}/{connection}", self.base)))
+    }
+}
+
+/// The D1 database at `url` over this machine's HTTP.
+pub fn client(url: &str) -> Rc<dyn jadpo_drivers::d1::Client> {
+    Rc::new(jadpo_drivers::d1::Http::new(
+        Rc::new(jadpo_host_native::fetch::NativeFetch::new()),
+        url,
+    ))
+}
+
+impl Drop for LocalD1 {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if self.own {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jadpo_runtime::{Database, SqlValue};
+
+    #[test]
+    fn a_local_d1_database_runs_sqlite_d1_s_way() {
+        let local = LocalD1::start(None).unwrap_or_else(|why| panic!("{why}"));
+        let runtime = jadpo_host_native::Runtime::new().expect("a runtime");
+        let store = local.store("one", jadpo_std::sqlite::Tables::default());
+        runtime.block_on(async {
+            let mut transaction = store.begin().await.expect("begun");
+            transaction
+                .batch("CREATE TABLE \"t\" (\"a\" INTEGER NOT NULL, \"b\" TEXT, CONSTRAINT \"t_pkey\" PRIMARY KEY (\"a\"))")
+                .await
+                .expect("created");
+            transaction.commit().await.expect("committed");
+            let mut transaction = store.begin().await.expect("begun");
+            let changed = transaction
+                .execute(
+                    "INSERT INTO \"t\" (\"a\", \"b\") VALUES ($1, $2)",
+                    &[SqlValue::Int8(1), SqlValue::Text("x".into())],
+                )
+                .await
+                .expect("inserted");
+            assert_eq!(changed, 1);
+            let rows = transaction
+                .query("SELECT \"a\", \"b\" FROM \"t\" WHERE \"a\" = $1", &[SqlValue::Int8(1)])
+                .await
+                .expect("read");
+            assert_eq!(rows, vec![vec![SqlValue::Int8(1), SqlValue::Text("x".into())]]);
+            // Another database is another SQLite file.
+            let other = local.store("two", jadpo_std::sqlite::Tables::default());
+            let mut transaction = other.begin().await.expect("begun");
+            assert!(transaction.query("SELECT \"a\" FROM \"t\"", &[]).await.is_err());
+        });
+    }
+}

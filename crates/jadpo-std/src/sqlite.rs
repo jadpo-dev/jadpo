@@ -181,8 +181,11 @@ pub fn column_type(sql_type: &str) -> Option<SqlType> {
         .unwrap_or(sql_type)
         .trim()
         .to_ascii_lowercase();
-    if base.ends_with("[]") {
-        return None;
+    if let Some(element) = base.strip_suffix("[]") {
+        return match column_type(element)? {
+            SqlType::Float8 => None,
+            element => Some(element.array()),
+        };
     }
     Some(match base.as_str() {
         "uuid" => SqlType::Uuid,

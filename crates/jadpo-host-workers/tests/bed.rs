@@ -85,6 +85,13 @@ impl Bed {
             .expect("wasm-bindgen binds the probe");
         std::fs::write(dir.join("worker.mjs"), SHIM).expect("the shim");
         std::fs::write(dir.join("authority.pem"), &trusted.root_pem).expect("the authority");
+        // The local D1 the `MAIN` binding reaches, as `jadpo test` runs one
+        // (chunk Q20).
+        std::fs::write(
+            dir.join("local-d1.mjs"),
+            include_str!("../../jadpo-test/src/local_d1.mjs"),
+        )
+        .expect("the local D1");
         std::fs::copy(
             root.join("tools/fixtures/workers")
                 .join("ratelimit-binding.mjs"),
@@ -97,7 +104,7 @@ impl Bed {
         let log = dir.join("workerd.log");
         let out = std::fs::File::create(&log).expect("workerd's log");
         let child = Command::new(workerd())
-            .args(["serve", "config.capnp"])
+            .args(["serve", "config.capnp", "--experimental"])
             .current_dir(&dir)
             .stdin(Stdio::null())
             .stdout(out.try_clone().expect("the log"))
@@ -162,7 +169,8 @@ impl Bed {
 /// `echo`, as a database's would be its server, and three stand-ins for
 /// Cloudflare's rate-limiting binding (tools/fixtures/workers/ratelimit-binding.mjs):
 /// one allowing a request a minute, one that throws, and one that never
-/// answers (chunk 8.4b).
+/// answers (chunk 8.4b); and a D1 binding, `MAIN`, to a local D1 database
+/// kept in memory (chunk Q20).
 fn config(port: u16, https: u16, echo: u16) -> String {
     format!(
         r#"using Workerd = import "/workerd/workerd.capnp";
@@ -175,6 +183,21 @@ const config :Workerd.Config = (
       tlsOptions = (trustedCertificates = [embed "authority.pem"]),
     )),
     (name = "pooled", external = (address = "127.0.0.1:{echo}", tcp = ())),
+    (name = "jadpo-d1", worker = (
+      modules = [(name = "local-d1.mjs", esModule = embed "local-d1.mjs")],
+      compatibilityDate = "2026-09-01",
+      durableObjectNamespaces = [(className = "Database", uniqueKey = "jadpo-local-d1", enableSql = true)],
+      durableObjectStorage = (inMemory = void),
+      bindings = [(name = "DATABASES", durableObjectNamespace = "Database")],
+    )),
+    (name = "jadpo-d1-MAIN", worker = (
+      modules = [(name = "local-d1.mjs", esModule = embed "local-d1.mjs")],
+      compatibilityDate = "2026-09-01",
+      bindings = [
+        (name = "DATABASE", text = "probe-main"),
+        (name = "DATABASES", durableObjectNamespace = (className = "Database", serviceName = "jadpo-d1")),
+      ],
+    )),
   ],
   sockets = [(name = "http", address = "127.0.0.1:{port}", http = (), service = "probe")],
   extensions = [(modules = [
@@ -213,6 +236,9 @@ const probe :Workerd.Worker = (
       (name = "period", json = "60"),
       (name = "hang", json = "true"),
     ])),
+    (name = "MAIN", wrapped = (moduleName = "cloudflare-internal:d1-api", innerBindings = [
+      (name = "fetcher", service = "jadpo-d1-MAIN"),
+    ])),
   ],
   globalOutbound = "internet",
 );
@@ -250,7 +276,7 @@ fn probe(root: &Path) -> PathBuf {
             "--example",
             "probe",
             "--features",
-            "test-outbound,postgres",
+            "test-outbound,postgres,d1",
             "--message-format=json-render-diagnostics",
         ])
         .output()
