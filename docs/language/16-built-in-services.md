@@ -2943,7 +2943,7 @@ whatever its caller sends, so a caller can't choose which trace a request
 joins or make two requests share an id. What a caller sends about its own
 trace is kept beside them:
 
-- **A trusted caller's `traceparent` is continued.** `trusted_callers:`
+- **A trusted caller's `traceparent` is continued.** `trusted_apps:`
   lists the services, by their `subject:` as text
   ([Services](08-identity.md#services)), that are other apps of the same
   installation. A request one of them signs in with its key, or the token
@@ -2977,7 +2977,7 @@ use accounts/types { ServiceStatus }
 
 application {
     telemetry: {
-        trusted_callers: ["orders", "billing"]
+        trusted_apps: ["orders", "billing"]
     }
 }
 
@@ -3095,7 +3095,7 @@ routes Me {
 
 Here a request the `orders` app signs in with its key continues the trace
 it names; a partner's, signed in as another service, is linked. With no
-`trusted_callers:`, and with no `telemetry:` section, every caller's
+`trusted_apps:`, and with no `telemetry:` section, every caller's
 trace is linked.
 
 Every one of these headers is the caller's word, so each is read only
@@ -3110,12 +3110,12 @@ stored; the request is answered as if it hadn't been sent.
 
 #### Jadpo's own calls to the apps it trusts
 
-A connection's name in `trusted_callers:` marks another app of the
-installation too, the one that connection calls. Each call through it
-sends `traceparent`, naming the call's own span, so the app it calls
-continues the trace beneath it once it trusts the caller in turn. One
-list says both: which apps' calls this app continues, and which apps it
-calls with its trace.
+A connection's name in `trusted_apps:` marks another app of the
+installation too, the one that connection calls or publishes to. Each
+call through it sends `traceparent`, naming the call's own span, so the
+app it calls continues the trace beneath it once it trusts the caller in
+turn. One list says both: which apps' calls this app continues, and which
+apps it calls with its trace.
 
 Here the `orders` app calls the app above, `invoicing`, through a
 package made from its API ([Packages from other Jadpo apps](11-integrations.md#packages-from-other-jadpo-apps)),
@@ -3134,7 +3134,7 @@ application {
         }
     }
     telemetry: {
-        trusted_callers: ["invoicing"]
+        trusted_apps: ["invoicing"]
     }
 }
 ```
@@ -3292,7 +3292,7 @@ package Invoicing.v1 version 1.0.0 app ../invoicing digest sha256:be8c519edc8899
 ```
 
 - **Only to an app you trust.** A provider's connection isn't named in
-  `trusted_callers:`, so a call to Stripe carries no trace context, and
+  `trusted_apps:`, so a call to Stripe carries no trace context, and
   a model's call through `ai` never does. Its span is recorded as every
   call's is, with its timing, status, failure and the provider's request
   ID, but nothing about your trace leaves.
@@ -3301,11 +3301,22 @@ package Invoicing.v1 version 1.0.0 app ../invoicing digest sha256:be8c519edc8899
   call's span in the trace of the work that made it: the request's own,
   which continues its caller's only when that caller is trusted, or a
   subscriber's or a schedule's run.
+- **Published events by the same rule.** An event published through a
+  connection `trusted_apps:` names
+  ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward))
+  goes with `traceparent` naming its delivery's span: a webhook's header,
+  or a queue message's `traceparent` member. Any other destination, and
+  every address a customer registers for [outgoing
+  webhooks](#outgoing-webhooks), is sent the event with no trace context,
+  and its delivery is still a span of the event's trace.
 
-A name in `trusted_callers:` is a service's `subject:` or a connection's
-name. In an app no service signs in to, each must name a connection; one
-that names neither, or anything but text in the list, is
+A name in `trusted_apps:` is a service's `subject:` or the name of a
+connection a call or `publishing:` goes through. In an app no service
+signs in to, each must name a connection; one that names neither, or
+anything but text in the list, is
 [`telemetry.settings_invalid`](../errors/telemetry.settings_invalid.md).
+So is `trusted_callers:`, the list's old name, and the error renames it
+`trusted_apps:`.
 
 ### Custom metrics
 
@@ -7333,9 +7344,12 @@ test "a stall's address is registered and hears of its orders" {
   ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)):
   a `POST` of `{"id": "…", "type": "order.placed", "data": {…}}`, signed
   as Standard Webhooks signs, with `webhook-id` the event's id,
-  `webhook-timestamp` the time it is sent, `webhook-signature` under the
-  address's own secret, and `traceparent`. A Jadpo app receives it with
-  `SignatureScheme.standard_webhooks` and the secret it was given.
+  `webhook-timestamp` the time it is sent and `webhook-signature` under
+  the address's own secret. It carries no `traceparent`, since a
+  customer's address is never another app of the installation
+  ([Jadpo's own calls to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts)).
+  A Jadpo app receives it with `SignatureScheme.standard_webhooks` and
+  the secret it was given.
 - **Delivered to each address.** Each event's delivery reads the
   addresses its record has as it is tried, and posts to each in turn, at
   least once, tried as a subscriber's is: 10 attempts within 24 hours. An
@@ -9022,7 +9036,7 @@ The errors this page describes are built with the feature they belong to.
 | Bot protection | Built: the `bot_check` capability through a package's `provides/bot_check.jadpo`, its score against the connection's threshold included; `application { bot_check: }`, a route's `bot_check: true`, and Jadpo's own magic-link and data requests, checked from `X-Bot-Check` before anything runs, within the deadline; `bot_check_failed`; failing closed, or letting requests through with `pass_when_unreachable: true` and its acceptance, listed in the approval report; the local driver in `jadpo dev` and tests, with `fakes: { bot_check: }`, interpreted and compiled ([Bot protection](#bot-protection)). Jadpo's packages for Cloudflare Turnstile (`Turnstile.v0`), hCaptcha (`Hcaptcha.v1`) and Google reCAPTCHA (`Recaptcha.v1`), each sending its secret in the request body through `CredentialScheme.form_field` and passing `bot_check`'s conformance suite ([Jadpo's bot-check packages](#jadpos-bot-check-packages)). |
 | The bot-check packages on the registry | Not built yet: `@jadpo/turnstile`, `@jadpo/hcaptcha` and `@jadpo/recaptcha`; the three packages are held with Jadpo's tests, which run them against a server of their own, until each has a repository of its own under jadpo-dev, as Jadpo's other packages have. |
 | Outgoing webhooks | Built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on each entity whose `webhooks:` lists them, the records of any number of entities each receiving only their own events, each address with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). |
-| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, and from a Worker's cron, which tests run under workerd; schedule runs and deliveries as spans of their own, with their durations, failures and lateness, the tick's metrics of skipped ticks, the queue of deliveries waiting and unfinished records, and the alerts' log events, natively and from a Worker; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). A `traceparent` on each call through a connection `trusted_callers:` names, naming the call's span, so one Jadpo app's request continues as one trace through another that trusts it, and none to any other provider ([Jadpo's own calls to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts)). Not built yet: telemetry in the developer console. |
+| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, and from a Worker's cron, which tests run under workerd; schedule runs and deliveries as spans of their own, with their durations, failures and lateness, the tick's metrics of skipped ticks, the queue of deliveries waiting and unfinished records, and the alerts' log events, natively and from a Worker; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_apps:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). A `traceparent` on each call and each published event through a connection `trusted_apps:` names, naming the call's or the delivery's span, so one Jadpo app's request continues as one trace through another that trusts it, and none to any other provider, publishing destination or customer's address; `trusted_callers:`, the list's old name, refused with the edit to the new one ([Jadpo's own calls to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts)). Not built yet: telemetry in the developer console. |
 | Path IDs | Built: each request a route or a webhook answers carries its `path` and `path_key`, on its root span, its duration's metric, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)); path coverage and production path counts in `jadpo test`, and production counts and query cost in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |
 | Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through the command line's JSON. |
 
