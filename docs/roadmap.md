@@ -201,6 +201,60 @@ Not scheduled: a way to write a query the language can't express. Richard
 will work through it and other solutions later; don't design or build one
 until then.
 
+## What building an app on 0.7.0 found
+
+Richard, 2026-12-12: gaps found while building an offline-first app with
+web, iOS, Android and desktop clients. Taken in this order, before the
+chunks below.
+
+- [ ] **F5 Two small fixes** `sonnet · high`: a sign-in send limit
+  (area 8, the magic-link table's `resend_after:` and `codes_per_hour:`)
+  follows `jadpo test`'s clock (area 13, "Controlling time"), so a test
+  that signs in twice advances the clock instead of waiting; and `order:`
+  by a `Uuid` is allowed, as `query.order_field` and area 6, "Order and
+  pages", already say (`<` and `>` on a `Uuid` stay refused). Done when a
+  test signs in twice with no wait and a query ordered by a `Uuid` field
+  runs on both executors and PostgreSQL.
+- [ ] **F1 Calls from another origin** `opus · high`: area 7 and area 8,
+  "`browser_session`". An API's `allowed_origins:` lists the origins a
+  browser may call it from; Jadpo answers preflight requests and sends
+  the CORS headers, with `Vary: Origin`, only to a listed origin, and
+  never a wildcard with credentials. The `browser_session` cookie stays
+  `SameSite=Strict`: an origin on the same site (`app.example.com` calling
+  `api.example.com`) sends it; an origin on another site (a desktop
+  webview's `tauri://localhost`) signs in with a token instead, and
+  `jadpo check` says so when it lists one with `browser_session` as the
+  only sign-in. Record the setting's exact shape on area 7. Done when a
+  same-site page signed in by cookie, and a cross-site origin with a
+  token, each call the API from a browser test, and an unlisted origin
+  gets no CORS headers.
+- [ ] **F2 An id the caller supplies** `opus · xhigh`: reopens area 5's
+  notes, "Identity" question 1, for offline-first clients that must know
+  a new record's id before they reach the server. An entity opts in; the
+  id is a UUID v7, refused when its time is far in the future (record the
+  window); a taken id fails as a conflict, the same failure whether the
+  row is in this tenant or another, so it reveals nothing; generated ids
+  stay the default. Update area 5, area 6 and their notes. Done when a
+  record created with a supplied id is then updated by that id, and a
+  second create with the same id is refused, on both executors.
+- [ ] **F3 Joining by an invitation** `opus · high`: area 8, "Starting
+  and ending a session", and area 11, "What isn't a package". An
+  invitation stays app-written, so this chunk writes it as a guide: an
+  owner makes a link or a code with a role, and the person holding it
+  joins the tenant. Whatever stops that being written today (someone who
+  isn't a member can't read the invitation under tenancy) is fixed in
+  the smallest way the pages allow; if that needs a language choice they
+  don't make, stop and ask with a recommendation. Done when the guide's
+  code passes `jadpo test`, including an expired, used and wrong-tenant
+  invitation.
+- [ ] **F4 A generated TypeScript client** `opus · xhigh` **needs a
+  maintainer** to approve the design first: the first chunk of item 7
+  below. The app's public contract as the compiler derives it, and a
+  TypeScript client generated from it (types for inputs, outputs and
+  failures, one function per route, sign-in by cookie or token), with a
+  React example. Done when the golden todo's web client is written
+  against the generated client and its tests pass.
+
 ## The public registry
 
 The registry at jadpo.dev ([External services](language/11-integrations.md#the-public-registry)).
