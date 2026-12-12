@@ -1069,6 +1069,11 @@ test "calls through the standard library" {
   has, as `list.sort_by` takes the key to sort by, the error names the
   operation and offers no edit. The same name in another case or with its
   underscores moved (`groupBy` for `group_by`) is the operation itself.
+  A bare name several namespaces answer to, such as `length` (`text.length`,
+  `geo.length`, and `list.count` in other languages), is
+  [`semantic.standard_operation_qualification`](../errors/semantic.standard_operation_qualification.md),
+  and the operation it points to is the one that fits the call's first
+  value; where the value's type isn't known, the error names each.
 - **Pure, with one named exception.** Each operation gives the same
   result for the same arguments, in the interpreter and on every compiled
   target, and may be called in a function. The exception is randomness:

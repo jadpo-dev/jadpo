@@ -115,6 +115,16 @@ pub fn other_name(namespace: &str, written: &str) -> Option<&'static OtherName> 
         .find(|entry| entry.namespace == namespace && self::plain(entry.written) == plain)
 }
 
+/// Every namespace's entry for `written`, where it is written bare, as in
+/// `length(items)`: the operations other languages call by that name.
+pub fn named(written: &str) -> Vec<&'static OtherName> {
+    let plain = plain(written);
+    OTHER_NAMES
+        .iter()
+        .filter(|entry| self::plain(entry.written) == plain)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
