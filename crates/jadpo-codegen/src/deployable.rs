@@ -97,6 +97,9 @@ pub struct Drivers {
     /// Redis, for a project with a Redis connection, which every
     /// deployable reaches: its rate limits are counted there (chunk Q8).
     pub redis: bool,
+    /// D1 through the Worker's binding, for a project with a `Driver.d1`
+    /// store (chunk Q20).
+    pub d1: bool,
 }
 
 impl Drivers {
@@ -111,6 +114,9 @@ impl Drivers {
         }
         if self.redis {
             out.push("redis");
+        }
+        if self.d1 {
+            out.push("d1");
         }
         out
     }

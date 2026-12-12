@@ -139,7 +139,9 @@ pub fn grants(db: &dyn Db, project: Project) -> Grants {
                 }
                 Some(entity) => {
                     let database = entity.store.as_deref().filter(|name| {
-                        stores.kind(name) == Some(crate::data::ConnectionKind::Postgres)
+                        stores
+                            .kind(name)
+                            .is_some_and(crate::data::ConnectionKind::is_database)
                     });
                     match database {
                         Some(name) => store = Some(name.to_string()),

@@ -19,6 +19,11 @@
 //! have refused` (area 9). A success prints nothing more, as
 //! the design language's calm default asks; `--json` gives the same as
 //! data.
+//!
+//! A query or a write of an entity kept in a D1 store shows the SQLite D1
+//! is sent (chunk Q20): the same statements, translated as the D1 driver
+//! translates them, each `?n` with its type and the type SQLite keeps it
+//! as, and `"engine": "sqlite"`.
 
 use std::path::PathBuf;
 
@@ -122,6 +127,39 @@ pub fn sql(call: &Call) -> Reply {
     let Some(planned) = plan.query_named(name) else {
         panic!("query `{name}` checks, but no statement was made for it");
     };
+    // A D1 store's query, as SQLite runs it (chunk Q20).
+    let d1 = d1_tables(&plan, &planned.read.store);
+    let on_d1;
+    let planned = match &d1 {
+        Some(tables) => {
+            if explain {
+                return Reply::failed(
+                    Diagnostic::new(
+                        &rule::CLI_SQL_ARGUMENTS,
+                        format!("`--explain` plans PostgreSQL's statements, and `{name}` reads a D1 store"),
+                    )
+                    .reason(format!(
+                        "`{}` is kept in the D1 store `{}`, and `--explain` shows the plan PostgreSQL chooses for a statement.",
+                        query.entity, planned.read.store
+                    ))
+                    .next(format!("Run `jadpo sql {name}` to see the SQLite it sends")),
+                );
+            }
+            let mut read = planned.clone();
+            let mut selects = vec![&mut read.read.select];
+            if let Some(decided) = read.read.decided.as_mut() {
+                selects.push(&mut decided.select);
+            }
+            for select in selects {
+                if let Err(problem) = on_sqlite_select(select, tables) {
+                    return Reply::failed(untranslatable(name, &planned.read.store, &problem));
+                }
+            }
+            on_d1 = read;
+            &on_d1
+        }
+        None => planned,
+    };
     // An entity kept in Redis is read with no SQL (chunk Q10).
     if let Some(redis) = &planned.read.redis {
         return Reply::failed(
@@ -141,7 +179,10 @@ pub fn sql(call: &Call) -> Reply {
         .and_then(|node| node.place.as_ref())
         .map_or(1, |place| place.lines.0);
     let file = jadpo_term::shown_path(root_shown.as_deref(), &query.path);
-    let mut explained = Explained::default();
+    let mut explained = Explained {
+        sqlite: d1.is_some(),
+        ..Explained::default()
+    };
     if explain {
         match explain_query(&loaded, query, planned) {
             Ok(plans) => explained.plans = Some(plans.into()),
@@ -181,6 +222,8 @@ struct Explained {
     plans: Option<std::collections::VecDeque<Vec<String>>>,
     /// Whether a plan has been shown, so what one is is said once.
     shown: bool,
+    /// Whether the statements are SQLite's, a D1 store's (chunk Q20).
+    sqlite: bool,
 }
 
 /// Each statement a query sends, with its parameters' types, in the order
@@ -306,18 +349,32 @@ fn listed(names: &[String]) -> String {
 /// The statements an action's writes send, as a screen and as data.
 fn render_action(plan: &Plan, action: &CallablePlan, file: &str) -> Reply {
     let text = plan.text(&action.file).unwrap_or_default();
-    let writes: Vec<(SiteId, &WriteSitePlan)> = action
+    let mut writes: Vec<(SiteId, WriteSitePlan)> = action
         .sites
         .iter()
         .enumerate()
         .filter_map(|(at, site)| match &site.decoded {
-            Decoded::Write { plan: Some(id), .. } => Some((SiteId(at as u32), plan.write(*id)?)),
+            Decoded::Write { plan: Some(id), .. } => {
+                Some((SiteId(at as u32), plan.write(*id)?.clone()))
+            }
             _ => None,
         })
         // A write of an entity kept in Redis sends no SQL (chunk Q10).
         .filter(|(_, write)| write.plan.redis.is_none())
         .collect();
     let name = action.key.name().to_string();
+    // The writes of an entity kept in a D1 store, as SQLite runs them
+    // (chunk Q20).
+    let mut sqlite = false;
+    for (_, write) in &mut writes {
+        let Some(tables) = d1_tables(plan, &write.plan.store) else {
+            continue;
+        };
+        sqlite = true;
+        if let Err(problem) = on_sqlite_write(&mut write.plan, tables) {
+            return Reply::failed(untranslatable(&name, &write.plan.store, &problem));
+        }
+    }
     if writes.is_empty() {
         return Reply::failed(
             Diagnostic::new(&rule::CLI_SQL_ARGUMENTS, format!("`{name}` writes nothing"))
@@ -387,9 +444,9 @@ fn render_action(plan: &Plan, action: &CallablePlan, file: &str) -> Reply {
         let mut params = Vec::new();
         for (n, param) in write.plan.params.iter().enumerate() {
             let source = inputs(&param.source);
-            let ty = pg_type(param.ty);
-            fields.push((format!("${}", n + 1), format!("{source} · {ty}")));
-            params.push(param_json(n, &source, &ty));
+            let ty = param_type(param.ty, sqlite);
+            fields.push((param_label(n, sqlite), format!("{source} · {ty}")));
+            params.push(param_json(n, &source, &ty, sqlite));
         }
         let mut refusals = Vec::new();
         for refusal in &write.plan.refusals {
@@ -492,9 +549,9 @@ fn render_action(plan: &Plan, action: &CallablePlan, file: &str) -> Reply {
             let mut guard_params = Vec::new();
             for (n, param) in guard.params.iter().enumerate() {
                 let source = inputs(&param.source);
-                let ty = pg_type(param.ty);
-                asked.push((format!("${}", n + 1), format!("{source} · {ty}")));
-                guard_params.push(param_json(n, &source, &ty));
+                let ty = param_type(param.ty, sqlite);
+                asked.push((param_label(n, sqlite), format!("{source} · {ty}")));
+                guard_params.push(param_json(n, &source, &ty, sqlite));
             }
             screen.push(Block::section("when no row changed", guard.sql.lines()));
             screen.push(Block::fields(asked));
@@ -522,9 +579,9 @@ fn render_action(plan: &Plan, action: &CallablePlan, file: &str) -> Reply {
             let mut probe_params = Vec::new();
             for (n, param) in params.iter().enumerate() {
                 let source = inputs(&param.source);
-                let ty = pg_type(param.ty);
-                asked.push((format!("${}", n + 1), format!("{source} · {ty}")));
-                probe_params.push(param_json(n, &source, &ty));
+                let ty = param_type(param.ty, sqlite);
+                asked.push((param_label(n, sqlite), format!("{source} · {ty}")));
+                probe_params.push(param_json(n, &source, &ty, sqlite));
             }
             screen.push(Block::section("when policy may have refused", sql.lines()));
             screen.push(Block::fields(asked));
@@ -552,9 +609,9 @@ fn render_action(plan: &Plan, action: &CallablePlan, file: &str) -> Reply {
                 let mut probe_params = Vec::new();
                 for (n, param) in probe.params.iter().enumerate() {
                     let source = inputs(&param.source);
-                    let ty = pg_type(param.ty);
-                    asked.push((format!("${}", n + 1), format!("{source} · {ty}")));
-                    probe_params.push(param_json(n, &source, &ty));
+                    let ty = param_type(param.ty, sqlite);
+                    asked.push((param_label(n, sqlite), format!("{source} · {ty}")));
+                    probe_params.push(param_json(n, &source, &ty, sqlite));
                 }
                 screen.push(Block::section(
                     "when a field may have refused",
@@ -575,15 +632,15 @@ fn render_action(plan: &Plan, action: &CallablePlan, file: &str) -> Reply {
     let data = Json::object([
         ("action", name.as_str().into()),
         ("file", action.file.as_str().into()),
-        ("engine", "postgres".into()),
+        ("engine", engine(sqlite).into()),
         ("statements", Json::array(statements)),
     ]);
     Reply::screen(screen, data)
 }
 
-fn param_json(n: usize, source: &str, ty: &str) -> Json {
+fn param_json(n: usize, source: &str, ty: &str, sqlite: bool) -> Json {
     Json::object([
-        ("name", format!("${}", n + 1).into()),
+        ("name", param_label(n, sqlite).into()),
         ("from", source.into()),
         ("type", ty.into()),
     ])
@@ -712,10 +769,12 @@ fn render(
         "list" => format!("a list of {}", query.element.ty),
         _ => format!("a page of {}", query.element.ty),
     };
+    let sqlite = explained.sqlite;
     let names = Names {
         query,
         include: None,
         cursor,
+        sqlite,
     };
     let mut fields = vec![
         ("reads".to_string(), format!("{}, {what}", query.entity)),
@@ -789,7 +848,7 @@ fn render(
         ("file", query.path.as_str().into()),
         ("entity", query.entity.as_str().into()),
         ("cardinality", query.cardinality.word().into()),
-        ("engine", "postgres".into()),
+        ("engine", engine(sqlite).into()),
         (
             "settings",
             Json::array(
@@ -885,6 +944,7 @@ fn includes(
             query,
             include: Some(&keys),
             cursor: &[],
+            sqlite: explained.sqlite,
         };
         let mut fields = vec![("follows".to_string(), follows)];
         // Its records rechecked in code (chunk Q4).
@@ -919,6 +979,8 @@ struct Names<'a> {
     include: Option<&'a str>,
     /// The field each column of a page's cursor is of.
     cursor: &'a [String],
+    /// Whether its parameters are SQLite's `?n` (chunk Q20).
+    sqlite: bool,
 }
 
 impl Names<'_> {
@@ -1025,10 +1087,11 @@ fn statement(
     let mut params = Vec::new();
     for (i, param) in select.params.iter().enumerate() {
         let source = names.source(&param.source);
-        let ty = pg_type(param.ty);
-        fields.push((format!("${}", i + 1), format!("{source} · {ty}")));
+        let ty = param_type(param.ty, names.sqlite);
+        let label = param_label(i, names.sqlite);
+        fields.push((label.clone(), format!("{source} · {ty}")));
         params.push(Json::object([
-            ("name", format!("${}", i + 1).into()),
+            ("name", label.into()),
             ("from", source.into()),
             ("type", ty.into()),
         ]));
@@ -1061,6 +1124,98 @@ fn statement(
         ));
     }
     statements.push(Json::object(entry));
+}
+
+/// The tables of `store` when it is a D1 store, whose statements are shown
+/// as SQLite runs them (chunk Q20).
+fn d1_tables<'a>(plan: &'a Plan, store: &str) -> Option<&'a jadpo_std::sqlite::Tables> {
+    plan.connections()
+        .iter()
+        .find(|connection| connection.name == store)
+        .and_then(|connection| match &connection.driver {
+            jadpo_std::connections::ConnectionDriver::D1 { tables } => Some(tables),
+            _ => None,
+        })
+}
+
+/// What sends the statements, in `--json`.
+fn engine(sqlite: bool) -> &'static str {
+    if sqlite { "sqlite" } else { "postgres" }
+}
+
+/// The `n`th parameter, from 0, as the statement numbers it: `$1` for
+/// PostgreSQL, `?1` for SQLite.
+fn param_label(n: usize, sqlite: bool) -> String {
+    format!("{}{}", if sqlite { '?' } else { '$' }, n + 1)
+}
+
+/// A parameter's type, and on SQLite the type it is kept as when that
+/// differs: `uuid as TEXT`.
+fn param_type(ty: SqlType, sqlite: bool) -> String {
+    let named = pg_type(ty);
+    if !sqlite {
+        return named;
+    }
+    let kept = jadpo_std::sqlite::declared(ty);
+    if named.eq_ignore_ascii_case(kept) {
+        kept.to_string()
+    } else {
+        format!("{named} as {kept}")
+    }
+}
+
+/// `select` and its includes' statements, as the D1 driver translates them.
+fn on_sqlite_select(
+    select: &mut Select,
+    tables: &jadpo_std::sqlite::Tables,
+) -> Result<(), jadpo_std::sqlite::Untranslatable> {
+    select.sql = jadpo_std::sqlite::translate(&select.sql, tables)?.sql;
+    for include in &mut select.includes {
+        on_sqlite_select(&mut include.select, tables)?;
+    }
+    Ok(())
+}
+
+/// A write's statements, as the D1 driver translates them: the write's,
+/// and what it asks when no row changed or policy may have refused.
+fn on_sqlite_write(
+    write: &mut jadpo_std::write::WritePlan,
+    tables: &jadpo_std::sqlite::Tables,
+) -> Result<(), jadpo_std::sqlite::Untranslatable> {
+    let translate = |sql: &mut String| -> Result<(), jadpo_std::sqlite::Untranslatable> {
+        *sql = jadpo_std::sqlite::translate(sql, tables)?.sql;
+        Ok(())
+    };
+    translate(&mut write.sql)?;
+    if let Some(guard) = write.guard.as_mut() {
+        translate(&mut guard.sql)?;
+    }
+    if let Some(jadpo_std::write::PolicyRefusal::Probe { sql, fields, .. }) = write.policy.as_mut()
+    {
+        translate(sql)?;
+        if let Some(fields) = fields.as_mut() {
+            translate(&mut fields.sql)?;
+        }
+    }
+    Ok(())
+}
+
+/// A statement of `name`'s the translation can't write for SQLite.
+fn untranslatable(
+    name: &str,
+    store: &str,
+    problem: &jadpo_std::sqlite::Untranslatable,
+) -> Diagnostic {
+    Diagnostic::new(
+        &rule::CLI_SQL_ARGUMENTS,
+        format!("`{name}` sends a statement D1 can't run"),
+    )
+    .reason(format!(
+        "`{name}` reads or writes the D1 store `{store}`, and SQLite has no form Jadpo writes of its statement: {problem}."
+    ))
+    .next(format!(
+        "Keep its records in a connection with `driver: Driver.postgres`, or change `{name}`"
+    ))
 }
 
 /// A parameter's type as PostgreSQL names it.

@@ -289,6 +289,9 @@ pub async fn standing(
     database: &dyn Database,
     migrations: &[Migration],
 ) -> Result<Standing, MigrateError> {
+    if database.speaks_sqlite() {
+        return compare(&sqlite_recorded(database).await?, migrations);
+    }
     let mut transaction = database.begin().await?;
     let found = recorded(transaction.as_mut(), false).await;
     let _ = transaction.rollback().await;
@@ -325,6 +328,9 @@ pub async fn migrate_with(
     backfills: &dyn Backfills,
     report: &mut dyn FnMut(&Progress<'_>) -> ControlFlow<()>,
 ) -> Result<Vec<String>, MigrateError> {
+    if database.speaks_sqlite() {
+        return migrate_sqlite(database, migrations, report).await;
+    }
     // Every extension a pending migration creates is one the database
     // offers, checked before anything runs (area 21, "Without pgvector").
     let mut transaction = database.begin().await?;
@@ -402,6 +408,66 @@ pub async fn migrate_with(
                 return Err(error);
             }
         }
+        ran.push(migration.name.clone());
+        if report(&Progress::Applied {
+            migration: &migration.name,
+        })
+        .is_break()
+        {
+            return Err(MigrateError::Stopped {
+                name: migration.name.clone(),
+            });
+        }
+    }
+}
+
+/// The bookkeeping table on SQLite, a D1 store (chunk Q20).
+const CREATE_SQLITE: &str = "CREATE TABLE IF NOT EXISTS \"jadpo_migrations\" (\"name\" TEXT PRIMARY KEY, \"digest\" TEXT NOT NULL, \"applied_at\" TEXT NOT NULL)";
+
+/// The migrations a SQLite store records, in order.
+async fn sqlite_recorded(database: &dyn Database) -> Result<Vec<(String, String)>, MigrateError> {
+    let mut transaction = database.begin().await?;
+    let found = recorded(transaction.as_mut(), false).await;
+    let _ = transaction.rollback().await;
+    found
+}
+
+/// [`migrate_with`] on a D1 store (area 5, "Actions on D1"; chunk Q20):
+/// each pending migration's SQL, written for SQLite, and its record go to
+/// D1 as one batch, which commits whole or not at all, so nothing needs a
+/// lock. A migration that fills a backfill in steps isn't built on D1
+/// yet.
+async fn migrate_sqlite(
+    database: &dyn Database,
+    migrations: &[Migration],
+    report: &mut dyn FnMut(&Progress<'_>) -> ControlFlow<()>,
+) -> Result<Vec<String>, MigrateError> {
+    let mut ran = Vec::new();
+    loop {
+        let standing = compare(&sqlite_recorded(database).await?, migrations)?;
+        let Some(migration) = standing
+            .pending
+            .first()
+            .and_then(|name| migrations.iter().find(|m| &m.name == name))
+        else {
+            return Ok(ran);
+        };
+        if migration.has_steps() {
+            return Err(MigrateError::Store(StoreError::Fault(format!(
+                "`{}` fills a backfill in steps, which isn't built on D1 yet",
+                migration.name
+            ))));
+        }
+        let quote = |text: &str| format!("'{}'", text.replace('\'', "''"));
+        let sql = format!(
+            "{CREATE_SQLITE};\n{};\nINSERT INTO \"jadpo_migrations\" (\"name\", \"digest\", \"applied_at\") VALUES ({}, {}, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            migration.sql,
+            quote(&migration.name),
+            quote(&migration.digest)
+        );
+        let mut transaction = database.begin().await?;
+        transaction.batch(&sql).await?;
+        transaction.commit().await?;
         ran.push(migration.name.clone());
         if report(&Progress::Applied {
             migration: &migration.name,

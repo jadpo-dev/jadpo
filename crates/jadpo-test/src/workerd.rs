@@ -272,8 +272,13 @@ fn compare(
     let loaded = jadpo_db::load(folder);
     let checked =
         crate::prepare(&loaded, folder).map_err(|ran| Problem::NotRun(format!("{ran:?}")))?;
-    let databases = (!checked.steps.is_empty())
-        .then(|| TestDatabases::on(checked.steps.clone(), Arc::clone(server)));
+    // Each store on D1 a database of the test's own on the local D1, which
+    // the test Worker reaches over HTTP (chunk Q20).
+    let databases = (!checked.steps.is_empty()).then(|| {
+        TestDatabases::on(checked.steps.clone(), Arc::clone(server)).with_d1(
+            crate::database::d1_stores(checked.prepared.plan().connections()),
+        )
+    });
     let remote = Remote {
         workerd,
         folder,
@@ -438,7 +443,14 @@ impl Remote<'_> {
             _ => None,
         };
         let mut stores = BTreeMap::new();
-        for (store, (name, _)) in copy.iter().flat_map(|copy| &copy.stores) {
+        for (store, (name, url)) in copy.iter().flat_map(|copy| &copy.stores) {
+            if self
+                .databases
+                .is_some_and(|databases| databases.is_d1(store))
+            {
+                stores.insert(store.clone(), url.clone());
+                continue;
+            }
             let url = self
                 .server
                 .tcp_url(name)

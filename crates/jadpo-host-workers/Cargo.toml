@@ -55,6 +55,9 @@ smtp = ["jadpo-drivers/smtp"]
 # Redis over `connect()`, for a deployable whose rate limits are counted in
 # a Redis connection (chunk Q8).
 redis = ["jadpo-drivers/redis"]
+# D1 through the Worker's binding, for a deployable that keeps data in a
+# `Driver.d1` store (chunk Q20).
+d1 = ["jadpo-drivers/d1"]
 # A test's server on this machine reached over HTTPS by the outbound guard
 # (`WorkersOutbound::reaching`): never built outside a test.
 test-outbound = []
@@ -62,7 +65,7 @@ test-outbound = []
 # programs built with the runtime's `testing` feature, against copies of
 # their databases over `connect()`. Only `jadpo-test` turns it on, for its
 # test Worker and the run's JSON; no deployable does.
-testing = ["postgres", "jadpo-runtime/testing"]
+testing = ["postgres", "d1", "jadpo-runtime/testing"]
 
 [[test]]
 name = "integration"

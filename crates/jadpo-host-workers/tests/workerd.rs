@@ -559,3 +559,14 @@ fn a_passkey_registers_and_signs_in_under_workerd() {
     device.set_sign_count(1);
     assert_eq!(sign_in(&mut device, &twice), "error:Rejected");
 }
+
+/// A D1 store through the Worker's binding (chunk Q20): a row written and
+/// read back typed, its row version 1, and the same key again refused as
+/// the conflict its primary key names.
+#[test]
+fn a_d1_binding_reads_writes_and_names_a_conflict() {
+    assert_eq!(
+        bed().get("/d1"),
+        "changed=1 rows=[[Uuid([7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]), Text(\"first\"), Int8(1)]] again=conflict:note_pkey"
+    );
+}
