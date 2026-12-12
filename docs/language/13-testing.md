@@ -1141,6 +1141,11 @@ test "a todo due in an hour becomes overdue" {
 An action reads one time for its whole run, so advancing changes what the
 next call sees, not a call already running.
 
+Everything that reads the time follows it, a sign-in's send limits
+(`resend_after:` and `codes_per_hour:`, [Magic links in
+tests](08-identity.md#magic-links-in-tests)) among it, so a test that
+signs in twice moves the clock past the wait and never waits in real time.
+
 The clock only moves forward: a negative duration is the fault
 `clock_backward` ([Faults](04-failures.md#faults)). `clock.advance` is an error
 anywhere but a test, in a fixture or a seed too

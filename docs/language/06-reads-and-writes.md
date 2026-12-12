@@ -1673,6 +1673,98 @@ with the undated ones. A page can't be ordered by an optional value kept
 in several columns, since its cursor holds one value per column.
 A page's cursor holds each column it sorts by.
 
+An identity sorts too: `id`, a `Uuid` field, a reference such as
+`Todo.owner_id` and a type built on `Uuid`, in ascending or descending
+order, in a list as on a page. Jadpo orders them as the database does,
+by the identity's bytes (its lowercase text, written as it is stored), so
+sorting by one groups records by it. `<`, `<=`, `>` and `>=` on an
+identity stay refused in `where:`: an identity has an order, not a size
+([`query.condition_unsupported`](../errors/query.condition_unsupported.md)).
+This query lists scans grouped by device, and this one pages through them,
+the highest device first:
+
+```jadpo check project=order-by-uuid file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/types/device_id.jadpo hidden
+/// Which device made a scan.
+type DeviceId = Uuid {}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/entities/scan.jadpo hidden
+use tracking/types { DeviceId }
+
+/// One reading from a device.
+entity Scan {
+    id: Uuid
+    device: DeviceId
+}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/queries/scans_by_device.jadpo
+use tracking/entities { Scan }
+
+/// Every scan, grouped by the device that made it.
+query scans_by_device() -> List<Scan> {
+    from: Scan
+    order: [Scan.device asc]
+    limit: 100
+}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/queries/scan_page.jadpo
+use tracking/entities { Scan }
+
+/// The scans a page at a time, the highest device first.
+query scan_page(after: PageCursor?) -> Page<Scan> {
+    from: Scan
+    order: [Scan.device desc]
+    page: {
+        size: 1
+        after: after
+    }
+}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/actions/add_scan.jadpo hidden migrate=initial
+use tracking/entities { Scan }
+use tracking/types { DeviceId }
+
+/// Records a scan from `device`.
+action add_scan(device: DeviceId) -> Scan {
+    return Scan.create {
+        set: {
+            device: device
+        }
+    }
+}
+```
+
+```jadpo check project=order-by-uuid file=domains/tracking/actions/add_scan.test.jadpo
+use tracking/entities { Scan }
+use tracking/types { DeviceId }
+use tracking/queries { scan_page, scans_by_device }
+
+test "scans sort by device, in a list and on a page" {
+    var late: Scan = add_scan(DeviceId("0190a000-0000-7000-8000-000000000002"))
+    var early: Scan = add_scan(DeviceId("0190a000-0000-7000-8000-000000000001"))
+    assert list.map(scans_by_device(), scan -> scan.id) == [early.id, late.id]
+    var first: Page<Scan> = scan_page(none)
+    assert list.map(first.items, scan -> scan.id) == [late.id]
+    match first.next {
+        none -> {
+            assert false
+        }
+        some(cursor) -> {
+            var second: Page<Scan> = scan_page(cursor)
+            assert list.map(second.items, scan -> scan.id) == [early.id]
+            assert second.next == none
+        }
+    }
+}
+```
+
 ### Nearest first
 
 A vector field is ordered by nearness instead: `order: [F nearest v]`.

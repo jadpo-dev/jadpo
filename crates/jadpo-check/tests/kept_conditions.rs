@@ -275,3 +275,34 @@ fn an_index_holds_every_column_compared_and_no_json() {
         Vec::<Vec<String>>::new()
     );
 }
+
+/// An identity sorts, in a list and on a page, but has no size to compare
+/// (area 6, "What can be sorted"): `query.order_field` doesn't refuse
+/// `order:` by a `Uuid`, and `query.condition_unsupported` still refuses
+/// `<` and `>` on one.
+#[test]
+fn an_identity_is_sorted_by_and_not_compared_for_size() {
+    let source = |lines: &str, order: &str| {
+        let text = format!(
+            "type DeviceId = Uuid {{}}\n\nentity Scan {{\n    id: Uuid\n    device: DeviceId\n    batch: Uuid\n    previous: DeviceId?\n}}\n\nquery found(device: DeviceId) -> List<Scan> {{\n    from: Scan\n{lines}    order: [{order}]\n    limit: 20\n}}\n"
+        );
+        support::rules(Layout::Loose, &[("main.jadpo", &text)])
+    };
+    for order in [
+        "Scan.id asc",
+        "Scan.device asc",
+        "Scan.device desc",
+        "Scan.batch desc, Scan.device asc",
+        "Scan.previous asc",
+    ] {
+        assert_eq!(source("", order), NONE, "{order}");
+    }
+    assert_eq!(
+        source("    where: Scan.device > device\n", "Scan.id asc"),
+        ["query.condition_unsupported"]
+    );
+    assert_eq!(
+        source("    where: Scan.device <= device\n", "Scan.id asc"),
+        ["query.condition_unsupported"]
+    );
+}
