@@ -5917,6 +5917,50 @@ mDNS name like any other; and the binding's own `connect()`, which the
 transport would have to hold the binding for when the host's name
 reaches it already.
 
+**D1** (area 5, "Actions on D1"; area 14, "The Wrangler file"). A
+connection with `driver: Driver.d1` is `ConnectionDriver::D1`, holding
+the store's `jadpo_std::sqlite::Tables` (each table's columns with the
+type each is read as, its unique constraints and its foreign keys, from
+`jadpo_graph::sqlite::tables`), since SQLite's rows don't say their types.
+Every statement Jadpo writes, `jadpo-sql`'s and the runtime's own, is
+PostgreSQL text; `jadpo_std::sqlite::translate` rewrites it for SQLite in
+one place (`$n` as `?n`, `xmin` as the `jadpo_version` column every
+entity's table keeps and every `UPDATE` moves on, an array parameter read
+through `json_each`, PostgreSQL's functions as SQLite's, a lateral join
+as a plain one), and refuses what it can't (`Untranslatable`). The D1 driver
+(`jadpo_drivers::d1`) translates each statement once and caches it, binds
+each value as SQLite keeps it (`jadpo_std::sqlite::value`: a boolean 0 or
+1, a uuid its text, an instant ISO text to the millisecond, a list JSON
+text) and reads each column back by the type the translation gave it. It
+talks to a `Client`: on Workers the D1 binding named after the connection
+(`jadpo_host_workers::d1`, through `prepare().bind().raw()` and
+`batch()`), off Cloudflare an HTTP client posting what D1's own binding
+posts (`Http`). It names a refusal as PostgreSQL's driver does, a unique
+constraint by its columns, a check by its name and a reference by the one
+the statement could break, and a busy or unreachable database as
+unavailable. D1 has no interactive transaction, so `begin` holds nothing:
+each statement is sent as it runs, commit and rollback do nothing, and a
+second write in one transaction is refused as a fault (`SECOND_WRITE`)
+until an action's writes go as one checked batch (chunk Q20b); a write to
+a system table, such as the response kept for an idempotency key, isn't
+counted, and goes after the action's own. On a store that
+`speaks_sqlite`, which runs no write inside a `WITH`, an idempotency key
+is claimed by its upsert alone (`CLAIM_ALONE`) and, only for a key another
+request holds, a read of what it is kept with (`KEPT`), where
+PostgreSQL's claim is one statement. Migrations are
+written per store engine (`jadpo_graph::sqlite::migration_sql`, the
+section `sqlite.sql` holds), and `jadpo_runtime::migrate` applies each to
+a store that `speaks_sqlite` as one D1 batch with its row in
+`jadpo_migrations`. Off Cloudflare D1 runs on workerd's local D1
+(`jadpo_test::local_d1`): a workerd with `local_d1.mjs`, each database a
+SQLite-backed Durable Object answering D1's HTTP protocol, kept under
+`.jadpo/d1/` for `jadpo dev` and `jadpo migrate`, and for a run of tests
+in a folder of its own, removed when it ends, each test's database made
+and migrated for it (a Durable Object keeps SQLite only on disk). *Rejected:* SQLite linked
+into Jadpo for the local form, which would be a second engine beside the
+one D1 runs; and a second set of SQL written for SQLite by `jadpo-sql`,
+which every query and write would have to keep in step with PostgreSQL's.
+
 **After the response on Workers** (area 12, "Running
 background work"; area 7, "Streaming a model's answer"). Work an
 invocation's 30 seconds didn't reach goes on in a fresh invocation of the

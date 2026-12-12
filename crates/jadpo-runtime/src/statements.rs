@@ -236,6 +236,14 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::http::idempotency::CLAIM.to_string(),
         ),
         (
+            "http::idempotency::CLAIM_ALONE",
+            crate::http::idempotency::CLAIM_ALONE.to_string(),
+        ),
+        (
+            "http::idempotency::KEPT",
+            crate::http::idempotency::KEPT.to_string(),
+        ),
+        (
             "http::idempotency::RELEASE",
             crate::http::idempotency::RELEASE.to_string(),
         ),
@@ -833,8 +841,13 @@ mod tests {
                         continue;
                     };
                     let statement = rest.split("\";").next().unwrap_or_default();
-                    // A savepoint's name isn't a table.
-                    if tables(statement).is_empty() || statement.contains("SAVEPOINT") {
+                    // A savepoint's name isn't a table, and a statement
+                    // written for SQLite, a D1 store's, isn't PostgreSQL's
+                    // to prepare.
+                    if tables(statement).is_empty()
+                        || statement.contains("SAVEPOINT")
+                        || name.trim().ends_with("_SQLITE")
+                    {
                         continue;
                     }
                     found.push(format!("{module}::{}", name.trim()));

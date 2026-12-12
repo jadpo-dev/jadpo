@@ -342,6 +342,7 @@ pub fn build(call: &Call) -> Reply {
                     }
                 };
                 let hyperdrive = hyperdrive(&plan, call);
+                let d1 = d1(&plan, call, project.name(db));
                 let required: Vec<String> = worker_settings(&plan)
                     .into_iter()
                     .filter(|field| field.default.is_none())
@@ -383,6 +384,7 @@ pub fn build(call: &Call) -> Reply {
                                 || !plan.events().webhooks.is_empty(),
                             required: &required,
                             hyperdrive: &hyperdrive,
+                            d1: &d1,
                             ticks: plan.schedules().ticks(),
                             rate_limits: plan
                                 .routes()
@@ -409,6 +411,7 @@ pub fn build(call: &Call) -> Reply {
                     bytes,
                     gzipped: gzip,
                     hyperdrive,
+                    d1,
                 }
             }
         };
@@ -812,6 +815,7 @@ fn drivers(plan: &Plan) -> Drivers {
         postgres: any(|driver| matches!(driver, ConnectionDriver::Postgres { .. })),
         smtp: any(|driver| matches!(driver, ConnectionDriver::Smtp(_))),
         redis: any(|driver| matches!(driver, ConnectionDriver::Redis { .. })),
+        d1: any(|driver| matches!(driver, ConnectionDriver::D1 { .. })),
     }
 }
 
@@ -873,6 +877,35 @@ pub(crate) fn worker_settings(plan: &Plan) -> Vec<&jadpo_std::config::ConfigFiel
 /// `JADPO_HYPERDRIVE_DATABASE_URL`.
 const HYPERDRIVE_ID: &str = "JADPO_HYPERDRIVE_";
 
+/// The D1 binding of each D1 store a Worker keeps data in (area 14, "The
+/// Wrangler file"; chunk Q20): the connection's name in capitals, the
+/// database's name, `<app>-<connection>`, and the id of the D1 database
+/// `JADPO_D1_<binding>` names in the build's environment, if it names one.
+fn d1(plan: &Plan, call: &Call, app: &str) -> Vec<workers::D1> {
+    plan.runtime()
+        .connections
+        .iter()
+        .filter(|connection| matches!(connection.driver, ConnectionDriver::D1 { .. }))
+        .map(|connection| {
+            let binding = jadpo_std::connections::d1_binding(&connection.name);
+            let id = call
+                .environment
+                .var(&format!("{D1_ID}{binding}"))
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty());
+            workers::D1 {
+                database_name: workers::worker_name(app, &connection.name),
+                binding,
+                id,
+            }
+        })
+        .collect()
+}
+
+/// What a D1 binding's database id is read from, before its binding:
+/// `JADPO_D1_MAIN`.
+const D1_ID: &str = "JADPO_D1_";
+
 /// One deployable as a build wrote it.
 struct Binary {
     name: String,
@@ -911,6 +944,8 @@ enum Artifact {
         bytes: usize,
         gzipped: usize,
         hyperdrive: Vec<workers::Hyperdrive>,
+        /// Its D1 stores' bindings (chunk Q20).
+        d1: Vec<workers::D1>,
     },
 }
 
@@ -982,6 +1017,7 @@ fn shown(built: Built) -> Reply {
                 bytes,
                 gzipped,
                 hyperdrive,
+                d1,
             } => {
                 let mut fields = vec![
                     ("worker".to_string(), wrangler.clone()),
@@ -1000,6 +1036,16 @@ fn shown(built: Built) -> Reply {
                         })
                         .collect();
                     fields.push(("database".to_string(), through.join(", ")));
+                }
+                if !d1.is_empty() {
+                    let on: Vec<String> = d1
+                        .iter()
+                        .map(|binding| match &binding.id {
+                            Some(id) => format!("{} on D1 {id}", binding.binding),
+                            None => format!("{} on D1, no id", binding.binding),
+                        })
+                        .collect();
+                    fields.push(("database".to_string(), on.join(", ")));
                 }
                 fields
             }
@@ -1026,13 +1072,19 @@ fn shown(built: Built) -> Reply {
     }
     let mut alerts = Vec::new();
     for binary in &built.binaries {
-        let Artifact::Worker { hyperdrive, .. } = &binary.artifact else {
+        let Artifact::Worker { hyperdrive, d1, .. } = &binary.artifact else {
             continue;
         };
         for binding in hyperdrive.iter().filter(|binding| binding.id.is_none()) {
             let variable = &binding.binding;
             alerts.push(format!(
                 "`{variable}` has no Hyperdrive id: create one with caching off and build with it in `{HYPERDRIVE_ID}{variable}`"
+            ));
+        }
+        for binding in d1.iter().filter(|binding| binding.id.is_none()) {
+            alerts.push(format!(
+                "`{}` has no D1 database id: create `{}` with `wrangler d1 create` and build with its id in `{D1_ID}{}`",
+                binding.binding, binding.database_name, binding.binding
             ));
         }
     }
@@ -1096,7 +1148,7 @@ fn shown(built: Built) -> Reply {
         (
             "deployables",
             Json::array(built.binaries.iter().map(|binary| {
-                let (native, tick, wrangler, module, hyperdrive) = match &binary.artifact {
+                let (native, tick, wrangler, module, hyperdrive, d1) = match &binary.artifact {
                     Artifact::Native { binary, tick, .. } => (
                         binary.as_str().into(),
                         tick.map_or(Json::Null, |every| {
@@ -1108,6 +1160,7 @@ fn shown(built: Built) -> Reply {
                         Json::Null,
                         Json::Null,
                         Json::Null,
+                        Json::Null,
                     ),
                     Artifact::Worker {
                         wrangler,
@@ -1115,6 +1168,7 @@ fn shown(built: Built) -> Reply {
                         bytes,
                         gzipped,
                         hyperdrive,
+                        d1,
                     } => (
                         Json::Null,
                         Json::Null,
@@ -1127,6 +1181,13 @@ fn shown(built: Built) -> Reply {
                         Json::array(hyperdrive.iter().map(|binding| {
                             Json::object([
                                 ("binding", binding.binding.as_str().into()),
+                                ("id", binding.id.as_deref().map_or(Json::Null, Json::from)),
+                            ])
+                        })),
+                        Json::array(d1.iter().map(|binding| {
+                            Json::object([
+                                ("binding", binding.binding.as_str().into()),
+                                ("database_name", binding.database_name.as_str().into()),
                                 ("id", binding.id.as_deref().map_or(Json::Null, Json::from)),
                             ])
                         })),
@@ -1156,6 +1217,7 @@ fn shown(built: Built) -> Reply {
                     ("wrangler", wrangler),
                     ("module", module),
                     ("hyperdrive", hyperdrive),
+                    ("d1", d1),
                     (
                         "openapi",
                         Json::array(binary.openapi.iter().map(String::as_str)),
@@ -1619,6 +1681,7 @@ mod tests {
                 bytes: 12_800_000,
                 gzipped: 4_000_000,
                 hyperdrive: Vec::new(),
+                d1: Vec::new(),
             },
             openapi: Vec::new(),
             build: "b_1c5e09d2a7f3".to_string(),

@@ -188,6 +188,17 @@ pub struct Hyperdrive {
     pub id: Option<String>,
 }
 
+/// A D1 store on Workers (area 14, "The Wrangler file"; chunk Q20): the
+/// binding named after its connection, `MAIN` for `main`, the database's
+/// name, the app's and the connection's, and the D1 database's id when the
+/// build was given one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct D1 {
+    pub binding: String,
+    pub database_name: String,
+    pub id: Option<String>,
+}
+
 /// What a Worker's Wrangler file says.
 #[derive(Clone, Copy, Debug)]
 pub struct Wrangler<'a> {
@@ -200,6 +211,8 @@ pub struct Wrangler<'a> {
     pub required: &'a [String],
     /// Each database's address, bound to Hyperdrive.
     pub hyperdrive: &'a [Hyperdrive],
+    /// Each D1 store's binding (chunk Q20).
+    pub d1: &'a [D1],
     /// Whether its tick has a store to keep or sweep.
     pub ticks: bool,
     /// What the runtime fetches on its own account must use the public
@@ -229,6 +242,9 @@ pub struct Wrangler<'a> {
 /// - `hyperdrive`, each database's address, with its id when the build was
 ///   given one; without one, Wrangler refuses to deploy until it is
 ///   (chunk 8.2i);
+/// - `d1_databases`, each D1 store's binding, its database's name and, when
+///   the build was given one, its id; without one, Wrangler refuses to
+///   deploy until it is (chunk Q20);
 /// - `triggers: { crons }`, the minute's cron trigger, when it ticks
 ///   (chunk 8.2f);
 /// - `ratelimits`, Cloudflare's rate-limiting bindings (area 16, "Rate
@@ -289,6 +305,19 @@ pub fn wrangler(file: &Wrangler<'_>) -> String {
             object(entry)
         });
         entries.push(("hyperdrive", Json::List(bindings.collect())));
+    }
+    if !file.d1.is_empty() {
+        let bindings = file.d1.iter().map(|binding| {
+            let mut entry = vec![
+                ("binding", text(&binding.binding)),
+                ("database_name", text(&binding.database_name)),
+            ];
+            if let Some(id) = &binding.id {
+                entry.push(("database_id", text(id)));
+            }
+            object(entry)
+        });
+        entries.push(("d1_databases", Json::List(bindings.collect())));
     }
     if file.ticks {
         entries.push((

@@ -827,7 +827,10 @@ fn erasure_log(
     );
     let connections = crate::data::connections(db, project);
     let kind = connections.kind(&written);
-    if !matches!(kind, Some(ConnectionKind::Postgres | ConnectionKind::Files)) {
+    if !matches!(
+        kind,
+        Some(ConnectionKind::Postgres | ConnectionKind::D1 | ConnectionKind::Files)
+    ) {
         let mut stores = connections.databases();
         stores.extend(connections.files());
         let mut problem = Diagnostic::new(
@@ -852,7 +855,7 @@ fn erasure_log(
         out.problems.push(problem);
         return;
     }
-    if kind == Some(ConnectionKind::Postgres) {
+    if kind.is_some_and(ConnectionKind::is_database) {
         let holding = holds_a_persons_records(db, project, &written);
         if let Some(entity) = holding {
             out.problems.push(
