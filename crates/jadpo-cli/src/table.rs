@@ -731,8 +731,11 @@ pub static COMMANDS: &[Command] = &[
                       .github/workflows/jadpo.yml and `init gitlab` .gitlab-ci.yml, which install \
                       jadpo, keep its cache, check out the whole history and run `jadpo ci` on every \
                       push and pull or merge request, with read access to the repository and no \
-                      secrets. The file is the project's once written: one already there is left as \
-                      it is.",
+                      secrets. On GitHub, an app whose contract run sends through a connection also \
+                      gets .github/workflows/jadpo-contract.yml, which runs `jadpo test --kind \
+                      contract` every Monday and by hand, each setting it reads given from the \
+                      repository secret of the same name; the command lists the secrets to add. The \
+                      files are the project's once written: one already there is left as it is.",
         arguments: &[
             Argument {
                 name: "action",

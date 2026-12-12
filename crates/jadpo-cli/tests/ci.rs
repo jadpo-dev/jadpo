@@ -240,6 +240,8 @@ next: git add .github/workflows/jadpo.yml  GitHub runs it from the next push
     let path = root.join(".github/workflows/jadpo.yml");
     let text = fs::read_to_string(&path).expect("the workflow");
     assert_eq!(text, written("github"));
+    // No provider reached, so no contract run to schedule.
+    assert!(!root.join(".github/workflows/jadpo-contract.yml").exists());
     // The file is the project's once written: a second run leaves it.
     fs::write(&path, format!("{text}# ours\n")).expect("an edit");
     let again = jadpo(&root, &["ci", "init", "github"]);

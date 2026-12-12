@@ -369,6 +369,62 @@ fn reached(graph: &Graph, from: NodeId) -> BTreeSet<NodeId> {
     seen
 }
 
+/// A setting a whole contract run reads from the environment for one of
+/// the connections it sends through: what `jadpo ci init github` names a
+/// repository secret after (area 14, "Generated CI"; chunk T8).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Needed {
+    /// The variable it is read from, and the secret's name.
+    pub variable: String,
+    /// The connection it is read for: the first, when several share it.
+    pub connection: String,
+    /// Whether `config.jadpo` gives it a default, used when nothing sets it.
+    pub default: bool,
+}
+
+/// What a whole contract run of the project goes through: the connections
+/// its cases reach, its suites run through and the operations it needs a
+/// case for are sent through, in the plan's order, and the settings it
+/// reads for them, each variable once. `None` when it sends through none,
+/// so there is no contract run to schedule.
+pub fn needs(loaded: &jadpo_db::Loaded, prepared: &Prepared) -> Option<Vec<Needed>> {
+    let graph = jadpo_check::graph::graph(&loaded.db, loaded.project);
+    let tests = crate::discover(graph);
+    let scope = scope(loaded, prepared, &tests);
+    let mut names: BTreeSet<String> = scope.cases.values().flatten().cloned().collect();
+    names.extend(scope.suites.iter().map(|suite| suite.connection.clone()));
+    names.extend(scope.needed.iter().map(|op| op.connection.clone()));
+    let plan = prepared.plan();
+    let config = plan.config();
+    let mut seen = BTreeSet::new();
+    let mut needed = Vec::new();
+    let mut any = false;
+    for (_, name, connection) in plan.package_connections() {
+        if !names.contains(name) {
+            continue;
+        }
+        any = true;
+        let fields = connection
+            .credential
+            .iter()
+            .flat_map(|credential| credential.source.settings())
+            .chain(connection.address_settings());
+        for at in fields {
+            let Some(field) = config.fields.get(at as usize) else {
+                continue;
+            };
+            if seen.insert(field.variable.clone()) {
+                needed.push(Needed {
+                    variable: field.variable.clone(),
+                    connection: name.to_string(),
+                    default: field.default.is_some(),
+                });
+            }
+        }
+    }
+    any.then_some(needed)
+}
+
 /// The settings a contract run reads again from the environment, for the
 /// connections `names`, over `values`, a test run's: their numbers, or
 /// each refusal (`test.contract_refused`) when one is missing, invalid or

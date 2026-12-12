@@ -3441,10 +3441,54 @@ Jadpo that adds a step needs no change to the file. What it does:
   service that lives as long as the job, named by
   `JADPO_TEST_DATABASE_URL`. GitLab's images are pinned by digest.
 
-The file is yours once it is written: add a job that deploys beside it.
-`jadpo ci init` leaves a file that is already there as it is, with
-`toolchain.ci_file_exists`, and a host it doesn't write for is
-`cli.ci_arguments`.
+On GitHub, an app whose contract run sends calls through a connection
+also gets `.github/workflows/jadpo-contract.yml`, the scheduled contract
+run ([Against the sandbox: the contract run](11-integrations.md#against-the-sandbox-the-contract-run)).
+A contract run sends through a connection when one of the app's tests
+reaches its provider, a conformance suite runs through it, or it carries
+an operation that needs a case. The file:
+
+- runs `jadpo test --kind contract` every Monday at 06:00 UTC, and when
+  started by hand from the Actions tab, and never on a push or a pull
+  request, so a provider's change shows as a failed run before it reaches
+  your users;
+- gives each setting the run reads for its connections, the credential
+  and the address settings, from the repository secret of the same name,
+  `COURIERS_API_KEY: ${{ secrets.COURIERS_API_KEY }}`, set on that one
+  step. No value is ever written in the file;
+- installs `jadpo`, keeps its cache and asks for read access as
+  `jadpo.yml` does, and checks out only the commit it runs.
+
+You add each secret in GitHub, under Settings → Secrets and variables →
+Actions, with the sandbox's value. A secret you haven't added reaches the
+run empty, which counts as unset: the setting's `default:` is used, and a
+setting with no default refuses the run naming its variable
+([`test.contract_refused`](../errors/test.contract_refused.md)), before
+anything is sent. `jadpo ci init github` lists the secrets to add:
+
+```text
+$ jadpo ci init github
+✓ Wrote .github/workflows/jadpo.yml and .github/workflows/jadpo-contract.yml
+    runs      jadpo ci on every push and pull request
+    contract  jadpo test --kind contract every Monday and by hand
+
+Secrets to add under Settings → Secrets and variables → Actions
+  COURIERS_API_KEY      couriers
+  COURIERS_ENVIRONMENT  couriers  optional, has a default
+
+→ git add .github/workflows  GitHub runs them from the next push
+```
+
+The settings come from the program, so a project with check errors shows
+them and writes nothing. GitLab gets no scheduled file.
+
+The files are yours once they are written: add a job that deploys beside
+them. `jadpo ci init` writes each file that isn't there yet and leaves one
+that is as it is; when every file it writes is there it writes nothing,
+with `toolchain.ci_file_exists`. So after the app gains an integration,
+running it again adds the contract file beside your `jadpo.yml`. A secret
+for a connection added after the file was written is a line you add to
+it. A host it doesn't write for is `cli.ci_arguments`.
 `jadpo new` writes GitHub's file too, the one hidden folder it makes,
 since GitHub reads workflows only from `.github/`; `jadpo new --ci gitlab`
 writes GitLab's, and `--ci none` neither. On any other host, run
@@ -5164,7 +5208,7 @@ Each row says what is built and what is specified but not built yet.
 | Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `incidents`. |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
-| Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init` ([Generated CI](#generated-ci)). |
+| Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init`, with GitHub's weekly contract run for an app whose contract run sends through a connection, its settings named as repository secrets ([Generated CI](#generated-ci)). GitLab's file has no scheduled contract run. |
 | Suggestions | Partly built: `jadpo suggest` with its eight signal kinds and taught signals, `published` asking the registry by fingerprint prefix and `function` reading the operation table, the catalogue, accepted findings, `ignore`, `found`, `share`, `suggestions { }` and the committed taught record, `share` against a fake of Jadpo HQ. Not built yet: HQ itself, so a real `share` has nowhere to go; the public registry's `POST fingerprints/query`, so until jadpo.dev serves it a scan says `registry not reached`. |
 | Review and sign-off | Built: `jadpo check` judging acceptances against the default branch at its merge base, `--before`, `jadpo acceptance new` ([Acceptances](18-records-and-manifest.md#acceptances)) and [`jadpo approval`](#jadpo-approval). |
 | Build-only errors | Built: `jadpo build` for the one deployable an app that declares none has and for declared deployables, what a target can't run reported by `jadpo check` as `deployable.target_unsupported`; its `settings` line, and a Worker's `secrets: { required: [ ] }`, name every setting a deployable reads, its connections' included. |

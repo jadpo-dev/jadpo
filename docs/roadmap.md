@@ -343,21 +343,7 @@ work below (Richard, 2026-11-08).
    - [x] **T6 Ledger lines checked against the base**: area 18, "Checking a record"; its notes, "Which ledger lines the base can judge".
    - [x] **T7 A domain split that moves its thresholds and wording**: area 14, "`jadpo domain`", and its notes, "How a split divides a domain's thresholds and wording"; area 16, "Writing a threshold"; area 10, "Where translations live".
    - [x] **T9 Values on Workers**: [Values on Workers: `jadpo config push`](language/10-configuration-and-time.md#values-on-workers-jadpo-config-push) and its decision in [the notes](language/notes/10-configuration-and-time.md), [`jadpo config push`](language/14-tooling.md#jadpo-config-push), the [Workers guide](guides/11-deploy-to-workers.md), and the error pages of [`cli.config_push_failed`](errors/cli.config_push_failed.md) and [`cli.config_reset_refused`](errors/cli.config_reset_refused.md).
-   - [ ] **T8 A scheduled contract run in generated CI** `opus · high`
-     **needs a maintainer** to decide what the generated workflow holds,
-     since today it holds no secrets: area 14, "Generated CI"; area 11,
-     "Against the sandbox: the contract run"; area 21, "The conformance
-     suite". The app's own integrations' conformance suites run on a
-     schedule against their sandboxes. Done when `jadpo ci init github`
-     writes it for a project with an own integration and actionlint passes
-     it.
-     Recommended: a second file, `jadpo-contract.yml`, written only when the
-     app has a provider package or an own integration: weekly and by hand,
-     never on a pull request, read-only permissions, running `jadpo test
-     --kind contract --live` with each connection's sandbox settings read
-     from repository secrets named as `jadpo config` names them.
-     Rows: area 21, "Running the conformance suite"; area 19, "The rest of
-     geospatial and AI".
+   - [x] **T8 A scheduled contract run in generated CI**: area 14, "Generated CI", and its notes, "The scheduled contract run in generated CI"; area 11, "The scheduled contract run"; area 21, "The conformance suite"; the outside-API guide.
 5. Packages and capabilities after the first build (decided 2026-10-16),
    each capability with its fake and its conformance suite: services run
    by Jadpo, the `search`, `bot_check`, `documents` and `scanning`
