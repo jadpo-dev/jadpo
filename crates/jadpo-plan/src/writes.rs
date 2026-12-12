@@ -751,6 +751,9 @@ impl Planner<'_> {
         let mut statement_rules: Vec<(String, String)> = Vec::new();
         // Whether a transition's `when:` is asked among those rules.
         let mut probe_when = false;
+        // The `id` a create gives, when its entity takes one (area 5, "Ids
+        // the client makes"; chunk F2).
+        let mut supplied_id: Option<WriteSource> = None;
         let sql = match op {
             WriteOp::Create => {
                 let given: Vec<(String, u32)> = set
@@ -761,6 +764,12 @@ impl Planner<'_> {
                         (self.types.field_name(key).to_string(), input)
                     })
                     .collect();
+                supplied_id = given
+                    .iter()
+                    .find(|(name, _)| name == "id")
+                    .filter(|_| entity_model.supplied())
+                    .map(|(_, input)| WriteSource::Input(*input));
+                let identity = supplied_id.clone().unwrap_or(WriteSource::NewId);
                 let mut names: Vec<String> = Vec::new();
                 let mut values = Vec::new();
                 // Each field's value, as the new record's grants read it.
@@ -806,7 +815,7 @@ impl Planner<'_> {
                         continue;
                     }
                     let source = if field.name == "id" {
-                        WriteSource::NewId
+                        identity.clone()
                     } else if field.generated.is_some() {
                         WriteSource::Now
                     } else {
@@ -828,7 +837,7 @@ impl Planner<'_> {
                     // A sealed value is bound to the new record's `id`.
                     let sealed = self
                         .sealed_form(entity_model, field)
-                        .map(|form| (form, WriteSource::NewId));
+                        .map(|form| (form, identity.clone()));
                     let parts =
                         field_columns(&mut writing, entity_model, field, &source, json, sealed)?;
                     let first = parts.first().map(|(_, value)| value.clone())?;
@@ -1883,6 +1892,21 @@ impl Planner<'_> {
             )?),
             None => None,
         };
+        // A supplied id refused before anything is sent raises the arm a
+        // taken one does (chunk F2), which the checker requires.
+        let supplied = match supplied_id {
+            Some(source) => {
+                let pkey = object_name(&[&entity_model.table], "pkey");
+                let refusal = refusals
+                    .iter()
+                    .position(|refusal| refusal.constraint == pkey)?;
+                Some(jadpo_std::write::SuppliedId {
+                    source,
+                    refusal: refusal as u32,
+                })
+            }
+            None => None,
+        };
         let returns = (*op != WriteOp::Delete).then(|| self.returned(entity_model));
         let returns = match returns {
             Some(returned) => Some(returned?),
@@ -1954,6 +1978,7 @@ impl Planner<'_> {
                     _ => None,
                 },
                 rules: record_rules,
+                supplied,
             },
             inputs: writing.inputs,
         })
@@ -2233,6 +2258,7 @@ impl Planner<'_> {
                     expected,
                 })),
                 version: None,
+                supplied: None,
             },
             inputs: writing.inputs,
         })
@@ -2377,6 +2403,7 @@ impl Planner<'_> {
                 redis: None,
                 version: None,
                 rules: Vec::new(),
+                supplied: None,
             },
             inputs: writing.inputs,
         })
@@ -2814,6 +2841,8 @@ impl Planner<'_> {
                     &column,
                 ))
             }
+            // The identity a create gives (chunk F2): the primary key.
+            Kind::Field if part == "id" => Some(object_name(&[&entity.table], "pkey")),
             Kind::Field => {
                 let field = field(entity, part)?;
                 Some(object_name(&[&entity.table, &field.column], "key"))

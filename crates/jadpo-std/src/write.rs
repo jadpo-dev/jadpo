@@ -211,6 +211,28 @@ pub struct WritePlan {
     /// its statement instead, as [`Guard::rules`] says.
     #[serde(default)]
     pub rules: Vec<KeptRule>,
+    /// For a create that gives its record's `id` (area 5, "Ids the client
+    /// makes"; chunk F2): where the id comes from, held to version 7 and to
+    /// a time at most [`SUPPLIED_ID_AHEAD_MS`] after the operation's clock
+    /// before anything is sent, and refused as a taken one is otherwise.
+    #[serde(default)]
+    pub supplied: Option<SuppliedId>,
+}
+
+/// How far after the operation's clock a supplied id's time may be (area
+/// 5, "Ids the client makes"; chunk F2): a day, so a device whose clock is
+/// set a time zone or a few hours out still creates, while an id from far
+/// ahead, which would sort after every record made until then, is refused.
+pub const SUPPLIED_ID_AHEAD_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The `id` a create gives (chunk F2), and the refusal its identity's arm
+/// is at.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct SuppliedId {
+    pub source: WriteSource,
+    /// The position in `refusals` of the arm keyed by the identity, which a
+    /// taken id and one refused here both raise.
+    pub refusal: u32,
 }
 
 /// Where a write's row holds one field's value before and after it
