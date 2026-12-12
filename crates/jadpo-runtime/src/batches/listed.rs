@@ -229,8 +229,11 @@ fn id_of(item: &Value) -> Option<String> {
 /// the page has changed.
 fn left(page: &InHand, done: &[String]) -> Vec<usize> {
     let done: BTreeSet<&str> = done.iter().map(String::as_str).collect();
-    (0..page.ids.len())
-        .filter(|&at| !done.contains(page.ids[at].as_str()))
+    page.ids
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| !done.contains(id.as_str()))
+        .map(|(at, _)| at)
         .collect()
 }
 
