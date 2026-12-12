@@ -2993,7 +2993,9 @@ An update gives its fields in `set:`, or the request's changes with
 
 A create and an update give back the record as stored; a delete gives
 nothing. Each fills the fields the store owns: a new version 7 UUID as the
-`id` on create (`Ctx::new_id`, from the invocation's seed), and the
+`id` on create (`Ctx::new_id`, from the invocation's seed), unless the
+create gives one its entity takes
+([A create that gives its `id`](#a-create-that-gives-its-id)), and the
 operation's time in each generated field, `on_create` once and `on_change`
 on every update.
 
@@ -3233,8 +3235,8 @@ third, when its `when:` doesn't hold
 Map each rule a write can break in its `conflict:` block, keyed by the
 rule: `Project.name_per_owner` (a named unique rule), `User.email` (a
 unique field), `Booking.ends_after_start` (a rule across the entity's
-fields) or `Todo.project_id` (a reference that blocks deleting a
-project). The compiler knows which rules every write can break, so a
+fields), `Todo.project_id` (a reference that blocks deleting a
+project) or `Note.id` (the identity, when a create gives it). The compiler knows which rules every write can break, so a
 missing mapping is a compile error, and there is no catch-all. The
 database's own error is kept as the failure's internal cause
 ([Failures](04-failures.md)).
@@ -3307,8 +3309,9 @@ action close_project(project: Project) fails ProjectHasTodos -> Unit {
 
 What a write can break follows from what it writes:
 
-- a create: every unique rule of its entity, and every rule across its
-  fields that the values it gives don't prove;
+- a create: every unique rule of its entity, its identity when it gives
+  the `id` ([A create that gives its `id`](#a-create-that-gives-its-id)),
+  and every rule across its fields that the values it gives don't prove;
 - an update: the unique rules over the fields it sets, and each rule
   across the entity's fields over a field it writes that the values it
   gives don't prove;
@@ -3326,6 +3329,248 @@ concurrent delete of it is a concurrent change
 
 The runtime maps the store's constraint name back to the rule, since
 Jadpo names every constraint itself ([Entities, stores and migrations](05-data.md)).
+
+### A create that gives its `id`
+
+A phone that makes a note while offline gives the note an id there, and
+sends it with the create when it is back online
+([Ids the client makes](05-data.md#ids-the-client-makes)). The create
+gives `id` in `set:` like any other field. Another record may already
+hold that id, so the create maps the refusal in `conflict:`, keyed by the
+identity, `Note.id`:
+
+```jadpo check project=supplied-id file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=supplied-id file=domains/notes/types/note_body.jadpo hidden
+type NoteBody = Text {
+    min_length: 1
+    max_length: 2000
+}
+```
+
+`domains/notes/entities/note.jadpo`:
+
+```jadpo check project=supplied-id file=domains/notes/entities/note.jadpo
+use notes/types { NoteBody }
+
+/// A note, made on a phone that may be offline.
+entity Note {
+    id: Uuid {
+        supplied: true
+    }
+    body: NoteBody
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+`domains/notes/failures/note_id_taken.jadpo`:
+
+```jadpo check project=supplied-id file=domains/notes/failures/note_id_taken.jadpo
+type NoteIdTaken = Failure {
+    kind: FailureKind.conflict
+    message: "That id is taken."
+}
+```
+
+`domains/notes/types/new_note.jadpo`:
+
+```jadpo check project=supplied-id file=domains/notes/types/new_note.jadpo
+use notes/entities { Note }
+
+/// A note as the phone made it, with its id.
+type NewNote = Input {
+    pick: [Note.id, Note.body]
+}
+```
+
+`domains/notes/actions/save_note.jadpo`:
+
+```jadpo check project=supplied-id file=domains/notes/actions/save_note.jadpo
+use notes/entities { Note }
+use notes/types { NewNote }
+use notes/failures { NoteIdTaken }
+
+action save_note(note: NewNote) fails NoteIdTaken -> Note {
+    return attempt Note.create {
+        set: {
+            id: note.id  // the id the phone made
+            body: note.body
+        }
+        conflict: {
+            Note.id: NoteIdTaken  // another record holds it
+        }
+    }
+}
+```
+
+```jadpo check project=supplied-id file=domains/notes/actions/edit_note.jadpo hidden
+use notes/entities { Note, NoteNotFound }
+
+action edit_note(note_id: Note.id, body: Note.body) fails NoteNotFound -> Note {
+    return attempt Note.update(note_id) {
+        set: {
+            body: body
+        }
+    }
+}
+```
+
+```jadpo check project=supplied-id file=domains/notes/types/note_view.jadpo hidden
+use notes/entities { Note }
+
+/// A note as anyone sees it.
+type NoteView = Output {
+    pick: [Note.id, Note.body]
+}
+```
+
+```jadpo check project=supplied-id file=domains/notes/actions/send_note.jadpo hidden
+use notes/entities { Note }
+use notes/types { NewNote, NoteView }
+use notes/failures { NoteIdTaken }
+use notes/actions { save_note }
+
+action send_note(note: NewNote) fails NoteIdTaken -> NoteView {
+    var saved: Note = attempt save_note(note)
+    return NoteView {
+        id: saved.id
+        body: saved.body
+    }
+}
+```
+
+```jadpo check project=supplied-id file=domains/notes/routes/notes.jadpo migrate=initial hidden
+use notes/types { NewNote, NoteView }
+use notes/actions { send_note }
+
+/// Notes a phone sends once it is online.
+routes Notes {
+    prefix: /notes
+
+    /// Adds a note with the id the phone made.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: NewNote
+        output: NoteView
+        status: SuccessStatus.created
+        run: send_note(input)
+    }
+}
+```
+
+The phone's note is then changed by the id it gave, and a second create
+with that id is refused:
+
+`domains/notes/actions/save_note.test.jadpo`:
+
+```jadpo check project=supplied-id file=domains/notes/actions/save_note.test.jadpo
+use notes/entities { Note }
+use notes/types { NewNote }
+use notes/failures { NoteIdTaken }
+use notes/actions { edit_note }
+
+test "a note keeps the id its phone made" {
+    clock: "2026-12-12T12:00:00Z"
+    var made_offline: NewNote = NewNote {
+        id: "01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e"  // made at 09:30
+        body: "Buy milk"
+    }
+    var saved: Note = attempt save_note(made_offline)
+    assert saved.id == "01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e"
+    var edited: Note = attempt edit_note(saved.id, "Buy oat milk")
+    assert edited.body == "Buy oat milk"
+    assert save_note(made_offline) fails NoteIdTaken
+    var kept: Note = attempt Note.get(saved.id)
+    assert kept.body == "Buy oat milk"
+}
+
+test "an id from more than a day ahead, or of another version, is refused" {
+    clock: "2026-12-12T12:00:00Z"
+    var within_a_day: NewNote = NewNote {
+        id: "01a26f0f-3f80-7c1a-9d2e-4f6a8b0c1d2e"  // 23 hours ahead
+        body: "Water the plants"
+    }
+    var early_note: Note = attempt save_note(within_a_day)
+    assert early_note.body == "Water the plants"
+    var two_days_ahead: NewNote = NewNote {
+        id: "01a2746c-8a00-7c1a-9d2e-4f6a8b0c1d2e"
+        body: "Pay rent"
+    }
+    assert save_note(two_days_ahead) fails NoteIdTaken
+    var version_4: NewNote = NewNote {
+        id: "0b9a5f8e-3c1d-4e2f-8a7b-6c5d4e3f2a1b"
+        body: "Pay rent"
+    }
+    assert save_note(version_4) fails NoteIdTaken
+}
+```
+
+- **A taken id is the create's conflict, wherever the record is.** The
+  identity is unique across the whole store, so the create is refused
+  whether the record holding the id is in this tenant or another, and
+  whether its lifecycle hides it or not. The refusal is the same each
+  time and says nothing about that record. It is mapped under `Note.id`
+  with no catch-all, and a create that gives no `id` can't break it
+  ([`data.conflict_cannot_break`](../errors/data.conflict_cannot_break.md)).
+- **An id from more than a day ahead, or of a version other than 7,** is
+  refused with the same failure, before anything is sent to the
+  database. The trace of the request says which it was, and the client
+  is told only that it can't use the id.
+- **The same create sent again is refused too,** even with the same
+  body: a create never answers with a record it didn't make. A phone that
+  sends a create again because it never got the answer sends the same
+  `Idempotency-Key` with it ([Idempotent writes](07-http.md#idempotent-writes)),
+  so for 24 hours a repeat gets the first answer: 201 and the note. After
+  that a repeat is refused, and the phone reads the note by its id.
+
+Over HTTP, the repeat sent with its key gets the first answer, and a
+create with the id but without the key is a 409:
+
+```jadpo check project=supplied-id file=domains/notes/routes/notes.test.jadpo hidden
+use notes/types { NewNote }
+
+test "a note sent again with its key is saved once" {
+    clock: "2026-12-12T12:00:00Z"
+    var first: Response = request {
+        method: HttpMethod.post
+        path: "/notes"
+        idempotency_key: "note-01a26996"
+        input: NewNote {
+            id: "01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e"
+            body: "Buy milk"
+        }
+    }
+    assert first.status == 201
+    var resent: Response = request {
+        method: HttpMethod.post
+        path: "/notes"
+        idempotency_key: "note-01a26996"
+        input: NewNote {
+            id: "01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e"
+            body: "Buy milk"
+        }
+    }
+    assert resent.status == 201
+    assert resent.output == first.output
+    var second_try: Response = request {
+        method: HttpMethod.post
+        path: "/notes"
+        input: NewNote {
+            id: "01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e"
+            body: "Buy milk"
+        }
+    }
+    assert second_try.status == 409
+    assert second_try.code == "note_id_taken"
+}
+```
 
 ### A failed action inside another
 
