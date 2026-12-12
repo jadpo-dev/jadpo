@@ -2557,7 +2557,7 @@ same setting never meets them.
 |---|---|
 | Your machine | `jadpo config set field_encryption_key --generate` writes 32 random bytes into `.env.local` and prints nothing. `jadpo config check` then says `set`, and `jadpo dev` refuses to start until it is |
 | A native server | `FIELD_ENCRYPTION_KEY` in the environment or from a secret manager. `jadpo config generate field_encryption_key` makes one, only into a pipe; at a terminal it refuses |
-| Workers | A Wrangler secret, which `jadpo build` lists in `secrets.required`: `jadpo config generate field_encryption_key \| wrangler secret put FIELD_ENCRYPTION_KEY` |
+| Workers | A Wrangler secret, which `jadpo build` lists in `secrets.required`. `jadpo config push --workers <program>` makes one and stores it, shown to no one ([Values on Workers](10-configuration-and-time.md#values-on-workers-jadpo-config-push)) |
 | Tests | `jadpo test` makes a throwaway key for each run, as it does every secret |
 
 ### Rotating the key

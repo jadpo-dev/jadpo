@@ -40,6 +40,9 @@ pub enum Session {
     Dev(Box<crate::dev::DevArgs>),
     /// `jadpo config set`, which asks for the value at a prompt.
     ConfigSet(Box<crate::config::SetArgs>),
+    /// `jadpo config push`, which asks for each value a Worker lacks at a
+    /// prompt, then stores them on Cloudflare.
+    ConfigPush(Box<crate::config_push::PushArgs>),
     /// `jadpo package new`, which asks who publishes the package.
     PackageNew(Box<crate::package_new::NewArgs>),
     /// `jadpo migrate new` without a purpose, which asks for one.
@@ -321,6 +324,31 @@ pub(crate) fn finish(
                 stderr: String::new(),
                 code: 0,
                 session: Some(Session::ConfigSet(args)),
+            };
+        }
+        Reply::Session(Session::ConfigPush(mut args)) => {
+            if json {
+                // Its prompts have no JSON form: `--dry-run --json` does
+                // the reading.
+                let refusal = Diagnostic::new(
+                    &rule::CLI_CONFIG_ARGUMENTS,
+                    "`jadpo config push` can't write JSON while it asks for values",
+                )
+                .reason("The values are typed at a prompt, and nothing about them may be printed, so there is no document to write.")
+                .next("Leave out `--json`; `jadpo config push --dry-run --json` lists how each setting stands");
+                return Output {
+                    stdout: document(name, None, &[refusal], &(), asked),
+                    stderr: String::new(),
+                    code: 2,
+                    session: None,
+                };
+            }
+            args.choice = choice;
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::ConfigPush(args)),
             };
         }
         Reply::Session(Session::PackageNew(mut args)) => {
@@ -795,7 +823,8 @@ fn parse(args: &[String]) -> Result<Parsed, Box<Diagnostic>> {
                 if let (Some(command), Some((_, first))) = (
                     command,
                     parsed.values.iter().find(|(given, _)| *given == flag.name),
-                ) {
+                ) && !REPEATABLE.contains(&(command.name, flag.name))
+                {
                     return Err(Box::new(repeated_value(command, flag, first, &value)));
                 }
                 parsed.values.push((flag.name, value));
@@ -1048,6 +1077,10 @@ fn not_built_flag(planned: &table::Planned) -> Diagnostic {
         planned.name, planned.command
     ))
 }
+
+/// The flags that take a value and may be given again, each by its
+/// command: every value counts ([`Call::all`]).
+const REPEATABLE: &[(&str, &str)] = &[("config", "--reset"), ("config", "--set")];
 
 /// A flag that takes one value, given more than once: which one was meant
 /// can't be known, so neither is guessed.
