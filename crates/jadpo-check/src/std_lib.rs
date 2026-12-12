@@ -22,7 +22,7 @@ use crate::types::{BASES, Prim, TypeRef, container_arity};
 const NAMES: &str = include_str!("../std/names.txt");
 
 /// The stub files, by name.
-const STUBS: [(&str, &str); 29] = [
+const STUBS: [(&str, &str); 30] = [
     ("types.jadpo", include_str!("../std/types.jadpo")),
     ("standard.jadpo", include_str!("../std/standard.jadpo")),
     ("text.jadpo", include_str!("../std/text.jadpo")),
@@ -33,6 +33,7 @@ const STUBS: [(&str, &str); 29] = [
     ("decimal.jadpo", include_str!("../std/decimal.jadpo")),
     ("integer.jadpo", include_str!("../std/integer.jadpo")),
     ("money.jadpo", include_str!("../std/money.jadpo")),
+    ("phones.jadpo", include_str!("../std/phones.jadpo")),
     ("postal.jadpo", include_str!("../std/postal.jadpo")),
     ("locale.jadpo", include_str!("../std/locale.jadpo")),
     ("temporal.jadpo", include_str!("../std/temporal.jadpo")),
