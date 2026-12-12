@@ -16,6 +16,18 @@ lets you decline it with a reason.
 
 ## What it looks like
 
+```jadpo check project=e-api-origin-cookie-only file=app.jadpo hidden
+use members/entities { Member }
+
+application {}
+
+principal {
+    user: {
+        subject: Member.email
+    }
+}
+```
+
 authentication.jadpo:
 
 ```jadpo check project=e-api-origin-cookie-only file=authentication.jadpo
@@ -69,17 +81,7 @@ error: A page at `tauri://localhost` can't sign in to API `main`
   rule: api.origin_cookie_only
   help: https://jadpo.dev/docs/errors/api.origin_cookie_only
 
-error: No migration creates these entities' tables yet
- --> domains/members/entities/member.jadpo:1:8
-  |
-1 | entity Member {
-  |        ^^^^^^ no table yet
-  reason: `jadpo check` compares the database schema the entities ask for with the migrations in `database/migrations/`, and there are none: new entity `Member`, new system table for circuit breakers, new system table for deliveries, new system table for handled deliveries, new system table for housekeeping, and 4 more.
-  next: Run `jadpo migrate new initial` (agent)
-  rule: migration.out_of_date
-  help: https://jadpo.dev/docs/errors/migration.out_of_date
-
-check failed: 2 errors, 3 files
+check failed: 1 error, 3 files
 ```
 
 `(agent)` at the end of the `next:` line means your coding agent can make
@@ -171,6 +173,9 @@ entity Member {
     }
 }
 ```
+
+`jadpo check` passes, and the desktop app keeps to the routes anyone may
+call.
 
 ## Related
 

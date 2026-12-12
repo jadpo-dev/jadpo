@@ -90,6 +90,9 @@ application {
 }
 ```
 
+A page in the shell's webview may then call the API, and no other page
+can read its answers.
+
 ## Related
 
 - [Calls from another origin](../language/07-http.md#calls-from-another-origin)
