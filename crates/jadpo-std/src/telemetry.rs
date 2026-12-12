@@ -38,11 +38,11 @@ pub struct TelemetryPlan {
     pub credential: Option<Credential>,
     pub send: Send,
     pub detail: Detail,
-    /// `trusted_callers:` (chunk O2): the subjects of the services whose
+    /// `trusted_apps:` (chunk O2): the subjects of the services whose
     /// `traceparent` a request continues, once one signs in with its key.
     /// Every other caller's trace context is linked from a new trace.
     #[serde(default)]
-    pub trusted_callers: Vec<String>,
+    pub trusted_apps: Vec<String>,
 }
 
 impl Default for TelemetryPlan {
@@ -57,7 +57,7 @@ impl Default for TelemetryPlan {
             credential: None,
             send: Send::default(),
             detail: Detail::default(),
-            trusted_callers: Vec::new(),
+            trusted_apps: Vec::new(),
         }
     }
 }

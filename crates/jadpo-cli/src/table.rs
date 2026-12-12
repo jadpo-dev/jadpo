@@ -731,8 +731,11 @@ pub static COMMANDS: &[Command] = &[
                       .github/workflows/jadpo.yml and `init gitlab` .gitlab-ci.yml, which install \
                       jadpo, keep its cache, check out the whole history and run `jadpo ci` on every \
                       push and pull or merge request, with read access to the repository and no \
-                      secrets. The file is the project's once written: one already there is left as \
-                      it is.",
+                      secrets. On GitHub, an app whose contract run sends through a connection also \
+                      gets .github/workflows/jadpo-contract.yml, which runs `jadpo test --kind \
+                      contract` every Monday and by hand, each setting it reads given from the \
+                      repository secret of the same name; the command lists the secrets to add. The \
+                      files are the project's once written: one already there is left as it is.",
         arguments: &[
             Argument {
                 name: "action",
@@ -856,7 +859,9 @@ pub static COMMANDS: &[Command] = &[
                       accepts it. `apply` runs a database's pending migrations, each in a transaction, and a \
                       computed backfill in batches, each in its own, carrying on where a stopped run \
                       left off; `status` lists the migrations and, with --url, which a database has applied. \
-                      Until configuration gives each connection its URL, --url names the database.",
+                      Until configuration gives each connection its URL, --url names the database. A D1 \
+                      store's database is the local D1 under .jadpo/d1/, or with --remote its database on \
+                      Cloudflare, reached with CLOUDFLARE_API_TOKEN and the id JADPO_D1_<BINDING> gives.",
         arguments: &[
             Argument {
                 name: "action",
@@ -882,6 +887,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--store",
                 value: Some("name"),
                 description: "Which store that database is",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "The D1 database on Cloudflare",
                 values: &[],
             },
             Flag {
@@ -911,6 +922,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "List the migrations and which a database has applied",
                 command: "jadpo migrate status --url postgresql://localhost/shop",
+            },
+            Example {
+                description: "Apply the pending migrations to a D1 store's database on Cloudflare",
+                command: "jadpo migrate apply --remote",
             },
         ],
         arguments_rule: &rule::CLI_MIGRATE_ARGUMENTS,

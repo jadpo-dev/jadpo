@@ -37,6 +37,7 @@ use jadpo_host_native::Runtime;
 use jadpo_host_native::fetch::Outward;
 use jadpo_interp::{Prepared, Program};
 use jadpo_runtime::capability::{Capability, Faked};
+use jadpo_runtime::outbox::Trace;
 use jadpo_runtime::runner::{run_deferred, sweep};
 use jadpo_runtime::{Caller, Executor, Host, Outcome, SqlValue};
 use jadpo_std::http::PrincipalKind;
@@ -50,6 +51,9 @@ use crate::support::fake_hooks::{FakeHooks, Received};
 const T0: i64 = 1_794_646_800_000;
 /// An hour, past the first retry's wait.
 const HOUR: i64 = 3_600_000;
+
+/// The trace each call runs in, which no customer's address is sent.
+const TRACE: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 
 /// The host the guarded client takes to the receiver on this machine.
 const HOOKS: &str = "hooks.corner-books.example";
@@ -632,6 +636,7 @@ async fn call(
     let id = program.plan().find(action).expect("the action");
     let mut ctx = harness.ctx_on(program, host);
     ctx.set_caller(seller.map(signed_in));
+    ctx.set_trace(Trace::parse(TRACE));
     let outcome = program.run(&mut ctx, id, args).await;
     let work = ctx.take_deferred();
     drop(ctx);
@@ -767,8 +772,8 @@ fn signed_with(received: &Received, secret: &str, now: i64) -> bool {
     )
 }
 
-/// Checks `received` is the shop's `OrderPlaced` for `reference`, and
-/// gives its id.
+/// Checks `received` is the shop's `OrderPlaced` for `reference`, sent
+/// with no trace context, and gives its id.
 fn order(received: &Received, shop_id: &str, reference: &str) -> String {
     assert_eq!(received.method, "POST");
     assert_eq!(received.header("content-type"), Some("application/json"));
@@ -779,6 +784,10 @@ fn order(received: &Received, shop_id: &str, reference: &str) -> String {
     assert_eq!(body["data"]["shop_id"], shop_id, "{body}");
     assert_eq!(body["data"]["reference"], reference, "{body}");
     assert!(body["data"]["placed_at"].is_string(), "{body}");
+    // A customer's address is never another app of the installation, so
+    // it is sent no trace context (area 16; chunk O9).
+    assert_eq!(received.header("traceparent"), None);
+    assert_eq!(received.header("tracestate"), None);
     id
 }
 

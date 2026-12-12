@@ -51,6 +51,7 @@ pub fn file_members(lookup: &crate::lookups::Lookup<'_>, ty: &ty::Ty) -> Vec<Str
 pub(crate) mod across;
 mod body;
 mod connections;
+mod d1;
 pub(crate) mod decl;
 mod facts;
 mod formats;
@@ -86,6 +87,7 @@ pub(crate) fn is_feature_type(name: &str) -> bool {
     name == jadpo_std::standard::geo::FEATURE
         || name == jadpo_std::standard::geo::FEATURE_COLLECTION
 }
+pub use d1::d1_order_problems;
 pub use facts::{
     BodyFacts, Fact, Write, body_facts, fact_of, facts_at, named, resolve, run_places,
 };
