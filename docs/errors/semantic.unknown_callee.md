@@ -76,6 +76,39 @@ check failed: 1 error, 1 file
 next: jadpo fix  fixes this error for you, then checks again
 ```
 
+The standard library keeps one name for each operation, and a name another
+language uses for one it has is refused with the operation that does the
+same:
+
+```jadpo check project=e-unknown-callee-other expect=semantic.unknown_callee
+type Count = Int {
+    min: 0
+}
+
+function how_many(items: List<Count>) -> Count {
+    return Count(list.length(items))
+}
+```
+
+```text output
+error: `list` has no operation `length`
+ --> main.jadpo:6:23
+  |
+6 |     return Count(list.length(items))
+  |                       ^^^^^^ not declared
+  reason: Nothing called `length` can be called through `list`. The standard library keeps one name for each operation, and `list.count` does what other languages call `length`.
+  next: Use `list.count` instead of `list.length` (agent)
+  fix:
+    6 - return Count(list.length(items))
+    6 + return Count(list.count(items))
+  rule: semantic.unknown_callee
+  help: https://jadpo.dev/docs/errors/semantic.unknown_callee
+
+check failed: 1 error, 1 file
+
+next: jadpo fix  fixes this error for you, then checks again
+```
+
 Another domain's action is called through that domain, so the call says
 where it goes:
 
@@ -168,6 +201,21 @@ function twice(count: Count) -> Count {
 ```
 
 `twice` now calls `doubled`.
+
+**If it is a name from another language**, write the operation the error
+names:
+
+```jadpo check project=e-unknown-callee-fix-3
+type Count = Int {
+    min: 0
+}
+
+function how_many(items: List<Count>) -> Count {
+    return Count(list.count(items))
+}
+```
+
+`how_many` now counts with `list.count`.
 
 **If it belongs to another domain**, call it through that domain:
 

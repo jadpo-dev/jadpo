@@ -809,6 +809,8 @@ struct Access {
     fields: BTreeMap<String, (bool, Lists)>,
     /// Each field row's `generated` or `immutable` (chunk 10.4b).
     fixed: BTreeMap<String, BTreeSet<String>>,
+    /// Each `id` a create may give, `supplied` (chunk F2).
+    supplied: BTreeSet<String>,
     actions: BTreeMap<String, BTreeSet<String>>,
     queries: BTreeMap<String, BTreeSet<String>>,
     declines: BTreeSet<(String, String)>,
@@ -899,6 +901,9 @@ fn access(text: &str) -> Access {
                     .collect();
                 if !fixed.is_empty() {
                     out.fixed.insert(rest.to_string(), fixed);
+                }
+                if entry.members.iter().any(|m| m.line == "supplied") {
+                    out.supplied.insert(rest.to_string());
                 }
             }
             "action" | "query" => {
@@ -1019,7 +1024,9 @@ fn added<'a>(was: Option<&'a BTreeSet<String>>, now: &'a BTreeSet<String>) -> bo
 /// A field `exists` no longer has had nothing widened: removing it is
 /// the data change it is. A field that does exist and was `generated` or
 /// `immutable` before, but isn't now, can be set by callers it couldn't
-/// be: `PolicyChange.restriction_removed` (chunk 10.4b).
+/// be: `PolicyChange.restriction_removed` (chunk 10.4b). So can an `id`
+/// of an entity there before that a create may now give, `supplied`
+/// (chunk F2).
 pub fn access_needs(
     path: &str,
     before: &str,
@@ -1152,6 +1159,24 @@ pub fn access_needs(
             );
         }
     }
+    // An `id` a create may now give, of an entity there before (chunk F2):
+    // only the store set it, and now callers the record's `create:` lets
+    // in choose it.
+    for field in now.supplied.difference(&was.supplied) {
+        let entity = field.rsplit_once('.').map_or("", |(entity, _)| entity);
+        if !was.entities.contains_key(entity) || !exists(field) {
+            continue;
+        }
+        add(
+            field.clone(),
+            "PolicyChange.restriction_removed",
+            Some(format!("field {field}")),
+            Some(format!(
+                "`{field}` is now `supplied`, so callers its record's `create:` lets in may choose a new record's id"
+            )),
+            Vec::new(),
+        );
+    }
     for (field, (server_only, lists)) in &was.fields {
         let entity = field.rsplit_once('.').map_or("", |(entity, _)| entity);
         let Some((entity_lists, _)) = now.entities.get(entity) else {
@@ -1161,6 +1186,11 @@ pub fn access_needs(
             continue;
         }
         let Some((now_server_only, now_lists)) = now.fields.get(field) else {
+            // A row that narrowed nothing, such as one saying only that a
+            // create may give the `id` (chunk F2), opens nothing as it goes.
+            if !server_only && lists.is_empty() && !was.fixed.contains_key(field) {
+                continue;
+            }
             add(
                 field.clone(),
                 "PolicyChange.restriction_removed",
@@ -2017,6 +2047,30 @@ field todo.Todo.reference
             widenings(&SET_BY.replace("    immutable\n", ""), SET_BY),
             Vec::<(String, String)>::new()
         );
+    }
+
+    #[test]
+    fn letting_a_create_give_its_id_needs_a_person() {
+        // An `id` made `supplied: true` on an entity there before (chunk
+        // F2): callers choose a new record's id, which only the store did.
+        let supplied = format!("{SET_BY}\nfield todo.Todo.id\n    supplied\n");
+        assert_eq!(
+            widenings(SET_BY, &supplied),
+            pairs(&[("todo.Todo.id", "PolicyChange.restriction_removed")])
+        );
+        // A new entity's needs no one, nor does taking it away.
+        let new_entity = "
+entity todo.Note
+    create Access.public
+
+field todo.Note.id
+    supplied
+";
+        assert_eq!(
+            widenings(SET_BY, &format!("{SET_BY}{new_entity}")),
+            Vec::<(String, String)>::new()
+        );
+        assert_eq!(widenings(&supplied, SET_BY), Vec::<(String, String)>::new());
     }
 
     #[test]

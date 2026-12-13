@@ -2177,6 +2177,7 @@ mod tests {
             rules: Vec::new(),
             redis: None,
             version: None,
+            supplied: None,
         };
         let row = [category(9), category(1), category(2)];
         let tag = |id: u8| value_tag("Product", &fields, &[category(id)]).expect("a tag");

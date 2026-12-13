@@ -3132,7 +3132,12 @@ reads carry a `KeptRule` (`WritePlan::rules`): each field's value as
 the record would be written, from the write's inputs, the loaded record,
 the clock or a lifecycle's `initial:`, run by
 `jadpo_runtime::write::rules_kept` before the statement on both
-executors. Any other change by `id`, and a transition, hold the rule's
+executors. A create that gives a supplied `id` (area 5, "Ids the client
+makes"; chunk F2) carries a `SuppliedId` (`WritePlan::supplied`): where
+the id comes from and the position of its identity's refusal, the
+table's primary key `<table>_pkey`, which `rules_kept` raises first for
+an id that isn't version 7 or whose time is more than
+`SUPPLIED_ID_AHEAD_MS` after the clock. Any other change by `id`, and a transition, hold the rule's
 exact SQL form (`jadpo_check::data::entity_rules::rule_sql`, each field
 the write sets replaced by its new value) in the `WHERE`, and the `Guard`
 selects it after a one-step update's rules and a guarded transition's
@@ -3238,7 +3243,14 @@ runtime's action boundary, or the query through `store`, and writes the
 output, or the failure envelope with the client fields' codecs, the status
 the failure's kind sets and `request_id`, which `x-request-id` repeats; a
 fault is 500 `internal_fault` and travels on the response for the host's
-log. The component is the same for both executors and every host; route
+log. An API that lists origins (`allowed_origins:`, area 7) gets its CORS
+headers from `http::cors` as the answer leaves the component: the
+request's scope (its route's API, else the longest prefix's; a store of
+files' address any API's; none for the runtime's own paths) is found before
+it runs, each API's origins are read from their settings once as the
+program starts (`Started::origins`), and a listed origin's preflight is the
+`OPTIONS` answer with the CORS headers added from its `Allow`. The
+component is the same for both executors and every host; route
 tests (§2.5) drive it with a request built from typed values.
 `jadpo-host-native` serves it (`http::serve`): one listener whose thread
 hands each connection to a worker, and one current-thread tokio runtime
@@ -3492,7 +3504,7 @@ brings, each header one line within 256 bytes in its own format or not
 at all: the HTTP component keeps it on `Ctx` (`Outside`) and starts the
 request's own trace whatever it names; once its caller signs in,
 `Ctx::continue_trusted` makes the trace a span of the named one when
-`TelemetryPlan::trusted_callers` lists the service's subject. The
+`TelemetryPlan::trusted_apps` lists the service's subject. The
 response carries the trace, the parent it continued or the link it
 didn't (`Response::link`), and the root span's outside attributes: each
 `jadpo.external_id.<source>`, and a signed webhook's
@@ -3505,14 +3517,22 @@ of its own.
 
 **Trace context on Jadpo's own calls** (area 16, "Jadpo's own calls to
 the apps it trusts"; chunk O8). The plan marks a package connection
-`ConnectionPlan::trace_context` when `trusted_callers:` names it, and
+`ConnectionPlan::trace_context` when `trusted_apps:` names it, and
 `outside::Sending::provider` carries the mark to `outside::send`, which,
 with the work's trace on `Ctx`, draws a span id for the call's span,
 keeps it there (`Span::sent_as`) and sends `traceparent` naming it on a
 copy of the request; no other call, an `ai` call's among them, carries
 one, and `tracestate` is never sent. `telemetry::otlp::traces` sends
 that span under the id it was named by, so the called app's spans nest
-beneath it.
+beneath it. A published event follows the same list (chunk O9): the plan
+marks `Target::Publish`'s `trace_context` when `trusted_apps:` names its
+connection, and the runner hands `publishing::published` the delivery's
+`traceparent` only then, so a webhook's header and a queue message's
+member are left out for any other destination; `Target::Webhooks`, a
+customer's address, is never handed one. The delivery's span is drawn
+either way. `trusted_callers:`, the list's old name, is
+`telemetry.settings_invalid` with the edit to `trusted_apps:`
+(`telemetry::Reader::renamed`).
 
 **The manifest protocol** (area 16, "The manifest protocol"; chunk O3).
 `jadpo_graph::manifest::build_manifest` is the build manifest's view for
@@ -5961,12 +5981,29 @@ talks to a `Client`: on Workers the D1 binding named after the connection
 posts (`Http`). It names a refusal as PostgreSQL's driver does, a unique
 constraint by its columns, a check by its name and a reference by the one
 the statement could break, and a busy or unreachable database as
-unavailable. D1 has no interactive transaction, so `begin` holds nothing:
-each statement is sent as it runs, commit and rollback do nothing, and a
-second write in one transaction is refused as a fault (`SECOND_WRITE`)
-until an action's writes go as one checked batch (chunk Q20b); a write to
-a system table, such as the response kept for an idempotency key, isn't
-counted, and goes after the action's own. On a store that
+unavailable. D1 has no interactive transaction, so a transaction sends
+each read as it runs and holds each write for its commit, which sends them
+all, the runtime's own among them (the outbox, its deliveries, the
+response kept for an idempotency key), as one `batch()` (chunk Q20b).
+`translate` gives each write its `Preview` (`jadpo_std::sqlite::preview`):
+a `SELECT` worked out from the write's own text that gives the rows it
+would change, each column of its `RETURNING` as the write would give it,
+each row's `id` and version, a flag per unique rule, reference or
+restricted delete it would break, and a fingerprint of it all
+(`json_group_array` of each column's `quote`). The driver runs it as the
+write comes: a flag is the refusal PostgreSQL would give, a version that
+isn't the one the row was loaded at is a concurrent change, and the rows
+are what the write gives back. In the batch each write follows its guard,
+the preview again compared with its fingerprint, which names an invalid
+JSON path when they differ, so SQLite fails the batch and rolls it back;
+the driver reads the preview again on its own to tell another request's
+change (a concurrent change) from one by the action's own earlier write (a
+fault). A row's version is read with the read that loads it
+(`Transaction::query_loading`) and kept for its writes and for an outside
+call (`Transaction::version_read`). A read of a table a held write
+changes, or a second write to one row, is a fault that `data.batch_write_order`
+rules out before it runs. A fixture's transaction (`Database::begin_each_alone`)
+sends each write as it comes. On a store that
 `speaks_sqlite`, which runs no write inside a `WITH`, an idempotency key
 is claimed by its upsert alone (`CLAIM_ALONE`) and, only for a key another
 request holds, a read of what it is kept with (`KEPT`), where
@@ -5974,7 +6011,12 @@ PostgreSQL's claim is one statement. Migrations are
 written per store engine (`jadpo_graph::sqlite::migration_sql`, the
 section `sqlite.sql` holds), and `jadpo_runtime::migrate` applies each to
 a store that `speaks_sqlite` as one D1 batch with its row in
-`jadpo_migrations`. Off Cloudflare D1 runs on workerd's local D1
+`jadpo_migrations`; with `--remote`, through Cloudflare's D1 HTTP API
+(`jadpo_drivers::d1::Cloudflare`, posting to the database's `raw`
+endpoint with the API token, a batch as one `sql` text). What a D1
+store's queries and writes would send is translated by `jadpo check`
+once the project has no other error (`data.sqlite_unsupported`), from the
+plan. Off Cloudflare D1 runs on workerd's local D1
 (`jadpo_test::local_d1`): a workerd with `local_d1.mjs`, each database a
 SQLite-backed Durable Object answering D1's HTTP protocol, kept under
 `.jadpo/d1/` for `jadpo dev` and `jadpo migrate`, and for a run of tests
@@ -6390,7 +6432,37 @@ position, committed with its writes. A query's run is then at the item's
 cursor; once a page of one finds none, the run is `read_all`. A
 `finished:` whose action makes outside calls runs the same way
 (`calling::finished`), keyed `finished`, the run's end committed with its
-writes, for a query's, a file's and an export's run alike.
+writes, for a query's, a file's and an export's run alike. A provider's
+list's items (`batches::listed::item`; chunk J6) are taken from the page
+the runner asked for once with no transaction open and holds across its
+items (`listed::InHand`), each item's `id` read as its canonical text
+by `jadpo_value::standard::from` (the checker holds the item type to a
+required `id` of text, a whole number or a `Uuid`,
+`Checked::unkeyed_lists` keeping a list without one for
+`file_run_problems`, which knows whether `each:` calls out). The run's
+position is the JSON triple of the cursor the page in hand was asked
+with, the `id`s of its items done so far and the item started and not
+committed, `[cursor, [id, ...], started]`; each item's calls are keyed
+`id <id>`. The item is the started one if there is one, from the page
+while it lists it and otherwise from its copy, read by the item type's
+JSON codec (`Listed::item`); else the page's first whose `id` isn't
+among those done (`listed::left`). A new item's first outside call
+writes `started`, its `id` and its copy as that codec writes it, in a
+statement of its own held to the position the item was read at
+(`ctx::ItemStart`, from `outside::exchange`), and the item's commit is
+then held to that position. An item started before writes nothing, and
+the same seam refuses its changing calls with no key
+(`Repeat::Unkeyed`) as `outcome_unknown` without sending them. Once no
+other item is left, the commit moves the position to the next page's
+cursor with no `id`s, or sets `read_all`. A runner that doesn't hold the
+page asks for it again and does what is left of it the same way; a page
+with an item lacking its `id`, or one `id` twice, ends the run
+`failed`. Such an item's commit is `Step::Item`,
+which a test's runner, stopping after a page (`run_a_batch`), doesn't
+count, so a page's scripted answer is asked for once. The plan adds
+`item by id` to such a run's shape, so a deploy that makes `each:` start
+or stop calling out ends a run started the other way rather than reading
+its position as the other kind.
 
 **Provider calls** (area 11). A
 provider operation's call is `Callee::Provider` (its connection and
@@ -6778,7 +6850,7 @@ is the webhook's, `Target::Publish`; the factory builds
 `jadpo_drivers::cloudflare_queues::Producer` over `Supplies::queues`,
 which only the Workers host gives (`queues::WorkersQueues`, the Worker's
 `env`): it sends `publishing::queue_message`, the body with the
-delivery's `traceparent` as a member, through the binding's
+delivery's `traceparent` as a member for a trusted app (chunk O9), through the binding's
 `send(body, { contentType: "json" })`, bounded by the webhook's 15
 seconds, and reads the result as `Value` when it settles,
 `Misconfigured` without the binding, `Unavailable` when refused and

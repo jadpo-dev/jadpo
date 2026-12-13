@@ -587,10 +587,20 @@ A browser session is a cookie your app's pages send with every request.
 
 `origin:` reads a `Url` setting: the scheme, host and port your app's
 pages are served from, such as `https://notes.example`. A write that comes
-with the cookie must carry exactly that `Origin` header. Jadpo compares it
-with the setting, not with the request's `Host`, so a proxy in front of
-your server changes nothing. Leave `origin:` out and a write's `Origin`
-must name the server its `Host` header gives.
+with the cookie must carry exactly that `Origin` header, or one its API
+lists in `allowed_origins:`. Jadpo compares it with the setting, not with
+the request's `Host`, so a proxy in front of your server changes nothing.
+Leave `origin:` out and a write's `Origin` must name the server its `Host`
+header gives, or an origin its API lists.
+
+The cookie stays `SameSite=Strict` when your pages and your API are on
+different origins. A page on the same site, such as
+`https://app.example.com` calling `https://api.example.com`, sends it, and
+reads the CSRF token from the `X-Jadpo-CSRF` header Jadpo sends it. A page
+or a desktop app on another site never sends it, and signs in with an API
+token instead ([Calls from another origin](07-http.md#calls-from-another-origin)).
+Signing in by magic link, passkey or provider still happens on the
+browser session's own origin.
 
 [Magic links](#magic-links) and [passkeys](#passkeys), the two ways a
 person signs in to start a browser session, need `origin:`.
@@ -2090,6 +2100,8 @@ POST /auth/magic-link
   hour. Over either limit the answer is the built-in `rate_limited` (429,
   with `Retry-After` and the [`RateLimit` headers](07-http.md#rate-limited-requests)
   for the limit it was over), the same for unknown addresses.
+  Both count on the clock the app reads, so in a test they follow
+  `clock.advance` ([Magic links in tests](#magic-links-in-tests)).
 - Each send makes the earlier link and code for that address stop
   working. Only the latest is ever valid.
 
@@ -3372,6 +3384,45 @@ test "the emailed code signs a new person in" {
             assert came_back.status == 200
         }
     }
+}
+```
+
+The send limits (`resend_after:` and `codes_per_hour:`) count on the
+test's clock, as everything does ([Controlling
+time](13-testing.md#controlling-time)). A second request for the same
+address inside `resend_after:` is `429 rate_limited`; a test that signs
+in twice moves the clock past the wait with `clock.advance` and never
+waits in real time:
+
+```jadpo check project=magic-link-tests file=tests/resend.test.jadpo
+test "a second link is sent once the wait has passed" {
+    var first: Response = request {
+        method: HttpMethod.post
+        path: "/auth/magic-link"
+        input: MagicLinkAsk {
+            address: "ada@notes.example"
+        }
+    }
+    assert first.status == 202
+    var too_soon: Response = request {
+        method: HttpMethod.post
+        path: "/auth/magic-link"
+        input: MagicLinkAsk {
+            address: "ada@notes.example"
+        }
+    }
+    assert too_soon.status == 429
+    assert too_soon.code == "rate_limited"
+    clock.advance(1m)
+    var later: Response = request {
+        method: HttpMethod.post
+        path: "/auth/magic-link"
+        input: MagicLinkAsk {
+            address: "ada@notes.example"
+        }
+    }
+    assert later.status == 202
+    assert list.count(email.sent) == 2
 }
 ```
 

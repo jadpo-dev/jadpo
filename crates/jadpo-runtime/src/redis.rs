@@ -1928,6 +1928,7 @@ mod tests {
                 expected: None,
             })),
             version: None,
+            supplied: None,
         }
     }
 

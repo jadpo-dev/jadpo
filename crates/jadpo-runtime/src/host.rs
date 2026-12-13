@@ -106,6 +106,28 @@ pub trait Transaction {
     /// migration's SQL is written.
     fn batch<'a>(&'a mut self, sql: &'a str) -> LocalFuture<'a, Result<(), StoreError>>;
 
+    /// Runs a read that loads rows of `table`, each row's `id` its column
+    /// `id` from 0, so an action may write them after. A store with no
+    /// snapshot to read versions from later, D1, reads each row's version
+    /// now and holds the action's writes to it (area 5, "Actions on D1");
+    /// one with a snapshot runs it as [`Transaction::query`].
+    fn query_loading<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+        _table: &'a str,
+        _id: u32,
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        self.query(sql, params)
+    }
+
+    /// The version the row of `table` whose `id` this is was first loaded
+    /// at by [`Transaction::query_loading`], as text, when the store keeps
+    /// it; a store with a snapshot keeps none.
+    fn version_read(&self, _table: &str, _id: &SqlValue) -> Option<String> {
+        None
+    }
+
     /// Marks where the transaction returns to if the action about to run
     /// fails: one whose failure its caller handles and carries on from
     /// (area 6). A store runs [`SAVEPOINT`] and keeps whatever bookkeeping
@@ -158,6 +180,17 @@ pub trait Database {
     /// with no such mode begins an ordinary one, the boundary refusing a
     /// write all the same.
     fn begin_read_only(
+        &self,
+        isolation: Isolation,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        self.begin_at(isolation)
+    }
+
+    /// Begins a transaction for a fixture, which sets up a test's database
+    /// and so needn't commit whole: on a store with no interactive
+    /// transaction, D1, each write is sent as it comes and commits on its
+    /// own (area 5, "Actions on D1"); elsewhere an ordinary transaction.
+    fn begin_each_alone(
         &self,
         isolation: Isolation,
     ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {

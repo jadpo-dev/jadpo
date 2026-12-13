@@ -452,6 +452,7 @@ topics = [
   "generated-routes",
   "health",
   "apis-and-versions",
+  "calls-from-another-origin",
   "openapi",
   "the-public-api-record",
   "write-revisions",
@@ -535,7 +536,6 @@ status = [
   "12-jobs-and-events: Everything else on this page",
   "12-jobs-and-events: `batches.each` and the file helpers' writes over a provider's list operation",
 ]
-missing = "a `batches.each` whose `each:` action makes outside calls"
 topics = [
   "batches-work-over-many-items",
   "batch-work-keeps-its-progress",

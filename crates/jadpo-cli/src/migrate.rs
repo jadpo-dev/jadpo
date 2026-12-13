@@ -1601,6 +1601,16 @@ enum Where {
         folder: PathBuf,
         tables: jadpo_std::sqlite::Tables,
     },
+    /// With `--remote`, a D1 store's database on Cloudflare, through
+    /// Cloudflare's HTTP API (chunk Q20b).
+    Cloudflare {
+        base: String,
+        account: String,
+        database: String,
+        /// Never shown.
+        token: String,
+        tables: jadpo_std::sqlite::Tables,
+    },
 }
 
 impl Where {
@@ -1617,8 +1627,144 @@ impl Where {
                     .map_err(jadpo_runtime::StoreError::Fault)?;
                 Ok(work(&local.store(store, tables.clone())))
             }
+            Where::Cloudflare {
+                base,
+                account,
+                database,
+                token,
+                tables,
+            } => Ok(work(&jadpo_drivers::d1::D1::new(
+                std::rc::Rc::new(jadpo_drivers::d1::Cloudflare::new(
+                    std::rc::Rc::new(jadpo_host_native::fetch::NativeFetch::new()),
+                    base,
+                    account,
+                    database,
+                    token.clone(),
+                )),
+                tables.clone(),
+            ))),
         }
     }
+
+    /// How a reply names the store's database: `` `main` ``, or
+    /// `` `main` on Cloudflare ``.
+    fn named(&self, store: &str) -> String {
+        match self {
+            Where::Cloudflare { .. } => format!("`{store}` on Cloudflare"),
+            _ => format!("`{store}`"),
+        }
+    }
+}
+
+/// Cloudflare's API, when `CLOUDFLARE_API_BASE_URL` names no other.
+const CLOUDFLARE_API: &str = "https://api.cloudflare.com/client/v4";
+
+/// D1 database `store` on Cloudflare (chunk Q20b), reached as Wrangler
+/// reaches it: with the API token `CLOUDFLARE_API_TOKEN` gives, in the
+/// account `CLOUDFLARE_ACCOUNT_ID` names or else the one account the token
+/// reaches, at `CLOUDFLARE_API_BASE_URL` or Cloudflare's own API; the
+/// database is the one `JADPO_D1_<BINDING>` names, as `jadpo build`
+/// writes it into the Wrangler file. Each from the environment over
+/// `.env.local`. The token is never shown.
+fn cloudflare(
+    call: &Call,
+    loaded: &Loaded,
+    store: &str,
+    tables: jadpo_std::sqlite::Tables,
+) -> Result<Where, Reply> {
+    use jadpo_runtime::config::Variables;
+    let layered = crate::config::Layered::new(&loaded.root, &call.environment)
+        .map_err(|problem| Reply::failed(*problem))?;
+    let binding = jadpo_std::connections::d1_binding(store);
+    let database_variable = format!("JADPO_D1_{binding}");
+    let Some(token) = layered.variable("CLOUDFLARE_API_TOKEN") else {
+        let key = layered.variable("CLOUDFLARE_API_KEY").is_some();
+        return Err(Reply::failed(arguments(
+            "`--remote` needs a Cloudflare API token".to_string(),
+            if key {
+                "`CLOUDFLARE_API_KEY` is a global API key, which reaches everything the account can; Jadpo reaches D1 only with an API token, `CLOUDFLARE_API_TOKEN`, which can be limited to D1.".to_string()
+            } else {
+                "`jadpo migrate` reaches a D1 database on Cloudflare with the API token Wrangler reads, `CLOUDFLARE_API_TOKEN`, from the environment or `.env.local`.".to_string()
+            },
+            "Create an API token with D1 Edit permission, then set `CLOUDFLARE_API_TOKEN`"
+                .to_string(),
+        )));
+    };
+    let Some(database) = layered.variable(&database_variable) else {
+        return Err(Reply::failed(arguments(
+            format!("`--remote` needs `{database_variable}`, the id of `{store}`'s D1 database"),
+            format!(
+                "`{store}`'s database on Cloudflare is the one `{database_variable}` names, as `jadpo build` writes it into the Wrangler file's binding `{binding}`."
+            ),
+            format!(
+                "Set `{database_variable}` to the database's id, which `wrangler d1 list` shows"
+            ),
+        )));
+    };
+    let base = layered
+        .variable("CLOUDFLARE_API_BASE_URL")
+        .unwrap_or_else(|| CLOUDFLARE_API.to_string());
+    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
+        .iter()
+        .any(|start| {
+            base.strip_prefix(start)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with([':', '/']))
+        });
+    if !base.starts_with("https://") && !local {
+        return Err(Reply::failed(arguments(
+            "`CLOUDFLARE_API_BASE_URL` isn't an `https://` address".to_string(),
+            "The API token goes with every request, so Jadpo sends it only over TLS, or to this machine.".to_string(),
+            "Set `CLOUDFLARE_API_BASE_URL` to an `https://` address, or leave it out".to_string(),
+        )));
+    }
+    let fetch: std::rc::Rc<dyn jadpo_drivers::package::Fetch> =
+        std::rc::Rc::new(jadpo_host_native::fetch::NativeFetch::new());
+    let account = match layered.variable("CLOUDFLARE_ACCOUNT_ID") {
+        Some(account) => account,
+        None => {
+            let runtime = jadpo_host_native::Runtime::new().map_err(|error| {
+                Reply::failed(migrate_failed(
+                    store,
+                    jadpo_runtime::MigrateError::Store(jadpo_runtime::StoreError::Fault(
+                        error.to_string(),
+                    )),
+                ))
+            })?;
+            let found = runtime
+                .block_on(jadpo_drivers::d1::Cloudflare::accounts(&*fetch, &base, &token))
+                .map_err(|error| {
+                    let said = match error {
+                        jadpo_drivers::d1::D1Error::Refused(said)
+                        | jadpo_drivers::d1::D1Error::Unavailable(said) => said,
+                    };
+                    Reply::failed(arguments(
+                        "Cloudflare didn't list the token's accounts".to_string(),
+                        format!("Asked which accounts `CLOUDFLARE_API_TOKEN` reaches, Cloudflare said: {said}."),
+                        "Set `CLOUDFLARE_ACCOUNT_ID` to the account's id".to_string(),
+                    ))
+                })?;
+            match found.as_slice() {
+                [only] => only.clone(),
+                _ => {
+                    return Err(Reply::failed(arguments(
+                        "Which Cloudflare account is the database in?".to_string(),
+                        format!(
+                            "`CLOUDFLARE_API_TOKEN` reaches {} accounts, and `CLOUDFLARE_ACCOUNT_ID` names none of them.",
+                            found.len()
+                        ),
+                        "Set `CLOUDFLARE_ACCOUNT_ID` to the account's id".to_string(),
+                    )));
+                }
+            }
+        }
+    };
+    Ok(Where::Cloudflare {
+        base,
+        account,
+        database,
+        token,
+        tables,
+    })
 }
 
 /// The local D1 database of store `store`, when it is kept in D1.
@@ -1664,7 +1810,17 @@ fn target(
             }
         },
     };
+    let remote = call.flag("--remote");
     if let Some(local) = local_d1(loaded, &store) {
+        if remote && url.is_none() {
+            let Where::LocalD1 { tables, .. } = local else {
+                unreachable!("a D1 store's database");
+            };
+            return Ok(Some((
+                store.clone(),
+                cloudflare(call, loaded, &store, tables)?,
+            )));
+        }
         if url.is_some() {
             return Err(Reply::failed(arguments(
                 format!("`{store}` is a D1 store, and `--url` names a PostgreSQL database"),
@@ -1675,6 +1831,15 @@ fn target(
             )));
         }
         return Ok(Some((store, local)));
+    }
+    if remote {
+        return Err(Reply::failed(arguments(
+            format!("`{store}` isn't a D1 store, and `--remote` reaches D1 on Cloudflare"),
+            format!(
+                "`--remote` applies to a D1 store's database on Cloudflare; `{store}` is a PostgreSQL store, whose database `--url` or its connection's setting names."
+            ),
+            "Leave out `--remote`".to_string(),
+        )));
     }
     if let Some(url) = url {
         let address = Address::of(call, loaded, &store, url.to_string())?;
@@ -1782,6 +1947,7 @@ fn apply(call: &Call) -> Reply {
     // The interpreter's values never cross threads, so the program is made
     // on the thread that runs it, with the stack its recursion needs.
     let applying = store.clone();
+    let named = url.named(&store);
     let ran = jadpo_interp::on_large_stack(move || {
         let program = prepared.map(jadpo_interp::Program::new);
         with_backfills(program.as_ref(), |backfills| {
@@ -1808,7 +1974,7 @@ fn apply(call: &Call) -> Reply {
     match ran {
         Ok(Ok(Ok((ran, filled)))) => {
             let removes = removed::removed_by(&loaded.db, loaded.project, &store);
-            applied(&store, &ran, &filled, &removes)
+            applied(&store, &named, &ran, &filled, &removes)
         }
         // The latest migration's backfill can't run while the code doesn't
         // check: its errors are what to fix.
@@ -1956,15 +2122,16 @@ fn removal_word(removal: &Removal) -> &'static str {
 /// backfill it filled in batches and what it removed.
 fn applied(
     store: &str,
+    named: &str,
     ran: &[String],
     filled: &[Filled],
     removes: &BTreeMap<String, Vec<Removal>>,
 ) -> Reply {
     let text = if ran.is_empty() {
-        format!("`{store}` is up to date")
+        format!("{named} is up to date")
     } else {
         format!(
-            "Applied {} {} to `{store}`",
+            "Applied {} {} to {named}",
             ran.len(),
             if ran.len() == 1 {
                 "migration"
@@ -2453,10 +2620,11 @@ fn status(call: &Call) -> Reply {
         .collect();
     let count = set.list.len();
     let text = match &target {
-        Some((store, _)) => {
+        Some((store, at)) => {
             let pending = states.values().filter(|s| **s == "pending").count();
             format!(
-                "`{store}`: {} applied, {pending} pending",
+                "{}: {} applied, {pending} pending",
+                at.named(store),
                 states.values().filter(|s| **s == "applied").count()
             )
         }

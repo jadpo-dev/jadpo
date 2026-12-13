@@ -128,7 +128,13 @@ impl Body<'_> {
             _ => None,
         };
         let local = first.is_some_and(|first| self.is_local(&first));
+        let reported = self.resolved.len();
         self.resolved_by(|names, out| names.callee(call, local, out));
+        if let Some(Expr::NameRef(name)) = call.expr()
+            && !local
+        {
+            self.fit_bare_standard_name(&text(&name), &name, call, reported);
+        }
         match call.expr() {
             Some(Expr::NameRef(name)) => {
                 let callee = text(&name);
@@ -819,6 +825,134 @@ impl Body<'_> {
         }
         self.args_only(call);
         (Ty::Error, CallKind::Pure(to), Reach::Unknown)
+    }
+
+    /// A bare standard-library name that several namespaces answer to
+    /// (`length` is `text.length` and `geo.length`, and what other languages
+    /// call `list.count`): resolution says the first, since it reads no
+    /// types, so the one that fits the first value replaces it (area 19,
+    /// "What every operation follows"). Where the value's type isn't known
+    /// to belong to one of them, the error names each.
+    fn fit_bare_standard_name(
+        &mut self,
+        written: &str,
+        name: &ast::NameRef,
+        call: &ast::CallExpr,
+        reported: usize,
+    ) {
+        let rule_id = rule::SEMANTIC_STANDARD_OPERATION_QUALIFICATION.id;
+        let Some(at) = self.resolved[reported..]
+            .iter()
+            .position(|found| found.rule.id == rule_id)
+            .map(|at| at + reported)
+        else {
+            return;
+        };
+        let names = StdNames::get();
+        // (namespace, the operation to write, whether it is another
+        // language's name for it)
+        let mut fits: Vec<(String, String, bool)> = names
+            .namespaces()
+            .into_iter()
+            .filter(|(space, _)| names.has_operation(space, written))
+            .map(|(space, _)| (space.to_string(), format!("{space}.{written}"), false))
+            .collect();
+        for other in jadpo_std::other_names::named(written) {
+            if !fits.iter().any(|(space, ..)| *space == other.namespace) {
+                fits.push((other.namespace.to_string(), other.means.to_string(), true));
+            }
+        }
+        fits.sort();
+        if fits.len() < 2 {
+            return;
+        }
+        let first = Self::arguments(call).first().and_then(ast::Arg::expr);
+        let space = first
+            .as_ref()
+            .and_then(|value| self.namespace_of_value(value));
+        let span = self.span(name);
+        let (reason, next, edit) = match space
+            .and_then(|space| fits.iter().find(|(owner, ..)| owner == space))
+        {
+            Some((space, means, other)) => {
+                let value = first
+                    .as_ref()
+                    .map(|v| tree::written(v.syntax()))
+                    .unwrap_or_default();
+                let kind = match space.as_str() {
+                    "geo" => "a geometry",
+                    "text" => "text",
+                    "list" => "a list",
+                    "set" => "a set",
+                    _ => "a map",
+                };
+                let reason = if *other {
+                    format!(
+                        "The standard library is always called through its namespace, so the dot says who owns the operation. `{value}` is {kind}, and `{means}` does what other languages call `{written}` on one."
+                    )
+                } else {
+                    format!(
+                        "The standard library is always called through its namespace, so the dot says who owns the operation. `{value}` is {kind}, whose operation is `{means}`."
+                    )
+                };
+                (reason, format!("Call `{means}(...)`"), Some(means.clone()))
+            }
+            None => {
+                let shown: Vec<String> = fits
+                    .iter()
+                    .map(|(_, means, _)| format!("`{means}(...)`"))
+                    .collect();
+                (
+                    "The standard library is always called through its namespace, so the dot says who owns the operation, and more than one has this name: which fits depends on what the call's first value is.".to_string(),
+                    format!("Call {}, by what the value is", crate::or_list(&shown)),
+                    None,
+                )
+            }
+        };
+        let mut problem = Diagnostic::new(
+            &rule::SEMANTIC_STANDARD_OPERATION_QUALIFICATION,
+            format!("`{written}` is a standard-library operation"),
+        )
+        .at(span.clone(), "needs its namespace")
+        .reason(reason)
+        .next(next);
+        if let Some(means) = edit {
+            problem = problem.edit(span, means);
+        }
+        self.resolved[at] = problem;
+    }
+
+    /// The standard namespace a value's type belongs to, read without
+    /// reporting anything: `list`, `set`, `map`, `text` or `geo`.
+    fn namespace_of_value(&mut self, value: &Expr) -> Option<&'static str> {
+        if !matches!(value, Expr::NameRef(_) | Expr::FieldExpr(_)) {
+            return None;
+        }
+        let before = (self.out.len(), self.resolved.len());
+        let ty = self.infer(value);
+        self.out.truncate(before.0);
+        self.resolved.truncate(before.1);
+        match self.table.structure(&ty) {
+            Ty::List(_) => Some("list"),
+            Ty::Set(_) => Some("set"),
+            Ty::Map(..) => Some("map"),
+            Ty::Prim(Prim::Text) => Some("text"),
+            Ty::Named(name) | Ty::Opaque(name, _)
+                if matches!(
+                    name.as_str(),
+                    "Geometry"
+                        | "Point"
+                        | "LineString"
+                        | "Polygon"
+                        | "MultiPoint"
+                        | "MultiLineString"
+                        | "MultiPolygon"
+                ) =>
+            {
+                Some("geo")
+            }
+            _ => None,
+        }
     }
 
     /// Whether a value is a list, a set or a map, read without reporting

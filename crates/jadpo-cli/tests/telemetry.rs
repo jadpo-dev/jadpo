@@ -809,18 +809,19 @@ fn a_personal_field_given_as_a_label_is_refused() {
     assert!(rules.contains(&"telemetry.personal_data"), "{rules:?}");
 }
 
-/// `trusted_callers:` lists services by their subject (chunk O2) and
-/// connections by their name (chunk O8): in an app whose services can't
-/// sign in, a name no connection has names nothing, and a list of anything
-/// but text is refused, each where it is written.
+/// `trusted_apps:` lists services by their subject (chunk O2) and
+/// connections by their name (chunks O8 and O9): in an app whose services
+/// can't sign in, a name no connection has names nothing, a list of
+/// anything but text is refused, and the list's old name, `trusted_callers:`,
+/// is refused with the edit to the new one, each where it is written.
 #[test]
-fn trusted_callers_name_services_that_sign_in_or_connections() {
-    let titles = |trusted: &str| {
+fn trusted_apps_name_services_that_sign_in_or_connections() {
+    let refused = |key: &str, trusted: &str| {
         let dir = tempdir::Dir::new("telemetry-trusted");
         project_at(
             dir.path(),
             &format!(
-                "application {{\n    telemetry: {{\n        endpoint: config.collector\n        trusted_callers: {trusted}\n    }}\n}}\n"
+                "application {{\n    telemetry: {{\n        endpoint: config.collector\n        {key}: {trusted}\n    }}\n}}\n"
             ),
         );
         let env = Environment::empty().with_cwd(dir.path());
@@ -832,17 +833,39 @@ fn trusted_callers_name_services_that_sign_in_or_connections() {
             .expect("diagnostics")
             .iter()
             .filter(|diagnostic| diagnostic["rule"] == "telemetry.settings_invalid")
-            .filter_map(|diagnostic| diagnostic["message"].as_str().map(str::to_string))
+            .map(|diagnostic| {
+                (
+                    diagnostic["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    diagnostic["next"]["edits"][0]["replacement"]
+                        .as_str()
+                        .map(str::to_string),
+                )
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        titles("[\"orders\"]"),
-        [
-            "`trusted_callers:` names `orders`, but no service signs in and no connection is called that"
-        ]
+        refused("trusted_apps", "[\"orders\"]"),
+        [(
+            "`trusted_apps:` names `orders`, but no service signs in and no connection is called that"
+                .to_string(),
+            None
+        )]
     );
     assert_eq!(
-        titles("[orders, 3]"),
-        ["`telemetry:`'s `trusted_callers:` must list services and connections by name"]
+        refused("trusted_apps", "[orders, 3]"),
+        [(
+            "`telemetry:`'s `trusted_apps:` must list services and connections by name".to_string(),
+            None
+        )]
+    );
+    assert_eq!(
+        refused("trusted_callers", "[\"orders\"]"),
+        [(
+            "`trusted_callers:` is now `trusted_apps:`".to_string(),
+            Some("trusted_apps".to_string())
+        )]
     );
 }

@@ -398,6 +398,7 @@ fn events_plan(
     // Each event `publishing:` chooses, with the subscriber that posts it
     // through its connection: tried as a subscriber is by default, then
     // left for an operator (area 12, "Where events travel").
+    let trusted = &jadpo_check::telemetry::section(db, project).trusted_apps;
     for published in &jadpo_check::published::publishing(db, project).list {
         // Through a package's mapped operation (chunk J5b), each setting
         // it reads by the number of the app's setting its connection gives.
@@ -419,6 +420,10 @@ fn events_plan(
                     connection: published.connection.clone(),
                     type_name: event.type_name.clone(),
                     package: package.clone(),
+                    // Another app of the installation, by the name its
+                    // connection has in `telemetry: { trusted_apps: }`
+                    // (area 16; chunk O9).
+                    trace_context: trusted.contains(&published.connection),
                 },
                 attempts: defaults.attempts,
                 within_ms: defaults.within_ms,
@@ -1852,9 +1857,21 @@ impl Plan {
                 })
                 .max()
                 .unwrap_or(Isolation::ReadCommitted);
+            // A provider's list whose `each:` action makes outside calls
+            // keeps its place by its items' `id`s rather than by its next
+            // page's cursor (chunk J6), so a deploy that makes `each:`
+            // start or stop calling out changes what a run's position
+            // means, and ends a run started the other way.
+            let shape = match (&from, &each) {
+                (
+                    jadpo_std::batch::BatchFrom::Listed(_),
+                    jadpo_std::batch::BatchEach::Action(call),
+                ) if call.calls => format!("{} item by id", site.shape),
+                _ => site.shape,
+            };
             Some(jadpo_std::batch::BatchPlan {
                 name: site.name,
-                shape: site.shape,
+                shape,
                 store,
                 isolation,
                 from,

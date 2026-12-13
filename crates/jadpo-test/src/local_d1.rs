@@ -225,9 +225,25 @@ mod tests {
 
     #[test]
     fn a_local_d1_database_runs_sqlite_d1_s_way() {
+        use jadpo_std::SqlType;
+        use jadpo_std::sqlite::{Column, Constraint, Table, Tables};
         let local = LocalD1::start(None).unwrap_or_else(|why| panic!("{why}"));
         let runtime = jadpo_host_native::Runtime::new().expect("a runtime");
-        let store = local.store("one", jadpo_std::sqlite::Tables::default());
+        let column = |name: &str, ty| Column {
+            name: name.to_string(),
+            ty,
+            default: None,
+        };
+        let tables = Tables {
+            tables: vec![Table {
+                name: "t".to_string(),
+                columns: vec![column("a", SqlType::Int8), column("b", SqlType::Text)],
+                versioned: false,
+                unique: vec![Constraint::unique("t_pkey", &["a"])],
+                references: Vec::new(),
+            }],
+        };
+        let store = local.store("one", tables.clone());
         runtime.block_on(async {
             let mut transaction = store.begin().await.expect("begun");
             transaction
@@ -235,6 +251,7 @@ mod tests {
                 .await
                 .expect("created");
             transaction.commit().await.expect("committed");
+            // A write is held until its transaction commits.
             let mut transaction = store.begin().await.expect("begun");
             let changed = transaction
                 .execute(
@@ -244,13 +261,15 @@ mod tests {
                 .await
                 .expect("inserted");
             assert_eq!(changed, 1);
+            transaction.commit().await.expect("committed");
+            let mut transaction = store.begin().await.expect("begun");
             let rows = transaction
                 .query("SELECT \"a\", \"b\" FROM \"t\" WHERE \"a\" = $1", &[SqlValue::Int8(1)])
                 .await
                 .expect("read");
             assert_eq!(rows, vec![vec![SqlValue::Int8(1), SqlValue::Text("x".into())]]);
             // Another database is another SQLite file.
-            let other = local.store("two", jadpo_std::sqlite::Tables::default());
+            let other = local.store("two", tables);
             let mut transaction = other.begin().await.expect("begun");
             assert!(transaction.query("SELECT \"a\" FROM \"t\"", &[]).await.is_err());
         });

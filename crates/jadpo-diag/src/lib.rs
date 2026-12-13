@@ -165,10 +165,14 @@ rules! {
         "The application's `ai:` holds a setting it doesn't take, or leaves out one it needs";
     AI_USAGE_UNAVAILABLE: "ai.usage_unavailable", area 14, Error, Human,
         "The app's AI usage couldn't be read from its database, because it can't be reached or has no table for it yet";
+    API_ALLOWED_ORIGINS_INVALID: "api.allowed_origins_invalid", area 7, Error, Agent,
+        "An API's `allowed_origins:` isn't a list of origins, each a `Url` setting or a fixed origin of another scheme written as text";
     API_AUTHENTICATION_INVALID: "api.authentication_invalid", area 7, Error, Agent,
         "An API's `authentication:` isn't a list of sign-in methods the application declares";
     API_IDEMPOTENCY_INVALID: "api.idempotency_invalid", area 7, Error, Agent,
         "An API's `idempotency:` holds something other than `Idempotency.required` or `Idempotency.optional`";
+    API_ORIGIN_COOKIE_ONLY: "api.origin_cookie_only", area 7, Declinable, Agent,
+        "An API lists an origin on another site, but its only way in for people is the browser session, whose cookie a browser never sends there";
     API_PREFIX_OVERLAP: "api.prefix_overlap", area 7, Error, Agent,
         "Two APIs share a prefix";
     API_PREFIX_REQUIRED: "api.prefix_required", area 7, Error, Agent,
@@ -429,6 +433,8 @@ rules! {
         "A constant has the same type and value as another constant";
     CONSTANT_VALUE_NOT_FIXED: "constant.value_not_fixed", area 3, Error, Agent,
         "A constant's value is only known while the app runs, because it comes from a call, `config` or `clock`";
+    DATA_BATCH_WRITE_ORDER: "data.batch_write_order", area 5, Error, Agent,
+        "An action on D1 reads after a write, uses what an earlier write gave back, or carries on after a write is refused";
     DATA_CACHE_INVALID: "data.cache_invalid", area 5, Error, Agent,
         "An entity's `caches:` names no cache, keeps its records too long or too briefly, or caches records whose policy a cached copy can't be held to";
     DATA_CLEARED_REQUIRED_REFERENCE: "data.cleared_required_reference", area 5, Error, Agent,
@@ -484,7 +490,7 @@ rules! {
     DATA_IDENTITY_MISSING: "data.identity_missing", area 5, Error, Agent,
         "An entity has no `id` field";
     DATA_IDENTITY_TYPE: "data.identity_type", area 5, Error, Agent,
-        "An entity's `id` isn't a required `Uuid`, or has data settings of its own";
+        "An entity's `id` isn't a required `Uuid`, has data settings of its own, or is supplied and pins a version other than 7";
     DATA_LIFECYCLE_CONDITION: "data.lifecycle_condition", area 5, Error, Agent,
         "A lifecycle's `visible:` or `when:` condition isn't a plain test of the record's own fields against fixed values";
     DATA_LIFECYCLE_HARD_DELETE: "data.lifecycle_hard_delete", area 6, Error, Human,
@@ -565,6 +571,8 @@ rules! {
         "A rule across an entity's fields reads a field that erasure or retention clears, so erasing a person could break it";
     DATA_SET_GENERATED_FIELD: "data.set_generated_field", area 6, Error, Agent,
         "A write, a patch or a lifecycle sets `id` or a field the store generates";
+    DATA_SQLITE_UNSUPPORTED: "data.sqlite_unsupported", area 5, Error, Human,
+        "A query or a write of a store on D1 needs a statement SQLite has no form of";
     DATA_STORE_REQUIRED: "data.store_required", area 5, Error, Human,
         "An entity names no database to live in, and the app declares databases but none called `main`";
     DATA_STORE_UNKNOWN: "data.store_unknown", area 5, Error, Agent,
@@ -2270,6 +2278,7 @@ mod tests {
         assert_eq!(
             declinable,
             [
+                "api.origin_cookie_only",
                 "connection.asks_not_granted",
                 "connection.memory_cache",
                 "constant.similar_exists",
