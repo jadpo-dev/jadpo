@@ -352,7 +352,7 @@ const out = {};
 try {
     const { browserSession, createClient } = await import("/api/index.js");
     const api = createClient({ baseUrl: API + "/", signIn: browserSession() });
-    const signed = await api.account.create({ input: { handle: "cy" } });
+    const signed = await api.account.create({ input: { handle: "cyd" } });
     out.signed_up = signed.ok;
     const wrote = await api.notes.create({ input: { text: "through the client" } });
     out.wrote = wrote.ok ? wrote.value.text : wrote.failure.code;
