@@ -207,36 +207,9 @@ Richard, 2026-12-12: gaps found while building an offline-first app with
 web, iOS, Android and desktop clients. Taken in this order, before the
 chunks below.
 
-- [ ] **F5 Two small fixes** `sonnet · high`: a sign-in send limit
-  (area 8, the magic-link table's `resend_after:` and `codes_per_hour:`)
-  follows `jadpo test`'s clock (area 13, "Controlling time"), so a test
-  that signs in twice advances the clock instead of waiting; and `order:`
-  by a `Uuid` is allowed, as `query.order_field` and area 6, "Order and
-  pages", already say (`<` and `>` on a `Uuid` stay refused). Done when a
-  test signs in twice with no wait and a query ordered by a `Uuid` field
-  runs on both executors and PostgreSQL.
-- [ ] **F1 Calls from another origin** `opus · high`: area 7 and area 8,
-  "`browser_session`". An API's `allowed_origins:` lists the origins a
-  browser may call it from; Jadpo answers preflight requests and sends
-  the CORS headers, with `Vary: Origin`, only to a listed origin, and
-  never a wildcard with credentials. The `browser_session` cookie stays
-  `SameSite=Strict`: an origin on the same site (`app.example.com` calling
-  `api.example.com`) sends it; an origin on another site (a desktop
-  webview's `tauri://localhost`) signs in with a token instead, and
-  `jadpo check` says so when it lists one with `browser_session` as the
-  only sign-in. Record the setting's exact shape on area 7. Done when a
-  same-site page signed in by cookie, and a cross-site origin with a
-  token, each call the API from a browser test, and an unlisted origin
-  gets no CORS headers.
-- [ ] **F2 An id the caller supplies** `opus · xhigh`: reopens area 5's
-  notes, "Identity" question 1, for offline-first clients that must know
-  a new record's id before they reach the server. An entity opts in; the
-  id is a UUID v7, refused when its time is far in the future (record the
-  window); a taken id fails as a conflict, the same failure whether the
-  row is in this tenant or another, so it reveals nothing; generated ids
-  stay the default. Update area 5, area 6 and their notes. Done when a
-  record created with a supplied id is then updated by that id, and a
-  second create with the same id is refused, on both executors.
+- [x] **F5 Two small fixes**: area 8, "Magic links in tests" and its send limits; area 6, "What can be sorted"; area 13, "Controlling time".
+- [x] **F1 Calls from another origin**: area 7, "Calls from another origin", and its notes; area 8, "`browser_session`"; `api.allowed_origins_invalid`, `api.origin_cookie_only`.
+- [x] **F2 An id the caller supplies**: area 5 and its notes, "An id the caller supplies"; area 6 and its notes.
 - [x] **F3 Joining by an invitation**: [Joining by an invitation](language/09-policy.md#joining-by-an-invitation) on area 9, its decision in the notes of areas 8 and 9, and the guide [Invite people to a company](guides/24-invite-people-to-a-company.md).
 - [ ] **F4 A generated TypeScript client** `opus · xhigh` **needs a
   maintainer** to approve the design first: the first chunk of item 7
