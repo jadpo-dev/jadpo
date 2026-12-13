@@ -47,6 +47,44 @@ next: jadpo fix  fixes this error for you, then checks again
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
+Some names belong to more than one namespace, or are what another language
+calls an operation here, and the error points at the one that fits the
+first value. `length` is `text.length` for text and `geo.length` for a line,
+and what other languages call `list.count` for a list:
+
+```jadpo check project=e-std-qualify-fit expect=semantic.standard_operation_qualification
+type Count = Int {
+    min: 0
+}
+
+function how_many(items: List<Count>) -> Count {
+    return Count(length(items))
+}
+```
+
+```text output
+error: `length` is a standard-library operation
+ --> main.jadpo:6:18
+  |
+6 |     return Count(length(items))
+  |                  ^^^^^^ needs its namespace
+  reason: The standard library is always called through its namespace, so the dot says who owns the operation. `items` is a list, and `list.count` does what other languages call `length` on one.
+  next: Call `list.count(...)` (agent)
+  fix:
+    6 - return Count(length(items))
+    6 + return Count(list.count(items))
+  rule: semantic.standard_operation_qualification
+  help: https://jadpo.dev/docs/errors/semantic.standard_operation_qualification
+
+check failed: 1 error, 1 file
+
+next: jadpo fix  fixes this error for you, then checks again
+```
+
+Where the value's type isn't known to belong to one of them, the error
+names each: `list.count(...)`, `text.length(...)` and the others, by what
+the value is.
+
 ## How to fix it
 
 **If the operation is the standard library's**, call it through its

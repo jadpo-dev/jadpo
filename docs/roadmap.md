@@ -269,15 +269,7 @@ chunks below.
   executors and in the SQL a read becomes. Done when a list shared with
   chosen people, and an item on two such lists, are read only by the
   people they name, in a test on PostgreSQL.
-- [ ] **F7 Pointing to the right name** `sonnet · high`: when a name isn't
-  declared but a standard operation means the same (`list.length` for
-  `list.count`), `semantic.unknown_name` says which, from a list of the
-  common names from other languages kept beside the standard library
-  (area 19), and Jadpo keeps one name per operation. And the warning that
-  a driver connection keeps a person's data after erasure (area 15,
-  "Erasure at providers") names the acceptance that allows it,
-  `ErasureNotPossible.data_stays`. Done when both show in `jadpo check`'s
-  output and their error pages' examples.
+- [x] **F7 Pointing to the right name**: [One name for each operation](language/19-standard-library.md#what-every-operation-follows), [Erasure at providers](language/15-personal-data.md#erasure-at-providers), [`semantic.unknown_callee`](errors/semantic.unknown_callee.md) and the decisions in the notes of [area 19](language/notes/19-standard-library.md) and [area 15](language/notes/15-personal-data.md).
 
 ## The public registry
 
