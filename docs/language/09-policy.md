@@ -80,7 +80,7 @@ principal {
 }
 ```
 
-Each entry in a list names who it lets in, in one of four ways:
+Each entry in a list names who it lets in, in one of five ways:
 
 | Who | Written | Lets in |
 |---|---|---|
@@ -88,6 +88,11 @@ Each entry in a list names who it lets in, in one of four ways:
 | [A membership role](#a-membership-role) | `CompanyRole.editor` | a user with that role in the record's company |
 | [Anyone signed in, or anyone](#anyone-signed-in-or-anyone) | `Access.authenticated`, `Access.public` | anyone signed in; anyone at all |
 | [Policy and background work](#policy-and-background-work) | `Access.system` | schedules and subscribers, limited to the tenant their event came from |
+| [Another record's grant](#another-records-grant) | `ShoppingList.read(list_id)` | whoever may read the list the record points at |
+
+Any entry can also hold only while the record's own fields say so, such as
+`Access.authenticated(when: sharing == Sharing.household)`
+([Readers chosen per record](#readers-chosen-per-record)).
 
 When your app is shared by many customer companies, [Tenancy](#tenancy)
 keeps each company's records to its own members, whatever the lists say.
@@ -815,6 +820,1048 @@ personal data anyone may read says so to a person
 ([What a first record holds](18-records-and-manifest.md#what-a-first-record-holds)).
 
 There is no administrator who bypasses policy.
+
+## Readers chosen per record
+<!-- topic: readers-chosen-per-record -->
+
+Some records are read by people chosen one record at a time. A
+household's shopping list is for everyone at home, or only for the people
+its owner shares it with, and an item is read by whoever may read a list it
+is on. Three kinds of entry say this in a grant list, with a membership
+holding who was chosen:
+
+| Entry | Written | Lets in |
+|---|---|---|
+| [An entry that holds only while the record says so](#an-entry-that-holds-only-while-the-record-says-so) | `Access.authenticated(when: sharing == Sharing.household)` | anyone in the household, while the list is for the household |
+| [Another record's grant](#another-records-grant) | `ShoppingList.read(list_id)` | whoever may read the list the record points at |
+| Another record's grant, through a link | `ShoppingList.read(ListEntry.item_id)` | whoever may read a list that a `ListEntry` puts the item on |
+| [A role in the record](#chosen-readers) | `ListRole.reader` | the people the list is shared with |
+
+[Shared lists, end to end](#shared-lists-end-to-end) has the whole
+application, with its tests.
+
+### An entry that holds only while the record says so
+
+Write `(when: <condition>)` after an entry, and it lets in the people it
+names only while the record's own fields meet the condition:
+
+```jadpo fragment
+// domains/home/entities/shopping_list.jadpo
+    policy: {
+        read: [owner_id, Access.authenticated(when: sharing == Sharing.household)]
+    }
+```
+
+The list's owner may always read it. Anyone else signed in may read it
+while its `sharing` is `Sharing.household`. On a tenant's records,
+`Access.authenticated` lets in anyone signed in who belongs to the
+record's tenant, and the tenant is tested as always, so here it is anyone
+in the household.
+
+An entry that is a call takes `when:` after its argument:
+`TeamRole.lead(team_id, when: archived == false)`.
+
+The condition is written as a lifecycle's `visible:` is
+([Lifecycle](05-data.md#lifecycle)): it compares the record's own fields,
+named bare, with fixed values, joined by `and` and `or`. It never tests a
+parameter, the caller or another record
+([`policy.grant_condition_invalid`](../errors/policy.grant_condition_invalid.md)).
+For another record, name its grant instead.
+
+Whether a caller is let in shows what the condition tests, so it tests
+only fields everyone the entity's `read:` lets in may read, as `visible:`
+does ([`policy.output_field_unproved`](../errors/policy.output_field_unproved.md)).
+
+### Another record's grant
+
+`ShoppingList.read(list_id)` lets in whoever may read the list a record
+points at through `list_id`, whatever the list's own `read:` says. The
+entry names the other entity, one of its effects, and the record's
+reference to it:
+
+```jadpo fragment
+// domains/home/entities/list_share.jadpo
+    policy: {
+        create: [ShoppingList.update(list_id)]
+        read: [person_id, ShoppingList.read(list_id)]
+        delete: [ShoppingList.update(list_id)]
+    }
+```
+
+Whoever may change a list may share it, and whoever may read it may see
+who it is shared with. The effect is `read`, `update` or `delete`, never
+`create`: the other record already exists.
+
+When a link entity joins the records, name the link's reference to the
+record the grant is on. On an `Item`, `ShoppingList.read(ListEntry.item_id)`
+lets in whoever may read a list that a `ListEntry` puts the item on, so an
+item on two lists is read by the people of both:
+
+```jadpo fragment
+// domains/home/entities/item.jadpo
+    policy: {
+        create: [added_by_id]
+        read: [added_by_id, ShoppingList.read(ListEntry.item_id)]
+        update: [added_by_id, ShoppingList.update(ListEntry.item_id)]
+        delete: [added_by_id]
+    }
+```
+
+The link entity has one reference to each side; two to either is
+[`policy.scope_ambiguous`](../errors/policy.scope_ambiguous.md). A link
+can't decide `create:`, since a new record has no link to it yet.
+
+A grant goes one hop. The entity it names holds no such entry itself
+([`policy.grant_chained`](../errors/policy.grant_chained.md)), so who may
+reach a record is written on it or on the one record beside it. The other
+record, and a link's, belongs to the same domain and is kept in the same
+store, never Redis, and neither form stands under `actions:`, whose
+lines are checked whichever records an action reaches
+([`policy.binding_invalid`](../errors/policy.binding_invalid.md)). Both
+are part of a database statement, so an entity kept in Redis
+([`data.redis_unsupported`](../errors/data.redis_unsupported.md)) or
+behind a record cache
+([`data.cache_invalid`](../errors/data.cache_invalid.md)) holds neither.
+
+Entries still only add up: each lets more people in, and none takes anyone
+out.
+
+### Chosen readers
+
+The people a list is shared with are a membership whose scope is the list,
+as a company's members are a membership whose scope is the company
+([A membership role](#a-membership-role)):
+
+```jadpo fragment
+// domains/home/entities/list_share.jadpo
+    membership: {
+        scope: list_id
+        member: person_id
+        role: role
+    }
+```
+
+`ListRole.reader` in the list's `read:` lets in whoever holds that role in
+that list. Sharing a list creates a `ListShare`, and taking it back deletes
+one. Everyone it names still belongs to the household, since the list
+belongs to its tenant.
+
+### What decides who may reach a record
+
+A field a `when:` tests, and a reference another record's grant goes
+through, decide who may reach the record. As with a user field, an
+ordinary update can't change them
+([`type.field_update_forbidden`](../errors/type.field_update_forbidden.md)),
+and an action listed under `actions:` may: turning a list from
+`Sharing.chosen` to `Sharing.household` is an action of its own, with who
+may call it. A link entity's two references are kept the same way.
+
+Creating a link record also needs `update` on the record it links, beside
+the link's own `create:`. Putting an item on a list needs the caller to be
+allowed to change the item: otherwise anyone could put someone else's item
+on a list of their own, and read it there. Like the tenant, it is checked
+in the create's own statement, and a caller who fails it is refused with
+403 `not_permitted`.
+
+### What reaching a record proves
+
+Jadpo proves what each caller may see
+([What else shows a field](#what-else-shows-a-field)). Reaching a record
+through an entry with a `when:` proves what the entry proves, about that
+record only. Reaching it through another record's grant proves one thing
+more: whoever may read a list may read the items a `ListEntry` puts on it.
+So a query listing a list's items outputs any of their fields, while
+storing a list's field on an item copies it to people who may not read the
+list, which needs a person's acceptance (`PolicyChange.field_copied`). A
+`where:` and an order are checked against how the caller reached the
+record.
+
+Background work reads the other record's grants through the hop: a list
+granting `Access.system` lets a schedule read the items on it
+([Policy and background work](#policy-and-background-work)).
+
+### As SQL
+
+`jadpo sql` shows both in each statement. A `when:` is its condition
+beside the entry, `("sharing" = $4 AND $3)`. Another record's grant is an
+`EXISTS` of that record, with its `visible:` and its own grants inside,
+and through a link the link's records around it. For the item above:
+
+```text
+  WHERE ("item"."added_by_id" = $2 OR EXISTS (SELECT 1 FROM "list_entry"
+    WHERE "list_entry"."item_id" = "item"."id"
+      AND EXISTS (SELECT 1 FROM "shopping_list"
+        WHERE "shopping_list"."id" = "list_entry"."list_id"
+          AND ("shopping_list"."owner_id" = $2 OR ("sharing" = $4 AND $3) OR EXISTS (...)))))
+```
+
+The tenant is tested once, on the record the statement reaches, since a
+reference inside the tenant points at a record of the same tenant. A
+statement on D1 runs the same through its SQLite translation. Nothing
+needs an index of its own: the references have theirs, and a field a
+`when:` tests narrows records already found through them.
+
+### Shared lists, end to end
+
+A whole application for households. People sign up, start a household and
+add each other to it. A list is for the whole household or for the people
+its owner chooses, and an item is read by whoever may read a list it is on.
+
+The household is the tenant. Starting one is listed, since a household
+with no members has nobody to grant anything, and so is changing who a
+list is for, since `sharing` decides who may read it:
+
+`app.jadpo`:
+
+```jadpo check project=shared-lists file=app.jadpo
+use home/entities { Person }
+
+application {}
+
+principal {
+    user: {
+        subject: Person.handle
+    }
+}
+```
+
+```jadpo check project=shared-lists file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "lists_session"
+    }
+}
+```
+
+`policy.jadpo`:
+
+```jadpo check project=shared-lists file=policy.jadpo
+use home/entities { Household, ShoppingList }
+use home
+
+policy {
+    tenant: Household
+    actions: {
+        home.start_household: [Access.authenticated]
+        home.set_sharing: [ShoppingList.owner_id]
+    }
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/types/handle.jadpo hidden
+type Handle = Text {
+    min_length: 3
+    max_length: 40
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/types/name.jadpo hidden
+type Name = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/types/household_role.jadpo hidden
+/// What someone may do in a household.
+type HouseholdRole = Enum {
+    owner
+    member
+}
+```
+
+`domains/home/types/sharing.jadpo`:
+
+```jadpo check project=shared-lists file=domains/home/types/sharing.jadpo
+/// Who a shopping list is for.
+type Sharing = Enum {
+    household
+    chosen
+}
+```
+
+`domains/home/types/list_role.jadpo`:
+
+```jadpo check project=shared-lists file=domains/home/types/list_role.jadpo
+/// What someone a list is shared with may do with it.
+type ListRole = Enum {
+    reader
+    editor
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/types/item_view.jadpo hidden
+use home/entities { Item }
+
+/// An item as the people who may read it see it.
+type ItemView = Output {
+    pick: [Item.id, Item.name]
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/types/list_view.jadpo hidden
+use home/entities { ShoppingList }
+
+/// A list as the people who may read it see it.
+type ListView = Output {
+    pick: [ShoppingList.id, ShoppingList.name]
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/failures/handle_taken.jadpo hidden
+type HandleTaken = Failure {
+    kind: FailureKind.conflict
+    message: "That handle is taken."
+}
+```
+
+People are shared by every household, and a household's members are a
+membership scoped to it, as in [Policy, end to end](#policy-end-to-end):
+
+```jadpo check project=shared-lists file=domains/home/entities/person.jadpo hidden
+use home/types { Handle }
+
+/// Someone who signs in.
+entity Person {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+        tenant: Tenancy.shared
+    }
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/entities/household.jadpo hidden
+use home/types { HouseholdRole, Name }
+
+/// A home: the tenant every list belongs to.
+entity Household {
+    id: Uuid
+    name: Name
+
+    policy: {
+        read: [HouseholdRole.owner, HouseholdRole.member]
+    }
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/entities/household_member.jadpo hidden
+use home/entities { Household, Person }
+use home/types { HouseholdRole }
+
+/// Someone who lives in a household.
+entity HouseholdMember {
+    id: Uuid
+    household_id: Household.id {
+        on_delete: OnDelete.cascade
+    }
+    person_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    role: HouseholdRole
+
+    membership: {
+        scope: household_id
+        member: person_id
+        role: role
+    }
+
+    policy: {
+        create: [HouseholdRole.owner]
+        read: [HouseholdRole.owner, person_id]
+        delete: [HouseholdRole.owner, person_id]
+    }
+}
+```
+
+A list is read by its owner, by anyone in the household while it is for
+the household, and by the people it is shared with. Who it is shared with
+is a membership scoped to the list:
+
+`domains/home/entities/shopping_list.jadpo`:
+
+```jadpo check project=shared-lists file=domains/home/entities/shopping_list.jadpo
+use home/entities { Household, Person }
+use home/types { ListRole, Name, Sharing }
+
+/// A shopping list, for the whole household or for the people its owner
+/// chooses.
+entity ShoppingList {
+    id: Uuid
+    household_id: Household.id {
+        on_delete: OnDelete.cascade
+    }
+    owner_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    name: Name
+    sharing: Sharing
+
+    policy: {
+        create: [owner_id]
+        read: [
+            owner_id,
+            Access.authenticated(when: sharing == Sharing.household),
+            ListRole.reader,
+            ListRole.editor
+        ]
+        update: [owner_id, ListRole.editor]
+        delete: [owner_id]
+    }
+}
+```
+
+`domains/home/entities/list_share.jadpo`:
+
+```jadpo check project=shared-lists file=domains/home/entities/list_share.jadpo
+use home/entities { Household, Person, ShoppingList }
+use home/types { ListRole }
+
+/// Someone a list is shared with, and what they may do with it.
+entity ListShare {
+    id: Uuid
+    household_id: Household.id {
+        on_delete: OnDelete.cascade
+    }
+    list_id: ShoppingList.id {
+        on_delete: OnDelete.cascade
+    }
+    person_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    role: ListRole
+
+    membership: {
+        scope: list_id
+        member: person_id
+        role: role
+    }
+
+    policy: {
+        create: [ShoppingList.update(list_id)]
+        read: [person_id, ShoppingList.read(list_id)]
+        delete: [ShoppingList.update(list_id)]
+    }
+}
+```
+
+An item goes on any number of lists through a `ListEntry`, and is read by
+whoever added it and by whoever may read a list it is on:
+
+`domains/home/entities/list_entry.jadpo`:
+
+```jadpo check project=shared-lists file=domains/home/entities/list_entry.jadpo
+use home/entities { Household, Item, ShoppingList }
+
+/// An item on a list.
+entity ListEntry {
+    id: Uuid
+    household_id: Household.id {
+        on_delete: OnDelete.cascade
+    }
+    list_id: ShoppingList.id {
+        on_delete: OnDelete.cascade
+    }
+    item_id: Item.id {
+        on_delete: OnDelete.cascade
+    }
+
+    policy: {
+        create: [ShoppingList.update(list_id)]
+        read: [ShoppingList.read(list_id)]
+        delete: [ShoppingList.update(list_id)]
+    }
+}
+```
+
+`domains/home/entities/item.jadpo`:
+
+```jadpo check project=shared-lists file=domains/home/entities/item.jadpo
+use home/entities { Household, ListEntry, Person, ShoppingList }
+use home/types { Name }
+
+/// Something to buy, on any number of lists.
+entity Item {
+    id: Uuid
+    household_id: Household.id {
+        on_delete: OnDelete.cascade
+    }
+    added_by_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    name: Name
+
+    policy: {
+        create: [added_by_id]
+        read: [added_by_id, ShoppingList.read(ListEntry.item_id)]
+        update: [added_by_id, ShoppingList.update(ListEntry.item_id)]
+        delete: [added_by_id]
+    }
+}
+```
+
+The actions say nothing about who may run them. Putting an item on a list
+needs `update` on the list, from the entry's own `create:`, and on the
+item, since the entry links it:
+
+```jadpo check project=shared-lists file=domains/home/actions/register.jadpo hidden
+use home/entities { Person }
+use home/types { Handle }
+use home/failures { HandleTaken }
+
+/// Signs someone up; anyone may.
+action register(handle: Handle) fails HandleTaken -> Person {
+    return attempt Person.create {
+        set: {
+            handle: handle
+        }
+        conflict: {
+            Person.handle: HandleTaken
+        }
+    }
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/actions/start_household.jadpo hidden
+use home/entities { Household, HouseholdMember }
+use home/types { HouseholdRole, Name }
+
+/// Starts a household with its founder as its owner.
+action start_household(name: Name, founder: Principal.user) -> Household {
+    var household: Household = Household.create {
+        set: {
+            name: name
+        }
+    }
+    var owner: HouseholdMember = HouseholdMember.create {
+        set: {
+            household_id: household.id
+            person_id: founder.id
+            role: HouseholdRole.owner
+        }
+    }
+    assert owner.role == HouseholdRole.owner
+    return household
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/actions/join_household.jadpo hidden
+use home/entities { Household, HouseholdMember, HouseholdNotFound, Person, PersonNotFound }
+use home/types { HouseholdRole }
+
+/// Adds someone to a household; only its owners may.
+action join_household(
+    household_id: Household.id,
+    person_id: Person.id
+) fails HouseholdNotFound, PersonNotFound -> HouseholdMember {
+    return attempt HouseholdMember.create {
+        set: {
+            household_id: household_id
+            person_id: person_id
+            role: HouseholdRole.member
+        }
+    }
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/actions/make_list.jadpo hidden
+use home/entities { Household, HouseholdNotFound, ShoppingList }
+use home/types { ListView, Name, Sharing }
+
+/// What making a list takes.
+type MakeList = Input {
+    household_id: Household.id
+    name: Name
+    sharing: Sharing
+}
+
+/// Makes a list belonging to whoever asks.
+action make_list(input: MakeList, owner: Principal.user) fails HouseholdNotFound -> ListView {
+    var made: ShoppingList = attempt ShoppingList.create {
+        set: {
+            household_id: input.household_id
+            owner_id: owner.id
+            name: input.name
+            sharing: input.sharing
+        }
+    }
+    return ListView {
+        id: made.id
+        name: made.name
+    }
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/actions/share_list.jadpo hidden
+use home/entities { ListShare, Person, PersonNotFound, ShoppingList, ShoppingListNotFound }
+use home/types { ListRole }
+
+/// Shares a list with someone in its household.
+action share_list(
+    list_id: ShoppingList.id,
+    person_id: Person.id,
+    role: ListRole
+) fails ShoppingListNotFound, PersonNotFound -> ListShare {
+    var shared: ShoppingList = attempt ShoppingList.get(list_id)
+    return attempt ListShare.create {
+        set: {
+            household_id: shared.household_id
+            list_id: list_id
+            person_id: person_id
+            role: role
+        }
+    }
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/actions/add_item.jadpo hidden
+use home/entities { Household, HouseholdNotFound, Item }
+use home/types { ItemView, Name }
+
+/// What adding an item takes.
+type AddItem = Input {
+    household_id: Household.id
+    name: Name
+}
+
+/// Adds an item, on no list yet.
+action add_item(input: AddItem, adder: Principal.user) fails HouseholdNotFound -> ItemView {
+    var item: Item = attempt Item.create {
+        set: {
+            household_id: input.household_id
+            added_by_id: adder.id
+            name: input.name
+        }
+    }
+    return ItemView {
+        id: item.id
+        name: item.name
+    }
+}
+```
+
+`domains/home/actions/put_on_list.jadpo`:
+
+```jadpo check project=shared-lists file=domains/home/actions/put_on_list.jadpo
+use home/entities { Item, ItemNotFound, ListEntry, ShoppingList, ShoppingListNotFound }
+
+/// Puts an item on a list.
+action put_on_list(
+    list_id: ShoppingList.id,
+    item_id: Item.id
+) fails ShoppingListNotFound, ItemNotFound -> Unit {
+    var shopping: ShoppingList = attempt ShoppingList.get(list_id)
+    var entry: ListEntry = attempt ListEntry.create {
+        set: {
+            household_id: shopping.household_id
+            list_id: list_id
+            item_id: item_id
+        }
+    }
+    assert entry.item_id == item_id
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/actions/set_sharing.jadpo hidden
+use home/entities { ShoppingList, ShoppingListNotFound }
+use home/types { ListView, Sharing }
+
+/// What changing who a list is for takes.
+type SetSharing = Input {
+    sharing: Sharing
+}
+
+/// Changes who a list is for; only its owner may.
+action set_sharing(
+    list_id: ShoppingList.id,
+    input: SetSharing
+) fails ShoppingListNotFound -> ListView {
+    var changed: ShoppingList = attempt ShoppingList.update(list_id) {
+        set: {
+            sharing: input.sharing
+        }
+    }
+    return ListView {
+        id: changed.id
+        name: changed.name
+    }
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/actions/item_named.jadpo hidden
+use home/entities { Item, ItemNotFound }
+use home/types { ItemView }
+
+/// One item.
+action item_named(item_id: Item.id) fails ItemNotFound -> ItemView {
+    var item: Item = attempt Item.get(item_id)
+    return ItemView {
+        id: item.id
+        name: item.name
+    }
+}
+```
+
+The query names no list's readers: policy adds the item's grants to its
+`WHERE`, through every list the item is on:
+
+```jadpo check project=shared-lists file=domains/home/queries/household_lists.jadpo hidden
+use home/entities { Household, ShoppingList }
+use home/types { ListView }
+
+/// A household's lists, by name.
+query household_lists(household_id: Household.id) -> List<ListView> {
+    from: ShoppingList
+    where: ShoppingList.household_id == household_id
+    order: [ShoppingList.name asc]
+    limit: 100
+}
+```
+
+`domains/home/queries/list_items.jadpo`:
+
+```jadpo check project=shared-lists file=domains/home/queries/list_items.jadpo
+use home/entities { Item, ListEntry, ShoppingList }
+use home/types { ItemView }
+
+/// The items on a list, by name.
+query list_items(list_id: ShoppingList.id) -> List<ItemView> {
+    from: Item
+    where: exists(ListEntry.item_id, ListEntry.list_id == list_id)
+    order: [Item.name asc]
+    limit: 100
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/routes/lists.jadpo hidden
+use home/entities { Household, Item, ShoppingList }
+use home/types { ItemView, ListView }
+use home/actions { SetSharing, put_on_list, set_sharing }
+use home/queries { household_lists, list_items }
+
+/// A household's lists and what is on them.
+routes Lists {
+    prefix: /lists
+
+    /// The household's lists the caller may read.
+    GET /{household_id: Household.id} {
+        output: List<ListView>
+        run: household_lists(household_id)
+    }
+
+    /// Changes who a list is for.
+    PATCH /{list_id: ShoppingList.id} {
+        input: SetSharing
+        output: ListView
+        run: set_sharing(list_id, input)
+    }
+
+    /// The items on a list.
+    GET /{list_id: ShoppingList.id}/items {
+        output: List<ItemView>
+        run: list_items(list_id)
+    }
+
+    /// Puts an item on a list.
+    POST /{list_id: ShoppingList.id}/items/{item_id: Item.id} {
+        status: SuccessStatus.no_content
+        run: put_on_list(list_id, item_id)
+    }
+}
+```
+
+```jadpo check project=shared-lists file=domains/home/routes/items.jadpo migrate=initial hidden
+use home/entities { Item }
+use home/types { ItemView }
+use home/actions { item_named }
+
+/// Items, wherever they are listed.
+routes Items {
+    prefix: /items
+
+    /// An item the caller may read.
+    GET /{item_id: Item.id} {
+        output: ItemView
+        run: item_named(item_id)
+    }
+}
+```
+
+```jadpo check project=shared-lists file=api/main.jadpo_record hidden
+// Generated by Jadpo from the routes of API main; update it with `jadpo api update`, never by hand.
+record api 1
+
+api main
+    authentication browser_session
+
+GET /items/{item_id: Uuid}
+    output ItemView
+    status 200
+    fails item_not_found
+
+GET /lists/{household_id: Uuid}
+    output List<ListView>
+    status 200
+
+PATCH /lists/{list_id: Uuid}
+    input SetSharing (body)
+    output ListView
+    status 200
+    fails shopping_list_not_found
+
+GET /lists/{list_id: Uuid}/items
+    output List<ItemView>
+    status 200
+
+POST /lists/{list_id: Uuid}/items/{item_id: Uuid}
+    status 204
+    fails item_not_found
+    fails shopping_list_not_found
+
+GET /openapi.json
+    generated openapi
+    status 200
+
+output ItemView
+    id: Uuid
+    name: Text { min_length: 1, max_length: 80 }
+
+output ListView
+    id: Uuid
+    name: Text { min_length: 1, max_length: 80 }
+
+input SetSharing
+    sharing: Sharing
+
+enum Sharing
+    variant chosen
+    variant household
+
+failure item_not_found
+    status 404
+
+failure shopping_list_not_found
+    status 404
+```
+
+The tests set up their data by calling actions without a caller, which
+runs them without policy, then ask as each person. An item on two lists
+shared with different people is read by both, and by nobody else in the
+household:
+
+`domains/home/routes/lists.test.jadpo`:
+
+```jadpo check project=shared-lists file=domains/home/routes/lists.test.jadpo
+use home/entities { Household, HouseholdMember, ListShare, Person }
+use home/types { ItemView, ListRole, ListView, Sharing }
+use home/actions {
+    AddItem,
+    MakeList,
+    SetSharing,
+    add_item,
+    join_household,
+    make_list,
+    put_on_list,
+    register,
+    share_list,
+    start_household
+}
+
+test "a list for chosen people is read only by them" {
+    var ann: Person = attempt register("ann")
+    var bob: Person = attempt register("bob")
+    var cyd: Person = attempt register("cyd")
+    var flat: Household = start_household("Home", Principal.user(ann))
+    var with_bob: HouseholdMember = attempt join_household(flat.id, bob.id)
+    var with_cyd: HouseholdMember = attempt join_household(flat.id, cyd.id)
+    assert with_bob.person_id == bob.id
+    assert with_cyd.person_id == cyd.id
+    var groceries: ListView = attempt make_list(
+        MakeList {
+            household_id: flat.id
+            name: "Groceries"
+            sharing: Sharing.household
+        },
+        Principal.user(ann)
+    )
+    var party: ListView = attempt make_list(
+        MakeList {
+            household_id: flat.id
+            name: "Party"
+            sharing: Sharing.chosen
+        },
+        Principal.user(ann)
+    )
+    var share: ListShare = attempt share_list(party.id, cyd.id, ListRole.reader)
+    assert share.role == ListRole.reader
+    var by_cyd: Response = request {
+        method: HttpMethod.get
+        path: "/lists/{household_id}"
+        params: {
+            household_id: flat.id
+        }
+        as: Principal.user(cyd)
+    }
+    assert by_cyd.output == [groceries, party]
+    var by_bob: Response = request {
+        method: HttpMethod.get
+        path: "/lists/{household_id}"
+        params: {
+            household_id: flat.id
+        }
+        as: Principal.user(bob)
+    }
+    assert by_bob.output == [groceries]
+    var opened: Response = request {
+        method: HttpMethod.patch
+        path: "/lists/{list_id}"
+        params: {
+            list_id: party.id
+        }
+        as: Principal.user(ann)
+        input: SetSharing {
+            sharing: Sharing.household
+        }
+    }
+    assert opened.status == 200
+    var now_bob: Response = request {
+        method: HttpMethod.get
+        path: "/lists/{household_id}"
+        params: {
+            household_id: flat.id
+        }
+        as: Principal.user(bob)
+    }
+    assert now_bob.output == [groceries, party]
+}
+
+test "an item on two chosen lists is read by the people each names" {
+    var ann: Person = attempt register("ann")
+    var bob: Person = attempt register("bob")
+    var cyd: Person = attempt register("cyd")
+    var dee: Person = attempt register("dee")
+    var flat: Household = start_household("Home", Principal.user(ann))
+    var with_bob: HouseholdMember = attempt join_household(flat.id, bob.id)
+    var with_cyd: HouseholdMember = attempt join_household(flat.id, cyd.id)
+    var with_dee: HouseholdMember = attempt join_household(flat.id, dee.id)
+    assert with_bob.person_id == bob.id
+    assert with_cyd.person_id == cyd.id
+    assert with_dee.person_id == dee.id
+    var party: ListView = attempt make_list(
+        MakeList {
+            household_id: flat.id
+            name: "Party"
+            sharing: Sharing.chosen
+        },
+        Principal.user(ann)
+    )
+    var picnic: ListView = attempt make_list(
+        MakeList {
+            household_id: flat.id
+            name: "Picnic"
+            sharing: Sharing.chosen
+        },
+        Principal.user(ann)
+    )
+    var to_cyd: ListShare = attempt share_list(party.id, cyd.id, ListRole.reader)
+    var to_dee: ListShare = attempt share_list(picnic.id, dee.id, ListRole.reader)
+    assert to_cyd.list_id == party.id
+    assert to_dee.list_id == picnic.id
+    var candles: ItemView = attempt add_item(
+        AddItem {
+            household_id: flat.id
+            name: "Candles"
+        },
+        Principal.user(ann)
+    )
+    attempt put_on_list(party.id, candles.id)
+    attempt put_on_list(picnic.id, candles.id)
+    var by_cyd: Response = request {
+        method: HttpMethod.get
+        path: "/items/{item_id}"
+        params: {
+            item_id: candles.id
+        }
+        as: Principal.user(cyd)
+    }
+    assert by_cyd.output == candles
+    var by_dee: Response = request {
+        method: HttpMethod.get
+        path: "/items/{item_id}"
+        params: {
+            item_id: candles.id
+        }
+        as: Principal.user(dee)
+    }
+    assert by_dee.output == candles
+    var by_bob: Response = request {
+        method: HttpMethod.get
+        path: "/items/{item_id}"
+        params: {
+            item_id: candles.id
+        }
+        as: Principal.user(bob)
+    }
+    assert by_bob.status == 404
+    var on_party: Response = request {
+        method: HttpMethod.get
+        path: "/lists/{list_id}/items"
+        params: {
+            list_id: party.id
+        }
+        as: Principal.user(cyd)
+    }
+    assert on_party.output == [candles]
+    var bob_on_party: Response = request {
+        method: HttpMethod.get
+        path: "/lists/{list_id}/items"
+        params: {
+            list_id: party.id
+        }
+        as: Principal.user(bob)
+    }
+    assert bob_on_party.output == []
+}
+
+test "an item goes on a list only by someone who may change both" {
+    var ann: Person = attempt register("ann")
+    var bob: Person = attempt register("bob")
+    var flat: Household = start_household("Home", Principal.user(ann))
+    var with_bob: HouseholdMember = attempt join_household(flat.id, bob.id)
+    assert with_bob.person_id == bob.id
+    var candles: ItemView = attempt add_item(
+        AddItem {
+            household_id: flat.id
+            name: "Candles"
+        },
+        Principal.user(ann)
+    )
+    var mine: ListView = attempt make_list(
+        MakeList {
+            household_id: flat.id
+            name: "Bob's"
+            sharing: Sharing.household
+        },
+        Principal.user(bob)
+    )
+    var response: Response = request {
+        method: HttpMethod.post
+        path: "/lists/{list_id}/items/{item_id}"
+        params: {
+            list_id: mine.id
+            item_id: candles.id
+        }
+        as: Principal.user(bob)
+    }
+    assert response.status == 403
+    assert response.code == "not_permitted"
+}
+```
 
 ## Policy and background work
 <!-- topic: policy-and-background-work (was background-work) -->
@@ -3649,10 +4696,12 @@ application sees the actions, queries and routes it may run on every
 request, and the manifest the product is given lists them
 ([Who may read the telemetry](16-built-in-services.md#who-may-read-the-telemetry)).
 
-Policy adds no index of its own. Every field a condition filters on is a
-reference (a user field, a role's or the tenant's reference, a
-membership's scope and member), and each already has its own
-[index](05-data.md#indexes). Keeping a reference inside the tenant finds
+Policy adds no index of its own. Every field a condition finds records by
+is a reference (a user field, a role's or the tenant's reference, a
+membership's scope and member, another record's grant's reference or a
+link's), and each already has its own [index](05-data.md#indexes). A
+field a grant's `when:` tests gets none: it narrows records already found
+through those references. Keeping a reference inside the tenant finds
 the record it points at by `id`, its primary key. A move to another tenant
 finds the records referring to it by their reference, which has its
 index. So neither needs an index or a migration of its own.
@@ -3674,7 +4723,10 @@ compares the change with the default branch at its merge base through
 `api/`, and the API record. These need a person:
 
 - a caller added to any grant list, an entity's or a field's
-  (`library.Book.read: PolicyChange.widened`);
+  (`library.Book.read: PolicyChange.widened`), another record's grant
+  among them, and a grant's `when:` removed or changed. Jadpo can't tell
+  a narrower condition from a wider one, so any change to a `when:` needs
+  a person, while adding one to an entry already there doesn't;
 - a field's own row, its `FieldAccess.server_only`, its `immutable: true`
   or its `generated:` removed, from a field that is still there, or an
   existing entity's `id` made `supplied: true`, so its creates choose
@@ -3726,8 +4778,8 @@ their record, and then reaches every record of theirs as purge does
 <!-- topic: when-policy-says-no -->
 
 Your code never handles a policy refusal itself. The compiler adds policy
-to the SQL `WHERE` of every query and write, and indexes every field a
-policy condition filters on. `jadpo sql` shows the policy each statement
+to the SQL `WHERE` of every query and write, and every reference policy
+finds records by has its index. `jadpo sql` shows the policy each statement
 carries. What a refused caller sees depends on what they asked for:
 
 | Situation | The client sees |
@@ -4369,8 +5421,10 @@ A [cache](05-data.md#caches) never lets a caller around policy. A record
 cache keeps one copy of each record for every caller and applies policy
 to it on every read, by what the record holds: `Access.public`,
 `Access.authenticated`, `Access.system` and a user field. A role or a
-tenant reads memberships from the database as policy is checked, so an
-entity with one isn't given a record cache (`data.cache_invalid`). A
+tenant reads memberships from the database as policy is checked, and a
+grant's `when:` and another record's grant are part of a statement's
+`WHERE`, so an entity with any of them isn't given a record cache
+(`data.cache_invalid`). A
 query-result cache is keyed by the tenant and every input policy used.
 Policy itself always reads the database.
 
@@ -4387,6 +5441,7 @@ Everything on this page is built except the features below. Each is
 | Feature | Status |
 |---|---|
 | Grants, user fields, membership roles, roles that need a way in (`requires:`), `Access.authenticated`, `Access.public` and `Access.system`, tenancy, `actions:` with listed queries and `policy.call_ungranted`, field restrictions, the permissions report, and the refusals under "When policy says no" | Built. |
+| [Readers chosen per record](#readers-chosen-per-record): a grant's `when:`, another record's grant through a reference or a link, and a membership scoped to a record | Built. |
 | [Scopes](#scopes): `scopes:`, with the tokens `external_token` narrows | Built. |
 | Scopes on `oauth_token` tokens | Not built yet: they come with acting as an OAuth provider ([What is built: Sign-in and identity](08-identity.md#what-is-built)). |
 | An acceptance for a change that widens access, with `access.jadpo_record` ([Acceptances](18-records-and-manifest.md#acceptances)) | Built. |
@@ -4429,6 +5484,8 @@ beside the entities they name; a project keeps them in `app.jadpo` and
 - [`policy.batch_tenant_missing`](../errors/policy.batch_tenant_missing.md)
 - [`policy.public_grant_missing`](../errors/policy.public_grant_missing.md)
 - [`policy.lookup_unchecked`](../errors/policy.lookup_unchecked.md)
+- [`policy.grant_condition_invalid`](../errors/policy.grant_condition_invalid.md)
+- [`policy.grant_chained`](../errors/policy.grant_chained.md)
 ### Fields
 
 - [`type.field_update_forbidden`](../errors/type.field_update_forbidden.md)

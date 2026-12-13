@@ -500,6 +500,7 @@ topics = [
   "a-user-field-on-the-record",
   "a-membership-role",
   "anyone-signed-in-or-anyone",
+  "readers-chosen-per-record",
   "tenancy",
   "action-permissions",
   "field-restrictions",
