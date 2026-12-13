@@ -1502,7 +1502,7 @@ pub fn root_read(db: &dyn Db, project: Project) -> Arc<RootRead> {
             let mut who = Vec::new();
             let mut written_who: Vec<String> = Vec::new();
             for expr in items {
-                let text = tree::written(expr.syntax());
+                let text = entry_text(&expr);
                 let at = node_span(&path, expr.syntax());
                 if written_who.contains(&text) {
                     out.problems.push(subject_duplicate(at, &text));
@@ -3429,6 +3429,23 @@ pub fn hop_problems<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> 
             continue;
         };
         let written = written_grant(memberships, grant);
+        if far == entity {
+            out.push(
+                Diagnostic::new(
+                    &rule::POLICY_GRANT_CHAINED,
+                    format!("`{written}` names `{entity}`'s own grants"),
+                )
+                .at(at.clone(), "a hop to the same entity")
+                .reason(format!(
+                    "An entry naming another record's grant goes one hop. Naming `{entity}`'s own grants follows the reference again from the record it reaches, and again from that one, so who may reach a `{entity}` would depend on records any number of steps away."
+                ))
+                .next(format!(
+                    "Name who may {} a `{entity}` directly, such as a user field or a role",
+                    effect.word()
+                )),
+            );
+            continue;
+        }
         let next_written = written_grant(memberships, next);
         out.push(
             Diagnostic::new(

@@ -3334,6 +3334,57 @@ GET /todos/0192… answered 404 todo_not_found
         assert_eq!(data["decisions"][0]["checks"][0]["verdict"], "no match");
     }
 
+    /// A grant's `when:` is tested on the record as the database holds it,
+    /// and another record's grant through a link isn't followed (chunk F6).
+    #[test]
+    fn a_grants_condition_and_another_records_grant_say_what_they_test() {
+        let known = known();
+        let fake = Fake {
+            rows: vec![("Todo", todo(None))],
+            ..Fake::default()
+        };
+        let policy = Policy {
+            known: &known,
+            records: &fake,
+        };
+        let entity = known.entity("Todo").expect("a todo");
+        let row = todo(None);
+        let owner = Caller::user_as(OWNER.to_string());
+        let when = Grant::When {
+            grant: Box::new(Grant::Caller {
+                field: "owner_id".to_string(),
+                kind: jadpo_std::http::PrincipalKind::User,
+            }),
+            condition: jadpo_sql::Condition::IsNone {
+                field: "deleted_at".to_string(),
+                negated: false,
+            },
+            written: "owner_id(when: deleted_at == none)".to_string(),
+            test: "deleted_at == none".to_string(),
+        };
+        let (facts, verdict, _) = policy.grant(entity, &when, Some(&row), &owner);
+        assert_eq!(verdict, Verdict::Unknown);
+        assert!(
+            facts.ends_with("; `deleted_at == none` can't be tested"),
+            "{facts}"
+        );
+        let other = Caller::user_as(OTHER.to_string());
+        let (_, verdict, _) = policy.grant(entity, &when, Some(&row), &other);
+        assert_eq!(verdict, Verdict::NoMatch);
+        let linked = Grant::Through {
+            entity: "Todo".to_string(),
+            effect: Effect::Read,
+            hop: jadpo_check::policy::Hop::Link {
+                entity: "TodoLink".to_string(),
+                this: "todo_id".to_string(),
+                far: "other_id".to_string(),
+            },
+        };
+        let (facts, verdict, _) = policy.grant(entity, &linked, Some(&row), &owner);
+        assert_eq!(verdict, Verdict::Unknown);
+        assert!(facts.contains("doesn't follow links"), "{facts}");
+    }
+
     /// The page's second example: a record its lifecycle hides, when it is
     /// purged, and where `visible:` is written.
     #[test]
