@@ -68,6 +68,7 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::ai_budget::TAKE_APP.to_string(),
         ),
         ("batches::ADVANCE", crate::batches::ADVANCE.to_string()),
+        ("ctx::ITEM_STARTED", crate::ctx::ITEM_STARTED.to_string()),
         ("batches::CANCEL", crate::batches::CANCEL.to_string()),
         ("batches::CANCELLED", crate::batches::CANCELLED.to_string()),
         (

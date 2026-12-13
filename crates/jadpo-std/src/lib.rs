@@ -90,6 +90,7 @@ pub mod money;
 pub mod names;
 mod num;
 mod operations;
+pub mod other_names;
 pub mod outgoing;
 pub mod path_ids;
 pub mod percentage;

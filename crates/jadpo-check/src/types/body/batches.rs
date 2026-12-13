@@ -706,6 +706,33 @@ impl Body<'_> {
         }
     }
 
+    /// Why `item`, the item type of a provider's list, has no `id` a run
+    /// could take its items one at a time by (area 12, "Items that make
+    /// outside calls"; chunk J6): `None` when it has one, a required
+    /// field named `id` holding text, a whole number or a `Uuid`.
+    pub(super) fn missing_id(&self, item: &Ty) -> Option<String> {
+        let shown = format!("`{item}`");
+        let Ty::Named(name) = self.table.structure(item.strip_nullable()) else {
+            return Some(format!("{shown} has no fields"));
+        };
+        let Some(Def::Fields { fields, .. }) = self.table.def(&name) else {
+            return Some(format!("{shown} has no fields"));
+        };
+        let Some(id) = fields.iter().find(|field| field.name == "id") else {
+            return Some(format!("{shown} has no `id` field"));
+        };
+        if id.optional || matches!(id.declared, Ty::Nullable(_)) {
+            return Some(format!("{shown}'s `id` may be left out"));
+        }
+        match self.table.base_prim(&id.declared) {
+            Some(Prim::Text | Prim::Int | Prim::Uuid) => None,
+            _ => Some(format!(
+                "{shown}'s `id` holds `{}`, not text, a whole number or a `Uuid`",
+                id.declared
+            )),
+        }
+    }
+
     /// `from:`: a call of a named query giving a `Page<T>`, or of a
     /// provider's list operation giving one, whose arguments are saved
     /// with the run; the item type `T`.
@@ -828,6 +855,19 @@ impl Body<'_> {
                 && let Some(saved) = input_ty
             {
                 self.batch_saved(&value, &saved, Saved::From, written);
+            }
+            // An `each:` action that makes outside calls takes the list one
+            // item at a time, by each item's `id` (chunk J6): whether it
+            // does is the project's, so a missing `id` is kept for the
+            // check that knows.
+            if let Some(why) = self.missing_id(item) {
+                self.unkeyed_lists.push(super::UnkeyedList {
+                    start: at.start,
+                    end: at.end,
+                    operation: operation.clone(),
+                    item: item.to_string(),
+                    why,
+                });
             }
             return item.clone();
         }

@@ -257,15 +257,7 @@ chunks below.
   React example. Done when the golden todo's web client is written
   against the generated client and its tests pass.
 - [x] **F6 Readers chosen per record**: [Readers chosen per record](language/09-policy.md#readers-chosen-per-record), [`policy.grant_condition_invalid`](errors/policy.grant_condition_invalid.md), [`policy.grant_chained`](errors/policy.grant_chained.md) and the decision in [the notes](language/notes/09-policy.md).
-- [ ] **F7 Pointing to the right name** `sonnet · high`: when a name isn't
-  declared but a standard operation means the same (`list.length` for
-  `list.count`), `semantic.unknown_name` says which, from a list of the
-  common names from other languages kept beside the standard library
-  (area 19), and Jadpo keeps one name per operation. And the warning that
-  a driver connection keeps a person's data after erasure (area 15,
-  "Erasure at providers") names the acceptance that allows it,
-  `ErasureNotPossible.data_stays`. Done when both show in `jadpo check`'s
-  output and their error pages' examples.
+- [x] **F7 Pointing to the right name**: [One name for each operation](language/19-standard-library.md#what-every-operation-follows), [Erasure at providers](language/15-personal-data.md#erasure-at-providers), [`semantic.unknown_callee`](errors/semantic.unknown_callee.md) and the decisions in the notes of [area 19](language/notes/19-standard-library.md) and [area 15](language/notes/15-personal-data.md).
 
 ## The public registry
 
@@ -652,21 +644,7 @@ work below (Richard, 2026-11-08).
     - [x] **W3 What a failed test reports**: area 13, "What a failed test reports" and its notes; compiler-runtime §2.5, "What a failed test reports".
     - [x] **J5 Publishing to Cloudflare Queues**: area 12, "Publishing events outward", and its notes; area 11, "The Cloudflare Queues driver"; area 14, "The Wrangler file"; compiler-runtime, "Publishing to Cloudflare Queues".
     - [x] **J5b Publishing through a package**: area 12, "Publishing events outward", and its notes, "Publishing through a package: the connection" and "How a package's send ends a delivery"; area 11, "How a package provides a capability" and "Proving a package works", and its notes, "`provide publishing`"; compiler-runtime, "Publishing through a package".
-    - [ ] **J6 A provider's list walked by an action that calls out**
-      `opus · xhigh` **needs a maintainer** to decide how one item at a time
-      is read from a list that comes a page at a time: area 12, "Items that
-      make outside calls" and "Walking records or a provider's list:
-      `batches.each`"; area 11, "Pages of results". A `batches.each` over a
-      provider's list operation whose `each:` action makes outside calls,
-      each item a batch of its own with its calls keyed from the run and its
-      place. Done when such a run resumes after a crash at each item
-      boundary with no call sent twice under a new key.
-      Recommended: keep the page being walked in the run's saved state, take
-      its items one batch each at the place (the page's cursor and the
-      item's position) their keys are made from, and fetch the next page
-      only once its last item commits.
-      Rows: area 12, "`batches.each`"; area 11, "Walking a list operation's
-      pages".
+    - [x] **J6 A provider's list walked by an action that calls out**: area 12, "Walking records or a provider's list: `batches.each`" and "Items that make outside calls", and its notes; area 11, "Pages of results"; `docs/errors/type.batch_from_invalid.md`; compiler-runtime, "A batch's items that make calls".
 12. Sign-in and scopes (areas 8, 9 and 19), added by the audit of
     2026-11-08.
     - [x] **N1 GitHub sign-in**: area 8, "GitHub" and its notes; compiler-runtime, "Sign-in providers".
