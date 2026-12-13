@@ -11,7 +11,10 @@
 //! would break: a unique constraint another row already holds, a reference
 //! to a row that isn't there, a row a restricted reference still points to
 //! (each a flag, 1 when broken), and, for `ON CONFLICT DO NOTHING`, whether
-//! the row is skipped.
+//! the row is skipped. A row an insert earlier in the same batch adds
+//! counts as there, since the batch adds it before the write runs, as an
+//! action's delivery records refer to its events' (chunk Q20c): the
+//! preview takes those rows' ids ([`Preview::held`]).
 //!
 //! Its last column is a fingerprint of all its rows, SQLite's
 //! `json_group_array` of each column's `quote`, so the batch can hold the
@@ -56,6 +59,13 @@ pub struct Preview {
     /// Whether a last flag says the row is skipped, an `ON CONFLICT DO
     /// NOTHING` insert's row another already holds.
     pub skips: bool,
+    /// Whether it takes, as the parameter after the write's own, the ids
+    /// of the rows the batch's earlier inserts add, a JSON object of each
+    /// table's: a reference it checks counts them as there.
+    pub held: bool,
+    /// Whether it is an insert's, whose rows' ids a later write's
+    /// preview takes as held.
+    pub inserts: bool,
 }
 
 impl Preview {
@@ -75,14 +85,15 @@ impl Preview {
 
     /// The guard sent before the write in its batch, numbered `marker`: it
     /// works out the fingerprint again and fails unless it is the one the
-    /// preview gave, which it takes as the parameter after the write's own.
+    /// preview gave, which it takes as the parameter after the write's own
+    /// and the held rows' ids, when it takes them.
     pub fn guard(&self, marker: usize) -> String {
         format!(
             "SELECT json_extract('{{}}', CASE WHEN ({}SELECT json_group_array(json_array({})) FROM ({})) IS ?{} THEN '$' ELSE '{GUARD}{marker}' END)",
             self.with,
             self.quoted_names(),
             self.inner,
-            self.params + 1
+            self.params + 1 + usize::from(self.held)
         )
     }
 
@@ -115,6 +126,20 @@ fn refused(what: &str) -> Untranslatable {
     ))
 }
 
+/// Where a reference's check names the held rows' parameter, numbered once
+/// the write's own are counted.
+const HELD: &str = "?jadpo_held";
+
+/// The flag of a reference to `to` set to `value`, 1 when no row of `to`
+/// has that `id` and no earlier insert in the batch adds one.
+fn missing(value: &str, to: &str) -> String {
+    format!(
+        "({value} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {} WHERE \"id\" = {value}) AND {value} NOT IN (SELECT \"value\" FROM json_each({HELD}, '$.{}')))",
+        quoted(to),
+        quoted(to)
+    )
+}
+
 /// The preview of `nodes`, a translated write to `table`.
 pub(crate) fn preview(
     nodes: &[Node],
@@ -138,6 +163,8 @@ pub(crate) fn preview(
         return Err(refused("a write that doesn't start with its verb"));
     };
     preview.params = params;
+    preview.held = preview.inner.contains(HELD);
+    preview.inner = preview.inner.replace(HELD, &format!("?{}", params + 1));
     // SQLite counts a statement's parameters to its highest, and D1 takes
     // exactly that many: one the preview has no use for is still read.
     let text = format!("{} {}", preview.with, preview.inner);
@@ -451,10 +478,7 @@ fn update(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
         }
         let Some(to) = &reference.table else { continue };
         let value = text(&new_value(column));
-        items.push(format!(
-            "({value} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {} WHERE \"id\" = {value}))",
-            quoted(to)
-        ));
+        items.push(missing(&value, to));
         refusals.push(reference.name.clone());
     }
     // A row still counts when nothing of it is read.
@@ -494,6 +518,8 @@ fn update(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
         version: found.versioned,
         refusals,
         skips: false,
+        held: false,
+        inserts: false,
     })
 }
 
@@ -572,6 +598,8 @@ fn delete(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
         version: found.versioned,
         refusals,
         skips: false,
+        held: false,
+        inserts: false,
     })
 }
 
@@ -730,10 +758,7 @@ fn insert(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
         }
         let Some(to) = &reference.table else { continue };
         let value = value_of(column);
-        items.push(format!(
-            "({value} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM {} WHERE \"id\" = {value}))",
-            quoted(to)
-        ));
+        items.push(missing(&value, to));
         refusals.push(reference.name.clone());
     }
     if skips {
@@ -771,6 +796,8 @@ fn insert(nodes: &[Node], tables: &Tables, table: &str) -> Result<Preview, Untra
         version: false,
         refusals,
         skips,
+        held: false,
+        inserts: true,
     })
 }
 
@@ -858,8 +885,28 @@ mod tests {
         let preview = previewed("UPDATE \"todo\" SET \"owner_id\" = $1 WHERE \"id\" = $2");
         assert_eq!(preview.refusals, vec!["todo_owner_id_fkey".to_string()]);
         assert!(preview.sql().contains(
-            "((?1) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM \"user\" WHERE \"id\" = (?1)))"
+            "((?1) IS NOT NULL AND NOT EXISTS (SELECT 1 FROM \"user\" WHERE \"id\" = (?1)) AND (?1) NOT IN (SELECT \"value\" FROM json_each(?3, '$.\"user\"')))"
         ));
+    }
+
+    #[test]
+    fn a_reference_to_a_row_an_earlier_insert_adds_counts_it_as_there() {
+        // The held rows' ids come after the write's own parameters, and
+        // the guard's fingerprint after them.
+        let preview =
+            previewed("INSERT INTO \"todo\" (\"id\", \"owner_id\", \"title\") VALUES ($1, $2, $3)");
+        assert!(preview.held && preview.inserts);
+        assert_eq!(preview.params, 3);
+        assert!(
+            preview
+                .sql()
+                .contains("NOT IN (SELECT \"value\" FROM json_each(?4, '$.\"user\"'))")
+        );
+        assert!(preview.guard(0).contains("IS ?5 THEN"));
+        // One with no reference takes none.
+        let plain = previewed("UPDATE \"todo\" SET \"title\" = $1 WHERE \"id\" = $2");
+        assert!(!plain.held && !plain.inserts);
+        assert!(plain.guard(0).contains("IS ?3 THEN"));
     }
 
     #[test]

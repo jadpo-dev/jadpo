@@ -18,6 +18,10 @@
 //! - `IS [NOT] DISTINCT FROM` is `IS [NOT]`, `now()` the time as D1 holds
 //!   an instant, `greatest` and `least` SQLite's `max` and `min`, and
 //!   `ON CONFLICT ON CONSTRAINT` names the constraint's columns;
+//! - `extract(epoch FROM x)` is the seconds `julianday` counts to `x`, or
+//!   between two instants for `x` a difference (chunk Q20c);
+//! - a write's `RETURNING` names the table it writes, never its alias,
+//!   which is all SQLite reads there;
 //! - a row lock (`FOR UPDATE`) and `LOCK TABLE` are left out: D1 runs one
 //!   statement at a time.
 //!
@@ -33,7 +37,7 @@ use super::{Statement, Tables, Untranslatable, VERSION};
 
 /// Functions SQLite has, which mean what they mean in PostgreSQL for the
 /// values Jadpo gives them.
-const FUNCTIONS: [&str; 31] = [
+const FUNCTIONS: [&str; 32] = [
     "pragma_table_info",
     "count",
     "sum",
@@ -60,6 +64,7 @@ const FUNCTIONS: [&str; 31] = [
     "json",
     "row_number",
     "strftime",
+    "julianday",
     "typeof",
     "group_concat",
     "hex",
@@ -146,12 +151,58 @@ pub fn translate(sql: &str, tables: &Tables) -> Result<Statement, Untranslatable
     let preview = writes
         .as_deref()
         .map(|table| super::preview::preview(&nodes, tables, table));
+    // Once its columns are known, which read the alias.
+    if let Some(table) = &writes {
+        returning_by_name(&mut nodes, table);
+    }
     Ok(Statement {
         sql: lex::write(&nodes).trim_end().to_string(),
         columns,
         writes,
         preview,
     })
+}
+
+/// A write's `RETURNING` reads the table it writes by its name, which is
+/// all SQLite knows it by there, never its alias: `UPDATE "t" AS "a" …
+/// RETURNING "a"."id"` returns `"t"."id"`, in its subqueries too.
+fn returning_by_name(nodes: &mut [Node], table: &str) {
+    let Some(at) = nodes
+        .iter()
+        .position(|n| matches!(n.as_tok(), Some(Tok::Quoted(name)) if name == table))
+    else {
+        return;
+    };
+    let alias = match (nodes.get(at + 1), nodes.get(at + 2)) {
+        (
+            Some(word),
+            Some(Node::Tok {
+                tok: Tok::Quoted(alias),
+                ..
+            }),
+        ) if word.is("AS") => alias.clone(),
+        _ => return,
+    };
+    if let Some(from) = nodes.iter().position(|n| n.is("RETURNING"))
+        && let Some(returning) = nodes.get_mut(from..)
+    {
+        requalify(returning, &alias, table);
+    }
+}
+
+/// `"alias".` as `"table".` throughout `nodes`.
+fn requalify(nodes: &mut [Node], alias: &str, table: &str) {
+    for at in 0..nodes.len() {
+        let dotted = nodes.get(at + 1).is_some_and(|n| n.is_op("."));
+        match nodes.get_mut(at) {
+            Some(Node::Tok {
+                tok: Tok::Quoted(name),
+                ..
+            }) if dotted && name == alias => *name = table.to_string(),
+            Some(Node::Group { inner, .. }) => requalify(inner, alias, table),
+            _ => {}
+        }
+    }
 }
 
 fn refused(what: &str) -> Untranslatable {
@@ -252,6 +303,18 @@ fn rewrite(
                         }],
                     );
                 }
+                // Seconds since 1970, or between two instants: an instant
+                // on D1 is ISO text, which `julianday` reads.
+                "extract" => {
+                    let Some(Node::Group { inner, .. }) = nodes.get(at + 1).cloned() else {
+                        return Err(refused("`extract` without its argument"));
+                    };
+                    let pre = nodes
+                        .get(at)
+                        .map(|n| n.pre().to_string())
+                        .unwrap_or_default();
+                    nodes.splice(at..at + 2, [epoch(&inner, pre)?]);
+                }
                 "greatest" | "least" | "char_length" | "jsonb_build_object" => {
                     let to = match name.as_str() {
                         "greatest" => "max",
@@ -278,6 +341,82 @@ fn rewrite(
         at += 1;
     }
     Ok(())
+}
+
+/// `extract(epoch FROM x)`, the seconds from 1970 to instant `x`, as
+/// `((julianday(x) - 2440587.5) * 86400.0)`; and `extract(epoch FROM a -
+/// b)`, the seconds between two instants, as `((julianday(a) -
+/// julianday(b)) * 86400.0)`, since SQLite subtracts no instants. Its
+/// fields other than `epoch` are refused.
+fn epoch(inner: &[Node], pre: String) -> Result<Node, Untranslatable> {
+    let mut parts = inner
+        .iter()
+        .filter(|n| !matches!(n, Node::Tok { tok: Tok::Op(op), .. } if op.is_empty()));
+    let (Some(field), Some(from)) = (parts.next(), parts.next()) else {
+        return Err(refused("`extract` without its argument"));
+    };
+    if !field.is("epoch") || !from.is("FROM") {
+        return Err(refused("`extract` of anything but `epoch`"));
+    }
+    let mut operand: Vec<Node> = parts.cloned().collect();
+    // `(a - b)`, its brackets left out.
+    if let [Node::Group { inner, .. }] = operand.as_slice() {
+        operand = inner.clone();
+    }
+    let minus: Vec<usize> = operand
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.is_op("-"))
+        .map(|(at, _)| at)
+        .collect();
+    let julianday = |mut of: Vec<Node>, pre: &str| {
+        if let Some(first) = of.first_mut() {
+            first.set_pre("");
+        }
+        vec![
+            Node::Tok {
+                pre: pre.to_string(),
+                tok: Tok::Word("julianday".into()),
+            },
+            Node::Group {
+                pre: String::new(),
+                inner: of,
+                close: String::new(),
+            },
+        ]
+    };
+    let mut seconds = match minus.as_slice() {
+        [at] => {
+            let mut from = julianday(operand.get(..*at).unwrap_or_default().to_vec(), "");
+            from.push(Node::tok(Tok::Op("-".into())));
+            from.extend(julianday(
+                operand.get(at + 1..).unwrap_or_default().to_vec(),
+                " ",
+            ));
+            from
+        }
+        [] => {
+            let mut from = julianday(operand, "");
+            from.push(Node::tok(Tok::Op("-".into())));
+            from.push(Node::tok(Tok::Num("2440587.5".into())));
+            from
+        }
+        _ => return Err(refused("`extract` of more than one difference")),
+    };
+    seconds = vec![
+        Node::Group {
+            pre: String::new(),
+            inner: seconds,
+            close: String::new(),
+        },
+        Node::tok(Tok::Op("*".into())),
+        Node::tok(Tok::Num("86400.0".into())),
+    ];
+    Ok(Node::Group {
+        pre,
+        inner: seconds,
+        close: String::new(),
+    })
 }
 
 /// Whether the word at `at`, followed by a bracket, names a function
@@ -1781,6 +1920,39 @@ mod tests {
             "SELECT (SELECT \"name\" FROM sqlite_master WHERE \"name\" = 'jadpo_migrations') IS NOT NULL"
         );
         assert_eq!(exists.columns, vec![Source::Type(SqlType::Bool)]);
+    }
+
+    #[test]
+    fn a_write_s_returning_reads_its_table_by_name() {
+        assert_eq!(
+            sql(
+                "UPDATE \"jadpo_sessions\" AS \"s\" SET \"ends_at\" = $1 WHERE \"s\".\"id\" = $2 RETURNING \"s\".\"id\", (SELECT count(*) FROM \"todo\" AS \"t\" WHERE \"t\".\"id\" = \"s\".\"id\")"
+            ),
+            "UPDATE \"jadpo_sessions\" AS \"s\" SET \"ends_at\" = ?1 WHERE \"s\".\"id\" = ?2 RETURNING \"jadpo_sessions\".\"id\", (SELECT count(*) FROM \"todo\" AS \"t\" WHERE \"t\".\"id\" = \"jadpo_sessions\".\"id\")"
+        );
+    }
+
+    #[test]
+    fn the_seconds_from_1970_or_between_two_instants_are_julian_days() {
+        assert_eq!(
+            sql("SELECT extract(epoch FROM \"ends_at\") FROM \"jadpo_sessions\""),
+            "SELECT ((julianday(\"ends_at\") - 2440587.5) * 86400.0) FROM \"jadpo_sessions\""
+        );
+        assert_eq!(
+            sql(
+                "SELECT round(extract(epoch FROM ($1::timestamptz - COALESCE(\"ends_at\", $1::timestamptz))) * 1000)::bigint FROM \"jadpo_sessions\""
+            ),
+            "SELECT CAST(round(((julianday(?1) - julianday(COALESCE(\"ends_at\", ?1))) * 86400.0) * 1000) AS INTEGER) FROM \"jadpo_sessions\""
+        );
+        assert_eq!(
+            translate(
+                "SELECT extract(hour FROM \"ends_at\") FROM \"jadpo_sessions\"",
+                &tables()
+            )
+            .unwrap_err()
+            .0,
+            "`extract` of anything but `epoch` has no SQLite form yet"
+        );
     }
 
     #[test]

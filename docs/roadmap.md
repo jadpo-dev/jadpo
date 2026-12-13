@@ -562,16 +562,18 @@ work below (Richard, 2026-11-08).
      Rows: area 7, "Actions as tools for agents".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
    - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
-   - [ ] **Q20c Events, schedules and table rebuilds on D1** `opus · xhigh`
-     Area 5, "Actions on D1"; area 12, "Events" and "Schedules". What Q20b
-     left: the runtime's statements that deliver an event, claim a
-     schedule's run, hold a circuit breaker and sweep the system tables
-     given a SQLite form (a write inside a `WITH`, an interval, `extract`,
-     a lateral join), so a test that delivers an event or runs a schedule
-     passes on a D1 store; and a migration on D1 that makes a table again,
-     runs a backfill, or checks a rule across fields or a decimal's
-     bounds. Done when the golden todo's schedule and subscribers run on D1
-     under workerd.
+   - [x] **Q20c Events and schedules on D1**: area 5, "Actions on D1"; area 12, "When a provider keeps failing"; docs/compiler-runtime.md, "D1".
+   - [ ] **Q20d Table rebuilds and the rest of the runtime on D1** `opus · xhigh`
+     Area 5, "Actions on D1". What Q20c left: a migration on D1 that makes
+     a table again, runs a backfill, or checks a rule across fields or a
+     decimal's bounds; and a SQLite form for the runtime's statements
+     outside delivery and the tick that still write inside a `WITH`, read
+     through a lateral join or call a function SQLite lacks: the
+     operator's commands on deliveries, runs and batches, a batch's run,
+     a feature flag's change, AI budgets, renaming a passkey, and privacy
+     requests. Done when a migration that changes a column's type and runs
+     a backfill applies to a D1 store on workerd's local D1, and `jadpo
+     deliveries` lists a D1 store's deliveries.
      Rows: area 5, "D1".
 7. A versioned application contract for frontend clients: a public contract
    derived by the compiler, client consumption declarations and generated

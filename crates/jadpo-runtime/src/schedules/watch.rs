@@ -36,10 +36,12 @@ pub const STATES: &str = "SELECT \"schedule\", \"every_ms\", \"next_run_at\", \"
 /// counted.
 const RUN_COLUMNS: &str = "\"id\", \"schedule\", \"due_slot\", \"started_at\", \"ended_at\", \"outcome\", \"reason\", \"failure\" ->> 'code', \"failure\" ->> 'kind', \"events\", \"traceparent\", \"items\"";
 
-/// The latest run of each of schedules `$1` that wasn't a skipped tick.
+/// The latest run of each of schedules `$1` that wasn't a skipped tick,
+/// each found on its own by the index on its schedule and start, which
+/// D1 runs as PostgreSQL does (chunk Q20c).
 pub fn latest_runs_sql() -> String {
     format!(
-        "SELECT DISTINCT ON (\"schedule\") {RUN_COLUMNS} FROM \"jadpo_schedule_runs\" WHERE \"schedule\" = ANY($1::text[]) AND \"outcome\" <> 'skipped' ORDER BY \"schedule\", \"started_at\" DESC, \"id\" DESC"
+        "SELECT {RUN_COLUMNS} FROM \"jadpo_schedule_runs\" WHERE \"id\" IN (SELECT (SELECT \"l\".\"id\" FROM \"jadpo_schedule_runs\" AS \"l\" WHERE \"l\".\"schedule\" = \"k\".\"schedule\" AND \"l\".\"outcome\" <> 'skipped' ORDER BY \"l\".\"started_at\" DESC, \"l\".\"id\" DESC LIMIT 1) FROM unnest($1::text[]) AS \"k\"(\"schedule\")) ORDER BY \"schedule\""
     )
 }
 
