@@ -645,6 +645,33 @@ mod tests {
         );
     }
 
+    /// The names other languages use point only at operations the library
+    /// has, and never at a name it already has: a name in the list is never
+    /// callable.
+    #[test]
+    fn the_names_from_other_languages_hold_to_the_library() {
+        use jadpo_std::other_names::{OTHER_NAMES, plain};
+        let names = StdNames::get();
+        for entry in OTHER_NAMES {
+            let (namespace, name) = entry.means.split_once('.').expect("qualified");
+            assert!(
+                names.has_operation(namespace, name),
+                "{} points at {}, which the library lacks",
+                entry.written,
+                entry.means
+            );
+            assert!(
+                !names
+                    .operations(entry.namespace)
+                    .iter()
+                    .any(|operation| plain(operation) == plain(entry.written)),
+                "{}.{} is a name the library already has",
+                entry.namespace,
+                entry.written
+            );
+        }
+    }
+
     #[test]
     fn every_stub_parses_cleanly() {
         for (name, stub) in STUBS {

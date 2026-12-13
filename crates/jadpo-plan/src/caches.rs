@@ -339,6 +339,7 @@ fn tenants_read(model: &DataModel, access: &Access, entity: &EntityModel) -> Opt
         redis: None,
         every: None,
         engine: None,
+        writes: false,
     })
 }
 
@@ -647,6 +648,7 @@ impl Planner<'_> {
             redis: None,
             every: None,
             engine: None,
+            writes: false,
         })
     }
 }

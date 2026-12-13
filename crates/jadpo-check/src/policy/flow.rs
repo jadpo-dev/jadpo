@@ -2931,6 +2931,33 @@ impl Walk<'_> {
                     origin,
                 })
             }
+            // An invitation used to join its tenant (area 9, "Joining by an
+            // invitation"; chunk F3): found by its token alone, which its
+            // holder, signed in, was given, never through a grant.
+            Callee::Entity { entity, operation }
+                if operation == crate::policy::invitations::REDEEM =>
+            {
+                let entity = entity.name().to_string();
+                let origin = self.mint(site);
+                if let Some(origin) = origin {
+                    self.found.remove(&origin);
+                }
+                // Its holder learns all of it, its tenant and role above
+                // all: each field is as good as theirs.
+                let given = flow
+                    .lookup
+                    .fields(&entity)
+                    .into_iter()
+                    .flatten()
+                    .map(|field| field.name.clone())
+                    .collect();
+                Prov::of(Src::Record {
+                    entity,
+                    reached: Reached::by(vec![vec![Fact::Grant(Grant::Signed)]]),
+                    given,
+                    origin,
+                })
+            }
             Callee::Entity { entity, operation } if operation == "get" => {
                 let entity = entity.name().to_string();
                 let reached = self.gated(flow.prover.read(&entity));

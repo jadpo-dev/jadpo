@@ -1263,6 +1263,7 @@ impl Names<'_> {
             || name == ERASE
             || name == EXPORT
             || name == jadpo_std::read::LOOKUP
+            || name == crate::policy::invitations::REDEEM
             || name == jadpo_std::audit::HISTORY
             || jadpo_std::files::upload_field(&name).is_some()
         {
@@ -1576,13 +1577,30 @@ impl Names<'_> {
                     && !self.std.has_operation(&qualifier, &member)
                 {
                     let operations = self.std.operations(&qualifier);
+                    let message = format!("`{qualifier}` has no operation `{member}`");
+                    // The same name in another case (`groupBy`), then a name
+                    // another language gives an operation the library has.
+                    let plain = jadpo_std::other_names::plain(&member);
+                    if let Some(same) = operations
+                        .iter()
+                        .find(|operation| jadpo_std::other_names::plain(operation) == plain)
+                    {
+                        out.push(no_member(&message, &member, Some(same), span));
+                        return;
+                    }
+                    if let Some(other) = jadpo_std::other_names::other_name(&qualifier, &member) {
+                        out.push(other_language(
+                            &message,
+                            &qualifier,
+                            &member,
+                            other,
+                            qualifier_span.start,
+                            span,
+                        ));
+                        return;
+                    }
                     let near = nearest(&member, operations.iter().copied());
-                    out.push(no_member(
-                        &format!("`{qualifier}` has no operation `{member}`"),
-                        &member,
-                        near,
-                        span,
-                    ));
+                    out.push(no_member(&message, &member, near, span));
                 }
                 return;
             }
@@ -2090,6 +2108,40 @@ fn unknown_name(name: &str, near: Option<&str>, span: Span) -> Diagnostic {
             .next(format!("Use `{near}` instead of `{name}`"))
             .edit(span, near),
         None => problem.next(format!("Declare `{name}`, or use an existing name")),
+    }
+}
+
+/// A standard namespace's member that another language names for an
+/// operation the library has under one name (area 19, "Names from other
+/// languages"): the error says which. The edit writes the operation's name
+/// only where that makes the call right.
+fn other_language(
+    message: &str,
+    qualifier: &str,
+    member: &str,
+    other: &jadpo_std::other_names::OtherName,
+    qualifier_start: u32,
+    span: Span,
+) -> Diagnostic {
+    let means = other.means;
+    let problem = Diagnostic::new(&rule::SEMANTIC_UNKNOWN_CALLEE, message)
+        .at(span.clone(), "not declared")
+        .reason(format!(
+            "Nothing called `{member}` can be called through `{qualifier}`. The standard library keeps one name for each operation, and `{means}` does what other languages call `{member}`."
+        ));
+    let problem = problem.next(format!("Use `{means}` instead of `{qualifier}.{member}`"));
+    if !other.same_call {
+        return problem;
+    }
+    match means.split_once('.') {
+        Some((namespace, name)) if namespace == qualifier => problem.edit(span, name),
+        _ => {
+            // Another namespace: the edit covers the qualifier too.
+            problem.edit(
+                Span::new(span.path.clone(), qualifier_start, span.end),
+                means,
+            )
+        }
     }
 }
 

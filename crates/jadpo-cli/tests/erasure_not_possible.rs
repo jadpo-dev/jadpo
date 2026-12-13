@@ -171,6 +171,7 @@ fn a_first_commit_says_so_rather_than_passing_unseen() {
     // The connection's hosts are someone else's, so they are said too.
     for words in [
         said,
+        "An acceptance listing `pay: ErasureNotPossible.data_stays` allows it",
         "from the next change",
         "connection `pay` reaches `https://api.acme-pay.example`",
         "(agent)",
@@ -189,7 +190,7 @@ fn a_first_commit_says_so_rather_than_passing_unseen() {
         "{markdown}"
     );
     assert!(
-        markdown.contains("ErasureNotPossible.data_stays"),
+        markdown.contains("refused until an acceptance lists `pay: ErasureNotPossible.data_stays`"),
         "{markdown}"
     );
 

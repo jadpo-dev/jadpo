@@ -237,18 +237,7 @@ chunks below.
   stay the default. Update area 5, area 6 and their notes. Done when a
   record created with a supplied id is then updated by that id, and a
   second create with the same id is refused, on both executors.
-- [ ] **F3 Joining by an invitation** `opus · high`: decided by Richard
-  on 2026-12-12, since no area page said how someone who isn't a member
-  joins a tenant: an `invitation:` section on an app-written entity, as
-  `membership:` is, naming its scope, a unique hashed token, a role and an
-  expiry, and a generated `<Entity>.redeem(token)` that deletes the
-  matching unexpired invitation and lets the caller's membership with its
-  role join, with the same failure for a wrong, used or expired token.
-  Record it on area 9, "Founding a tenant", and area 8, "Starting and
-  ending a session". The entity, its routes, the link or code and the
-  email stay the app's, written in a guide. Done when the guide's code
-  passes `jadpo test` on both executors, including an expired, a used and
-  a wrong-tenant invitation.
+- [x] **F3 Joining by an invitation**: [Joining by an invitation](language/09-policy.md#joining-by-an-invitation) on area 9, its decision in the notes of areas 8 and 9, and the guide [Invite people to a company](guides/24-invite-people-to-a-company.md).
 - [ ] **F4 A generated TypeScript client** `opus · xhigh` **needs a
   maintainer** to approve the design first: the first chunk of item 7
   below. The app's public contract as the compiler derives it, and a
@@ -269,15 +258,7 @@ chunks below.
   executors and in the SQL a read becomes. Done when a list shared with
   chosen people, and an item on two such lists, are read only by the
   people they name, in a test on PostgreSQL.
-- [ ] **F7 Pointing to the right name** `sonnet · high`: when a name isn't
-  declared but a standard operation means the same (`list.length` for
-  `list.count`), `semantic.unknown_name` says which, from a list of the
-  common names from other languages kept beside the standard library
-  (area 19), and Jadpo keeps one name per operation. And the warning that
-  a driver connection keeps a person's data after erasure (area 15,
-  "Erasure at providers") names the acceptance that allows it,
-  `ErasureNotPossible.data_stays`. Done when both show in `jadpo check`'s
-  output and their error pages' examples.
+- [x] **F7 Pointing to the right name**: [One name for each operation](language/19-standard-library.md#what-every-operation-follows), [Erasure at providers](language/15-personal-data.md#erasure-at-providers), [`semantic.unknown_callee`](errors/semantic.unknown_callee.md) and the decisions in the notes of [area 19](language/notes/19-standard-library.md) and [area 15](language/notes/15-personal-data.md).
 
 ## The public registry
 
