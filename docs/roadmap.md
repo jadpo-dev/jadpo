@@ -237,19 +237,8 @@ chunks below.
   stay the default. Update area 5, area 6 and their notes. Done when a
   record created with a supplied id is then updated by that id, and a
   second create with the same id is refused, on both executors.
-- [ ] **F3 Joining by an invitation** `opus · high`: decided by Richard
-  on 2026-12-12, since no area page said how someone who isn't a member
-  joins a tenant: an `invitation:` section on an app-written entity, as
-  `membership:` is, naming its scope, a unique hashed token, a role and an
-  expiry, and a generated `<Entity>.redeem(token)` that deletes the
-  matching unexpired invitation and lets the caller's membership with its
-  role join, with the same failure for a wrong, used or expired token.
-  Record it on area 9, "Founding a tenant", and area 8, "Starting and
-  ending a session". The entity, its routes, the link or code and the
-  email stay the app's, written in a guide. Done when the guide's code
-  passes `jadpo test` on both executors, including an expired, a used and
-  a wrong-tenant invitation.
-- [x] **F4 A generated TypeScript client**: [A TypeScript client](language/07-http.md#a-typescript-client), [`jadpo client`](language/14-tooling.md#jadpo-client), the guide [Call your API from a web app](guides/24-call-your-api-from-a-web-app.md), the golden todo's web client in [benchmarks/golden-todo/web](../benchmarks/golden-todo/web/), and the decisions in the notes pages of areas 7 and 14.
+- [x] **F3 Joining by an invitation**: [Joining by an invitation](language/09-policy.md#joining-by-an-invitation) on area 9, its decision in the notes of areas 8 and 9, and the guide [Invite people to a company](guides/24-invite-people-to-a-company.md).
+- [x] **F4 A generated TypeScript client**: [A TypeScript client](language/07-http.md#a-typescript-client), [`jadpo client`](language/14-tooling.md#jadpo-client), the guide [Call your API from a web app](guides/25-call-your-api-from-a-web-app.md), the golden todo's web client in [benchmarks/golden-todo/web](../benchmarks/golden-todo/web/), and the decisions in the notes pages of areas 7 and 14.
 - [ ] **F6 Readers chosen per record** `opus · xhigh` **needs a
   maintainer** to approve the design first: area 9, "Grants" and "How
   roles combine". Grants only add up, so an app can't say "everyone in
@@ -263,15 +252,7 @@ chunks below.
   executors and in the SQL a read becomes. Done when a list shared with
   chosen people, and an item on two such lists, are read only by the
   people they name, in a test on PostgreSQL.
-- [ ] **F7 Pointing to the right name** `sonnet · high`: when a name isn't
-  declared but a standard operation means the same (`list.length` for
-  `list.count`), `semantic.unknown_name` says which, from a list of the
-  common names from other languages kept beside the standard library
-  (area 19), and Jadpo keeps one name per operation. And the warning that
-  a driver connection keeps a person's data after erasure (area 15,
-  "Erasure at providers") names the acceptance that allows it,
-  `ErasureNotPossible.data_stays`. Done when both show in `jadpo check`'s
-  output and their error pages' examples.
+- [x] **F7 Pointing to the right name**: [One name for each operation](language/19-standard-library.md#what-every-operation-follows), [Erasure at providers](language/15-personal-data.md#erasure-at-providers), [`semantic.unknown_callee`](errors/semantic.unknown_callee.md) and the decisions in the notes of [area 19](language/notes/19-standard-library.md) and [area 15](language/notes/15-personal-data.md).
 
 ## The public registry
 
@@ -575,16 +556,18 @@ work below (Richard, 2026-11-08).
      Rows: area 7, "Actions as tools for agents".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
    - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
-   - [ ] **Q20c Events, schedules and table rebuilds on D1** `opus · xhigh`
-     Area 5, "Actions on D1"; area 12, "Events" and "Schedules". What Q20b
-     left: the runtime's statements that deliver an event, claim a
-     schedule's run, hold a circuit breaker and sweep the system tables
-     given a SQLite form (a write inside a `WITH`, an interval, `extract`,
-     a lateral join), so a test that delivers an event or runs a schedule
-     passes on a D1 store; and a migration on D1 that makes a table again,
-     runs a backfill, or checks a rule across fields or a decimal's
-     bounds. Done when the golden todo's schedule and subscribers run on D1
-     under workerd.
+   - [x] **Q20c Events and schedules on D1**: area 5, "Actions on D1"; area 12, "When a provider keeps failing"; docs/compiler-runtime.md, "D1".
+   - [ ] **Q20d Table rebuilds and the rest of the runtime on D1** `opus · xhigh`
+     Area 5, "Actions on D1". What Q20c left: a migration on D1 that makes
+     a table again, runs a backfill, or checks a rule across fields or a
+     decimal's bounds; and a SQLite form for the runtime's statements
+     outside delivery and the tick that still write inside a `WITH`, read
+     through a lateral join or call a function SQLite lacks: the
+     operator's commands on deliveries, runs and batches, a batch's run,
+     a feature flag's change, AI budgets, renaming a passkey, and privacy
+     requests. Done when a migration that changes a column's type and runs
+     a backfill applies to a D1 store on workerd's local D1, and `jadpo
+     deliveries` lists a D1 store's deliveries.
      Rows: area 5, "D1".
 7. Client consumption declarations: a frontend saying which routes and
    fields it uses, so a change to the API knows which clients it breaks.

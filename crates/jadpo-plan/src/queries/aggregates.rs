@@ -181,6 +181,7 @@ impl Planner<'_> {
                 redis: None,
                 every: None,
                 engine: None,
+                writes: false,
             },
             records: None,
         })

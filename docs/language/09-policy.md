@@ -1061,8 +1061,9 @@ as every change that widens access needs
 A company's first membership founds it, in the action that creates the
 company ([Founding a tenant](#founding-a-tenant)). Every other membership
 is created by someone who belongs already, as the membership's own
-`create:` says. So nobody makes themselves a member, or an owner, of
-someone else's company.
+`create:` says, or by someone joining with an invitation one of them made
+([Joining by an invitation](#joining-by-an-invitation)). So nobody makes
+themselves a member, or an owner, of someone else's company.
 
 ### References stay inside the tenant
 
@@ -1839,7 +1840,8 @@ company's create gave back, its member is the caller, and nobody belongs
 to the company yet.
 
 Any other new membership needs someone who belongs already, even one that
-names its own caller as the member. In a grant list, a user field such as
+names its own caller as the member, or an invitation the same action
+redeemed ([Joining by an invitation](#joining-by-an-invitation)). In a grant list, a user field such as
 `member_id` lets in the user it points to. So
 `create: [CompanyRole.owner, member_id]` lets an owner add anyone, and
 anyone else only themselves, and only in a company they already belong
@@ -2092,6 +2094,466 @@ entity's own `create:` and the caller's own membership there.
 A membership moved in from another company holds no role its mover
 couldn't give there. So a viewer can't move in an owner's membership they
 hold elsewhere.
+
+## Joining by an invitation
+<!-- topic: joining-by-an-invitation -->
+
+Someone who belongs to no company can't add themselves to one. To let
+them in, an owner makes an invitation and passes on its link or its code
+however the app likes, such as in an email. The person signs in, redeems
+it, and joins the company with the role the invitation names.
+
+An invitation is a record of an entity your app writes, whose
+`invitation:` section names four of its fields:
+
+- `scope`: its tenancy reference, the company it joins;
+- `token`: a `Hash` field, `unique: true`, holding the digest of the
+  token its link or code carries, never the token itself;
+- `role`: the role the person joins with, typed with the role enum of
+  the company's membership;
+- `expires`: an `Instant`, after which it joins no one.
+
+```jadpo check project=tenant-invitations file=app.jadpo hidden
+use work/entities { Member }
+
+application {}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+```jadpo check project=tenant-invitations file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "work_session"
+    }
+}
+```
+
+```jadpo check project=tenant-invitations file=policy.jadpo hidden
+use work/entities { Company }
+use work
+
+policy {
+    tenant: Company
+    actions: {
+        work.found_company: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/types/handle.jadpo hidden
+type Handle = Text {
+    min_length: 3
+    max_length: 40
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/types/label.jadpo hidden
+type Label = Text {
+    min_length: 1
+    max_length: 80
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/types/company_role.jadpo hidden
+/// What someone may do in a company.
+type CompanyRole = Enum {
+    owner
+    member
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/types/invitation_token.jadpo hidden
+/// What an invitation's link carries.
+type InvitationToken = Text {}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/types/seat.jadpo hidden
+use work/entities { CompanyMembership }
+
+/// Someone's place in a company.
+type Seat = Output {
+    pick: [CompanyMembership.id, CompanyMembership.company_id, CompanyMembership.role]
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/failures/handle_taken.jadpo hidden
+type HandleTaken = Failure {
+    kind: FailureKind.conflict
+    message: "That handle is taken."
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/failures/token_taken.jadpo hidden
+type TokenTaken = Failure {
+    kind: FailureKind.conflict
+    message: "Make the invitation again."
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/entities/member.jadpo hidden
+use work/types { Handle }
+
+/// Someone who signs in.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [id]
+        tenant: Tenancy.shared
+    }
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/entities/company.jadpo hidden
+use work/types { CompanyRole, Label }
+
+/// A customer: the tenant every other record belongs to.
+entity Company {
+    id: Uuid
+    name: Label
+
+    policy: {
+        read: [CompanyRole.owner, CompanyRole.member]
+    }
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/entities/company_membership.jadpo hidden
+use work/entities { Company, Member }
+use work/types { CompanyRole }
+
+/// Someone's role in a company.
+entity CompanyMembership {
+    id: Uuid
+    company_id: Company.id {
+        on_delete: OnDelete.cascade
+    }
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    role: CompanyRole
+
+    membership: {
+        scope: company_id
+        member: member_id
+        role: role
+    }
+
+    policy: {
+        create: [CompanyRole.owner, member_id]
+        read: [CompanyRole.owner, member_id]
+        delete: [CompanyRole.owner, member_id]
+    }
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/actions/register.jadpo hidden
+use work/entities { Member }
+use work/types { Handle }
+use work/failures { HandleTaken }
+
+/// Signs a new member up; anyone may.
+action register(handle: Handle) fails HandleTaken -> Member {
+    return attempt Member.create {
+        set: {
+            handle: handle
+        }
+        conflict: {
+            Member.handle: HandleTaken
+        }
+    }
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/actions/found_company.jadpo hidden
+use work/entities { Company, CompanyMembership }
+use work/types { CompanyRole, Label }
+
+/// Starts a company with its founder as its owner.
+action found_company(name: Label, founder: Principal.user) -> Company {
+    var company: Company = Company.create {
+        set: {
+            name: name
+        }
+    }
+    var owner: CompanyMembership = CompanyMembership.create {
+        set: {
+            company_id: company.id
+            member_id: founder.id
+            role: CompanyRole.owner
+        }
+    }
+    assert owner.role == CompanyRole.owner
+    return company
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/entities/company_invitation.jadpo
+use work/entities { Company }
+use work/types { CompanyRole }
+
+/// An invitation to join a company with a role.
+entity CompanyInvitation {
+    id: Uuid
+    company_id: Company.id {
+        on_delete: OnDelete.cascade
+    }
+    token: Hash {
+        unique: true
+    }
+    role: CompanyRole
+    expires_at: Instant
+
+    invitation: {
+        scope: company_id
+        token: token
+        role: role
+        expires: expires_at
+    }
+
+    policy: {
+        create: [CompanyRole.owner]
+        read: [CompanyRole.owner]
+        delete: [CompanyRole.owner]
+    }
+}
+```
+
+Making an invitation is an ordinary create, under the entity's own
+`create:`, so here only the company's owners may. The action makes a
+token with `random.token()`, or `random.code(10)` for a code a person
+types ([Randomness](19-standard-library.md#randomness)), keeps only
+`Hash(hash.sha256(token))`, and gives the token back this once, for the
+owner to send on:
+
+```jadpo check project=tenant-invitations file=domains/work/actions/invite.jadpo
+use work/entities { Company, CompanyInvitation, CompanyNotFound }
+use work/types { CompanyRole, InvitationToken }
+use work/failures { TokenTaken }
+
+/// The token for an invitation's link, shown this once.
+type InvitationMade = Output {
+    token: InvitationToken
+    expires_at: CompanyInvitation.expires_at
+}
+
+/// Invites someone to a company with a role; only its owners may.
+action invite(
+    company_id: Company.id,
+    role: CompanyRole
+) fails CompanyNotFound, TokenTaken -> InvitationMade {
+    var token: InvitationToken = InvitationToken(random.token())
+    var invitation: CompanyInvitation = attempt CompanyInvitation.create {
+        set: {
+            company_id: company_id
+            token: Hash(hash.sha256(token))
+            role: role
+            expires_at: clock.now + 7d
+        }
+        conflict: {
+            CompanyInvitation.token: TokenTaken
+        }
+    }
+    return InvitationMade {
+        token: token
+        expires_at: invitation.expires_at
+    }
+}
+```
+
+`CompanyInvitation.redeem(token)` deletes the invitation whose digest is
+the token's and that hasn't expired, in one statement, and gives it back.
+A wrong token, one used already and one that has expired all fail with
+the same `CompanyInvitationNotFound`, so a failed try says nothing about
+any company.
+
+The redeemed invitation proves its company. A membership created in the
+same action, its scope set from the invitation's `company_id`, its member
+the caller and its role the invitation's `role`, joins the company, as
+founding does:
+
+```jadpo check project=tenant-invitations file=domains/work/actions/join_company.jadpo
+use work/entities { CompanyInvitation, CompanyInvitationNotFound, CompanyMembership }
+use work/types { InvitationToken, Seat }
+
+/// The token from an invitation's link.
+type Joining = Input {
+    token: InvitationToken
+}
+
+/// Joins the company an invitation is for, with its role.
+action join_company(
+    input: Joining,
+    joiner: Principal.user
+) fails CompanyInvitationNotFound -> Seat {
+    var invitation: CompanyInvitation = attempt CompanyInvitation.redeem(input.token)
+    var seat: CompanyMembership = CompanyMembership.create {
+        set: {
+            company_id: invitation.company_id
+            member_id: joiner.id
+            role: invitation.role
+        }
+    }
+    return Seat {
+        id: seat.id
+        company_id: seat.company_id
+        role: seat.role
+    }
+}
+```
+
+```jadpo check project=tenant-invitations file=domains/work/routes/companies.jadpo migrate=initial hidden
+use work/types { Seat }
+use work/actions { Joining, join_company }
+
+/// Joining companies.
+routes Companies {
+    prefix: /companies
+
+    /// Joins the company an invitation is for, with its role.
+    POST /join {
+        input: Joining
+        output: Seat
+        status: SuccessStatus.created
+        run: join_company(input, current_principal.user)
+    }
+}
+```
+
+```jadpo check project=tenant-invitations file=api/main.jadpo_record hidden
+// Generated by Jadpo from the routes of API main; update it with `jadpo api update`, never by hand.
+record api 1
+
+api main
+    authentication browser_session
+
+POST /companies/join
+    caller user
+    input Joining (body)
+    output Seat
+    status 201
+    fails company_invitation_not_found
+
+GET /openapi.json
+    generated openapi
+    status 200
+
+enum CompanyRole
+    variant member
+    variant owner
+
+input Joining
+    token: Text
+
+output Seat
+    company_id: Uuid
+    id: Uuid
+    role: CompanyRole
+
+failure company_invitation_not_found
+    status 404
+```
+
+- The membership's own `create:` still lets the caller in, as for
+  founding: here `member_id`.
+- Anything else is refused as before, 403 `not_permitted`: a membership
+  whose scope or role comes from anywhere but the redeemed invitation,
+  such as the request's input, or whose member isn't the caller. So the
+  person can't choose their role, or the company.
+- An invitation is used once. Its statement deletes it, so of two
+  requests with the same token, one joins and the other is
+  `CompanyInvitationNotFound`.
+- Only an action calls `redeem`, and only for someone signed in. For
+  anyone else it finds nothing. A test reaches it through the action.
+- The token's key holds across the whole application, not within each
+  company as other unique rules do
+  ([A unique rule holds within its tenant](#a-unique-rule-holds-within-its-tenant)),
+  since redeeming finds the invitation before anyone knows its company.
+  Make the token with `random`, never from what someone types, so no one
+  can guess another company's.
+- A redeemed invitation is gone, so an invitation's entity has no
+  `lifecycle:`, record cache or history, and its `<Entity>NotFound`, if
+  the domain declares one, has no fields.
+- An invitation and its membership are kept in a PostgreSQL store. On D1
+  an action's writes go as one batch at its end, so no write can use what
+  redeeming gave back.
+
+```jadpo check project=tenant-invitations file=domains/work/routes/companies.test.jadpo
+use work/entities { Company, Member }
+use work/types { CompanyRole }
+use work/actions { InvitationMade, Joining, found_company, invite, register }
+
+test "an invitation joins its holder once, with its role" {
+    var ann: Member = attempt register("ann")
+    var bob: Member = attempt register("bob")
+    var eve: Member = attempt register("eve")
+    var northwind: Company = found_company("Northwind", Principal.user(ann))
+    var made: InvitationMade = attempt invite(northwind.id, CompanyRole.member)
+    var joined: Response = request {
+        method: HttpMethod.post
+        path: "/companies/join"
+        as: Principal.user(bob)
+        input: Joining {
+            token: made.token
+        }
+    }
+    assert joined.status == 201
+    var again: Response = request {
+        method: HttpMethod.post
+        path: "/companies/join"
+        as: Principal.user(eve)
+        input: Joining {
+            token: made.token
+        }
+    }
+    assert again.status == 404
+    assert again.code == "company_invitation_not_found"
+}
+
+test "an invitation past its expiry joins no one" {
+    var ann: Member = attempt register("ann")
+    var bob: Member = attempt register("bob")
+    var northwind: Company = found_company("Northwind", Principal.user(ann))
+    var made: InvitationMade = attempt invite(northwind.id, CompanyRole.member)
+    clock.advance(8d)
+    var late: Response = request {
+        method: HttpMethod.post
+        path: "/companies/join"
+        as: Principal.user(bob)
+        input: Joining {
+            token: made.token
+        }
+    }
+    assert late.status == 404
+    assert late.code == "company_invitation_not_found"
+}
+```
+
+What the compiler checks:
+
+- An `invitation:` missing one of its four, or naming a field that isn't
+  what it needs: the entity's tenancy reference, a `Hash` that is
+  `unique: true`, the role enum of a membership held in that tenant, or
+  an `Instant` that is never `none`, is
+  [`policy.invitation_invalid`](../errors/policy.invitation_invalid.md).
+- An invitation kept in D1 or Redis is
+  [`policy.invitation_store_unsupported`](../errors/policy.invitation_store_unsupported.md).
+- `redeem` anywhere but an action is
+  [`type.redeem_context`](../errors/type.redeem_context.md), and on an
+  entity with no `invitation:` it is
+  [`semantic.unknown_callee`](../errors/semantic.unknown_callee.md).
+
+[Invite people to a company](../guides/24-invite-people-to-a-company.md)
+does the whole job, with the routes, a link and a code.
 
 ## Permissions on actions
 <!-- topic: action-permissions (was actions) -->
@@ -4408,6 +4870,9 @@ beside the entities they name; a project keeps them in `app.jadpo` and
 - [`policy.membership_member_required`](../errors/policy.membership_member_required.md)
 - [`policy.membership_role_required`](../errors/policy.membership_role_required.md)
 - [`policy.membership_duplicate`](../errors/policy.membership_duplicate.md)
+- [`policy.invitation_invalid`](../errors/policy.invitation_invalid.md)
+- [`policy.invitation_store_unsupported`](../errors/policy.invitation_store_unsupported.md)
+- [`type.redeem_context`](../errors/type.redeem_context.md)
 - [`policy.requirement_invalid`](../errors/policy.requirement_invalid.md)
 - [`policy.requirements_incomplete`](../errors/policy.requirements_incomplete.md)
 - [`policy.requirement_unsatisfiable`](../errors/policy.requirement_unsatisfiable.md)

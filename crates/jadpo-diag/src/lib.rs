@@ -925,6 +925,10 @@ rules! {
         "An event or a batch names a tenant its action never reached under its caller's policy";
     POLICY_FIELD_WIDENS_ENTITY: "policy.field_widens_entity", area 9, Error, Agent,
         "A field's own `policy:` lets in someone its record's grants don't";
+    POLICY_INVITATION_INVALID: "policy.invitation_invalid", area 9, Error, Agent,
+        "An `invitation:` leaves out one of its four fields, or names one that isn't what it needs: its tenancy reference, a unique `Hash`, a membership's role or an `Instant`";
+    POLICY_INVITATION_STORE_UNSUPPORTED: "policy.invitation_store_unsupported", area 9, Error, Agent,
+        "An entity with `invitation:` is kept in D1 or Redis, where redeeming it and creating the membership it lets in can't run in one transaction";
     POLICY_LOOKUP_UNCHECKED: "policy.lookup_unchecked", area 9, Error, Human,
         "An action looks a person up by email with no permission check of its own before it: it isn't listed under `actions:`, its line names `Access.public`, or its line can't be checked before the lookup";
     POLICY_MEMBERSHIP_DUPLICATE: "policy.membership_duplicate", area 9, Error, Agent,
@@ -1757,6 +1761,8 @@ rules! {
         "A function, an inline function or a constant calls `random`, or an operation that needs random bytes such as `crypto.encrypt`, which only an action, a test or a fixture may do";
     TYPE_RECORD_TYPE_ARGUMENTS: "type.record_type_arguments", area 2, Error, Agent,
         "A record names its type with type arguments, which come from its place or its values";
+    TYPE_REDEEM_CONTEXT: "type.redeem_context", area 9, Error, Agent,
+        "Code outside an action redeems an invitation with `<Entity>.redeem`";
     TYPE_REDUNDANT_NULLABILITY: "type.redundant_nullability", area 2, Error, Agent,
         "A `?` is added to a type that already allows `none`";
     TYPE_RESERVED_FIELD_NAME: "type.reserved_field_name", area 2, Error, Agent,

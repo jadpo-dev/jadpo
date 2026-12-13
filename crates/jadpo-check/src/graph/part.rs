@@ -748,7 +748,20 @@ impl Part<'_> {
             })
             .collect();
         // Its `create`, `update` and `delete` write the entity (area 6).
-        let writes: BTreeSet<Key> = body.writes().map(|(_, entity, _)| entity.clone()).collect();
+        // And an invitation's `redeem` deletes one of its records (area 9;
+        // chunk F3).
+        let writes: BTreeSet<Key> = body
+            .writes()
+            .map(|(_, entity, _)| entity.clone())
+            .chain(body.calls().filter_map(|(_, callee)| match callee {
+                jadpo_graph::body::Callee::Entity { entity, operation }
+                    if operation == crate::policy::invitations::REDEEM =>
+                {
+                    Some(entity.clone())
+                }
+                _ => None,
+            }))
+            .collect();
         // The events it emits (area 12), by their types.
         let emits: BTreeSet<Key> = body
             .sites

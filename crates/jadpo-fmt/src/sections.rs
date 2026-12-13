@@ -36,6 +36,7 @@ const ENTITY: &[&str] = &[
     "persistence",
     "lifecycle",
     "membership",
+    "invitation",
     "policy",
     "freshness",
     "guard",

@@ -875,9 +875,11 @@ impl Planner<'_> {
                 // The new record's grants hold of its values, in the
                 // same statement (area 9).
                 let founds = self.founds(body, entity_model, set);
+                let joins = self.joins(body, entity_model, set);
                 let row = Row::New {
                     values: &new,
                     founds,
+                    joins,
                 };
                 let condition = self.policy(&mut writing, entity_model, Effect::Create, &row)?;
                 // A field whose own `policy:` narrows who may set it, set
@@ -2824,6 +2826,99 @@ impl Planner<'_> {
             Node::Expr(Expr::Write { entity, op: WriteOp::Create, .. })
                 if self.types.name(entity) == tenancy.entity
         )
+    }
+
+    /// Whether a create of `entity` setting `set` joins its tenant by an
+    /// invitation (area 9, "Joining by an invitation"; chunk F3): it is a
+    /// membership scoped to the tenant whose scope and role it sets from
+    /// the scope and role of one record an invitation entity's `redeem`
+    /// in the same action's body gave back, through a `var`, so the
+    /// invitee neither picks the tenant nor the role. The redeem runs
+    /// before the create whenever that does, since the variable is in
+    /// scope there; who the member is, the caller, its statement checks.
+    fn joins(&self, body: &Body, entity: &EntityModel, set: &[(Key, SiteId)]) -> bool {
+        let Some(held) = self.access.membership(&entity.name) else {
+            return false;
+        };
+        let Some(scope) = held.scope.as_deref() else {
+            return false;
+        };
+        if !self
+            .access
+            .entity(&entity.name)
+            .and_then(|policy| policy.tenancy.as_ref())
+            .is_some_and(|tenancy| tenancy.via == scope)
+        {
+            return false;
+        }
+        // The `var` and the invitation field a value of `set` is read from.
+        let read_from = |name: &str| -> Option<(jadpo_graph::body::LocalId, String)> {
+            let (_, value) = set
+                .iter()
+                .find(|(key, _)| self.types.field_name(key) == name)?;
+            let Node::Expr(Expr::Field { receiver, field }) = &body.site(*value).node else {
+                return None;
+            };
+            let Node::Expr(Expr::Local(local)) = &body.site(*receiver).node else {
+                return None;
+            };
+            if body.local(*local).kind != LocalKind::Var {
+                return None;
+            }
+            Some((*local, self.types.field_name(field).to_string()))
+        };
+        let (Some((from, scope_field)), Some((also, role_field))) =
+            (read_from(scope), read_from(&held.role))
+        else {
+            return false;
+        };
+        if from != also {
+            return false;
+        }
+        let declared = body.sites.iter().find_map(|site| match &site.node {
+            Node::Stmt(Stmt::Var {
+                local: Some(at),
+                value: Some(value),
+            }) if *at == from => Some(*value),
+            _ => None,
+        });
+        let Some(mut record) = declared else {
+            return false;
+        };
+        // A `var mut` given another record later holds what that gave.
+        if body.sites.iter().any(|site| {
+            matches!(&site.node, Node::Stmt(Stmt::Assign { local: Some(at), .. }) if *at == from)
+        }) {
+            return false;
+        }
+        if let Node::Expr(Expr::Attempt {
+            inner: Some(inner), ..
+        }) = &body.site(record).node
+        {
+            record = *inner;
+        }
+        let Node::Expr(Expr::Call {
+            callee:
+                jadpo_graph::body::Callee::Entity {
+                    entity: invited,
+                    operation,
+                },
+            ..
+        }) = &body.site(record).node
+        else {
+            return false;
+        };
+        if operation != jadpo_check::policy::invitations::REDEEM {
+            return false;
+        }
+        self.access
+            .invitation(self.types.name(invited))
+            .is_some_and(|invitation| {
+                invitation.scope == scope_field
+                    && invitation.role == role_field
+                    && held.scope_entity.as_deref() == Some(invitation.scope_entity.as_str())
+                    && held.roles == invitation.roles
+            })
     }
 
     fn constraint(&self, rule: &Key) -> Option<String> {

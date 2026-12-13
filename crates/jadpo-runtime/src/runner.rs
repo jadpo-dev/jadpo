@@ -1710,6 +1710,14 @@ async fn deliveries(
             .get(8)
             .cloned()
             .unwrap_or(SqlValue::Null(crate::SqlType::Int2));
+        // How long a circuit breaker held it, which its `within:` doesn't
+        // count (chunk 7.2b).
+        let held_ms = match row.get(9) {
+            Some(SqlValue::Int8(ms)) => *ms,
+            Some(SqlValue::Int4(ms)) => i64::from(*ms),
+            _ => 0,
+        };
+        let emitted = emitted.saturating_add(held_ms.saturating_mul(1000));
         match events.read(event, payload, &encoding) {
             Ok(value) => work.push(Delivery {
                 store: store.to_string(),

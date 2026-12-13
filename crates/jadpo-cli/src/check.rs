@@ -470,7 +470,16 @@ pub(crate) fn notice_blocks(notice_list: &[Notice], for_person: bool) -> Vec<Blo
                 .iter()
                 .map(|notice| DecisionRow {
                     decided: false,
-                    text: notice.said.clone(),
+                    // The acceptance that allows it is named where the person
+                    // reads it, so they know what to ask for.
+                    text: if notice.refused_next() {
+                        format!(
+                            "{}. An acceptance listing `{}: {}` allows it",
+                            notice.said, notice.subject, notice.kind
+                        )
+                    } else {
+                        notice.said.clone()
+                    },
                     state: if notice.refused_next() {
                         "refused from the next change".to_string()
                     } else {
