@@ -262,7 +262,9 @@ impl Body<'_> {
             return Fallible::Never;
         }
         let missing = format!("{entity}NotFound");
-        if operation == "get" && self.failures.is_declared_failure(&missing) {
+        if (operation == "get" || operation == crate::policy::invitations::REDEEM)
+            && self.failures.is_declared_failure(&missing)
+        {
             Fallible::Fails(vec![missing])
         } else {
             Fallible::Unknown

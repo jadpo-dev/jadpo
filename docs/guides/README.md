@@ -22,6 +22,7 @@ From a route to stored records, sign-in and customers kept apart.
 | [Add sign-in](05-add-sign-in.md) | sign-in by emailed link and with Google, and routes that know who is calling |
 | [Run background work](07-run-background-work.md) | a schedule that starts a batch, an event with its subscriber, and a test of the whole run |
 | [Keep customers' data apart](21-keep-customers-data-apart.md) | a tenant named once, memberships and roles, and tests proving one company can't reach another's records |
+| [Invite people to a company](24-invite-people-to-a-company.md) | an owner's invitation with a role, as a link or a code, used once to join, and tests for an expired, a used and another company's invitation |
 | [Translate your app's text](19-translate-your-apps-text.md) | typed messages in two languages, chosen from the browser's header, with stale translations caught by `jadpo check` |
 
 ## Services

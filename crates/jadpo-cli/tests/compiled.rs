@@ -1083,6 +1083,11 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
                 .expect("it checks"),
         ),
         (
+            "a company joined by an invitation".into(),
+            corpus_project(&crate::invitations::files(), "compiled-invitations")
+                .expect("it checks"),
+        ),
+        (
             "a member who left signs in again".into(),
             corpus_project(
                 &crate::signing_out_on_delete::files(),

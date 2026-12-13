@@ -270,7 +270,9 @@ entity CompanyMembership {
 A new company has no members, so nobody holds a role that could let them create its first
 membership. That first one is allowed in one place only: the action that creates the
 company, naming the caller as the member. Every other membership needs someone who belongs
-already, so nobody can make themselves a member of someone else's company.
+already, or an invitation one of them made
+([Invite people to a company](24-invite-people-to-a-company.md)), so nobody can make
+themselves a member of someone else's company.
 
 `domains/work/actions/found_company.jadpo`:
 

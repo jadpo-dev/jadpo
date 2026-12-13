@@ -237,18 +237,7 @@ chunks below.
   stay the default. Update area 5, area 6 and their notes. Done when a
   record created with a supplied id is then updated by that id, and a
   second create with the same id is refused, on both executors.
-- [ ] **F3 Joining by an invitation** `opus · high`: decided by Richard
-  on 2026-12-12, since no area page said how someone who isn't a member
-  joins a tenant: an `invitation:` section on an app-written entity, as
-  `membership:` is, naming its scope, a unique hashed token, a role and an
-  expiry, and a generated `<Entity>.redeem(token)` that deletes the
-  matching unexpired invitation and lets the caller's membership with its
-  role join, with the same failure for a wrong, used or expired token.
-  Record it on area 9, "Founding a tenant", and area 8, "Starting and
-  ending a session". The entity, its routes, the link or code and the
-  email stay the app's, written in a guide. Done when the guide's code
-  passes `jadpo test` on both executors, including an expired, a used and
-  a wrong-tenant invitation.
+- [x] **F3 Joining by an invitation**: [Joining by an invitation](language/09-policy.md#joining-by-an-invitation) on area 9, its decision in the notes of areas 8 and 9, and the guide [Invite people to a company](guides/24-invite-people-to-a-company.md).
 - [ ] **F4 A generated TypeScript client** `opus · xhigh` **needs a
   maintainer** to approve the design first: the first chunk of item 7
   below. The app's public contract as the compiler derives it, and a

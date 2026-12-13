@@ -928,6 +928,7 @@ impl Planner<'_> {
                         on_postgres: String::new(),
                     })
                 }),
+                writes: false,
             },
         })
     }
@@ -1778,6 +1779,7 @@ impl Planner<'_> {
             redis: None,
             every: None,
             engine: None,
+            writes: false,
         };
         Some(EntityPlan {
             key,
@@ -1860,8 +1862,111 @@ impl Planner<'_> {
             redis: None,
             every: None,
             engine: None,
+            writes: false,
         };
         let key = lookup_key(&entity.name, by);
+        Some(QueryPlan {
+            name: key.name().to_string(),
+            key,
+            read,
+            caller: None,
+            records: None,
+        })
+    }
+
+    /// `<Entity>.redeem(token)` of an invitation entity (area 9, "Joining
+    /// by an invitation"; chunk F3), run as a query is, numbered by
+    /// [`redeem_key`]: one `DELETE` of the record whose token's digest is
+    /// `sha256` of the token given and whose `expires:` is after the
+    /// operation's clock, giving every field of it back, so a token is used
+    /// once however many requests race. It passes no grant, since holding
+    /// the token is what lets someone in, but only someone signed in: for
+    /// anyone else it finds nothing. A wrong, used or expired token is the
+    /// entity's not-found failure. It runs in the action's transaction, as
+    /// a write.
+    pub fn redeem(
+        &mut self,
+        entity: &EntityModel,
+        invitation: &jadpo_check::policy::invitations::Invitation,
+    ) -> Option<QueryPlan> {
+        if entity.redis {
+            return None;
+        }
+        let store = entity.store.clone()?;
+        let token = field(entity, &invitation.token)?;
+        let expires = field(entity, &invitation.expires)?;
+        let mut columns = Columns::default();
+        let mut fields = Vec::new();
+        for field in &entity.fields {
+            let kind = self.column(entity, field)?;
+            let at = columns.add(&field.name, kind);
+            fields.push((field.name.clone(), Field::Column(at)));
+        }
+        let mut statement = Statement::default();
+        let given = statement.param(
+            Source::Arg {
+                index: 0,
+                path: Vec::new(),
+            },
+            SqlType::Text,
+        );
+        let now = statement.param(Source::Now, SqlType::Timestamp);
+        let digest = format!("sha256(convert_to({given}, 'UTF8'))");
+        let conditions = vec![
+            text::equal(&token.column, &digest),
+            format!("{} > {now}", text::column(&expires.column)),
+        ];
+        let signed = crate::policy::CallerBind::caller(
+            &mut statement,
+            jadpo_std::policy::CallerPart::Signed,
+        );
+        let write = |conditions: &[String]| {
+            let mut sql = text::delete(&entity.table);
+            text::where_clause(&mut sql, conditions, "");
+            text::returning(&mut sql, &borns(entity, &columns.names));
+            sql
+        };
+        let (sql, unpoliced) = both(&write, conditions, signed);
+        let held = self.rules_held(entity, &columns.names, &columns.kinds);
+        let missing = self.not_found(
+            entity,
+            MissingValue::Arg {
+                index: 0,
+                path: Vec::new(),
+            },
+        )?;
+        let read = ReadPlan {
+            store,
+            settings: Vec::new(),
+            cardinality: Cardinality::One,
+            select: Select {
+                sql,
+                unpoliced,
+                permitted: None,
+                params: statement.params,
+                columns: columns.kinds,
+                rules: self.read_checks(&held),
+                held,
+                record: Record {
+                    ty: entity.name.clone(),
+                    fields,
+                },
+                includes: Vec::new(),
+                versions: None,
+                sensitive: None,
+            },
+            page: None,
+            missing: Some(missing),
+            recheck: None,
+            layer: false,
+            decided: None,
+            gate: None,
+            redis: None,
+            every: None,
+            engine: None,
+            writes: true,
+        };
+        let key = redeem_key(&entity.name);
         Some(QueryPlan {
             name: key.name().to_string(),
             key,
@@ -2050,6 +2155,52 @@ pub fn lookup_key(entity: &str, field: &str) -> Key {
         Kind::Query,
         &format!("{entity}.{}", jadpo_std::read::lookup_operation(field)),
     )
+}
+
+/// The key a redeem's plan is numbered by among the queries (area 9,
+/// "Joining by an invitation"; chunk F3): `CompanyInvitation.redeem`,
+/// which no declared query can have.
+pub fn redeem_key(entity: &str) -> Key {
+    Key::new(
+        Kind::Query,
+        &format!("{entity}.{}", jadpo_check::policy::invitations::REDEEM),
+    )
+}
+
+/// The plan of each invitation entity's `redeem` in `wanted`, by entity,
+/// as a query numbered by [`redeem_key`], so both executors run it as
+/// they run a query.
+pub(crate) fn redeem_plans(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    types: &mut Types,
+    json: &RefCell<Vec<TypeRef>>,
+    wanted: &std::collections::BTreeSet<String>,
+) -> Vec<QueryPlan> {
+    let model = jadpo_check::data::data_model(db, project);
+    let lookup = Lookup::new(db, project);
+    let access = jadpo_check::policy::access(db, project);
+    let mut planner = Planner {
+        model,
+        lookup: &lookup,
+        types,
+        access,
+        action: None,
+        json,
+        sign_in: Default::default(),
+        provider_keys: Default::default(),
+        retired: Default::default(),
+        flag_stores: Default::default(),
+        granting_entities: Default::default(),
+        apart: Default::default(),
+    };
+    wanted
+        .iter()
+        .filter_map(|entity| {
+            let invitation = planner.access.invitation(entity)?.clone();
+            planner.redeem(model.entity(entity)?, &invitation)
+        })
+        .collect()
 }
 
 /// The plan of each lookup in `wanted`, by entity and field, as a query

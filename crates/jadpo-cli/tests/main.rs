@@ -124,6 +124,7 @@ mod incident;
 mod inspect;
 mod installing;
 mod interactive;
+mod invitations;
 mod issued_scopes;
 mod json_columns;
 mod json_migrations;

@@ -868,6 +868,12 @@ pub struct ReadPlan {
     /// best first, through the query and its policy.
     #[serde(default)]
     pub engine: Option<Box<crate::search::EngineRead>>,
+    /// Whether its statement changes what it reads: an invitation's
+    /// `redeem` (area 9, "Joining by an invitation"; chunk F3), which
+    /// deletes the record it gives back. It then runs in the action's
+    /// transaction as a write does, which an outside call never closes.
+    #[serde(default)]
+    pub writes: bool,
 }
 
 impl ReadPlan {
