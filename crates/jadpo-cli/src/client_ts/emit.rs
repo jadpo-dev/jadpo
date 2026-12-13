@@ -218,7 +218,7 @@ const RUNTIME_TYPES: [&str; 18] = [
     "CallOptions",
     "WriteOptions",
     "ClientOptions",
-    "SignIn",
+    "SignInMode",
     "TokenStore",
     "AiStream",
     "StreamEvent",

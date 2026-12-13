@@ -1331,7 +1331,7 @@ pub static COMMANDS: &[Command] = &[
         name: "client",
         synonyms: &[],
         group: "Change safely",
-        summary: "Write a client for an app's API",
+        summary: "Write a client for an API",
         description: "`ts <folder | address>` writes a TypeScript client for one API of the Jadpo app \
                       in that folder, or served at that address, into the `--out` folder, for a \
                       frontend to commit (HTTP, A TypeScript client): package.json, index.js and \
@@ -1366,7 +1366,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--api",
                 value: Some("name"),
-                description: "Which of a folder's APIs, when it has more than one",
+                description: "Which API, when a folder has more than one",
                 values: &[],
             },
         ],

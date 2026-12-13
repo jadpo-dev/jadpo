@@ -148,7 +148,7 @@ export interface ApiToken {
   readonly store: TokenStore;
 }
 
-export type SignIn = BrowserSession | ApiToken;
+export type SignInMode = BrowserSession | ApiToken;
 
 /** A 401: the caller isn't signed in, or no longer is. */
 export interface SignedOut {
@@ -161,7 +161,7 @@ export interface ClientOptions {
   /** The API's address, such as `"https://api.example.com"`. */
   baseUrl: string | URL;
   /** How the caller signs in: one way per client. Leave it out for routes anyone may call. */
-  signIn?: SignIn;
+  signIn?: SignInMode;
   /** Called with every 401, which the call also ends with. */
   onSignedOut?(failure: SignedOut): void;
   /** The fetch to send with: Tauri's HTTP plugin, expo/fetch. */

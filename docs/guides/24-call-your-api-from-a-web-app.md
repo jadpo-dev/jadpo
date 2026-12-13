@@ -8,17 +8,24 @@ production. `jadpo client ts` writes that client from your API, and you
 commit it in the web app. This guide writes one for a small todo API, calls
 it from React, and keeps it up to date when the API changes.
 
-You start from an API in a folder of its own, `todo-api/`, with a `Todo`
-entity, a list a page at a time and a route that adds one. They are below,
-and [Build an API](01-build-an-api.md) and [Query records](03-query-records.md)
-say how to write them. The web app is a React app in `web/`, beside it, made
-with Vite or any other bundler.
+The API is in a folder of its own, `todo-api/`, and the web app is a React
+app in `web/`, beside it, made with Vite or any other bundler.
+
+## The API
+
+The API lists todos a page at a time and adds one. Its files are below, and
+[Build an API](01-build-an-api.md) and [Query records](03-query-records.md)
+say how each part works.
 
 ```jadpo check project=guide-web-client file=app.jadpo hidden
 application {}
 ```
 
-```jadpo check project=guide-web-client file=domains/todos/entities/todo.jadpo hidden
+A todo is a stored record, an entity, that anyone may add and read:
+
+`todo-api/domains/todos/entities/todo.jadpo`:
+
+```jadpo check project=guide-web-client file=domains/todos/entities/todo.jadpo
 /// Something to do.
 entity Todo {
     id: Uuid
@@ -38,7 +45,11 @@ entity Todo {
 }
 ```
 
-```jadpo check project=guide-web-client file=domains/todos/types/todo_view.jadpo hidden
+What the API sends for a todo:
+
+`todo-api/domains/todos/types/todo_view.jadpo`:
+
+```jadpo check project=guide-web-client file=domains/todos/types/todo_view.jadpo
 use todos/entities { Todo }
 
 /// A todo, as the API sends it.
@@ -47,7 +58,11 @@ type TodoView = Output {
 }
 ```
 
-```jadpo check project=guide-web-client file=domains/todos/types/new_todo.jadpo hidden
+What adding one takes:
+
+`todo-api/domains/todos/types/new_todo.jadpo`:
+
+```jadpo check project=guide-web-client file=domains/todos/types/new_todo.jadpo
 use todos/entities { Todo }
 
 /// What adding a todo takes.
@@ -56,7 +71,11 @@ type NewTodo = Input {
 }
 ```
 
-```jadpo check project=guide-web-client file=domains/todos/types/todo_filter.jadpo hidden
+What a caller may ask for when listing them, with the page size and the cursor of the page before:
+
+`todo-api/domains/todos/types/todo_filter.jadpo`:
+
+```jadpo check project=guide-web-client file=domains/todos/types/todo_filter.jadpo
 use todos/entities { Todo }
 
 /// What a caller may ask for when listing todos.
@@ -73,7 +92,11 @@ type TodoFilter = Input {
 }
 ```
 
-```jadpo check project=guide-web-client file=domains/todos/queries/list_todos.jadpo hidden
+The list, newest first:
+
+`todo-api/domains/todos/queries/list_todos.jadpo`:
+
+```jadpo check project=guide-web-client file=domains/todos/queries/list_todos.jadpo
 use todos/entities { Todo }
 use todos/types { TodoFilter, TodoView }
 
@@ -89,7 +112,11 @@ query list_todos(filter: TodoFilter) -> Page<TodoView> {
 }
 ```
 
-```jadpo check project=guide-web-client file=domains/todos/actions/add_todo.jadpo hidden
+Adding one:
+
+`todo-api/domains/todos/actions/add_todo.jadpo`:
+
+```jadpo check project=guide-web-client file=domains/todos/actions/add_todo.jadpo
 use todos/entities { Todo }
 use todos/types { NewTodo, TodoView }
 
@@ -108,6 +135,8 @@ action add_todo(input: NewTodo) -> TodoView {
     }
 }
 ```
+
+And the routes that serve them:
 
 `todo-api/domains/todos/routes/todos.jadpo`:
 

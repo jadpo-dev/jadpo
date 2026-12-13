@@ -15,7 +15,7 @@ export type {
   CallOptions,
   WriteOptions,
   ClientOptions,
-  SignIn,
+  SignInMode,
   TokenStore,
   AiStream,
   StreamEvent,
