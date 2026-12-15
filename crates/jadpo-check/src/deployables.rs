@@ -879,6 +879,19 @@ fn reach(
                 .map(|to| graph.node(to).key.clone()),
         );
     }
+    // Each tool an API it serves serves runs its action as a route does
+    // (area 7, "Actions as tools for agents").
+    let lookup = crate::lookups::Lookup::new(db, project);
+    for set in crate::tools::tool_sets(db, project).iter() {
+        if !deployable.serves(&set.api) {
+            continue;
+        }
+        roots.extend(
+            set.tools
+                .iter()
+                .filter_map(|tool| crate::graph::declaration_key(&lookup, &tool.written)),
+        );
+    }
     if deployable.serves(WEBHOOKS) {
         for webhook in &crate::webhooks::webhooks(db, project).routes {
             connection(&mut out, &webhook.connection, Via::Webhooks);

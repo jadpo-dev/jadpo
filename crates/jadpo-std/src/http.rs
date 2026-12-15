@@ -269,7 +269,49 @@ pub enum Run {
     /// One of the routes `oauth_provider:` generates (area 8, "Acting as
     /// an OAuth provider"), which the runtime answers itself.
     OAuth(crate::oauth::OAuthStep),
+    /// `POST <prefix>/mcp`, an API's MCP endpoint (area 7, "Actions as
+    /// tools for agents"), by its number in [`RouteTable::mcp`].
+    Mcp(u32),
+    /// `GET /.well-known/oauth-protected-resource<prefix>/mcp`, the
+    /// endpoint's protected-resource metadata (RFC 9728), by its number in
+    /// [`RouteTable::mcp`].
+    McpMetadata(u32),
 }
+
+/// An API's MCP server (area 7, "Actions as tools for agents"): what its
+/// endpoint answers, and the tools it serves.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpPlan {
+    /// The API, by its number in [`RouteTable::apis`].
+    pub api: u32,
+    /// The endpoint's path: the API's prefix's segments, then `mcp`.
+    pub endpoint: Vec<String>,
+    /// What `serverInfo` names: the project's name.
+    pub name: String,
+    /// The `tools` declaration's doc comment, sent as `instructions`.
+    pub instructions: Option<String>,
+    /// Each tool, in declaration order.
+    pub tools: Vec<ToolPlan>,
+    /// The `tools` array `tools/list` answers with, as JSON, worked out
+    /// when compiling.
+    pub listed: String,
+}
+
+/// One tool: its name, and the hidden route that runs its action as a
+/// route would, by its number in [`RouteTable::routes`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ToolPlan {
+    pub name: String,
+    pub route: u32,
+}
+
+/// The last segment of an API's MCP endpoint (area 7, "Actions as tools
+/// for agents").
+pub const MCP_PATH: &str = "mcp";
+
+/// Where an MCP endpoint's protected-resource metadata is, before the
+/// endpoint's own path (RFC 9728 §3.1).
+pub const PROTECTED_RESOURCE_PATH: [&str; 2] = [".well-known", "oauth-protected-resource"];
 
 /// The last segment of each API's generated `GET <prefix>/flags`.
 pub const FLAGS_PATH: &str = "flags";
@@ -2600,6 +2642,11 @@ pub struct RouteTable {
     /// names a connection (area 16, "Bot protection"; chunk C5).
     #[serde(default)]
     pub bot_check: Option<crate::bot_check::BotCheckPlan>,
+    /// Each API's MCP server, in API order (area 7, "Actions as tools for
+    /// agents"; chunk V9). The routes its tools run are at the end of
+    /// `routes`, where no request's path finds them.
+    #[serde(default)]
+    pub mcp: Vec<McpPlan>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash
@@ -2634,6 +2681,15 @@ impl Personal {
 }
 
 impl RouteTable {
+    /// Whether route `number` runs a tool's action (area 7, "Actions as
+    /// tools for agents"): one only its API's MCP endpoint calls, which no
+    /// request's path finds.
+    pub fn is_tool(&self, number: u32) -> bool {
+        self.mcp
+            .iter()
+            .any(|mcp| mcp.tools.iter().any(|tool| tool.route == number))
+    }
+
     /// The number of the route a test's request names by `key`: a route
     /// of the app's own by its key, `route POST /todos`, or a generated
     /// one by its graph node's, `generated_route POST /auth/magic-link`,

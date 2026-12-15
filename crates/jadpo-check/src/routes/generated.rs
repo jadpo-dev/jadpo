@@ -44,8 +44,12 @@ pub enum Generating {
     /// (area 11, "Connecting"; chunk K12), by the connection's name.
     Grant(String),
     /// The OAuth provider's endpoints, discovery documents and key set
-    /// (area 8, "Acting as an OAuth provider"), each at its absolute path.
-    OAuth,
+    /// (area 8, "Acting as an OAuth provider"), each at its absolute path,
+    /// with the registration endpoint while the app serves tools.
+    OAuth { register: bool },
+    /// An API's MCP endpoint and its protected-resource metadata, by the
+    /// API's prefix (area 7, "Actions as tools for agents").
+    Mcp(Vec<String>),
     /// `GET <prefix>/openapi.json` (area 7, "OpenAPI").
     OpenApi(Served),
     /// `GET <prefix>/flags` (area 16, "Flags in browsers and apps"; chunk
@@ -67,8 +71,8 @@ pub struct GeneratedRoute {
     /// Its path, a placeholder in braces: `/auth/passkey/{passkey_id}`.
     pub path: String,
     /// What generates it: `exchange`, `passkey`, `magic_link`,
-    /// `provider`, `grant`, `oauth`, `openapi`, `flags`, `webhook` or
-    /// `confirmation`.
+    /// `provider`, `grant`, `oauth`, `mcp`, `openapi`, `flags`, `webhook`
+    /// or `confirmation`.
     pub generated: &'static str,
     /// Who may call it: `none`, `caller`, `service`, `user` or `signature`.
     pub authentication: &'static str,
@@ -164,7 +168,7 @@ impl Generating {
                     },
                 })
                 .collect(),
-            Generating::OAuth => jadpo_std::oauth::OAuthStep::ALL
+            Generating::OAuth { register } => jadpo_std::oauth::OAuthStep::served(*register)
                 .into_iter()
                 .map(|step| GeneratedRoute {
                     method: step.method(),
@@ -173,6 +177,20 @@ impl Generating {
                     authentication: "none",
                 })
                 .collect(),
+            Generating::Mcp(prefix) => vec![
+                GeneratedRoute {
+                    method: HttpMethod::Post,
+                    path: joined(&super::mcp_endpoint(prefix)),
+                    generated: "mcp",
+                    authentication: "user",
+                },
+                GeneratedRoute {
+                    method: HttpMethod::Get,
+                    path: joined(&super::mcp_metadata(prefix)),
+                    generated: "mcp",
+                    authentication: "none",
+                },
+            ],
             Generating::OpenApi(served) => vec![GeneratedRoute {
                 method: HttpMethod::Get,
                 path: served.path(),
@@ -247,6 +265,9 @@ pub fn generating(db: &dyn Db, project: Project) -> BTreeMap<String, Vec<Generat
     // sessions (chunk K12).
     let grants = super::served::grants_api(db, project);
     apis.extend(grants.iter().cloned());
+    // Each API that serves tools, for its MCP endpoint (chunk V9).
+    let serving_tools = crate::tools::serving_apis(db, project);
+    apis.extend(serving_tools.iter().cloned());
     // Each connection's webhook, in the `webhooks` API the app declares
     // (chunk 7.7).
     if !crate::webhooks::declared_in(db, project, crate::webhooks::DEFAULT_PREFIX).is_empty() {
@@ -292,7 +313,16 @@ pub fn generating(db: &dyn Db, project: Project) -> BTreeMap<String, Vec<Generat
             // Acting as an OAuth provider, at the origin the consent page
             // is served from (area 8, "Acting as an OAuth provider").
             if signs_in_here && identity.oauth().is_some() {
-                out.push(Generating::OAuth);
+                out.push(Generating::OAuth {
+                    register: crate::tools::serves_tools(db, project),
+                });
+            }
+            // Its MCP endpoint, while it serves tools (area 7, "Actions as
+            // tools for agents").
+            if serving_tools.contains(&api)
+                && let Some(found) = super::api_table(db, project).get(&api)
+            {
+                out.push(Generating::Mcp(found.prefix.clone()));
             }
             // Each grant's routes, at the origin the provider sends the
             // person back to (area 11, "Connecting"; chunk K12).

@@ -854,6 +854,103 @@ async fn user_credential(
     Ok(admitted)
 }
 
+/// Which client and endpoint a live MCP access token was issued to (area
+/// 7, "Actions as tools for agents"), by its verifier: none for any other
+/// session or token, which carries no resource.
+pub(crate) const MCP_TOKEN: &str = "SELECT \"client_id\", \"resource\" FROM \"jadpo_sessions\" WHERE \"verifier\" = $1 AND \"resource\" IS NOT NULL AND \"ends_at\" > $2";
+
+/// The person an MCP access token signs in at the endpoint `resource`
+/// names, and the client it was issued to (area 7, "Actions as tools for
+/// agents"), to call `route`, one of the endpoint's tools. The token
+/// carries no signed part, so each call reads its row: a token issued for
+/// another endpoint, or for the app's routes, is refused, as a token for
+/// this one is everywhere else, since what is kept of a token is the
+/// digest of its whole text, prefix and all.
+pub(crate) async fn mcp_caller(
+    app: &super::App<'_>,
+    ctx: &mut Ctx<'_>,
+    route: &RoutePlan,
+    token: &str,
+    resource: &str,
+) -> Result<(Caller, [u8; 16]), Refused> {
+    let invalid = || Refused::new(INVALID_CREDENTIALS);
+    let rest = token
+        .strip_prefix(jadpo_std::oauth::MCP_TOKEN_PREFIX)
+        .ok_or_else(invalid)?;
+    let identity = app.table.identity.as_ref().ok_or_else(invalid)?;
+    let user = identity
+        .user
+        .as_ref()
+        .filter(|user| user.lookup.is_some() && identity.oauth.is_some())
+        .ok_or_else(invalid)?;
+    if !is_token(rest) {
+        return Err(invalid());
+    }
+    let kept = verifier(token);
+    let database = ctx
+        .host()
+        .database(&user.store)
+        .ok_or_else(|| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
+    let rows = database
+        .query_once(
+            MCP_TOKEN,
+            &[
+                SqlValue::Text(kept.clone()),
+                SqlValue::Timestamp(ctx.now().saturating_mul(1000)),
+            ],
+        )
+        .await
+        .map_err(|_| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
+    let Some([SqlValue::Uuid(client), SqlValue::Text(issued_for)]) =
+        rows.first().map(Vec::as_slice)
+    else {
+        return Err(invalid());
+    };
+    let client = *client;
+    if !constant_eq(issued_for.as_bytes(), resource.as_bytes()) {
+        return Err(invalid());
+    }
+    let row = look_up(ctx, user, &kept).await?;
+    let Some((
+        [
+            SqlValue::Uuid(session),
+            SqlValue::Null(_),
+            id,
+            SqlValue::Bool(active),
+            _,
+            way,
+            strength,
+            scopes,
+        ],
+        subject,
+    )) = row.as_deref().and_then(|row| split_row::<8>(row, user))
+    else {
+        return Err(invalid());
+    };
+    if !*active {
+        return Err(Refused::new(USER_DISABLED));
+    }
+    let by = SignedInBy::of_row(Some(way), Some(strength), Some(scopes));
+    let started = ctx.started();
+    let signing = Signing {
+        identity,
+        settings: started.auth(),
+        route,
+        json: app.json,
+        listed: started.origins().of_api(route.api),
+    };
+    let caller = caller_of(
+        &signing,
+        user,
+        PrincipalKind::User,
+        id,
+        subject,
+        Some(*session),
+        by,
+    )?;
+    Ok((caller, client))
+}
+
 /// What a user's bearer credential of `method` starts with: an API
 /// token's `jadpo_token_`, or an OAuth access token's `jadpo_oauth_`.
 fn bearer_prefix(method: AuthenticationMethod) -> &'static str {

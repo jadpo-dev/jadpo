@@ -4036,7 +4036,9 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
         // app acts as an OAuth provider (area 8, "Acting as an OAuth
         // provider").
         if crate::identity::identity(db, project).oauth().is_none() {
-            sessions.columns.remove(system::SESSIONS_CLIENT);
+            for column in system::SESSIONS_OAUTH {
+                sessions.columns.remove(column);
+            }
         }
         found.tables.insert(SESSIONS.to_string(), sessions);
     }

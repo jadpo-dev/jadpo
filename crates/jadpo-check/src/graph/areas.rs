@@ -525,7 +525,7 @@ pub fn access_nodes(db: &dyn Db, project: Project) -> Part {
                 }
                 // An OAuth provider's endpoints belong to the way in they
                 // give (area 8, "Acting as an OAuth provider").
-                crate::routes::generated::Generating::OAuth => {
+                crate::routes::generated::Generating::OAuth { .. } => {
                     registry.key(Kind::AuthenticationMethod, "oauth_token", None)
                 }
                 // A grant's routes belong to its connection (area 11,
@@ -538,7 +538,8 @@ pub fn access_nodes(db: &dyn Db, project: Project) -> Part {
                     registry.key(Kind::Api, &api, None)
                 }
                 crate::routes::generated::Generating::OpenApi(_)
-                | crate::routes::generated::Generating::Flags(_) => {
+                | crate::routes::generated::Generating::Flags(_)
+                | crate::routes::generated::Generating::Mcp(_) => {
                     registry.key(Kind::Api, &api, None)
                 }
                 // Below, whether its API is declared or not.

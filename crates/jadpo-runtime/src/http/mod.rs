@@ -65,6 +65,7 @@ mod int_forms;
 #[cfg(feature = "testing")]
 pub mod local_issuer;
 pub mod magic_links;
+mod mcp;
 pub mod oauth_provider;
 pub(crate) mod passkeys;
 pub mod privacy;
@@ -951,6 +952,22 @@ async fn route_request(
     // The path it takes is recorded from here (area 16, "Path IDs";
     // chunk E1).
     record_route_path(ctx, app, number, route);
+    // An API's MCP endpoint and its metadata (area 7, "Actions as tools
+    // for agents"), which sign in and count their requests themselves.
+    match route.run {
+        Run::Mcp(at) => {
+            let mut response =
+                crate::boxed(|| mcp::answer(app, executor, ctx, request, request_id, at)).await;
+            response.route = app.routes.label(number);
+            return response;
+        }
+        Run::McpMetadata(at) => {
+            let mut response = mcp::metadata(app, ctx, request_id, at);
+            response.route = app.routes.label(number);
+            return response;
+        }
+        _ => {}
+    }
     // Work that never waits checks the deadline as it runs.
     ctx.set_deadline(Some(u64::from(route.deadline_ms)));
     // A `HEAD` serves nothing, so it keeps none of the events what it runs
@@ -1929,7 +1946,9 @@ async fn run_with_caller(
             .apis
             .get(route.api as usize)
             .is_some_and(|api| api.idempotency == Idempotency::Required);
-        if key.is_none() && required {
+        // A tool's call has no key to send: MCP gives it none (area 7,
+        // "Actions as tools for agents").
+        if key.is_none() && required && !app.table.is_tool(number) {
             return runtime_failure(KEY_REQUIRED, request_id, None);
         }
         match (key, &route.keys) {
@@ -2081,6 +2100,8 @@ async fn run_with_caller(
                     | Run::OAuth(_)
                     | Run::OpenApi(_)
                     | Run::Confirmation(_)
+                    | Run::Mcp(_)
+                    | Run::McpMetadata(_)
                     | Run::Flags { .. } => Outcome::Fault(ctx.fault(
                         crate::FaultKind::Defect("an exchange with no key to trade".into()),
                         Frame::ENTRY,

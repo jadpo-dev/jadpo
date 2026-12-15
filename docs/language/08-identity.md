@@ -5693,6 +5693,7 @@ open to anyone, since a client isn't a caller your app signs in:
 | `GET /oauth/jwks` | The public keys that ID tokens are signed with |
 | `GET /.well-known/openid-configuration` | The discovery document: the endpoints, scopes and methods a client reads to set itself up |
 | `GET /.well-known/oauth-authorization-server` | The same document, at the address MCP clients read |
+| `POST /oauth/register` | Where an agent registers itself, sent as JSON, while the app serves [tools](07-http.md#actions-as-tools-for-agents) ([Clients that register themselves](#clients-that-register-themselves)) |
 
 - The discovery document gives each endpoint's address at the issuer's
   origin.
@@ -5962,8 +5963,6 @@ routes Clients {
 
 ### Clients that register themselves
 
-Not built yet.
-
 An agent that calls your app's [tools](07-http.md#actions-as-tools-for-agents)
 registers itself, as MCP clients do, so no one has to register it by hand.
 While your app serves tools, Jadpo answers OAuth's dynamic client
@@ -5978,12 +5977,20 @@ limited to ten registrations a minute from one address:
 - `OAuthClient.list` lists it with the rest, and `OAuthClient.revoke`
   removes it.
 - The person still approves it on your consent page, which shows the name
-  the client gave itself.
+  the client gave itself, or its first redirect URI's host when it gave
+  none.
+- A `grant_types` other than `authorization_code` and `refresh_token`, or a
+  `response_types` other than `code`, is `invalid_client_metadata`; a
+  redirect URI the rules refuse is `invalid_redirect_uri`. Other metadata
+  is ignored.
+- The discovery documents name it as `registration_endpoint`.
 
 A token for the tools is asked for with RFC 8707's `resource`, naming the
-MCP endpoint. Jadpo keeps the resource with the token, its refresh tokens
-and the request that led to it, and such a token is accepted at that
-endpoint and nowhere else, so an agent's token can't call your routes.
+MCP endpoint, and is `jadpo_mcp_` and 64 hexadecimal digits. Jadpo keeps
+the resource with the token, its refresh tokens and the request that led
+to it, and such a token is accepted at that endpoint and nowhere else, so
+an agent's token can't call your routes. A `resource` that names no
+endpoint of the app is `invalid_target`.
 
 ### Tokens and scopes
 
@@ -6169,7 +6176,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `Driver.apple` | Not built yet. |
 | [Acting as an OAuth provider](#acting-as-an-oauth-provider) | Partly built: `oauth_provider:`, its endpoints, the consent operations, `OAuthClient`, access tokens narrowed to their scopes, refresh tokens that rotate, the revocation endpoint, and ID tokens, interpreted and compiled. Not built yet: with the user entity on a D1 store, where it is `toolchain.not_built_yet`. |
 | Client credentials for OAuth clients | Not built yet: the `client_credentials` grant answers `unsupported_grant_type`. |
-| [Clients registering themselves](#clients-that-register-themselves) and tokens for one MCP endpoint | Not built yet: a client is registered only by an action of the app's. |
+| [Clients registering themselves](#clients-that-register-themselves) and tokens for one MCP endpoint | Built: `POST /oauth/register` while the app serves tools, public clients only, ten a minute from one address; `resource` on the authorization and token requests, and `jadpo_mcp_` tokens for that endpoint alone. |
 | Client ID metadata documents | Not built yet: a client can't name itself by the address of a document describing it, as MCP's 2026-07-28 revision prefers. |
 | Scope declarations, `external_token: { scopes: }`, with [policy's scopes](09-policy.md#scopes) | Built. |
 | Scopes on issued tokens, `api_token: { scopes: }` and `sessions.issue_token(user_id, scopes:)` | Built. |

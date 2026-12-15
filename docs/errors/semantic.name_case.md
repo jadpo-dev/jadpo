@@ -30,7 +30,7 @@ error: Function `orderTotal` isn't written in lower_snake_case
   |
 5 | function orderTotal(subtotal: Stock) -> Stock {
   |          ^^^^^^^^^^ should be `order_total`
-  reason: Types, entities and route groups are written in UpperCamelCase; functions, actions, queries, fields, variables and the rest in lower_snake_case.
+  reason: Types, entities, route groups and tools declarations are written in UpperCamelCase; functions, actions, queries, fields, variables and the rest in lower_snake_case.
   next: Rename `orderTotal` to `order_total`, here and where it's used (agent)
   fix:
     5 - function orderTotal(subtotal: Stock) -> Stock {
@@ -60,7 +60,7 @@ error: Type `order_total` isn't written in UpperCamelCase
   |
 1 | type order_total = Int {
   |      ^^^^^^^^^^^ should be `OrderTotal`
-  reason: Types, entities and route groups are written in UpperCamelCase; functions, actions, queries, fields, variables and the rest in lower_snake_case.
+  reason: Types, entities, route groups and tools declarations are written in UpperCamelCase; functions, actions, queries, fields, variables and the rest in lower_snake_case.
   next: Rename `order_total` to `OrderTotal`, here and where it's used (agent)
   fix:
     1 - type order_total = Int {

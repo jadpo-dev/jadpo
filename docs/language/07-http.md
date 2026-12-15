@@ -2639,8 +2639,6 @@ does a write's repeat answered from its `Idempotency-Key`.
 ## Actions as tools for agents
 <!-- topic: actions-as-tools-for-agents -->
 
-Not built yet.
-
 An app can serve chosen actions as tools over MCP, the protocol coding
 agents and chat assistants use to call tools, so you can build an app for
 agents as you build one for client apps.
@@ -2650,41 +2648,283 @@ domain's `tools/` folder, one declaration to a file named after it, as a
 route group does, and its `///` comment describes the server to the
 agent:
 
-```text
-/// Todos an agent can manage for the person who signed it in.
-tools Todos {
-    actions: [add_todo, edit_todo, todos_page]
+`domains/journal/tools/note_tools.jadpo`:
+
+```jadpo check project=mcp-tools file=domains/journal/tools/note_tools.jadpo
+use journal/actions { add_note }
+use journal/queries { notes_page }
+
+/// Notes an agent can keep for the member who signed it in.
+tools NoteTools {
+    actions: [add_note, notes_page]
 }
 ```
 
 It is independent of `routes`, so an action can be reached over HTTP,
 over MCP, both or neither. A query may be a tool too, as a route may run
 one. `api:` names the API that serves the tools, and is needed only when
-the app declares more than one.
+the app declares more than one. Its name is UpperCamelCase and shares the
+domain's names with its types and route groups, so `NoteTools` beside a
+`Notes` route group.
 
 Nothing is written for each tool: it comes from its action, as the
-[OpenAPI](#openapi) document comes from routes. Its name is the action's
-name and its description the action's doc comment, followed by the
-failures it declares. Each parameter is one argument of the tool, named
-as the parameter and described by its type's JSON Schema, except a
-`Principal` parameter, which is the person the agent acts for. Policy
-applies to a tool's call as it does to a route's
-([Policy](09-policy.md)).
+[OpenAPI](#openapi) document comes from routes:
 
-The API serves MCP's Streamable HTTP transport at `<prefix>/mcp`. An agent
-signs in as an OAuth client of the app, which acts as an OAuth provider
-([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)),
-since MCP's authorization uses OAuth. It finds the provider from the
-metadata at `/.well-known/oauth-protected-resource<prefix>/mcp`, registers
-itself as a client, and asks the person for a token for the endpoint
-alone. The token's scopes narrow what policy allows, and the app's routes
-refuse it, as the endpoint refuses a token issued for the routes.
+`domains/journal/actions/add_note.jadpo`:
 
-A tool's calls are rate limited by the strictest limit its action's
-routes count, or its API's when the action has no route, counted for
-each pair of OAuth client and person, apart from the person's own
-requests. Each call is recorded in the audit log, naming the client that
-made it. An app serves tools only, not MCP's resources or prompts.
+```jadpo check project=mcp-tools file=domains/journal/actions/add_note.jadpo
+use journal/entities { Note }
+use journal/types { NewNote, NoteView }
+
+/// Keeps a note for the member.
+action add_note(input: NewNote, caller: Principal.user) -> NoteView {
+    var note: Note = Note.create {
+        set: {
+            member_id: caller.id
+            text: input.text
+        }
+    }
+    return NoteView {
+        id: note.id
+        text: note.text
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/queries/notes_page.jadpo hidden
+use journal/entities { Note }
+use journal/types { ListNotes, NoteView }
+
+/// The member's notes, newest first.
+query notes_page(input: ListNotes) -> Page<NoteView> {
+    from: Note
+    order: [Note.id desc]
+    page: {
+        size: input.page_size
+        after: input.after
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=config.jadpo hidden
+config {
+    browser_origin: Url {
+        test: "https://notes.example"
+    }
+    field_encryption_key: EncryptionKey
+    oauth_issuer: Url {
+        test: "https://notes.example"
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=app.jadpo hidden
+use journal/entities { Member }
+
+application {
+    field_encryption_key: config.field_encryption_key
+}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "notes_session"
+        origin: config.browser_origin
+    }
+    oauth_provider: {
+        issuer: config.oauth_issuer
+        consent: "/oauth/consent"
+        scopes: {
+            notes_read: {
+                token: "notes:read"
+                description: "See your notes"
+            }
+            notes_write: {
+                token: "notes:write"
+                description: "Write notes for you"
+            }
+        }
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/entities/member.jadpo hidden
+use journal/types { Handle }
+
+/// Someone who keeps notes.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/types/handle.jadpo hidden
+/// A member's name.
+type Handle = Text {
+    max_length: 40
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/types/note_text.jadpo hidden
+/// A note's text.
+type NoteText = Text {
+    max_length: 2000
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/types/new_note.jadpo hidden
+use journal/types { NoteText }
+
+/// A note to keep.
+type NewNote = Input {
+    text: NoteText
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/types/note_view.jadpo hidden
+use journal/entities { Note }
+
+/// A note as its member sees it.
+type NoteView = Output {
+    pick: [Note.id, Note.text]
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/types/list_notes.jadpo hidden
+/// Which page of notes.
+type ListNotes = Input {
+    page_size: PageSize {
+        default: 25
+    }
+    after: PageCursor {
+        optional: true
+    }
+}
+```
+
+```jadpo check project=mcp-tools file=domains/journal/entities/note.jadpo hidden migrate=initial
+use journal/entities { Member }
+use journal/types { NoteText }
+
+/// A note only its member reads.
+entity Note {
+    id: Uuid
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    text: NoteText
+
+    policy: {
+        create: [member_id]
+        read: [member_id]
+        update: [member_id]
+        delete: [member_id]
+        scopes: {
+            create: OAuthScope.notes_write
+            read: OAuthScope.notes_read
+            update: OAuthScope.notes_write
+        }
+    }
+}
+```
+
+| What the agent sees | Where it comes from |
+|---|---|
+| The tool's name | The action's name, `add_note` |
+| Its description | The action's `///` comment, then each failure it declares, by code and kind |
+| Its input schema | One property for each parameter, named as the parameter and described by its type's JSON Schema 2020-12, written as OpenAPI's are, its types under `$defs`; a parameter that may be left out isn't required |
+| `readOnlyHint` | Given to a query |
+| The server's instructions | The `tools` declaration's `///` comment |
+
+A `Principal` parameter isn't an argument: it is the person the agent
+acts for, as `current_principal` is in a route. `tools/list` gives every
+tool, in the order `actions:` lists them, whatever the token's scopes.
+
+A call runs its action as a route would, with the arguments as its input,
+so policy, validation and failures are a route's
+([Policy](09-policy.md)). Its answer is the value's JSON as text and, when
+it is an object, as `structuredContent`. A failure is a result with
+`isError: true` whose text is the envelope a route would send, so an
+agent reads `due_date_in_past`, `invalid_input` with its problems, or
+`not_permitted` as a client app does. A tool the server doesn't have is
+JSON-RPC's `-32602`.
+
+### The endpoint
+
+The API serves MCP's Streamable HTTP transport at `<prefix>/mcp`: here
+`POST /mcp`, listed by `jadpo routes` and in the API's record. Each
+request is one JSON-RPC message and each answer one JSON object, never a
+stream; no session is kept. The server speaks MCP's 2026-07-28 revision,
+whose requests carry their version and are held to their
+`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers, and the
+`initialize` revisions 2025-11-25, 2025-06-18 and 2025-03-26 for older
+clients; a request without the header is read as 2025-03-26.
+
+| Request | Answer |
+|---|---|
+| Headers that don't match the body | `400`, JSON-RPC error `-32020` |
+| A version the server doesn't speak | `400`, `-32022`, with the versions it does |
+| A method it doesn't have | `404`, `-32601` |
+| A notification | `202`, no body |
+| `GET` or `DELETE` | `405` |
+| An `Origin` other than the issuer's, the browser session's or one `allowed_origins:` lists | `403` |
+
+### Signing in
+
+An agent signs in as an OAuth client of the app, which acts as an OAuth
+provider ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)),
+since MCP's authorization uses OAuth, so an app that serves tools declares
+`oauth_provider:`; without it, it is
+[`tools.provider_required`](../errors/tools.provider_required.md).
+
+1. A request without a token is `401`, its `WWW-Authenticate: Bearer`
+   naming the endpoint's metadata and every scope:
+   `resource_metadata="https://notes.example/.well-known/oauth-protected-resource/mcp", scope="notes:read notes:write"`.
+2. The metadata (RFC 9728) at
+   `/.well-known/oauth-protected-resource<prefix>/mcp` names the endpoint
+   as `resource`, the issuer as its authorization server, and the scopes.
+3. The agent registers itself at `POST /oauth/register`
+   ([Clients that register themselves](08-identity.md#clients-that-register-themselves)).
+4. It asks the person for a token with RFC 8707's `resource`, the issuer's
+   origin with the endpoint's path: `https://notes.example/mcp`. An
+   unknown `resource` is `invalid_target`.
+5. Its access token is `jadpo_mcp_` and 64 hexadecimal digits, for the
+   endpoint alone: the app's routes refuse it, as the endpoint refuses a
+   token issued for the routes. Each call reads its row, so a revoked
+   token stops at once. A refresh gives the next for the same endpoint.
+
+The token's scopes narrow what policy allows, as any token's do
+([Scopes](09-policy.md#scopes)): a `notes:read` token lists notes and is
+refused `add_note` with `not_permitted`.
+
+### Limits and the log
+
+A tool's calls are counted against the strictest limit its action's
+routes count (the fewest requests a minute), its API's when no route runs
+it, or the default, for each pair of OAuth client and person, apart from
+the person's own requests, so one agent can't use up a person's limit.
+The endpoint's other requests count against the same pair's default
+limit, and a request that doesn't sign in against its address
+([Rate limits](16-built-in-services.md#rate-limits)).
+
+Each call writes `mcp.tool_called` to the log, kept for a long time as an
+access record is: `at`, `by`, `user_id`, the `client_id` that called,
+`api`, `tool`, `outcome` (`ok` or the failure's code) and `request_id`,
+never an argument. An app serves tools only, not MCP's resources or
+prompts.
 
 ## What is built
 <!-- topic: http-built -->
@@ -2721,7 +2961,7 @@ where an app uses it.
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
 | Calls from another origin | Built: an API's `allowed_origins:` lists `Url` settings and fixed origins of other schemes; the runtime answers a listed origin's requests and preflights with CORS headers, never `*`, sends `Vary: Origin` on every response of such an API, accepts a listed origin's cookie writes and sends it the session's CSRF token, natively and on Workers ([Calls from another origin](#calls-from-another-origin)). |
 | A TypeScript client | Built: `jadpo client ts` writes a client from an API's document, and `jadpo check` finds one in the same repository out of date or edited ([A TypeScript client](#a-typescript-client)). Ids aren't typed per entity: every id is a `string`. |
-| Actions as tools for agents | Not built yet: an app serving chosen actions as an MCP server ([Actions as tools for agents](#actions-as-tools-for-agents)). |
+| Actions as tools for agents | Built: a `tools` declaration serves actions and queries as MCP tools at `<prefix>/mcp`, signed in by OAuth tokens issued for the endpoint, with protected-resource metadata, self-registering clients, per-client limits and the `mcp.tool_called` log, interpreted and compiled ([Actions as tools for agents](#actions-as-tools-for-agents)). |
 
 ## Errors
 
@@ -2763,6 +3003,11 @@ what it runs; in a project each lives in its own folder.
 - [`route.secret_outside_body`](../errors/route.secret_outside_body.md)
 - [`route.prefix_api`](../errors/route.prefix_api.md)
 - [`api.prefix_required`](../errors/api.prefix_required.md)
+- [`tools.item_invalid`](../errors/tools.item_invalid.md)
+- [`tools.action_invalid`](../errors/tools.action_invalid.md)
+- [`tools.signature_invalid`](../errors/tools.signature_invalid.md)
+- [`tools.api_invalid`](../errors/tools.api_invalid.md)
+- [`tools.provider_required`](../errors/tools.provider_required.md)
 - [`api.prefix_overlap`](../errors/api.prefix_overlap.md)
 - [`api.idempotency_invalid`](../errors/api.idempotency_invalid.md)
 - [`api.authentication_invalid`](../errors/api.authentication_invalid.md)

@@ -316,6 +316,9 @@ pub struct Ctx<'p> {
     /// What a generated test gives the next request in place of signing
     /// in and of what its route runs (area 13, "Tests generated for each route").
     generated: Option<Generated>,
+    /// The caller an MCP endpoint signed in, for the tool it calls next
+    /// (area 7, "Actions as tools for agents").
+    admitted: Option<Caller>,
     /// What a test's `flags:` gives, by flag and value number (area 16).
     test_flags: Vec<(u32, u32)>,
     /// The flags' state the operation's first flag fixed, and each flag's
@@ -476,6 +479,7 @@ impl<'p> Ctx<'p> {
             settings: Vec::new(),
             confirming: None,
             generated: None,
+            admitted: None,
             test_flags: Vec::new(),
             flag_state: None,
             flag_values: Vec::new(),
@@ -1293,7 +1297,17 @@ impl<'p> Ctx<'p> {
     /// The caller a generated test's request is answered as, in place of
     /// one it signs in, once.
     pub fn take_admitted(&mut self) -> Option<Caller> {
+        if let Some(caller) = self.admitted.take() {
+            return Some(caller);
+        }
         self.generated.as_mut()?.caller.take()
+    }
+
+    /// Gives the tool an MCP endpoint calls next the caller it signed in
+    /// (area 7, "Actions as tools for agents"), in place of one the tool's
+    /// route would sign in.
+    pub(crate) fn admit(&mut self, caller: Caller) {
+        self.admitted = Some(caller);
     }
 
     /// What a generated test's request is answered with in place of what

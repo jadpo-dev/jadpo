@@ -4139,6 +4139,63 @@ field ring's `jadpo oauth key v1` key, its `kid` from the public point.
 a copy of the golden todo with PKCE, refreshes and revokes its tokens, on
 the interpreter and on a native deployable `jadpo build` compiles.
 
+**Actions as tools for agents** (area 7, "Actions as tools for agents").
+`tools <Name> { actions: [...], api: <name> }` is a `ToolsDecl`, the
+contextual keyword `tools` before a name and a brace, `ItemKind::Tools`
+in `Folder::Tools` (`domains/<d>/tools/`); `imports` gives a name in its
+`actions:` list `Role::Call`, so it needs its `use` line as a route's
+`run:` does. `tools::tools_read` reads each declaration into a `ToolSet`
+of `Tool`s: the action or query, its parameters (a `Principal` one marked
+as the caller, refused when it names a service), each held to what an
+`Input` field may hold, its result to an `Output`, a list or page of one,
+or nothing; `tools::tools_problems` runs `policy::reach::route_reach` for
+each tool as for a route, labelled `tool <name>`, and
+`tools::table_problems` refuses a tool an API serves twice and tools
+without `oauth_provider:`. `tools::listing` writes an API's `tools/list`
+array once, at check time: each tool's name, description (the `///`
+comment, then each declared failure's code and kind), `inputSchema` from
+`ai::object_schema` over the wire's JSON Schema with its types under
+`$defs`, and `readOnlyHint` for a query. `routes::generated` adds
+`Generating::Mcp(prefix)` for each API that serves tools and
+`OAuthStep::Register` to the provider's routes; the record, `jadpo
+routes`, OpenAPI's registration operation and `route.path_overlap` read
+the same. The plan appends, per API, `RouteTable::mcp`'s `McpPlan` (the
+endpoint, the server's name and instructions, the listing, and each tool's
+route number), a `Run::Mcp` route at `<prefix>/mcp` and a
+`Run::McpMetadata` one at `/.well-known/oauth-protected-resource<prefix>/mcp`,
+and one `RoutePlan` per tool keyed `tool <api> <name>`: `POST`, its input
+an object codec of its parameters (`Codecs::arguments`, `absent: none` for
+an optional one), its args `ArgRoot::Input` by name and `ArgRoot::Caller`,
+`caller: User`, and `rate_limit` from `tools::tool_limit` (the fewest
+requests a minute among the action's routes' own limits, else the API's,
+else the default, counted by caller). `RouteTable::is_tool` keeps those
+routes out of the trie and out of the API's required `Idempotency-Key`.
+`http::mcp` answers the endpoint: an `Origin` check; the bearer through
+`identity::mcp_caller`, which accepts only `jadpo_mcp_` and 64 hex digits
+whose `jadpo_sessions` row has a `resource` equal to the endpoint's
+address (`MCP_TOKEN`), then reads the person as `user_credential` does,
+with no signed part; the caller's key extended with `client <id>` so every
+count is the pair's; JSON-RPC over the 2026-07-28 revision (headers held
+to the body, `server/discover`, `resultType`) and the `initialize` ones; and
+`tools/call`, which admits the caller through `Ctx::admit` and runs the
+tool's route through `route_request` with the arguments as a JSON body,
+turning its response into a `CallToolResult`, carrying its deferred work,
+calls and failure code on, and writing `logging::tool_called`
+(`mcp.tool_called`, long-kept, never an argument). `http::oauth_provider`
+takes `resource` on `/oauth/authorize` (kept in `jadpo_oauth_requests`)
+and the token requests, issues `jadpo_mcp_` access tokens with the
+resource in `jadpo_sessions` and `jadpo_oauth_refresh_tokens`, refuses
+another `invalid_target`, revokes either prefix, names
+`registration_endpoint` while the app serves tools, and answers
+`POST /oauth/register` (RFC 7591, public clients only, a `client_id` and
+no secret, `REGISTER_LIMIT` by address). Because a token's verifier is the
+digest of its whole text, prefix and all, a route token can't sign in at
+the endpoint, nor an endpoint token at a route. `crates/jadpo-cli/tests/mcp_tools.rs`
+has an agent register, sign in for the endpoint and call the golden
+todo's `add_todo`, `edit_todo` and `todos_page` on both eras, under policy
+and a narrower token's scopes, on the interpreter and on a native
+deployable, whose log records each call.
+
 **Signed sessions** (area 8). The identity reads
 `revocation_delay:`, each method's `signing_key:` (a `SigningKey`
 setting) and a browser session's `origin:` (a `Url` setting) into the

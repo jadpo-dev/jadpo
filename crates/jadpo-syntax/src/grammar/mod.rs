@@ -50,9 +50,10 @@ pub const DECLARATION_KEYWORDS: &[SyntaxKind] = &[
 ];
 
 /// The words that start a declaration only where one is written
-/// ([`contextual_decl`]): `test "..."`, `seed`, `package`, `resource` and
-/// `provide`.
-pub const CONTEXTUAL_DECLARATIONS: &[&str] = &["test", "seed", "package", "resource", "provide"];
+/// ([`contextual_decl`]): `test "..."`, `seed`, `package`, `resource`,
+/// `provide` and `tools`.
+pub const CONTEXTUAL_DECLARATIONS: &[&str] =
+    &["test", "seed", "package", "resource", "provide", "tools"];
 
 /// The reserved words that start a statement ([`block_item`]).
 pub const STATEMENT_KEYWORDS: &[SyntaxKind] =
@@ -198,7 +199,7 @@ fn expected_declaration(p: &mut Parser<'_>) {
     } else if p.at(IDENT) && p.nth(1) == L_BRACE {
         let words = SINGLETONS
             .iter()
-            .chain(["entity", "library", "routes", "schedule", "subscriber"].iter());
+            .chain(["entity", "library", "routes", "schedule", "subscriber", "tools"].iter());
         match crate::nearest(text, words.copied()) {
             Some(near) => {
                 error = error
@@ -457,6 +458,7 @@ fn contextual_decl(p: &Parser<'_>, n: usize) -> Option<SyntaxKind> {
         "package" if next == IDENT && !p.nth_on_new_line(n + 1) => PACKAGE_DECL,
         "resource" if next == IDENT && p.nth(n + 2) == L_BRACE => RESOURCE_DECL,
         "provide" if next == IDENT && p.nth(n + 2) == L_BRACE => PROVIDE_DECL,
+        "tools" if next == IDENT && p.nth(n + 2) == L_BRACE => TOOLS_DECL,
         "metric" if next == IDENT && p.nth(n + 2) == EQ => METRIC_DECL,
         _ if next == L_BRACE && SINGLETONS.contains(&word) => SINGLETON_DECL,
         _ => return None,
@@ -571,11 +573,11 @@ fn decl(p: &mut Parser<'_>) {
                 m.complete(p, PACKAGE_DECL);
             }
             Some(METRIC_DECL) => metric_decl(p, m),
-            Some(kind @ (RESOURCE_DECL | PROVIDE_DECL)) => {
-                p.bump_remap(if kind == RESOURCE_DECL {
-                    RESOURCE_KW
-                } else {
-                    PROVIDE_KW
+            Some(kind @ (RESOURCE_DECL | PROVIDE_DECL | TOOLS_DECL)) => {
+                p.bump_remap(match kind {
+                    RESOURCE_DECL => RESOURCE_KW,
+                    PROVIDE_DECL => PROVIDE_KW,
+                    _ => TOOLS_KW,
                 });
                 name(p, "this declaration");
                 body_start(p, true);

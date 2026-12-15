@@ -1523,6 +1523,16 @@ rules! {
         "The project is written for a later Jadpo release line than the `jadpo` checking it, and that `jadpo` can't run the later release instead";
     TOOLCHAIN_VERSION_OLDER: "toolchain.version_older", area 1, Error, Human,
         "The project is written for an earlier Jadpo release line than the `jadpo` checking it, and that `jadpo` can't run the earlier release instead";
+    TOOLS_ACTION_INVALID: "tools.action_invalid", area 7, Error, Agent,
+        "A `tools` declaration lists something that isn't an action or a query, lists one twice, or lists one another `tools` declaration of its API serves";
+    TOOLS_API_INVALID: "tools.api_invalid", area 7, Error, Agent,
+        "A `tools` declaration names an API that isn't declared, or names none while the app declares several";
+    TOOLS_ITEM_INVALID: "tools.item_invalid", area 7, Error, Agent,
+        "A `tools` declaration holds an item it doesn't take or gives one twice, or its `actions:` isn't a list of names";
+    TOOLS_PROVIDER_REQUIRED: "tools.provider_required", area 7, Error, Agent,
+        "An app serves tools but doesn't act as an OAuth provider, which is how an agent signs in";
+    TOOLS_SIGNATURE_INVALID: "tools.signature_invalid", area 7, Error, Agent,
+        "A tool's action takes a parameter an agent can't send, or returns something an agent can't be sent";
     TRANSLATION_EXCHANGE_FILE_INVALID: "translation.exchange_file_invalid", area 14, Error, Human,
         "A file given to `jadpo translations import` isn't XLIFF 2.x or JSON in the shape `export` writes, or can't be read as one";
     TRANSLATION_EXCHANGE_UNIT_UNKNOWN: "translation.exchange_unit_unknown", area 14, Error, Agent,
