@@ -210,9 +210,11 @@ POSTGRES = [
     # Signing in through a provider: the routes on a deployable's host,
     # Google a stand-in on its outbound seam (chunk A7b), and `jadpo dev`'s
     # account-chooser page in the provider's place, end to end (area 8,
-    # "Providers"; chunk A7c).
+    # "Providers"; chunk A7c). The app as a provider itself: a client signs
+    # in through the golden todo with PKCE, interpreted and on a native
+    # deployable (area 8, "Acting as an OAuth provider").
     ('live PostgreSQL: provider sign-in',
-     [('jadpo-cli', 'provider_sign_in'), ('jadpo-cli', 'dev_provider_sign_in')], []),
+     [('jadpo-cli', 'provider_sign_in'), ('jadpo-cli', 'dev_provider_sign_in'), ('jadpo-cli', 'oauth_provider')], []),
     # Every standard operation's SQL form gives what the runtime gives
     # on the same inputs (area 19, "SQL forms"; chunk 5.6).
     ('live PostgreSQL: SQL forms', [('jadpo-cli', 'sql_forms')], ['--nocapture']),

@@ -858,9 +858,7 @@ impl TokenRefusal {
 // --- the operations code calls ----------------------------------------------------
 
 /// The identity plan's OAuth provider, and the plan.
-fn provider<'p>(
-    plan: Option<&'p IdentityPlan>,
-) -> Option<(&'p IdentityPlan, &'p OAuthProviderPlan)> {
+fn provider(plan: Option<&IdentityPlan>) -> Option<(&IdentityPlan, &OAuthProviderPlan)> {
     let plan = plan?;
     Some((plan, plan.oauth.as_ref()?))
 }
