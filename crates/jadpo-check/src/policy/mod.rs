@@ -3373,8 +3373,17 @@ pub fn linked_records<'db>(
     access(db, project).links(link.text(db))
 }
 
-/// The `when:` entries of the entity called `name`'s policy, each its
-/// condition, the condition as written and where it is written, with the
+/// One `when:` entry of a policy (chunk F6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantCondition {
+    pub condition: crate::data::queries::Condition,
+    /// The condition as written: `sharing == Sharing.household`.
+    pub test: String,
+    /// Where the entry is written.
+    pub at: Span,
+}
+
+/// The `when:` entries of the entity called `name`'s policy, with the
 /// file the policy is read from: read apart from the rest of the policy,
 /// so what checks them runs again only when one of them changes (chunk
 /// F6).
@@ -3383,7 +3392,7 @@ pub fn grant_conditions<'db>(
     db: &'db dyn Db,
     project: Project,
     name: Name<'db>,
-) -> Option<(String, Vec<(crate::data::queries::Condition, String, Span)>)> {
+) -> Option<(String, Vec<GrantCondition>)> {
     let read = policy_read(db, project, name).as_ref()?;
     let conditions = read
         .dependent
@@ -3391,7 +3400,11 @@ pub fn grant_conditions<'db>(
         .filter_map(|(_, grant, at)| match grant {
             Grant::When {
                 condition, test, ..
-            } => Some((condition.clone(), test.clone(), at.clone())),
+            } => Some(GrantCondition {
+                condition: condition.clone(),
+                test: test.clone(),
+                at: at.clone(),
+            }),
             _ => None,
         })
         .collect();

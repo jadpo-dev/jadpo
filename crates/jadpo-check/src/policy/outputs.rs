@@ -314,7 +314,12 @@ fn condition_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
         }
         let entity = &item.name;
         let mut reached = None;
-        for (condition, test, at) in conditions {
+        for super::GrantCondition {
+            condition,
+            test,
+            at,
+        } in conditions
+        {
             let reached = reached.get_or_insert_with(|| prover.read(entity));
             let mut fields = std::collections::BTreeSet::new();
             condition.fields(&mut fields);
