@@ -1250,15 +1250,25 @@ mod tests {
         assert!(elsewhere.accept().is_err(), "the redirect wasn't followed");
     }
 
+    /// A port nothing listens on, held for as long as the returned socket is
+    /// kept: bound but never told to listen, so a connection to it is refused
+    /// and no other process can be given the port meanwhile.
+    fn unlistened_port() -> (tokio::net::TcpSocket, u16) {
+        let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+        socket
+            .bind("127.0.0.1:0".parse().expect("an address"))
+            .expect("a port");
+        let port = socket.local_addr().expect("its address").port();
+        (socket, port)
+    }
+
     /// Nothing listening is a call that never left; a server that never
     /// answers is one that may have acted, and timed out.
     #[test]
     fn a_call_that_never_left_differs_from_one_never_answered() {
         let runtime = crate::Runtime::new().unwrap();
         let fetch = NativeFetch::new();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
+        let (_held, port) = unlistened_port();
         let refused = runtime.block_on(fetch.fetch(&request(format!("http://127.0.0.1:{port}"))));
         assert!(
             matches!(refused, Err(FetchError::NotSent(_))),

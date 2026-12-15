@@ -91,7 +91,7 @@ jadpo-host-native = { workspace = true, features = ["test-outbound"] }
 # in by a deployable and a Worker under test (chunk Q8).
 jadpo-drivers = { workspace = true, features = ["redis-testing"] }
 regex.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true
