@@ -146,6 +146,7 @@ pub(super) fn read(
         entity,
         out,
         total: false,
+        grant: false,
     };
     let sections = reader.sections(
         member.block(),
@@ -269,6 +270,31 @@ pub fn total_condition(
         entity: counted,
         out,
         total: true,
+        grant: false,
+    };
+    reader.condition(expr)
+}
+
+/// A grant's `when:` (area 9, "A grant that holds only while the record
+/// says so"; chunk F6): a condition on `entity`'s own fields, written as a
+/// lifecycle's `visible:` is, so it joins every statement's `WHERE` with
+/// the grant it narrows. What it can't test is
+/// `policy.grant_condition_invalid`.
+pub fn grant_condition(
+    lookup: &dyn TypeView,
+    path: &str,
+    entity: &EntityModel,
+    expr: &Expr,
+    out: &mut Vec<Diagnostic>,
+) -> Option<Condition> {
+    let mut reader = Reader {
+        lookup,
+        settings: &|_| None,
+        path,
+        entity,
+        out,
+        total: false,
+        grant: true,
     };
     reader.condition(expr)
 }
@@ -284,6 +310,10 @@ struct Reader<'a, 'o> {
     /// keeps"; chunk Q17): about the counted record, whose fields it names
     /// with its entity, `Cheer.loud`, since it is written on another.
     total: bool,
+    /// Whether it reads a grant's `when:` (area 9, "A grant that holds
+    /// only while the record says so"; chunk F6): written as `visible:` is,
+    /// and refused as `policy.grant_condition_invalid`.
+    grant: bool,
 }
 
 impl<'a> Reader<'a, '_> {
@@ -295,8 +325,30 @@ impl<'a> Reader<'a, '_> {
     fn noun(&self) -> &'static str {
         if self.total {
             "A total's condition"
+        } else if self.grant {
+            "A grant's `when:`"
         } else {
             "A lifecycle condition"
+        }
+    }
+
+    /// The rule a condition it can't use is reported under.
+    fn condition_rule(&self) -> &'static jadpo_diag::Rule {
+        if self.grant {
+            &rule::POLICY_GRANT_CONDITION_INVALID
+        } else {
+            &rule::DATA_LIFECYCLE_CONDITION
+        }
+    }
+
+    /// What reads its condition, as a headline names it: "a lifecycle".
+    fn reader_name(&self) -> &'static str {
+        if self.total {
+            "a total"
+        } else if self.grant {
+            "a grant"
+        } else {
+            "a lifecycle"
         }
     }
 
@@ -436,7 +488,7 @@ impl<'a> Reader<'a, '_> {
                         let Some(compare) = compare_of(token) else {
                             self.unsupported(
                                 &expr,
-                                format!("`{token}` isn't one of {} operators: it compares a field with `==`, `!=`, `<`, `<=`, `>` or `>=`, and joins comparisons with `and` and `or`.", if self.total { "a total's condition's" } else { "a lifecycle condition's" }),
+                                format!("`{token}` isn't one of {} operators: it compares a field with `==`, `!=`, `<`, `<=`, `>` or `>=`, and joins comparisons with `and` and `or`.", if self.total { "a total's condition's" } else if self.grant { "a grant condition's" } else { "a lifecycle condition's" }),
                                 "Compare a field with `==`, `!=`, `<`, `<=`, `>` or `>=`".to_string(),
                             );
                             return None;
@@ -570,14 +622,21 @@ impl<'a> Reader<'a, '_> {
                 let span = self.span(&lhs);
                 let found = entity.fields.iter().find(|f| f.name == field);
                 let problem = Diagnostic::new(
-                    &rule::DATA_LIFECYCLE_CONDITION,
+                    self.condition_rule(),
                     format!("`{}.{field}` names its own entity", entity.name),
                 )
                 .at(span.clone(), "written as a query writes it")
-                .reason(format!(
-                    "A lifecycle's conditions are about the record they are written in, so they name its fields bare: `{field}`, not `{}.{field}`.",
-                    entity.name
-                ));
+                .reason(if self.grant {
+                    format!(
+                        "A grant's `when:` is about the record it is written on, so it names its fields bare: `{field}`, not `{}.{field}`.",
+                        entity.name
+                    )
+                } else {
+                    format!(
+                        "A lifecycle's conditions are about the record they are written in, so they name its fields bare: `{field}`, not `{}.{field}`.",
+                        entity.name
+                    )
+                });
                 self.out.push(match found {
                     Some(_) => problem.next(format!("Write `{field}`")).edit(span, field),
                     None => problem.next(format!("Name a field of `{}`", entity.name)),
@@ -586,7 +645,12 @@ impl<'a> Reader<'a, '_> {
             }
             Some((first, rest)) if !rest.is_empty() => {
                 let head = tree::name_ref_text(&first).unwrap_or_default();
-                let reason = if starts_upper(&head) {
+                let reason = if self.grant {
+                    format!(
+                        "A grant's `when:` tests `{}`'s own fields, never a parameter, the caller or another record, so it joins every statement's `WHERE` beside the grant it narrows. Whoever may read another record is let in by naming that record's grant: `<Entity>.read(<reference>)`.",
+                        entity.name
+                    )
+                } else if starts_upper(&head) {
                     format!(
                         "{} can't mention other records: it tests `{}`'s own fields, so it can become part of every statement's `WHERE` and an index. Who may see another record is policy.",
                         self.noun(),
@@ -652,7 +716,11 @@ impl<'a> Reader<'a, '_> {
         let near = nearest(name, names.iter().copied());
         let listed: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
         let problem = Diagnostic::new(
-            &rule::DATA_LIFECYCLE_UNKNOWN_FIELD,
+            if self.grant {
+                &rule::POLICY_GRANT_CONDITION_INVALID
+            } else {
+                &rule::DATA_LIFECYCLE_UNKNOWN_FIELD
+            },
             format!("`{}` has no field `{name}`", entity.name),
         )
         .at(span.clone(), "not declared")
@@ -660,11 +728,15 @@ impl<'a> Reader<'a, '_> {
             "{} names the fields of the record {}, and `{}`'s fields are {}.{}",
             if self.total {
                 "A total's condition"
+            } else if self.grant {
+                "A grant's `when:`"
             } else {
                 "A lifecycle"
             },
             if self.total {
                 "it counts"
+            } else if self.grant {
+                "it is written on, and nothing else: no parameter, no caller and no other record"
             } else {
                 "it is written in"
             },
@@ -686,10 +758,10 @@ impl<'a> Reader<'a, '_> {
         let written = shown(expr.syntax());
         self.out.push(
             Diagnostic::new(
-                &rule::DATA_LIFECYCLE_CONDITION,
+                self.condition_rule(),
                 format!(
                     "`{written}` isn't a condition {} can use",
-                    if self.total { "a total" } else { "a lifecycle" }
+                    self.reader_name()
                 ),
             )
             .at(self.span(expr), "not a test of the record's own fields")
@@ -734,7 +806,7 @@ impl<'a> Reader<'a, '_> {
                 )
             } else {
                 (
-                    &rule::DATA_LIFECYCLE_CONDITION,
+                    self.condition_rule(),
                     "compared as JSON",
                     "a lifecycle's condition tests it only for `none`, which is the column's `NULL`: the condition is written into its partial index as SQL text, and only the codec writes JSON",
                 )
@@ -763,7 +835,7 @@ impl<'a> Reader<'a, '_> {
         if !set && field.compound.is_some() && !matches!(constant, Const::None) {
             self.out.push(
                 Diagnostic::new(
-                    &rule::DATA_LIFECYCLE_CONDITION,
+                    self.condition_rule(),
                     format!("`{}` is stored in several columns", field.name),
                 )
                 .at(self.span(&expr), "compared in several columns")
@@ -890,6 +962,8 @@ impl<'a> Reader<'a, '_> {
                     shown(expr.syntax()),
                     if self.total {
                         "a total's condition"
+                    } else if self.grant {
+                        "a grant's `when:`"
                     } else {
                         "a lifecycle condition"
                     }
@@ -904,7 +978,7 @@ impl<'a> Reader<'a, '_> {
         let rule = if set {
             &rule::DATA_LIFECYCLE_VALUE
         } else {
-            &rule::DATA_LIFECYCLE_CONDITION
+            self.condition_rule()
         };
         let next = if set {
             format!("Use {fixed}")

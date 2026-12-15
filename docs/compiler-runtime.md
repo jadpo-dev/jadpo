@@ -67,7 +67,7 @@ How it is built, so it stays honest:
 
 | From | Needs in the graph |
 |---|---|
-| Area 9 policy | Grants per effect and field, the four kinds of "who", tenancy reach, OAuth scopes; compiled into each query's conditions |
+| Area 9 policy | Grants per effect and field, the kinds of "who", a grant's `when:` and another record's grant, tenancy reach, OAuth scopes; compiled into each query's conditions |
 | Area 5 data | Lifecycle conditions, cache entries and which writes invalidate them, stores per entity, system-table placement by the stores actions write |
 | Area 15 personal data | Marks, the person tree through references, erasure outcomes per reference and field, retention, unreachable-data errors |
 | Area 12 events | Emit, subscriber and schedule edges, trace propagation, `Access.system` |
@@ -1233,6 +1233,10 @@ and invalidation is where hand-rolled caches go wrong.
 | `entity_policy` (no positions) | entity | that entity's resolved policy changes; never for a comment |
 | `root_read`, `root_policy`, `memberships`, `access`, `policy_clean` | project | root `policy { }`, or any entity's policy or membership, changes; `root_policy` holds no positions |
 | `policy_problems`, `query_policy_problems` | file | a read of what the file declares, or the policy of an entity its queries read, changes |
+| `hop_problems` | entity | its policy, or the policy of an entity another record's grant of its names, changes |
+| `linking_fields` | link entity | any entity's policy changes (it reads `access`) |
+| `linked_records` | link entity | any entity's policy changes (it reads `access`); what reads it runs again only when its answer changes |
+| `grant_conditions` | entity | its policy's `when:` entries, or where they are written, change |
 | `acts_of` | action, by name | the `body_facts` of its declarations change |
 | `reach_problems` | file | its route groups, the `acts_of` of an action they reach, or the policy of an entity they reach, changes |
 | `flow_summary` (what flows to its result and its outputs, by parameter; no positions) | callable | its typed body, a callee's summary, or the policy of an entity it reaches, changes; calls that go round are a cycle, solved by fixpoint iteration |
@@ -1284,6 +1288,29 @@ entity (it, its query and the action that creates it, whose signatures
 read its fields), the one body that writes it, its write rules and the
 schema; a body edit in an action that writes rechecks its own file; a new
 file nothing reads is the only one checked. The test asserts the counts.
+
+**Readers chosen per record (chunk F6).** A grant entry is one of
+`jadpo_check::policy::Grant`'s kinds, two of them depending on the record
+beyond who the caller is: `Grant::When` wraps an entry with the condition
+its `when:` reads, through the lifecycle's condition reader in grant mode,
+and `Grant::Through` names another entity's effect and the `Hop` to it, a
+reference the record holds or a link entity's two references. Resolving
+an entry never reads another entity's policy, so two entities naming each
+other's grants don't read in a circle; `hop_problems` reads the far policy
+after, for `policy.grant_chained`. The fields a `when:` tests and a hop's
+reference are fixed as a user field is, with a reason of their own
+(`EntityPolicy::decides`), and a link entity's references through
+`linking_fields`. The proofs keep a `when:` with its grant, so it proves
+what the grant proves on that record and only who the caller is on any
+other (`proof::caller_facts`); following a hop's reference proves the far
+record's own list (`Fact::Passed`), and a link's record reached that way
+proves the record it links. Route and background checks read the far
+list through the hop (`Policies::reaching`). `jadpo-plan` writes a
+`when:` as its condition beside the grant, over a row of the new values on
+a create, and a hop as an `EXISTS` of the far record with its `visible:`
+and grants inside and no second tenancy test (`jadpo_sql::policy::when`,
+`of_new`, `record_where`); a new link record's statement also tests the
+caller's `update` on the record it links (`Planner::links_updated`).
 
 **Policy, routes and flow by name.** Areas 7 to 9's checks
 read what they need the same way. What a body does past its own values
