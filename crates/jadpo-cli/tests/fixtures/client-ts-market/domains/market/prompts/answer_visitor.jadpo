@@ -1,0 +1,6 @@
+/// Answers a visitor's question about the hall.
+type AnswerVisitor = Prompt {
+    question: Text {
+        max_length: 500
+    }
+}

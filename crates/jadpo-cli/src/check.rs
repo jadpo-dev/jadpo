@@ -107,6 +107,13 @@ fn across_apps(checked: &mut Checked) {
         .diagnostics
         .iter()
         .all(|d| d.rule.id.starts_with("acceptance."));
+    // The TypeScript clients made from this app (area 7, "A TypeScript
+    // client"): one edited by hand at once, one behind once the app checks.
+    let (edited, stale) = crate::client_ts::in_repository(loaded, clean);
+    checked.diagnostics.extend(edited);
+    checked
+        .out_of_date
+        .extend(stale.into_iter().map(crate::app_changes::OutOfDate::client));
     if !clean {
         return;
     }

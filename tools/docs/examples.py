@@ -80,7 +80,10 @@ def needs_postgres(project: Path) -> bool:
 
 
 def source_files(project: Path) -> list[Path]:
-    return sorted(p for p in project.rglob('*') if p.is_file() and 'build' not in p.relative_to(project).parts)
+    """A project's files, leaving out what is built or installed: `build/`,
+    and the golden todo web client's `node_modules/` and `dist/`."""
+    return sorted(p for p in project.rglob('*')
+                  if p.is_file() and not {'build', 'node_modules', 'dist'} & set(p.relative_to(project).parts))
 
 
 # `jadpo test`'s refusal when the server's pgvector is older than a

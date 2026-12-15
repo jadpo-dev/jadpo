@@ -1,0 +1,9 @@
+use market/types { PitchFee }
+
+type PriceTooLow = Failure {
+    kind: FailureKind.invalid_value
+    message: "The price is below the hall's floor."
+    client: {
+        floor: PitchFee
+    }
+}

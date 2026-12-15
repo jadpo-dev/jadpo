@@ -1,0 +1,12 @@
+use market/entities { Stall }
+use market/types { ListStalls, StallView }
+
+/// Stalls, by name.
+query stalls_page(input: ListStalls) -> Page<StallView> {
+    from: Stall
+    order: [Stall.name asc, Stall.id asc]
+    page: {
+        size: input.page_size
+        after: input.after
+    }
+}

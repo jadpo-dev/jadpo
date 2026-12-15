@@ -1,0 +1,22 @@
+use market/types { StallName, PitchFee, Stock, StallKind }
+
+/// A stall in the hall.
+entity Stall {
+    id: Uuid
+    name: StallName
+    /// What a pitch costs a day.
+    price: PitchFee
+    stock: Stock
+    kind: StallKind
+    sheet: File? {
+        store: sheets
+        max_size: 5mb
+        types: [FileType.csv]
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}

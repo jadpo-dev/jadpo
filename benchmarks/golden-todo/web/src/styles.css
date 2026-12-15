@@ -1,0 +1,223 @@
+:root {
+  --ink: #1d2327;
+  --ink-quiet: #59636b;
+  --paper: #fbfaf7;
+  --line: #dedbd3;
+  --accent: #1f5f8b;
+  --accent-ink: #ffffff;
+  --problem: #a3261d;
+  --radius: 8px;
+  color: var(--ink);
+  background: var(--paper);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  accent-color: var(--accent);
+}
+
+::selection {
+  background: #cfe1ee;
+  color: var(--ink);
+}
+
+body {
+  margin: 0;
+}
+
+.page {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 3rem 1.25rem 4rem;
+}
+
+h1 {
+  font-size: 1.75rem;
+  letter-spacing: -0.02em;
+  margin: 0 0 1.5rem;
+}
+
+.top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+label {
+  font-weight: 600;
+}
+
+input:not([type="checkbox"]):not([type="radio"]) {
+  font: inherit;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #ffffff;
+  color: var(--ink);
+}
+
+button {
+  font: inherit;
+  font-weight: 600;
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--accent-ink);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #184d72;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button.quiet {
+  background: transparent;
+  color: var(--accent);
+  padding: 0.25rem 0.5rem;
+}
+
+button.quiet:hover:not(:disabled) {
+  background: #e8eff4;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.9em;
+}
+
+.sign-in {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 24rem;
+}
+
+.sign-in button {
+  justify-self: start;
+  margin-top: 0.5rem;
+}
+
+.hint,
+.quiet-text {
+  color: var(--ink-quiet);
+  margin: 0;
+}
+
+.add {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  grid-template-areas:
+    "title-label due-label ."
+    "title due add";
+  gap: 0.25rem 0.75rem;
+  align-items: end;
+  margin-bottom: 1.5rem;
+}
+
+.add label[for="title"] {
+  grid-area: title-label;
+}
+
+.add label[for="due"] {
+  grid-area: due-label;
+}
+
+.add #title {
+  grid-area: title;
+}
+
+.add #due {
+  grid-area: due;
+}
+
+.add button {
+  grid-area: add;
+}
+
+.filter {
+  display: flex;
+  gap: 1rem;
+  border: 0;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+.filter legend {
+  float: left;
+  font-weight: 600;
+  margin-right: 0.5rem;
+}
+
+.filter label {
+  font-weight: 400;
+  display: flex;
+  gap: 0.375rem;
+  align-items: center;
+}
+
+.problem {
+  color: var(--problem);
+  margin: 0 0 1rem;
+}
+
+.todos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.todos li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.todos li label {
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+  flex: 1;
+  font-weight: 400;
+}
+
+.todos li.done .title {
+  color: var(--ink-quiet);
+  text-decoration: line-through;
+}
+
+.todos time {
+  color: var(--ink-quiet);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.875rem;
+}
+
+.more {
+  margin-top: 1rem;
+}
+
+@media (max-width: 32rem) {
+  .add {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "title-label"
+      "title"
+      "due-label"
+      "due"
+      "add";
+  }
+
+  .add button {
+    justify-self: start;
+    margin-top: 0.5rem;
+  }
+}

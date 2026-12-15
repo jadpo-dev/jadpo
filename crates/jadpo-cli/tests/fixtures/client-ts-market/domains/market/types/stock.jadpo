@@ -1,0 +1,5 @@
+/// How many items a stall holds, which can pass what JavaScript counts exactly.
+type Stock = Int {
+    min: 0
+    max: 90000000000000000
+}

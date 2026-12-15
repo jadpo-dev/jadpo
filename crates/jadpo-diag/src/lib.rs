@@ -211,6 +211,8 @@ rules! {
         "A `jadpo check` command names a path that isn't there or isn't a `.jadpo` file, or a `--before` git doesn't know";
     CLI_CI_ARGUMENTS: "cli.ci_arguments", area 14, Error, Agent,
         "A `jadpo ci` command names an action other than `init`, or `init` names no host or one it doesn't write for";
+    CLI_CLIENT_ARGUMENTS: "cli.client_arguments", area 14, Error, Agent,
+        "A `jadpo client` command names no language or one it doesn't write, no app or API to read, or no `--out` folder, or one holding files no client wrote";
     CLI_COMPLETIONS_ARGUMENTS: "cli.completions_arguments", area 14, Error, Agent,
         "A `jadpo completions` command names no shell, or one Jadpo writes no completions for";
     CLI_CONFIG_ARGUMENTS: "cli.config_arguments", area 14, Error, Agent,
@@ -337,6 +339,8 @@ rules! {
         "A `jadpo watch` command's `--timeout` passed before `jadpo dev` ran what it watches as often as it waited for";
     CLI_WHY_ARGUMENTS: "cli.why_arguments", area 14, Error, Agent,
         "A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, a production log that doesn't hold the request, or more than one thing";
+    CLIENT_EDITED: "client.edited", area 7, Error, Agent,
+        "A file of a TypeScript client that `jadpo client ts` writes was changed by hand, or is missing";
     CONFIGURATION_BINDING_EMPTY: "configuration.binding_empty", area 10, Error, Agent,
         "A setting's `binding:` names no environment variable";
     CONFIGURATION_BINDING_INVALID: "configuration.binding_invalid", area 10, Error, Agent,

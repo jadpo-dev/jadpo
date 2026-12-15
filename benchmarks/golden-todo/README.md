@@ -19,7 +19,15 @@ The other documents here:
 3. [`typescript-baseline.md`](typescript-baseline.md): the equivalent
    TypeScript stack, in [`typescript/`](typescript/README.md), that the
    benchmarks and chunk 10.2's agent comparison measure against.
-4. [`REVIEW.md`](REVIEW.md): the contract's review log. The contract has
+4. [`web/`](web/): a React web client written against the client
+   `jadpo client ts . --out web/src/api` writes (area 7, "A TypeScript
+   client"), signed in with a token from `jadpo dev token <user-id>`. Its test,
+   `web/test/client.test.mjs`, runs on Node and on Bun against the app
+   under `jadpo dev` (`crates/jadpo-cli/tests/client_ts.rs`), and the gate
+   checks its types and builds it (`benchmarks/harness/check_web_client.py`).
+   Run it with `jadpo dev` in this folder and `npm run dev` in `web/`,
+   whose Vite server sends `/api` to the app.
+5. [`REVIEW.md`](REVIEW.md): the contract's review log. The contract has
    not had an independent freeze; until it has, review may correct an
    ambiguity once, and afterwards a change needs a new contract version
    and its reason. A case may be classified `unsupported`, `cannot prove`

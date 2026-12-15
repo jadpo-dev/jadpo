@@ -1460,6 +1460,7 @@ leaves for a person or an agent to settle.
 | Command | Does |
 |---|---|
 | `jadpo api update` | Rewrites the committed record of each public API |
+| `jadpo client ts <folder \| address> --out <folder>` | Writes a TypeScript client of an app's API, for a frontend to commit |
 | `jadpo records` | Lists every committed record and flags any out of date |
 | `jadpo acceptance new` | Drafts a person's acceptance of the changes that need one |
 | `jadpo approval` | Writes the report a reviewer reads: what a change does, decisions first |
@@ -1480,6 +1481,39 @@ OpenAPI version is a hash of it.
 outside CI, and fails on it with `CI` set (`record.out_of_date`); it fails
 everywhere on one edited by hand (`record.edited`). A record under its
 old name, `api/<api>.api`, is removed.
+
+### `jadpo client`
+
+`jadpo client ts <folder | address> --out <folder>` writes a TypeScript
+client of one app's API into the `--out` folder, for a frontend to commit
+([A TypeScript client](07-http.md#a-typescript-client)). It finds the API
+as `jadpo package add` does: from the app's folder, the OpenAPI document
+`jadpo check` would write, or from an address, the document its API serves.
+`--api <name>` picks one of a folder's APIs.
+
+```text
+$ jadpo client ts ../todo-api --out src/api
+Wrote the TypeScript client to src/api
+    from      ../../../todo-api
+    api       main
+    contract  d7acd63e4a6a
+    wording   en_gb
+
+client written: 8 routes, 6 files
+```
+
+It writes `package.json`, `index.js` and `index.d.ts`, `runtime.js` and
+`runtime.d.ts`, `failures/<locale>.json`, and `jadpo-client.json`, which
+records the source, the API, its contract and each file's digest. Running
+it again writes every file afresh and removes any it no longer writes. A
+folder holding files no client wrote, a language other than `ts`, or a
+missing app or `--out` is `cli.client_arguments`. It isn't part of
+`jadpo build`, since the client belongs to the frontend.
+
+`jadpo check` in the API's app finds every client in the same repository
+written from it. One whose API has changed since is an alert naming the
+command that writes it again; one with a file changed by hand or missing
+is `client.edited`, as a record edited by hand is `record.edited`.
 
 ### `jadpo records`
 
@@ -3280,7 +3314,7 @@ build/
   diagnostics/errors.json     the error catalogue: every error the last check found
   inventory/                  routes.json and callables.json
   audit/                      failures, entities, transactions, configuration and policy, as .json
-  openapi/openapi.json
+  openapi/                    <api>.json, each API's OpenAPI document, and <api>.failures.<locale>.json beside it
   monitoring/
     prometheus.yaml           alerting rules for each threshold judged across requests, and each disk floor
     openslo.yaml              an OpenSLO objective for each percentile and server-failure limit
@@ -4939,6 +4973,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `acceptance.missing` | `check`, `build` | A change could break someone else or widen who can do what, and no acceptance this change adds says a person agreed to it |
 | `acceptance.no_reason` | `check`, `build` | An acceptance this change adds has no `///` line above `acceptance` saying why a person accepted the changes it lists |
 | `acceptance.unmatched` | `check`, `build` | Acceptance lists a change this change doesn't make |
+| `client.edited` | `check` | A file of a TypeScript client that `jadpo client ts` writes was changed by hand, or is missing |
 | `conform.failed` | `package conform`, `test` | A package's answers to `jadpo package conform` don't fit the capability it fills, or the suite couldn't run |
 | `conform.refused` | `package conform`, `test` | The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, `search`, `publishing` or `bot_check`, which have no live run |
 | `protocol.mismatch` | `package protocol` | A registry's OpenAPI document differs from the registry protocol |
@@ -5102,6 +5137,7 @@ other commands replace.
 | `cli.calls_arguments` | `calls` | A `jadpo calls` command names an action it doesn't have, a call the log doesn't hold, or an answer without its operation |
 | `cli.check_arguments` | `check` | A `jadpo check` command names a path that isn't there or isn't a `.jadpo` file, or a `--before` git doesn't know |
 | `cli.ci_arguments` | `ci` | A `jadpo ci` command names an action other than `init`, or `init` names no host or one it doesn't write for |
+| `cli.client_arguments` | `client` | A `jadpo client` command names no language or one it doesn't write, no app or API to read, or no `--out` folder, or one holding files no client wrote |
 | `cli.completions_arguments` | `completions` | A `jadpo completions` command names no shell, or one Jadpo writes no completions for |
 | `cli.config_arguments` | `config` | A `jadpo config` command names no action, an action it doesn't have, a setting `config.jadpo` doesn't declare, or a program `config push` can't store values for |
 | `cli.config_generate_refused` | `config` | A new key would be written where a person could read it, by `jadpo config generate`, or `--generate` would replace a key already set |
