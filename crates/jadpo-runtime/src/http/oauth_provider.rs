@@ -583,7 +583,7 @@ impl<'a> Site<'a> {
             user: *user,
             method: method.clone(),
             strength: strength.clone(),
-            approved: asked.clone(),
+            granted: asked.clone(),
         };
         let database = ctx
             .host()
@@ -679,17 +679,17 @@ impl<'a> Site<'a> {
             self.replayed(ctx, &kept).await?;
             return Err(TokenRefusal::Grant);
         };
-        let approved = super::identity::scope_tokens(scopes);
+        let granted = super::identity::scope_tokens(scopes);
         // Fewer scopes may be asked for, never another (RFC 6749 §6).
         let asked = match one("scope") {
-            None => approved.clone(),
+            None => granted.clone(),
             Some(scope) => {
                 let asked: Vec<String> = super::identity::scope_tokens(&scope);
-                if asked.is_empty() || asked.iter().any(|token| !approved.contains(token)) {
+                if asked.is_empty() || asked.iter().any(|token| !granted.contains(token)) {
                     let _ = transaction.rollback().await;
                     return Err(TokenRefusal::Scope);
                 }
-                approved
+                granted
                     .iter()
                     .filter(|token| asked.contains(token))
                     .cloned()
@@ -702,7 +702,7 @@ impl<'a> Site<'a> {
             user: *user,
             method: method.clone(),
             strength: strength.clone(),
-            approved,
+            granted,
         };
         let issued = issuing.issue(ctx, transaction.as_mut(), &asked).await;
         let (access, refresh) = finish(ctx, &self.plan.store, transaction, issued).await?;
@@ -985,7 +985,7 @@ struct Issuing {
     strength: SqlValue,
     /// Every scope-token the person approved, `openid` among them when
     /// asked for: what each refresh token keeps.
-    approved: Vec<String>,
+    granted: Vec<String>,
 }
 
 impl Issuing {
@@ -1034,7 +1034,7 @@ impl Issuing {
                     SqlValue::Uuid(self.client),
                     SqlValue::Uuid(self.user),
                     SqlValue::Text(verifier(&refresh)),
-                    SqlValue::Text(self.approved.join(" ")),
+                    SqlValue::Text(self.granted.join(" ")),
                     self.method.clone(),
                     self.strength.clone(),
                     SqlValue::Uuid(access_id),
@@ -1238,7 +1238,7 @@ impl TokenRefusal {
             TokenRefusal::Scope => (
                 400,
                 "invalid_scope",
-                "A refresh can ask only for scopes the person approved.",
+                "A refresh can ask only for scopes the person allowed.",
             ),
             TokenRefusal::OtherClient => (
                 400,
