@@ -306,21 +306,15 @@ fn condition_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
             continue;
         }
         let name = Name::new(db, item.name.clone());
-        let Some(read) = super::policy_read(db, project, name) else {
+        let Some((path, conditions)) = super::grant_conditions(db, project, name) else {
             continue;
         };
-        if read.path != *file.path(db) {
+        if path != file.path(db) {
             continue;
         }
         let entity = &item.name;
         let mut reached = None;
-        for (_, grant, at) in &read.dependent {
-            let super::Grant::When {
-                condition, test, ..
-            } = grant
-            else {
-                continue;
-            };
+        for (condition, test, at) in conditions {
             let reached = reached.get_or_insert_with(|| prover.read(entity));
             let mut fields = std::collections::BTreeSet::new();
             condition.fields(&mut fields);

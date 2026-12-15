@@ -3288,9 +3288,9 @@ impl<'db> Policies<'db> {
     }
 
     /// The records a new record of `link` joins to another's grant: see
-    /// [`Access::links`].
+    /// [`Access::links`], read by name ([`linked_records`]).
     pub fn links(&self, link: &str) -> Vec<(String, String)> {
-        access(self.db, self.project).links(link)
+        linked_records(self.db, self.project, Name::new(self.db, link.to_string())).clone()
     }
 
     /// See [`Access::kept_in_tenant`].
@@ -3359,6 +3359,43 @@ pub fn linking_fields<'db>(db: &'db dyn Db, project: Project, link: Name<'db>) -
         }
     }
     out
+}
+
+/// [`Access::links`] for the link entity `link`, read by name: it reads
+/// every entity's policy, but a check asking it runs again only when its
+/// answer changes, not whenever any policy does (chunk F6).
+#[salsa::tracked(returns(ref))]
+pub fn linked_records<'db>(
+    db: &'db dyn Db,
+    project: Project,
+    link: Name<'db>,
+) -> Vec<(String, String)> {
+    access(db, project).links(link.text(db))
+}
+
+/// The `when:` entries of the entity called `name`'s policy, each its
+/// condition, the condition as written and where it is written, with the
+/// file the policy is read from: read apart from the rest of the policy,
+/// so what checks them runs again only when one of them changes (chunk
+/// F6).
+#[salsa::tracked(returns(ref))]
+pub fn grant_conditions<'db>(
+    db: &'db dyn Db,
+    project: Project,
+    name: Name<'db>,
+) -> Option<(String, Vec<(crate::data::queries::Condition, String, Span)>)> {
+    let read = policy_read(db, project, name).as_ref()?;
+    let conditions = read
+        .dependent
+        .iter()
+        .filter_map(|(_, grant, at)| match grant {
+            Grant::When {
+                condition, test, ..
+            } => Some((condition.clone(), test.clone(), at.clone())),
+            _ => None,
+        })
+        .collect();
+    Some((read.path.clone(), conditions))
 }
 
 /// Area 9's problems in one file: its entities' memberships and policies,

@@ -1218,6 +1218,8 @@ and invalidation is where hand-rolled caches go wrong.
 | `policy_problems`, `query_policy_problems` | file | a read of what the file declares, or the policy of an entity its queries read, changes |
 | `hop_problems` | entity | its policy, or the policy of an entity another record's grant of its names, changes |
 | `linking_fields` | link entity | any entity's policy changes (it reads `access`) |
+| `linked_records` | link entity | any entity's policy changes (it reads `access`); what reads it runs again only when its answer changes |
+| `grant_conditions` | entity | its policy's `when:` entries, or where they are written, change |
 | `acts_of` | action, by name | the `body_facts` of its declarations change |
 | `reach_problems` | file | its route groups, the `acts_of` of an action they reach, or the policy of an entity they reach, changes |
 | `flow_summary` (what flows to its result and its outputs, by parameter; no positions) | callable | its typed body, a callee's summary, or the policy of an entity it reaches, changes; calls that go round are a cycle, solved by fixpoint iteration |
