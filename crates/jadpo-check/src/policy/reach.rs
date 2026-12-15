@@ -325,6 +325,9 @@ pub(super) struct Reached {
     entity: String,
     effect: Effect,
     pub(super) grants: Vec<Grant>,
+    /// Who `grants` could ever let in: each whatever its `when:` says, and
+    /// another record's grant as that record's list (chunk F6).
+    pub(super) lets: Vec<Grant>,
     /// Whether the entity's records belong to a tenant.
     pub(super) tenant: bool,
     /// For a field whose own `policy:` narrows the record's: its name.
@@ -386,10 +389,12 @@ pub(super) fn reached(
         let tenant = access
             .entity(entity)
             .is_some_and(|policy| policy.tenancy.is_some());
+        let lets = access.reaching(&grants);
         out.push(Reached {
             entity: entity.to_string(),
             effect,
             grants,
+            lets,
             tenant,
             field: None,
             may: false,
@@ -437,6 +442,21 @@ pub(super) fn reached(
                         _ => (own(entity, *effect), None),
                     };
                     push(entity, *effect, grants, line, Some(&current), &mut out);
+                    // A new link record needs `update` on the record it
+                    // links, whoever's line it is written under (chunk F6).
+                    if *effect == Effect::Create {
+                        for (linked, _) in access.links(entity) {
+                            let grants = own(&linked, Effect::Update);
+                            push(
+                                &linked,
+                                Effect::Update,
+                                grants,
+                                None,
+                                Some(&current),
+                                &mut out,
+                            );
+                        }
+                    }
                 }
                 // A slot's asker needs either grant, as one list.
                 Act::Uploads(entity) => {
@@ -488,6 +508,7 @@ pub(super) fn reached(
                                 entity: entity.clone(),
                                 effect: *effect,
                                 grants: grants.to_vec(),
+                                lets: access.reaching(grants),
                                 tenant: false,
                                 field: Some(field.clone()),
                                 may,
@@ -535,6 +556,7 @@ fn generated_reach(
         vec![Reached {
             entity,
             effect,
+            lets: access.reaching(&grants),
             grants,
             tenant,
             field: None,
@@ -723,7 +745,7 @@ pub fn reach_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
             };
             let mut carried_problem = None;
             for reach in reached.iter().filter(|reach| reach.field.is_none()) {
-                if let Some(needs) = uncarried(&reach.grants) {
+                if let Some(needs) = uncarried(&reach.lets) {
                     carried_problem = Some(
                         Diagnostic::new(
                             &rule::POLICY_EFFECT_UNGRANTED,
@@ -804,7 +826,7 @@ pub fn reach_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
                 continue;
             }
             for reach in &reached {
-                let real = reach.grants.iter().any(|g| !matches!(g, Grant::System));
+                let real = reach.lets.iter().any(|g| !matches!(g, Grant::System));
                 if !real && let Some(field) = &reach.field {
                     let server_only = access
                         .entity(&reach.entity)
@@ -890,8 +912,8 @@ pub fn reach_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
                     );
                     break;
                 }
-                if anyone && (reach.tenant || !reach.grants.contains(&Grant::Public)) {
-                    let why = if reach.tenant && reach.grants.contains(&Grant::Public) {
+                if anyone && (reach.tenant || !reach.lets.contains(&Grant::Public)) {
+                    let why = if reach.tenant && reach.lets.contains(&Grant::Public) {
                         format!(
                             "`{}`'s records belong to a tenant, and every grant on them, `Access.public` included, applies only within the tenants where the caller has a membership",
                             reach.entity
@@ -1065,16 +1087,16 @@ fn system_refused_reached(
 ) -> Option<SystemRefused> {
     let (reached, _) = reached(db, project, access, run, query);
     reached.into_iter().find_map(|reach| {
-        if reach.grants.contains(&Grant::System) {
+        if reach.lets.contains(&Grant::System) {
             return None;
         }
-        if reach.grants.contains(&Grant::Public) {
+        if reach.lets.contains(&Grant::Public) {
             return Some(SystemRefused::PublicEntity {
                 entity: reach.entity,
                 effect: reach.effect,
             });
         }
-        Some(match (reach.grants.is_empty(), reach.field, reach.line) {
+        Some(match (reach.lets.is_empty(), reach.field, reach.line) {
             (true, Some(field), _) => SystemRefused::UngrantedField {
                 entity: reach.entity,
                 field,

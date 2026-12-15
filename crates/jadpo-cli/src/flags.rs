@@ -25,7 +25,7 @@ use jadpo_diag::{Diagnostic, rule};
 use jadpo_runtime::flags::{Changed, Given, Stored};
 use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Symbol, Table};
 
-use crate::database::Address;
+use crate::migrate::Where;
 use crate::run::{Call, Reply, quoted};
 
 /// What `jadpo flags` does besides listing.
@@ -232,9 +232,11 @@ impl Project {
         })
     }
 
-    fn address(&self, call: &Call) -> Result<(String, Address), Reply> {
+    /// The flags' database: `(store, url)`, a D1 store's its local D1
+    /// (chunk Q20d).
+    fn address(&self, call: &Call) -> Result<(String, Where), Reply> {
         let store = self.database()?;
-        match crate::schedules::url_of(call, &self.root, &self.loaded, &store) {
+        match crate::schedules::where_of(call, &self.root, &self.loaded, &store) {
             Ok(Some(url)) => Ok((store, url)),
             Ok(None) => Err(Reply::failed(arguments(
                 format!("`jadpo flags` needs the address of the database `{store}`"),
@@ -248,7 +250,7 @@ impl Project {
 
 fn with_database<T>(
     store: &str,
-    url: &Address,
+    url: &Where,
     work: impl for<'d> FnOnce(
         &'d dyn jadpo_runtime::Database,
     )
@@ -264,11 +266,12 @@ fn with_database<T>(
     };
     let runtime = jadpo_host_native::Runtime::new()
         .map_err(|error| failed(jadpo_runtime::StoreError::Fault(error.to_string())))?;
-    let database = url.open().map_err(failed)?;
-    runtime.block_on(work(&database)).map_err(failed)
+    url.with(store, |database| runtime.block_on(work(database)))
+        .and_then(|done| done)
+        .map_err(failed)
 }
 
-fn read(store: &str, url: &Address) -> Result<Vec<Stored>, Reply> {
+fn read(store: &str, url: &Where) -> Result<Vec<Stored>, Reply> {
     with_database(store, url, |database| {
         Box::pin(async move { jadpo_runtime::flags::stored(database).await })
     })
@@ -595,10 +598,7 @@ fn list(call: &Call, project: &Project) -> Reply {
     if !ready.is_empty() {
         facts.push(Fact::plain(format!("{} ready to remove", ready.len())));
     }
-    facts.push(Fact::plain(format!(
-        "{store}  {}",
-        crate::seed::shown_address(&url.url)
-    )));
+    facts.push(Fact::plain(format!("{store}  {}", url.shown())));
     screen.push(Block::summary(
         Outcome::Success,
         crate::schedules::plural(project.flags.len() as u64, "flag", "flags"),
@@ -810,7 +810,7 @@ fn reset(call: &Call, project: &Project, flag: &Flag) -> Reply {
 fn change(
     call: &Call,
     flag: &Flag,
-    (store, url): (&str, &Address),
+    (store, url): (&str, &Where),
     action: &'static str,
     next: impl FnOnce(Option<&Given>) -> Option<Given>,
 ) -> Reply {

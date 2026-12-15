@@ -1594,8 +1594,9 @@ fn change_groups(
 /// Where `apply` and `status` find a store's database: a PostgreSQL
 /// database at its address, or a D1 store's on this machine, workerd's
 /// local D1 kept under `.jadpo/d1/`, where `jadpo dev` and `jadpo test`
-/// run it too (chunk Q20).
-enum Where {
+/// run it too (chunk Q20), and `jadpo deliveries` reads it (chunk Q20d).
+#[derive(Clone)]
+pub(crate) enum Where {
     Postgres(Address),
     LocalD1 {
         folder: PathBuf,
@@ -1615,7 +1616,7 @@ enum Where {
 
 impl Where {
     /// Runs `work` on store `store`'s database.
-    fn with<T>(
+    pub(crate) fn with<T>(
         &self,
         store: &str,
         work: impl FnOnce(&dyn jadpo_runtime::Database) -> T,
@@ -1652,6 +1653,16 @@ impl Where {
         match self {
             Where::Cloudflare { .. } => format!("`{store}` on Cloudflare"),
             _ => format!("`{store}`"),
+        }
+    }
+
+    /// Where the database is, as a screen shows it: a PostgreSQL
+    /// address without its password, or which D1.
+    pub(crate) fn shown(&self) -> String {
+        match self {
+            Where::Postgres(address) => crate::seed::shown_address(&address.url),
+            Where::LocalD1 { .. } => "local D1".to_string(),
+            Where::Cloudflare { .. } => "D1 on Cloudflare".to_string(),
         }
     }
 }
@@ -1768,7 +1779,7 @@ fn cloudflare(
 }
 
 /// The local D1 database of store `store`, when it is kept in D1.
-fn local_d1(loaded: &Loaded, store: &str) -> Option<Where> {
+pub(crate) fn local_d1(loaded: &Loaded, store: &str) -> Option<Where> {
     let schema = jadpo_check::data::schema(&loaded.db, loaded.project);
     let held = schema
         .stores
@@ -1930,11 +1941,16 @@ fn apply(call: &Call) -> Reply {
     // 5.6b2): the latest migration's, checked, which needs a project that
     // checks without errors. Whether one has rows to fill is known only
     // as it runs, so code errors stop it only then.
+    // On D1 such a backfill is a fill of the migration's one batch
+    // (chunk Q20d).
     let in_jadpo = migrations.iter().any(|migration| {
-        migration
-            .steps()
-            .iter()
-            .any(|step| matches!(step, jadpo_std::Step::Batches(b) if b.how == jadpo_std::IN_JADPO))
+        migration.steps().iter().any(|step| match step {
+            jadpo_std::Step::Batches(b) => b.how == jadpo_std::IN_JADPO,
+            jadpo_std::Step::Mixed(parts) => parts
+                .iter()
+                .any(|part| matches!(part, jadpo_std::migration::Part::Fill(_))),
+            jadpo_std::Step::Once(_) => false,
+        })
     });
     let (prepared, code_errors) = match in_jadpo
         .then(|| jadpo_interp::Prepared::with_backfills(&loaded.db, loaded.project))

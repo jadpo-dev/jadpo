@@ -176,6 +176,96 @@ error: `InvoiceTransfer` refers to `Company` twice
 check failed: 1 error, 1 file
 ```
 
+A link entity is read the same way. `ShoppingList.read(ListEntry.item_id)`
+follows a `ListEntry` from an item to one list, so a `ListEntry` with two
+references to `ShoppingList` doesn't say which list's readers may read the
+item:
+
+```jadpo check project=e-scope-ambiguous-link expect=policy.scope_ambiguous
+type Handle = Text {
+    max_length: 40
+}
+
+entity Person {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}
+
+principal {
+    user: {
+        subject: Person.handle
+    }
+}
+
+type Sharing = Enum {
+    household
+    chosen
+}
+
+entity ShoppingList {
+    id: Uuid
+    owner_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    sharing: Sharing
+
+    policy: {
+        create: [owner_id]
+        read: [owner_id, Access.authenticated(when: sharing == Sharing.household)]
+        update: [owner_id]
+    }
+}
+
+entity Item {
+    id: Uuid
+    added_by_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+
+    policy: {
+        read: [added_by_id, ShoppingList.read(ListEntry.item_id)]
+    }
+}
+
+entity ListEntry {
+    id: Uuid
+    list_id: ShoppingList.id {
+        on_delete: OnDelete.cascade
+    }
+    moved_from_id: ShoppingList.id? {
+        on_delete: OnDelete.cleared
+    }
+    item_id: Item.id {
+        on_delete: OnDelete.cascade
+    }
+
+    policy: {
+        create: [ShoppingList.update(list_id)]
+        read: [ShoppingList.read(list_id)]
+    }
+}
+```
+
+```text output
+error: `ListEntry` refers to `ShoppingList` more than once
+ --> main.jadpo:48:29
+   |
+48 |         read: [added_by_id, ShoppingList.read(ListEntry.item_id)]
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ through which reference?
+  reason: A link entity joins one `Item` to one `ShoppingList`, and `ListEntry` has 2 references to `ShoppingList` (`list_id` and `moved_from_id`), so which records it joins is unclear.
+  next: Give `ListEntry` one reference to `ShoppingList`, or name `ShoppingList`'s grant another way (agent)
+  rule: policy.scope_ambiguous
+  help: https://jadpo.dev/docs/errors/policy.scope_ambiguous
+
+check failed: 1 error, 1 file
+```
+
 ## How to fix it
 
 **If the role applies through one of the references**, name it in the grant:
@@ -328,8 +418,84 @@ policy {
 
 The transfer now belongs to the source company.
 
+**If a link entity refers to a side twice**, keep the one reference the
+grant follows, and keep the other fact some other way, such as on the
+item:
+
+```jadpo check project=e-scope-ambiguous-link-fix hidden
+type Handle = Text {
+    max_length: 40
+}
+
+entity Person {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}
+
+principal {
+    user: {
+        subject: Person.handle
+    }
+}
+
+type Sharing = Enum {
+    household
+    chosen
+}
+
+entity ShoppingList {
+    id: Uuid
+    owner_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+    sharing: Sharing
+
+    policy: {
+        create: [owner_id]
+        read: [owner_id, Access.authenticated(when: sharing == Sharing.household)]
+        update: [owner_id]
+    }
+}
+
+entity Item {
+    id: Uuid
+    added_by_id: Person.id {
+        on_delete: OnDelete.cascade
+    }
+
+    policy: {
+        read: [added_by_id, ShoppingList.read(ListEntry.item_id)]
+    }
+}
+
+entity ListEntry {
+    id: Uuid
+    list_id: ShoppingList.id {
+        on_delete: OnDelete.cascade
+    }
+    item_id: Item.id {
+        on_delete: OnDelete.cascade
+    }
+
+    policy: {
+        create: [ShoppingList.update(list_id)]
+        read: [ShoppingList.read(list_id)]
+    }
+}
+```
+
+The item is now read by whoever added it and by whoever may read a list
+it is on.
+
 ## Related
 
 - [Using a role on other records](../language/09-policy.md#using-a-role-on-other-records)
 - [Naming the tenant](../language/09-policy.md#naming-the-tenant)
 - [Tenancy](../language/09-policy.md#tenancy)
+- [Another record's grant](../language/09-policy.md#another-records-grant)

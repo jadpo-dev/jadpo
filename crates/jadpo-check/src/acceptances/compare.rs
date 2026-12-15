@@ -1008,8 +1008,28 @@ pub fn public_actions(text: &str) -> Vec<String> {
 }
 
 fn added<'a>(was: Option<&'a BTreeSet<String>>, now: &'a BTreeSet<String>) -> bool {
-    now.iter()
-        .any(|who| was.is_none_or(|was| !was.contains(who)))
+    now.iter().any(|who| was.is_none_or(|was| !kept(was, who)))
+}
+
+/// Whether `who` lets in no one `was` didn't: named there, or a `when:`
+/// added to an entry named there, which narrows it (chunk F6). A changed
+/// `when:` is a new entry, since Jadpo can't tell a narrower condition
+/// from a wider one.
+fn kept(was: &BTreeSet<String>, who: &str) -> bool {
+    was.contains(who) || unconditional(who).is_some_and(|entry| was.contains(&entry))
+}
+
+/// An entry without its `when:` (chunk F6): `Access.authenticated` for
+/// `Access.authenticated(when: sharing == Sharing.household)`, and
+/// `ListRole.reader(list_id)` for `ListRole.reader(list_id, when: open)`.
+fn unconditional(who: &str) -> Option<String> {
+    let inner = who.strip_suffix(')')?;
+    if let Some((entry, _)) = inner.split_once(", when: ") {
+        return Some(format!("{entry})"));
+    }
+    inner
+        .split_once("(when: ")
+        .map(|(entry, _)| entry.to_string())
 }
 
 /// What a change to who can do what needs (area 9, "Protecting policy";
@@ -1055,7 +1075,7 @@ pub fn access_needs(
     // The callers `now` names that `was` didn't.
     let new_callers = |was: Option<&BTreeSet<String>>, now: &BTreeSet<String>| -> Vec<String> {
         now.iter()
-            .filter(|who| was.is_none_or(|was| !was.contains(*who)))
+            .filter(|who| was.is_none_or(|was| !kept(was, who)))
             .cloned()
             .collect()
     };
@@ -2107,6 +2127,49 @@ field todo.Note.id
             .replace("\nsign_in", "\nquery catalogue.new_books\n    who Access.authenticated\n\nsign_in")
             .replace("\nfield library.Book.cost", "\nentity library.Shelf\n    read Access.authenticated\n    tenant branch_id\n\nfield library.Book.cost");
         assert_eq!(widenings(LIBRARY, &after), Vec::<(String, String)>::new());
+    }
+
+    /// A `when:` added to an entry already there narrows it; one removed
+    /// or changed, or another record's grant added, needs a person (chunk
+    /// F6).
+    #[test]
+    fn a_grants_condition_narrows_when_added_and_widens_otherwise() {
+        let conditional = LIBRARY.replace(
+            "    read Access.authenticated\n",
+            "    read Access.authenticated(when: shelved == true)\n",
+        );
+        assert_eq!(widenings(LIBRARY, &conditional), pairs(&[]));
+        assert_eq!(
+            widenings(&conditional, LIBRARY),
+            pairs(&[("library.Book.read", "PolicyChange.widened")])
+        );
+        let changed = conditional.replace("shelved == true", "shelved == false");
+        assert_eq!(
+            widenings(&conditional, &changed),
+            pairs(&[("library.Book.read", "PolicyChange.widened")])
+        );
+        let hop = LIBRARY.replace(
+            "    create StaffRole.librarian\n",
+            "    create StaffRole.librarian\n    update Shelf.update(shelf_id)\n",
+        );
+        assert_eq!(
+            widenings(LIBRARY, &hop),
+            pairs(&[("library.Book.update", "PolicyChange.widened")])
+        );
+    }
+
+    #[test]
+    fn an_entry_without_its_condition_is_read_from_its_text() {
+        assert_eq!(
+            unconditional("Access.authenticated(when: sharing == Sharing.household)").as_deref(),
+            Some("Access.authenticated")
+        );
+        assert_eq!(
+            unconditional("ListRole.reader(list_id, when: open == true)").as_deref(),
+            Some("ListRole.reader(list_id)")
+        );
+        assert_eq!(unconditional("ShoppingList.read(list_id)"), None);
+        assert_eq!(unconditional("owner_id"), None);
     }
 
     /// Any change to how a role must be signed in to needs a person,

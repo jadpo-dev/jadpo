@@ -29,8 +29,9 @@ use jadpo_diag::{Diagnostic, rule};
 use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Symbol, Table};
 
 use crate::database::Address;
+use crate::migrate::Where;
 use crate::run::{Call, Reply, quoted};
-use crate::schedules::{clock, now, plural, unreadable, url_of};
+use crate::schedules::{clock, now, plural, unreadable, where_of};
 
 /// What `jadpo runs` does.
 pub const ACTIONS: &[crate::table::Value] = &[crate::table::Value {
@@ -410,7 +411,7 @@ fn databases(
     call: &Call,
     root: &std::path::Path,
     loaded: &jadpo_db::Loaded,
-) -> Result<Vec<(String, Address, Keeps)>, Reply> {
+) -> Result<Vec<(String, Where, Keeps)>, Reply> {
     let schema = jadpo_check::data::schema(&loaded.db, loaded.project);
     let kept: BTreeMap<String, Keeps> = schema
         .stores
@@ -456,7 +457,7 @@ fn databases(
         };
         let keeps = kept[&chosen];
         let url = Address::of(call, loaded, &chosen, url.to_string())?;
-        return Ok(vec![(chosen, url, keeps)]);
+        return Ok(vec![(chosen, Where::Postgres(url), keeps)]);
     }
     if let Some(store) = call.value("--store") {
         return Err(Reply::failed(arguments(
@@ -468,7 +469,7 @@ fn databases(
     }
     let mut out = Vec::new();
     for store in stores {
-        match url_of(call, root, loaded, &store)? {
+        match where_of(call, root, loaded, &store)? {
             Some(url) => {
                 let keeps = kept[&store];
                 out.push((store, url, keeps));
@@ -489,7 +490,7 @@ fn databases(
 /// it is `runs.unavailable`.
 fn with_database<T>(
     store: &str,
-    url: &Address,
+    url: &Where,
     work: impl for<'d> FnOnce(
         &'d dyn jadpo_runtime::Database,
     )
@@ -505,6 +506,7 @@ fn with_database<T>(
     };
     let runtime = jadpo_host_native::Runtime::new()
         .map_err(|error| failed(jadpo_runtime::StoreError::Fault(error.to_string())))?;
-    let database = url.open().map_err(failed)?;
-    runtime.block_on(work(&database)).map_err(failed)
+    url.with(store, |database| runtime.block_on(work(database)))
+        .and_then(|done| done)
+        .map_err(failed)
 }

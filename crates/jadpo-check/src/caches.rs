@@ -545,6 +545,12 @@ pub fn record_cache_read<'db>(
                 "A role is a membership, read from the database as policy is checked.",
             ));
         }
+        if grants.iter().any(|grant| grant.record_dependent()) {
+            out.problems.push(refused(
+                "its `read:` grants hold a `when:` or name another record's grant".to_string(),
+                "A grant's `when:` and another record's grant are part of a database statement's `WHERE`, as policy is checked.",
+            ));
+        }
         if policy.model.tenancy.is_some() {
             out.problems.push(refused(
                 "it belongs to a tenant".to_string(),

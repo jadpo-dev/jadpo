@@ -925,6 +925,10 @@ rules! {
         "An event or a batch names a tenant its action never reached under its caller's policy";
     POLICY_FIELD_WIDENS_ENTITY: "policy.field_widens_entity", area 9, Error, Agent,
         "A field's own `policy:` lets in someone its record's grants don't";
+    POLICY_GRANT_CHAINED: "policy.grant_chained", area 9, Error, Agent,
+        "A grant goes through another record whose own grants go through a record of their own, a second hop";
+    POLICY_GRANT_CONDITION_INVALID: "policy.grant_condition_invalid", area 9, Error, Agent,
+        "A grant's `when:` tests something other than the record's own fields";
     POLICY_INVITATION_INVALID: "policy.invitation_invalid", area 9, Error, Agent,
         "An `invitation:` leaves out one of its four fields, or names one that isn't what it needs: its tenancy reference, a unique `Hash`, a membership's role or an `Instant`";
     POLICY_INVITATION_STORE_UNSUPPORTED: "policy.invitation_store_unsupported", area 9, Error, Agent,

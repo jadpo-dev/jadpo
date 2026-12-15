@@ -1105,7 +1105,7 @@ pub fn migration_sql(
 ) -> Result<Sql, Vec<Refusal>> {
     // A store on D1 takes SQL written for SQLite, its `sqlite.sql`
     // (chunk Q20).
-    let sqlite = crate::sqlite::migration_sql(before, after);
+    let sqlite = crate::sqlite::migration_sql(before, after, decided);
     let before = &crate::sqlite::stores_on(before, false);
     let after = &crate::sqlite::stores_on(after, false);
     let all = changes(before, after);

@@ -20,9 +20,15 @@
 //! the system never is. It holds no membership, so on a tenant's records a
 //! grant naming it adds the tenant it is limited to, the one a
 //! subscriber's event came from, or every tenant for a schedule's run.
+//!
+//! A grant holding only while the record says so (`when:`) is its
+//! condition beside the grant; another record's grant is an `EXISTS` of
+//! that record with its own grants inside, through a reference or a link
+//! entity's records, and no second test of the tenant (chunk F6). A new
+//! link record needs the caller's `update` on the record it links.
 
 use jadpo_check::data::EntityModel;
-use jadpo_check::policy::{Effect, Grant, LineGate};
+use jadpo_check::policy::{Effect, Grant, Hop, LineGate};
 use jadpo_check::types::Ty;
 use jadpo_sql::policy::{Membership, Who, any_of, qualified};
 use jadpo_std::http::PrincipalKind;
@@ -57,6 +63,9 @@ pub(crate) enum Row<'r> {
         values: &'r [(String, String)],
         founds: bool,
         joins: bool,
+        /// Each column's value as SQL, by column name: what a grant's
+        /// `when:` is tested on (chunk F6).
+        columns: &'r [(String, String)],
     },
 }
 
@@ -222,7 +231,9 @@ impl Planner<'_> {
         row: &Row<'_>,
     ) -> Option<String> {
         let condition = self.any_grant(bind, entity, grants, row)?;
-        let system = grants.contains(&Grant::System);
+        // The system another record's grant lets in is limited to its
+        // tenant as one the record's own grants name is (chunk F6).
+        let system = self.access.reaching(grants).contains(&Grant::System);
         let condition = self.in_tenant(bind, entity, condition, row, system)?;
         Some(match self.scoped(bind, entity, effect) {
             None => condition,
@@ -312,6 +323,21 @@ impl Planner<'_> {
                 Grant::Public => whos.push(Who::Anyone),
                 // Schedules and subscribers (area 12), which no request is.
                 Grant::System => whos.push(Who::Condition(bind.caller(CallerPart::System))),
+                Grant::When {
+                    grant, condition, ..
+                } => {
+                    let who = self.any_grant(bind, entity, std::slice::from_ref(&**grant), row)?;
+                    whos.push(Who::Condition(
+                        self.when(bind, entity, condition, &who, row)?,
+                    ));
+                }
+                Grant::Through {
+                    entity: far,
+                    effect,
+                    hop,
+                } => whos.push(Who::Condition(
+                    self.through(bind, entity, far, *effect, hop, row)?,
+                )),
             }
         }
         for (at, (membership, via, listed)) in roles.into_iter().enumerate() {
@@ -330,6 +356,138 @@ impl Planner<'_> {
             )?));
         }
         Some(any_of(&whos))
+    }
+
+    /// `who`, only while the record's own fields meet `condition` (chunk
+    /// F6): of the row a statement reaches, or a new record's values.
+    fn when(
+        &self,
+        bind: &mut dyn CallerBind,
+        entity: &EntityModel,
+        condition: &jadpo_sql::Condition,
+        who: &str,
+        row: &Row<'_>,
+    ) -> Option<String> {
+        if who == "FALSE" {
+            return Some(who.to_string());
+        }
+        let test = jadpo_sql::condition(bind, entity, condition, false)?;
+        match row {
+            Row::Table => Some(jadpo_sql::policy::when(&test, who)),
+            Row::New { columns, .. } => {
+                // The new record's columns the condition tests, each one
+                // its value: a column it leaves out would be read from
+                // whatever table is around the statement instead.
+                let mut tested = std::collections::BTreeSet::new();
+                condition.fields(&mut tested);
+                let mut row: Vec<(String, String)> = Vec::new();
+                for name in tested {
+                    let at = field(entity, &name)?;
+                    let mut names: Vec<String> =
+                        at.columns().into_iter().map(|(column, _)| column).collect();
+                    if names.is_empty() {
+                        names.push(at.column.clone());
+                    }
+                    for column in names {
+                        let (_, value) = columns.iter().find(|(c, _)| *c == column)?;
+                        row.push((column, value.clone()));
+                    }
+                }
+                let test = jadpo_sql::policy::of_new(&row, &test);
+                Some(jadpo_sql::policy::when(&test, who))
+            }
+        }
+    }
+
+    /// Whoever may do `effect` to the record of `far` that `hop` reaches
+    /// from `entity`'s record `row` (chunk F6): an `EXISTS` of it, its
+    /// `visible:` and grants inside, and a link entity's records around
+    /// it. The far record's tenant is the record's, which every reference
+    /// inside the tenant keeps, so it isn't tested again.
+    fn through(
+        &self,
+        bind: &mut dyn CallerBind,
+        entity: &EntityModel,
+        far: &str,
+        effect: Effect,
+        hop: &Hop,
+        row: &Row<'_>,
+    ) -> Option<String> {
+        let far_model = self.model.entity(far)?;
+        let far_grants = self
+            .access
+            .entity(far)
+            .map(|policy| policy.grants(effect).to_vec())
+            .unwrap_or_default();
+        let mut tests = self.access(bind, far_model, crate::queries::Reach::Read)?;
+        tests.push(self.any_grant(bind, far_model, &far_grants, &Row::Table)?);
+        let id = &field(far_model, "id")?.column;
+        match hop {
+            Hop::Reference(via) => {
+                let value = self.value_of(entity, via, row)?;
+                Some(jadpo_sql::policy::record_where(
+                    &far_model.table,
+                    id,
+                    &value,
+                    &tests,
+                ))
+            }
+            Hop::Link {
+                entity: link,
+                this,
+                far: far_ref,
+            } => {
+                let link_model = self.model.entity(link)?;
+                let theirs = jadpo_sql::policy::qualified(
+                    &link_model.table,
+                    &field(link_model, far_ref)?.column,
+                );
+                let record = jadpo_sql::policy::record_where(&far_model.table, id, &theirs, &tests);
+                let mut around = self.access(bind, link_model, crate::queries::Reach::Read)?;
+                around.push(record);
+                let value = self.value_of(entity, "id", row)?;
+                Some(jadpo_sql::policy::record_where(
+                    &link_model.table,
+                    &field(link_model, this)?.column,
+                    &value,
+                    &around,
+                ))
+            }
+        }
+    }
+
+    /// What creating a record of the link entity `entity` adds (chunk
+    /// F6): for each record whose grants go through it, that the caller
+    /// may `update` the one the new record links, `new` giving its fields'
+    /// values. Nothing for any other entity.
+    pub(crate) fn links_updated(
+        &self,
+        bind: &mut dyn CallerBind,
+        entity: &EntityModel,
+        new: &[(String, String)],
+    ) -> Option<Vec<String>> {
+        let mut out = Vec::new();
+        for (linked, reference) in self.access.links(&entity.name) {
+            let model = self.model.entity(&linked)?;
+            let grants = self
+                .access
+                .entity(&linked)
+                .map(|policy| policy.grants(Effect::Update).to_vec())
+                .unwrap_or_default();
+            let mut tests = self.access(bind, model, crate::queries::Reach::Read)?;
+            tests.push(self.any_grant(bind, model, &grants, &Row::Table)?);
+            let value = new
+                .iter()
+                .find(|(name, _)| *name == reference)
+                .map(|(_, value)| value.clone())?;
+            out.push(jadpo_sql::policy::record_where(
+                &model.table,
+                &field(model, "id")?.column,
+                &value,
+                &tests,
+            ));
+        }
+        Some(out)
     }
 
     /// `condition`, limited to the tenants where the caller has a
@@ -491,6 +649,29 @@ impl Planner<'_> {
                 (at.name.clone(), value)
             })
             .collect();
+        // Each column as moved: a field the write changes has its value
+        // when it is one column; one kept in several, changed, gives none,
+        // so a `when:` testing it can't be planned rather than reading the
+        // record as it was (chunk F6).
+        let mut columns: Vec<(String, String)> = Vec::new();
+        for at in &entity.fields {
+            let mut names: Vec<String> = at.columns().into_iter().map(|(c, _)| c).collect();
+            if names.is_empty() {
+                names.push(at.column.clone());
+            }
+            match changed.iter().rev().find(|(name, _)| *name == at.name) {
+                Some((_, value)) if names.len() == 1 => {
+                    columns.push((names.remove(0), value.clone()));
+                }
+                Some(_) => {}
+                None => {
+                    for column in names {
+                        let value = qualified(&entity.table, &column);
+                        columns.push((column, value));
+                    }
+                }
+            }
+        }
         let grants = self
             .access
             .entity(&entity.name)
@@ -500,6 +681,7 @@ impl Planner<'_> {
             values: &values,
             founds: false,
             joins: false,
+            columns: &columns,
         };
         Some(Some(self.granted(
             bind,
@@ -685,6 +867,9 @@ impl Planner<'_> {
     /// `update` grants are `grants`, with no record to test them on; a
     /// narrowed token needs the scope of one of the two.
     fn slot_gate(&self, entity: &EntityModel, grants: &[Grant]) -> Option<Gate> {
+        // With no record, a `when:` or another record's grant can't be
+        // tested: who it could ever let in asks (chunk F6).
+        let grants = &self.access.reaching(grants)[..];
         let scopes = Some(self.scopes_of(entity, &[Effect::Create, Effect::Update]));
         if grants.contains(&Grant::Public) {
             return self.gate(&LineGate::Anyone, false, scopes);

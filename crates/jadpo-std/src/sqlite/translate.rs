@@ -23,7 +23,12 @@
 //! - a write's `RETURNING` names the table it writes, never its alias,
 //!   which is all SQLite reads there;
 //! - a row lock (`FOR UPDATE`) and `LOCK TABLE` are left out: D1 runs one
-//!   statement at a time.
+//!   statement at a time;
+//! - `session_user`, the role PostgreSQL authenticated, which an
+//!   operator's log row holds, is `'d1'`: D1 has no roles (chunk Q20d);
+//! - `cardinality` of an array parameter is `json_array_length`,
+//!   `jsonb_set(x, '{a}', to_jsonb(v))` is `json_set(x, '$.a', v)`, and
+//!   `x #- ARRAY['a', b]` is `json_remove` of that path (chunk Q20d).
 //!
 //! Anything else PostgreSQL has and SQLite doesn't is refused, naming it:
 //! a function this module doesn't know, `ILIKE` and the regular expression
@@ -37,7 +42,7 @@ use super::{Statement, Tables, Untranslatable, VERSION};
 
 /// Functions SQLite has, which mean what they mean in PostgreSQL for the
 /// values Jadpo gives them.
-const FUNCTIONS: [&str; 32] = [
+const FUNCTIONS: [&str; 35] = [
     "pragma_table_info",
     "count",
     "sum",
@@ -70,6 +75,9 @@ const FUNCTIONS: [&str; 32] = [
     "hex",
     "random",
     "round",
+    "json_set",
+    "json_remove",
+    "json_quote",
 ];
 
 /// Keywords a bracket may follow without being a function's arguments.
@@ -226,6 +234,7 @@ fn rewrite(
     renames: &mut Vec<Rename>,
     each: &mut Vec<(String, usize)>,
 ) -> Result<(), Untranslatable> {
+    delete_paths(nodes)?;
     refuse_unknown(nodes)?;
     lateral(nodes, renames, each)?;
     unnest(nodes, renames, each)?;
@@ -315,11 +324,21 @@ fn rewrite(
                         .unwrap_or_default();
                     nodes.splice(at..at + 2, [epoch(&inner, pre)?]);
                 }
-                "greatest" | "least" | "char_length" | "jsonb_build_object" => {
+                "jsonb_set" => {
+                    let Some(Node::Group { inner, .. }) = nodes.get_mut(at + 1) else {
+                        return Err(refused("`jsonb_set` without its arguments"));
+                    };
+                    json_set(inner)?;
+                    if let Some(Node::Tok { tok, .. }) = nodes.get_mut(at) {
+                        *tok = Tok::Word("json_set".into());
+                    }
+                }
+                "greatest" | "least" | "char_length" | "jsonb_build_object" | "cardinality" => {
                     let to = match name.as_str() {
                         "greatest" => "max",
                         "least" => "min",
                         "char_length" => "length",
+                        "cardinality" => "json_array_length",
                         _ => "json_object",
                     };
                     if let Some(Node::Tok { tok, .. }) = nodes.get_mut(at) {
@@ -335,10 +354,156 @@ fn rewrite(
         {
             *tok = Tok::Quoted(VERSION.into());
         }
+        // The role a statement runs as: D1 has none.
+        if let Some(Node::Tok { tok, .. }) = nodes.get_mut(at)
+            && tok.is("session_user")
+        {
+            *tok = Tok::Str(format!("'{D1_ROLE}'"));
+        }
         if let Some(Node::Group { inner, .. }) = nodes.get_mut(at) {
             rewrite(inner, renames, each)?;
         }
         at += 1;
+    }
+    Ok(())
+}
+
+/// What an operator's log row holds as the role on D1, which has no
+/// roles: PostgreSQL's `session_user` (chunk Q20d).
+pub const D1_ROLE: &str = "d1";
+
+/// `jsonb_set`'s arguments, `x, '{a,b}', to_jsonb(v)`, as `json_set`'s:
+/// `x, '$.a.b', v`.
+fn json_set(args: &mut Vec<Node>) -> Result<(), Untranslatable> {
+    let commas: Vec<usize> = args
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.is_op(","))
+        .map(|(at, _)| at)
+        .collect();
+    let [first, second] = commas.as_slice() else {
+        return Err(refused("`jsonb_set` with other than three arguments"));
+    };
+    let path = args
+        .get(first + 1..*second)
+        .unwrap_or_default()
+        .iter()
+        .filter(|n| !matches!(n, Node::Tok { tok: Tok::Op(op), .. } if op.is_empty()))
+        .collect::<Vec<_>>();
+    let labels = match path.as_slice() {
+        [
+            Node::Tok {
+                tok: Tok::Str(text),
+                ..
+            },
+        ] => text
+            .trim_matches('\'')
+            .strip_prefix('{')
+            .and_then(|t| t.strip_suffix('}'))
+            .map(|t| {
+                t.split(',')
+                    .map(str::trim)
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+            }),
+        _ => None,
+    };
+    let Some(labels) = labels.filter(|labels| {
+        labels.iter().all(|label| {
+            !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    }) else {
+        return Err(refused("`jsonb_set` of a path other than plain names"));
+    };
+    let value: Vec<Node> = args.get(second + 1..).unwrap_or_default().to_vec();
+    let value = match value.as_slice() {
+        [
+            Node::Tok {
+                pre,
+                tok: Tok::Word(word),
+            },
+            Node::Group { inner, .. },
+        ] if word.eq_ignore_ascii_case("to_jsonb") => {
+            let mut inner = inner.clone();
+            if let Some(first) = inner.first_mut() {
+                first.set_pre(pre);
+            }
+            inner
+        }
+        _ => return Err(refused("`jsonb_set` of a value other than `to_jsonb`'s")),
+    };
+    let mut out: Vec<Node> = args.get(..=*first).unwrap_or_default().to_vec();
+    out.push(Node::tok(Tok::Str(format!("'$.{}'", labels.join(".")))));
+    out.push(Node::bare(Tok::Op(",".into())));
+    out.extend(value);
+    *args = out;
+    Ok(())
+}
+
+/// `x #- ARRAY['a', b]`, `x` without the value at that path, as
+/// `json_remove(x, '$' || '.' || json_quote('a') || '.' || json_quote(b))`:
+/// each label quoted, so any text names one (chunk Q20d).
+fn delete_paths(nodes: &mut Vec<Node>) -> Result<(), Untranslatable> {
+    while let Some(at) = nodes.iter().position(|n| n.is_op("#-")) {
+        if !nodes.get(at + 1).is_some_and(|n| n.is("ARRAY"))
+            || !nodes.get(at + 2).is_some_and(|n| n.is_op("["))
+        {
+            return Err(refused("the operator `#-` without an array written out"));
+        }
+        let Some(close) = nodes
+            .iter()
+            .skip(at + 3)
+            .position(|n| n.is_op("]"))
+            .map(|found| found + at + 3)
+        else {
+            return Err(refused("an array written out with no `]`"));
+        };
+        let start = operand_start(nodes, at);
+        let mut target: Vec<Node> = nodes.get(start..at).unwrap_or_default().to_vec();
+        let pre = target
+            .first()
+            .map(|n| n.pre().to_string())
+            .unwrap_or_default();
+        if let Some(first) = target.first_mut() {
+            first.set_pre("");
+        }
+        let items: Vec<Node> = nodes.get(at + 3..close).unwrap_or_default().to_vec();
+        let mut path = vec![Node::bare(Tok::Str("'$'".into()))];
+        for label in items.split(|n| n.is_op(",")) {
+            let mut label = label.to_vec();
+            if let Some(first) = label.first_mut() {
+                first.set_pre("");
+            }
+            path.push(Node::tok(Tok::Op("||".into())));
+            path.push(Node::tok(Tok::Str("'.'".into())));
+            path.push(Node::tok(Tok::Op("||".into())));
+            path.push(Node::tok(Tok::Word("json_quote".into())));
+            path.push(Node::Group {
+                pre: String::new(),
+                inner: label,
+                close: String::new(),
+            });
+        }
+        let mut inner = target;
+        inner.push(Node::bare(Tok::Op(",".into())));
+        if let Some(first) = path.first_mut() {
+            first.set_pre(" ");
+        }
+        inner.extend(path);
+        nodes.splice(
+            start..=close,
+            [
+                Node::Tok {
+                    pre,
+                    tok: Tok::Word("json_remove".into()),
+                },
+                Node::Group {
+                    pre: String::new(),
+                    inner,
+                    close: String::new(),
+                },
+            ],
+        );
     }
     Ok(())
 }
@@ -431,13 +596,20 @@ fn is_function(nodes: &[Node], at: usize, name: &str) -> bool {
     if name.eq_ignore_ascii_case("CAST") {
         return false;
     }
-    // A table's name: `INSERT INTO t (…)`, `CREATE TABLE t (…)`.
+    // A table's name: `INSERT INTO t (…)`, `CREATE TABLE t (…)`, and
+    // the alias it is written under, `INSERT INTO t AS a (…)`.
     let before = at.checked_sub(1).and_then(|b| nodes.get(b));
-    !before.is_some_and(|node| {
-        ["INTO", "TABLE", "EXISTS", "REFERENCES", "ON", "UPDATE"]
-            .iter()
-            .any(|keyword| node.is(keyword))
-    })
+    let aliased = before.is_some_and(|node| node.is("AS"))
+        && at
+            .checked_sub(3)
+            .and_then(|b| nodes.get(b))
+            .is_some_and(|node| node.is("INTO"));
+    !aliased
+        && !before.is_some_and(|node| {
+            ["INTO", "TABLE", "EXISTS", "REFERENCES", "ON", "UPDATE"]
+                .iter()
+                .any(|keyword| node.is(keyword))
+        })
 }
 
 /// What SQLite has no form of, refused before anything else is rewritten.
@@ -1757,6 +1929,29 @@ mod tests {
     }
 
     #[test]
+    fn another_records_grant_and_a_grants_condition_translate_as_written() {
+        // `owner_id` and `User.read(owner_id)` with a `when:` inside (chunk
+        // F6): an `EXISTS` of the other record, its condition unqualified.
+        let read = sql(
+            "SELECT \"id\", \"title\"\n  FROM \"todo\"\n  WHERE (\"todo\".\"owner_id\" = $1 OR EXISTS (SELECT 1 FROM \"user\" WHERE \"user\".\"id\" = \"todo\".\"owner_id\" AND (\"authentication_subject\" = $2 AND $3)))",
+        );
+        assert_eq!(
+            read,
+            "SELECT \"id\", \"title\"\n  FROM \"todo\"\n  WHERE (\"todo\".\"owner_id\" = ?1 OR EXISTS (SELECT 1 FROM \"user\" WHERE \"user\".\"id\" = \"todo\".\"owner_id\" AND (\"authentication_subject\" = ?2 AND ?3)))"
+        );
+        // A `when:` on a create, over a row of the new record's values.
+        let create = translate(
+            "INSERT INTO \"todo\" (\"id\", \"owner_id\", \"title\", \"status\")\nSELECT $1, $2, $3, $4\nWHERE (EXISTS (SELECT 1 FROM (SELECT $4 AS \"status\") AS \"jadpo_row\" WHERE \"status\" = $5) AND $6)\nRETURNING \"id\"",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            create.sql,
+            "INSERT INTO \"todo\" (\"id\", \"owner_id\", \"title\", \"status\")\nSELECT ?1, ?2, ?3, ?4\nWHERE (EXISTS (SELECT 1 FROM (SELECT ?4 AS \"status\") AS \"jadpo_row\" WHERE \"status\" = ?5) AND ?6)\nRETURNING \"id\""
+        );
+    }
+
+    #[test]
     fn a_permission_column_is_read_as_a_boolean() {
         let read = translate(
             "SELECT \"id\", (\"todo\".\"owner_id\" = $2 OR $3) IS TRUE AS \"jadpo_permitted\"\n  FROM \"todo\"\n  WHERE \"id\" = $1",
@@ -1960,6 +2155,36 @@ mod tests {
         assert_eq!(
             sql("UPDATE \"jadpo_sessions\" SET \"ends_at\" = now() WHERE \"id\" = $1"),
             "UPDATE \"jadpo_sessions\" SET \"ends_at\" = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE \"id\" = ?1"
+        );
+    }
+
+    /// What the operator's commands, a passkey's rename and privacy
+    /// requests need (chunk Q20d): the role D1 hasn't got, an array
+    /// parameter's length, and a JSON value set or taken out by its path.
+    #[test]
+    fn a_role_an_array_s_length_and_a_json_path_have_sqlite_forms() {
+        assert_eq!(
+            sql("SELECT session_user, cardinality($1::text[]) = 0 FROM \"jadpo_sessions\""),
+            "SELECT 'd1', json_array_length(?1) = 0 FROM \"jadpo_sessions\""
+        );
+        assert_eq!(
+            sql(
+                "UPDATE \"jadpo_sessions\" SET \"verifier\" = jsonb_set(\"verifier\", '{name}', to_jsonb($3::text)) WHERE \"id\" = $1"
+            ),
+            "UPDATE \"jadpo_sessions\" SET \"verifier\" = json_set(\"verifier\", '$.name', CAST(?3 AS TEXT)) WHERE \"id\" = ?1"
+        );
+        assert_eq!(
+            sql(
+                "UPDATE \"jadpo_sessions\" SET \"verifier\" = \"verifier\" #- ARRAY['keys', $2::text] WHERE \"id\" = $1"
+            ),
+            "UPDATE \"jadpo_sessions\" SET \"verifier\" = json_remove(\"verifier\", '$' || '.' || json_quote('keys') || '.' || json_quote(CAST(?2 AS TEXT))) WHERE \"id\" = ?1"
+        );
+        // An insert's alias isn't a function's name.
+        assert_eq!(
+            sql(
+                "INSERT INTO \"jadpo_sessions\" AS used (\"id\") VALUES ($1) ON CONFLICT (\"id\") DO UPDATE SET \"id\" = used.\"id\""
+            ),
+            "INSERT INTO \"jadpo_sessions\" AS used (\"id\") VALUES (?1) ON CONFLICT (\"id\") DO UPDATE SET \"id\" = used.\"id\""
         );
     }
 }

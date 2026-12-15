@@ -69,7 +69,7 @@ Rows starting "From area" were decided in that area and bind this page.
 | Hidden parents | Visibility never spreads; an include of a hidden parent returns it; the action that hides a parent runs its children's transitions when they should go too |
 | Reads in loops | A query or `get` inside `for` is a compile error; the fix is one query with `in` |
 | Cache reads | Only a query a route runs directly may be served from a cache; reads in actions, policy and authentication go to the store; a client that just wrote skips caches |
-| Policy in query plans | Policy compiled into each query's `WHERE`; fields a policy condition filters on get indexes; row-level security later, opt-in |
+| Policy in query plans | Policy compiled into each query's `WHERE`; every reference policy finds records by has its index, and a field a grant's `when:` tests gets none, since it narrows records already found by reference (area 9, Readers chosen per record, 2026-12-12); row-level security later, opt-in |
 | Caches in tests | `jadpo test` supplies an in-memory cache that behaves like Redis, emptied between tests, so tests run production's code paths; a test checks a cached read by reading, writing elsewhere and reading again |
 | Write targets | `update` and `delete` take the record loaded earlier or its `id`; by `id` no record is the entity's not-found failure; a delete gives nothing |
 | Update sections | `set:` or `patch:`, never both; `when_supplied:` only with `patch:`, never setting a field the patch has or one another entry sets |

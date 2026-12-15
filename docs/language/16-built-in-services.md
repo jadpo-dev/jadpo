@@ -8853,11 +8853,12 @@ being named.
 ### The log
 
 Each change writes a row of `jadpo_flag_changes` in the same statement
-as the change: when, the flag, `set` or `reset`, its state before and
-after (`value`, `users`, `shares`, and `tenants` when it names any), the name the operator's machine gives (`USER`, else `LOGNAME` or
-`USERNAME`), and the database role PostgreSQL authenticated
-(`session_user`), which the statement reads itself so it can't be
-faked. The screen shows both, as `jadpo deliveries` does. A row is kept
+as the change, or on D1 in the same batch: when, the flag, `set` or
+`reset`, its state before and after (`value`, `users`, `shares`, and
+`tenants` when it names any), the name the operator's machine gives
+(`USER`, else `LOGNAME` or `USERNAME`), and the database role PostgreSQL
+authenticated (`session_user`), which the statement reads itself so it
+can't be faked. D1 has no roles, so a D1 store's row holds `d1`. The screen shows both, as `jadpo deliveries` does. A row is kept
 for good: changes are few, and a flag's history is what a reviewer reads
 when a release went wrong. Its rows, like `jadpo_flags`, hold named
 users' `id`s; a person's erasure takes their `id` out of both
