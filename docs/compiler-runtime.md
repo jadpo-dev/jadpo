@@ -4094,8 +4094,9 @@ a store, and adds `AuthenticationMethod.oauth_token` to the methods, signed
 with the browser session's key; its scopes merge into `Identity::scopes`
 by `merge_scopes`, one scope-token per name, and `Identity::narrows`
 includes it. The schema adds `client_id` to `jadpo_sessions` and the
-`jadpo_oauth_clients`, `jadpo_oauth_requests` and `jadpo_oauth_keys`
-system tables only when it is declared, and `sealed::any_sealed` holds so
+`jadpo_oauth_clients`, `jadpo_oauth_requests`,
+`jadpo_oauth_refresh_tokens` and `jadpo_oauth_keys` system tables only
+when it is declared, and `sealed::any_sealed` holds so
 the field key is kept. `oauth.request`, `.approve`, `.deny` and
 `OAuthClient.register`, `.list`, `.revoke` are `SessionOp`s typed by
 `oauth_call` and run by `http::session`, as `magic_links.*` are; the
@@ -4114,7 +4115,19 @@ caller's own browser session row (`CONSENTING`), the binding cookie
 (`APPROVE`); `/oauth/token` reads a form, authenticates the client (Basic
 or form, a secret's digest compared in constant time), takes the code with
 `DELETE … RETURNING` so it works once, checks PKCE, and inserts the access
-token's `jadpo_sessions` row (`ISSUE`) with its client and scopes.
+token's `jadpo_sessions` row (`ISSUE`) with its client and scopes, and a
+refresh token's `jadpo_oauth_refresh_tokens` row (`PUT_REFRESH`) under a
+new grant id, in one transaction. The `refresh_token` grant marks its row
+used with `UPDATE … RETURNING` for its own client while it is unused and
+unexpired (`USE_REFRESH`), and in the same transaction issues the next
+pair under the same grant id, an asked `scope` only narrowing the access
+token's; when nothing is returned and the token's row is marked used
+(`REPLACED_REFRESH`), the grant's access tokens, found by the `access_id`
+each refresh row keeps, and its refresh rows are deleted
+(`END_GRANT_TOKENS`, `END_GRANT`). `/oauth/revoke` authenticates the client
+as `/oauth/token` does and tells the token's kind by its prefix, refusing
+one given to another client. Refresh rows go with their person through
+`purge::SIGN_IN_STATE` and with their client in `OAuthClient.revoke`.
 `identity::authenticate` takes a `jadpo_oauth_` bearer as `oauth_token`,
 through `user_credential` with that prefix, so `revocation_delay:` and
 scope narrowing hold unchanged; `TOKENS_NO_CLIENT` and
@@ -4123,8 +4136,8 @@ tokens are signed by `jadpo_value::jwt::Es256Key` from a 32-byte secret the
 runtime makes once (`PUT_KEY … ON CONFLICT DO NOTHING`), sealed with the
 field ring's `jadpo oauth key v1` key, its `kid` from the public point.
 `crates/jadpo-cli/tests/oauth_provider.rs` signs a test client in through
-a copy of the golden todo with PKCE, on the interpreter and on a native
-deployable `jadpo build` compiles.
+a copy of the golden todo with PKCE, refreshes and revokes its tokens, on
+the interpreter and on a native deployable `jadpo build` compiles.
 
 **Signed sessions** (area 8). The identity reads
 `revocation_delay:`, each method's `signing_key:` (a `SigningKey`

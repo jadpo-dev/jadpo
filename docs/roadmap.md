@@ -513,7 +513,7 @@ work below (Richard, 2026-11-08).
      call goes in the audit log naming the client; tools only, no
      resources or prompts (Richard, 2026-12-15). Done when an agent calls a golden todo action as an MCP tool,
      under policy.
-     Rows: area 7, "Actions as tools for agents"; area 8, "Refresh tokens".
+     Rows: area 7, "Actions as tools for agents"; area 8, "Client credentials".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
    - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
    - [x] **Q20c Events and schedules on D1**: area 5, "Actions on D1"; area 12, "When a provider keeps failing"; docs/compiler-runtime.md, "D1".
@@ -630,7 +630,7 @@ work below (Richard, 2026-11-08).
       client credentials for server-to-server clients. Done when a refreshed
       token keeps its scopes and a revoked one is refused, on both
       executors.
-      Rows: area 8, "Refresh tokens"; area 10, "Other members".
+      Rows: area 8, "Client credentials"; area 10, "Other members".
 13. Telemetry other services can read (areas 16, 17 and 18), added
     2026-11-14. Apps chained across Jadpo and other services, traced end to
     end, with what a monitoring, analytics or backup service needs to read

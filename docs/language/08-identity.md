@@ -5688,7 +5688,8 @@ open to anyone, since a client isn't a caller your app signs in:
 | Route | Does |
 |---|---|
 | `GET /oauth/authorize` | Where a client sends the person's browser to ask for access |
-| `POST /oauth/token` | Where the client exchanges the code it got back for tokens, sent as a form |
+| `POST /oauth/token` | Where the client exchanges the code it got back for tokens, or a refresh token for the next ones, sent as a form |
+| `POST /oauth/revoke` | Where the client ends one of its tokens, sent as a form |
 | `GET /oauth/jwks` | The public keys that ID tokens are signed with |
 | `GET /.well-known/openid-configuration` | The discovery document: the endpoints, scopes and methods a client reads to set itself up |
 | `GET /.well-known/oauth-authorization-server` | The same document, at the address MCP clients read |
@@ -5713,9 +5714,13 @@ open to anyone, since a client isn't a caller your app signs in:
    client with: with a one-time code, or with `error=access_denied`.
 3. The client posts the code to `/oauth/token`, with the verifier its
    challenge was made from. Jadpo answers with an access token, which lasts
-   an hour, and an ID token when the client asked for `openid`.
+   an hour, a refresh token, which lasts 30 days, and an ID token when the
+   client asked for `openid`.
 4. The client calls your routes with `Authorization: Bearer` and the access
    token. The person is the caller, narrowed to the scopes they approved.
+5. When the hour is up, the client posts its refresh token to
+   `/oauth/token` and gets the next access token and refresh token,
+   without asking the person again.
 
 Jadpo holds each step to OAuth 2.1:
 
@@ -5737,9 +5742,10 @@ Jadpo holds each step to OAuth 2.1:
   its verifier. An exchange that fails uses it up.
 - A public client proves itself with PKCE and its `client_id`. A
   confidential client also sends its secret, as HTTP Basic or in the form.
-- The token endpoint answers a mistake as OAuth's JSON error
-  (`invalid_grant`, `invalid_client`, `invalid_request`), never with a
-  Jadpo failure body, since clients are written for OAuth's.
+- The token and revocation endpoints answer a mistake as OAuth's JSON
+  error (`invalid_grant`, `invalid_client`, `invalid_request`,
+  `invalid_scope`), never with a Jadpo failure body, since clients are
+  written for OAuth's.
 
 ### The consent page
 
@@ -5961,7 +5967,8 @@ as it keeps an API token, as a digest in `jadpo_sessions` with its client,
 so the rest of this page holds for it unchanged:
 
 - It lasts an hour. [`revocation_delay:`](#fewer-database-reads-revocation_delay)
-  applies to it, and deleting the person, or `OAuthClient.revoke`, ends it.
+  applies to it, and deleting the person, `OAuthClient.revoke` or the
+  [revocation endpoint](#revoking-a-token) ends it.
 - It is narrowed to the scopes the person approved, exactly as a
   provider's token is ([Scopes](09-policy.md#scopes)): it does what both
   the person's grants and its scopes allow. A token asked only for `openid`
@@ -5970,6 +5977,55 @@ so the rest of this page holds for it unchanged:
   client's, and `OAuthClient.revoke` ends it.
 - Its prefix tells it apart, so an API whose `authentication:` lists only
   `api_token` refuses it.
+
+### Refresh tokens
+
+With each access token, the token endpoint gives a refresh token,
+`jadpo_refresh_` and 64 hexadecimal digits. When the access token's hour
+is up, the client sends the refresh token back as a form, and gets the
+next access token without asking the person again:
+
+```text
+POST /oauth/token
+grant_type=refresh_token&refresh_token=jadpo_refresh_…&client_id=…
+```
+
+- A refresh token lasts 30 days and works once. Using it gives a new
+  access token and a new refresh token, which lasts 30 days from then, and
+  the client keeps the new one.
+- The new access token has the scopes the person approved. The client
+  can ask for fewer with `scope`, never another, which is
+  `invalid_scope`. The new refresh token still holds every scope the
+  person approved.
+- A refresh gives no ID token.
+- It works only for the client it was given to, which proves itself as it
+  did for the code: a confidential client with its secret too.
+- A refresh token sent a second time has been stolen or replayed. Jadpo
+  refuses it with `invalid_grant` and ends every token of that approval:
+  the refresh token that replaced it, and the access tokens given with
+  each. The person approves the client again. OAuth 2.1 asks this of a
+  provider whose refresh tokens rotate.
+- Jadpo keeps only each refresh token's digest. Deleting the person, or
+  `OAuthClient.revoke`, ends their refresh tokens with their access
+  tokens.
+
+### Revoking a token
+
+A client ends a token it no longer needs, such as when the person signs
+out of it, by posting it to `/oauth/revoke` as a form, `token=…`, proving
+itself as it does at the token endpoint
+([RFC 7009](https://www.rfc-editor.org/rfc/rfc7009)):
+
+- An access token ends at once. With a
+  [revocation delay](#fewer-database-reads-revocation_delay), a copy that
+  carries a signed part works until its delay ends, as any token's does.
+- A refresh token ends with every token of its approval, its access
+  tokens among them.
+- A token that isn't one, or has ended already, is answered `200` as if
+  revoked, since the client has nothing more to do. A token given to
+  another client is refused with `unauthorized_client`.
+- `token_type_hint` may be sent and is ignored: a token's prefix says
+  which kind it is.
 
 ### ID tokens
 
@@ -5987,12 +6043,14 @@ hour, as the access token does.
 
 ### What is kept
 
-Jadpo keeps three tables in the store of the principal's user entity,
+Jadpo keeps four tables in the store of the principal's user entity,
 beside `jadpo_sessions` ([System tables](05-data.md#system-tables)):
 `jadpo_oauth_clients`, the clients and their secrets' digests;
 `jadpo_oauth_requests`, each request for ten minutes, its code kept only as
-a digest; and `jadpo_oauth_keys`, the ID tokens' key, sealed. Deleting or
-erasing a person takes their requests and tokens with them
+a digest; `jadpo_oauth_refresh_tokens`, each refresh token's digest with
+the approval it continues, kept until it ends so a second use is seen;
+and `jadpo_oauth_keys`, the ID tokens' key, sealed. Deleting or erasing a
+person takes their requests and tokens with them
 ([Deleting someone who signs in](#deleting-someone-who-signs-in)).
 
 ## Deleting someone who signs in
@@ -6084,8 +6142,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 |---|---|
 | Everything else on this page | Built. |
 | `Driver.apple` | Not built yet. |
-| [Acting as an OAuth provider](#acting-as-an-oauth-provider) | Partly built: `oauth_provider:`, its endpoints, the consent operations, `OAuthClient`, access tokens narrowed to their scopes, and ID tokens, interpreted and compiled. Not built yet: with the user entity on a D1 store, where it is `toolchain.not_built_yet`. |
-| Refresh tokens, revocation and client credentials for OAuth clients, and clients registering themselves | Not built yet: the `refresh_token` and `client_credentials` grants answer `unsupported_grant_type`, so a client sends the person through the consent page again when its hour is up. |
+| [Acting as an OAuth provider](#acting-as-an-oauth-provider) | Partly built: `oauth_provider:`, its endpoints, the consent operations, `OAuthClient`, access tokens narrowed to their scopes, refresh tokens that rotate, the revocation endpoint, and ID tokens, interpreted and compiled. Not built yet: with the user entity on a D1 store, where it is `toolchain.not_built_yet`. |
+| Client credentials for OAuth clients, and clients registering themselves | Not built yet: the `client_credentials` grant answers `unsupported_grant_type`, and a client is registered only by an action of the app's. |
 | Scope declarations, `external_token: { scopes: }`, with [policy's scopes](09-policy.md#scopes) | Built. |
 | Scopes on issued tokens, `api_token: { scopes: }` and `sessions.issue_token(user_id, scopes:)` | Built. |
 | Scopes on `oauth_token` | Built: `oauth_provider:` declares them, and an access token is narrowed to those the person approved. |

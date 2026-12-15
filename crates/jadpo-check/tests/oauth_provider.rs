@@ -461,6 +461,21 @@ fn a_route_at_an_endpoint_is_the_runtimes() {
 }
 
 #[test]
+fn a_route_at_the_revocation_endpoint_is_the_runtimes() {
+    let code = format!(
+        "{CONSENT}\n\ntype Revoked = Output {{\n    text: Text\n}}\n\naction revoked() -> Revoked {{\n    return Revoked {{\n        text: \"t\"\n    }}\n}}\n\nroutes Revocations {{\n    prefix: /oauth\n    POST /revoke {{\n        output: Revoked\n        run: revoked()\n    }}\n}}"
+    );
+    let found = check(KEY, SESSION, OAUTH, "", "", &code);
+    assert!(
+        found
+            .iter()
+            .any(|line| line.starts_with("route.path_overlap:")
+                && line.contains("OAuth revocation endpoint")),
+        "{found:#?}"
+    );
+}
+
+#[test]
 fn a_d1_user_store_is_refused_for_now() {
     let found = support::problems(
         Layout::Loose,

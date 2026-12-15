@@ -906,7 +906,7 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     format!("`{}` is the runtime's {}", route.label(), step.label()),
                 )
                 .at(span.clone(), "answered by the runtime")
-                .reason("With `oauth_provider:` declared, the runtime answers `/oauth/authorize`, `/oauth/token`, `/oauth/jwks` and the two documents under `/.well-known/` itself, so this route would never run.")
+                .reason("With `oauth_provider:` declared, the runtime answers `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/oauth/jwks` and the two documents under `/.well-known/` itself, so this route would never run.")
                 .next(format!("Give `{}` in `{group}` another path", route.label())),
             );
             continue;

@@ -769,6 +769,55 @@ pub const OAUTH_REQUESTS: SystemTable = SystemTable {
     }],
 };
 
+/// Refresh tokens (area 8, "Acting as an OAuth provider"), each kept as
+/// its verifier, never the token: the approval it continues (`grant_id`,
+/// shared by every token rotated from one approval), its client and
+/// person, the scope-tokens approved, how the person's session started,
+/// and the access token issued with it. Using one marks it
+/// `replaced_at` and keeps it until it ends, so a second use is seen as
+/// a stolen token's and ends the whole grant (RFC 9700 §4.14.2).
+pub const OAUTH_REFRESH_TOKENS: SystemTable = SystemTable {
+    table: "jadpo_oauth_refresh_tokens",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("grant_id", SqlType::Uuid, false),
+        column("client_id", SqlType::Uuid, false),
+        column("principal_id", SqlType::Uuid, false),
+        column("verifier", SqlType::Text, false),
+        column("scopes", SqlType::Text, false),
+        column("sign_in_method", SqlType::Text, true),
+        column("strength", SqlType::Text, true),
+        column("access_id", SqlType::Uuid, false),
+        column("started_at", SqlType::Timestamp, false),
+        column("ends_at", SqlType::Timestamp, false),
+        column("replaced_at", SqlType::Timestamp, true),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["verifier"],
+        rule: "system OAuth refresh tokens",
+    }],
+    foreign_keys: &[],
+    indexes: &[
+        SystemIndex {
+            columns: &["grant_id"],
+            reason: "system OAuth refresh tokens",
+        },
+        SystemIndex {
+            columns: &["client_id"],
+            reason: "system OAuth refresh tokens",
+        },
+        SystemIndex {
+            columns: &["principal_id"],
+            reason: "system OAuth refresh tokens",
+        },
+        SystemIndex {
+            columns: &["ends_at"],
+            reason: "system OAuth refresh tokens",
+        },
+    ],
+};
+
 /// The key ID tokens are signed with: a P-256 key held as data, made once
 /// by the runtime and kept sealed with `field_encryption_key:`, by what it
 /// is for (`id_token`) and the `kid` the key set publishes it under.
@@ -1442,7 +1491,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 43] = [
+pub const ALL: [&SystemTable; 44] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1460,6 +1509,7 @@ pub const ALL: [&SystemTable; 43] = [
     &PROVIDER_SIGN_INS,
     &OAUTH_CLIENTS,
     &OAUTH_REQUESTS,
+    &OAUTH_REFRESH_TOKENS,
     &OAUTH_KEYS,
     &GRANTS,
     &GRANT_STARTS,

@@ -1601,14 +1601,15 @@ fn oauth_operation(step: jadpo_std::oauth::OAuthStep) -> Value {
         "description",
         match step {
             S::Authorize => "OAuth 2.1 authorization with PKCE (`S256`): checks the client and its redirect URI, keeps the request for 10 minutes, sets the cookie binding it to this browser and sends the browser to the app's consent page with `?request=<id>`. A refused request is sent back to the redirect URI with `?error=`.",
-            S::Token => "Trades an authorization code and its PKCE verifier for an access token, and an ID token when `openid` was asked for. Form-encoded, `grant_type=authorization_code`; a confidential client also sends its secret. Failures are RFC 6749 §5.2's.",
+            S::Token => "Trades an authorization code and its PKCE verifier for an access token, a refresh token, and an ID token when `openid` was asked for (`grant_type=authorization_code`); or a refresh token, used once, for the next access and refresh tokens (`grant_type=refresh_token`). Form-encoded; a confidential client also sends its secret. Failures are RFC 6749 §5.2's.",
+            S::Revoke => "Ends one of the client's own tokens (RFC 7009): an access token, or a refresh token with every token of that approval. Form-encoded, `token`; a confidential client also sends its secret. A token that isn't one, or has ended, is answered as revoked.",
             S::Jwks => "The public key ID tokens are signed with, as a JSON Web Key Set (`ES256`).",
             S::OpenIdConfiguration => "The OpenID Connect discovery document: the issuer, the endpoints, the scopes and what is supported.",
             S::ServerMetadata => "The OAuth authorization server metadata (RFC 8414), the same as the OpenID Connect discovery document.",
         },
     );
     out.set("x-jadpo-generated", true);
-    if step == S::Token {
+    if matches!(step, S::Token | S::Revoke) {
         out.set("x-jadpo-changes", true);
     }
     out.set("security", Vec::<Value>::new());
@@ -1622,8 +1623,13 @@ fn oauth_operation(step: jadpo_std::oauth::OAuthStep) -> Value {
             ),
         ),
         S::Token => {
-            responses.set("200", response("The access token, `Bearer`, with `expires_in`, `scope` and, for `openid`, `id_token`.", None));
-            responses.set("400", response("`invalid_request`, `invalid_grant` or `unsupported_grant_type`.", None));
+            responses.set("200", response("The access token, `Bearer`, with `expires_in`, `refresh_token`, `scope` and, for `openid` with a code, `id_token`.", None));
+            responses.set("400", response("`invalid_request`, `invalid_grant`, `invalid_scope` or `unsupported_grant_type`.", None));
+            responses.set("401", response("`invalid_client`.", None));
+        }
+        S::Revoke => {
+            responses.set("200", response("The token is revoked, or wasn't one.", None));
+            responses.set("400", response("`invalid_request`, or `unauthorized_client` for a token given to another client.", None));
             responses.set("401", response("`invalid_client`.", None));
         }
         S::Jwks | S::OpenIdConfiguration | S::ServerMetadata => {

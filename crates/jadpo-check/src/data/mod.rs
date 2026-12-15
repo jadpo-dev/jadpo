@@ -4041,7 +4041,7 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
         found.tables.insert(SESSIONS.to_string(), sessions);
     }
     // The clients an OAuth provider keeps, the requests a person is asked
-    // to approve and the key ID tokens are signed with, beside the
+    // to approve, its refresh tokens and the key ID tokens are signed with, beside the
     // sessions its access tokens are.
     if let Some(store) = crate::identity::identity(db, project).sessions_store()
         && crate::identity::identity(db, project).oauth().is_some()
@@ -4050,6 +4050,7 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
         for table in [
             &system::OAUTH_CLIENTS,
             &system::OAUTH_REQUESTS,
+            &system::OAUTH_REFRESH_TOKENS,
             &system::OAUTH_KEYS,
         ] {
             found

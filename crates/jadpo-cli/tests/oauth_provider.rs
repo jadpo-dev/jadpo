@@ -13,8 +13,12 @@
 //! discovery document names; its access token lists and adds Ann's todos.
 //! A second token, asked for `todos:read` alone, lists them and is refused
 //! adding one. A code works once, only with its verifier, and only in the
-//! browser that asked. All of it runs on the interpreter, and on a native
-//! deployable `jadpo build` compiles, over HTTP.
+//! browser that asked. A refresh token gives the next access token with
+//! the same scopes, or fewer asked for, and a new refresh token; used a
+//! second time it ends every token of its approval. The revocation
+//! endpoint ends an access token, or a refresh token with its approval,
+//! and either is refused after. All of it runs on the interpreter, and on
+//! a native deployable `jadpo build` compiles, over HTTP.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -329,6 +333,7 @@ fn decoded(text: &str) -> String {
 /// gave.
 struct Signed {
     access_token: String,
+    refresh_token: String,
     id_token: Option<String>,
     scope: String,
 }
@@ -369,6 +374,14 @@ fn signs_in_and_calls(send: Send<'_>) {
     );
     assert_eq!(discovered["token_endpoint"], format!("{SITE}/oauth/token"));
     assert_eq!(discovered["jwks_uri"], format!("{SITE}/oauth/jwks"));
+    assert_eq!(
+        discovered["revocation_endpoint"],
+        format!("{SITE}/oauth/revoke")
+    );
+    assert_eq!(
+        discovered["grant_types_supported"],
+        serde_json::json!(["authorization_code", "refresh_token"])
+    );
     assert_eq!(
         discovered["code_challenge_methods_supported"],
         serde_json::json!(["S256"])
@@ -504,7 +517,20 @@ fn signs_in_and_calls(send: Send<'_>) {
         "{}",
         elsewhere.text()
     );
-    // Another grant type isn't built.
+    // Refresh tokens rotate, and revoked tokens are refused.
+    let other = send(
+        "POST",
+        "/clients",
+        &borrowed(&ann),
+        &format!(r#"{{"name":"Another app","redirect_uris":["{CALLBACK}"]}}"#),
+    );
+    assert_eq!(other.status, 201, "{}", other.text());
+    let other = other.json()["client_id"]
+        .as_str()
+        .expect("a client id")
+        .to_string();
+    refreshes_and_revokes(send, &client_id, &other);
+    // Client credentials aren't built.
     let other = send(
         "POST",
         "/oauth/token",
@@ -624,14 +650,167 @@ fn sign_in(send: Send<'_>, client_id: &str, scope: &str, nonce: Option<&str>) ->
     let token = token.json();
     assert_eq!(token["token_type"], "Bearer");
     assert_eq!(token["expires_in"], 3600);
+    signed(&token)
+}
+
+/// The tokens a token response gives.
+fn signed(token: &Value) -> Signed {
+    let refresh_token = token["refresh_token"]
+        .as_str()
+        .expect("a refresh token")
+        .to_string();
+    assert!(
+        refresh_token.starts_with("jadpo_refresh_"),
+        "{refresh_token}"
+    );
     Signed {
         access_token: token["access_token"]
             .as_str()
             .expect("an access token")
             .to_string(),
+        refresh_token,
         id_token: token["id_token"].as_str().map(str::to_string),
         scope: token["scope"].as_str().expect("its scopes").to_string(),
     }
+}
+
+/// The client's refresh request, as a public client sends it, asking for
+/// `scope` when given.
+fn refresh(send: Send<'_>, client_id: &str, token: &str, scope: Option<&str>) -> Got {
+    let mut pairs = vec![
+        ("grant_type", "refresh_token"),
+        ("refresh_token", token),
+        ("client_id", client_id),
+    ];
+    if let Some(scope) = scope {
+        pairs.push(("scope", scope));
+    }
+    send(
+        "POST",
+        "/oauth/token",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        &form(&pairs),
+    )
+}
+
+/// A refresh that works: the next tokens, with the response's own checks.
+fn refreshed(send: Send<'_>, client_id: &str, token: &str, scope: Option<&str>) -> Signed {
+    let got = refresh(send, client_id, token, scope);
+    assert_eq!(got.status, 200, "{}", got.text());
+    assert_eq!(got.header("cache-control"), ["no-store"]);
+    let got = got.json();
+    assert_eq!(got["token_type"], "Bearer");
+    assert_eq!(got["expires_in"], 3600);
+    let next = signed(&got);
+    assert!(next.id_token.is_none(), "a refresh gives no ID token");
+    assert_ne!(next.refresh_token, token, "a refresh token is replaced");
+    next
+}
+
+/// The client's revocation request for `token` (RFC 7009).
+fn revoke(send: Send<'_>, client_id: &str, token: &str) -> Got {
+    send(
+        "POST",
+        "/oauth/revoke",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        &form(&[("token", token), ("client_id", client_id)]),
+    )
+}
+
+/// The rotating refresh tokens and the revocation endpoint, for the
+/// client `client_id`, with `other` another client's id.
+fn refreshes_and_revokes(send: Send<'_>, client_id: &str, other: &str) {
+    let bearer = |token: &str| {
+        vec![
+            ("authorization".to_string(), format!("Bearer {token}")),
+            ("content-type".to_string(), "application/json".to_string()),
+        ]
+    };
+    let lists = |token: &str| send("GET", "/todos", &borrowed(&bearer(token)), "").status;
+    let adds = |token: &str| {
+        send(
+            "POST",
+            "/todos",
+            &borrowed(&bearer(token)),
+            r#"{"title":"Water plants"}"#,
+        )
+        .status
+    };
+
+    // A refreshed token keeps its scopes: `todos:read` reads and can't
+    // add.
+    let reading = sign_in(send, client_id, "todos:read", None);
+    let next = refreshed(send, client_id, &reading.refresh_token, None);
+    assert_eq!(next.scope, "todos:read");
+    assert_eq!(lists(&next.access_token), 200);
+    assert_eq!(adds(&next.access_token), 403);
+
+    // A refresh token used a second time is refused, and ends every token
+    // of its approval: the one that replaced it, and its access token.
+    let reused = refresh(send, client_id, &reading.refresh_token, None);
+    assert_eq!(reused.status, 400, "{}", reused.text());
+    assert_eq!(reused.json()["error"], "invalid_grant");
+    let after = refresh(send, client_id, &next.refresh_token, None);
+    assert_eq!(after.status, 400, "{}", after.text());
+    assert_eq!(after.json()["error"], "invalid_grant");
+    assert_eq!(lists(&next.access_token), 401);
+
+    // A refresh may ask for fewer of the scopes approved, never another;
+    // the refresh token it gives keeps the whole approval.
+    let whole = sign_in(send, client_id, "openid todos:read todos:write", None);
+    let wider = refresh(send, client_id, &whole.refresh_token, Some("todos:delete"));
+    assert_eq!(wider.status, 400, "{}", wider.text());
+    assert_eq!(wider.json()["error"], "invalid_scope");
+    let narrower = refreshed(send, client_id, &whole.refresh_token, Some("todos:read"));
+    assert_eq!(narrower.scope, "todos:read");
+    assert_eq!(adds(&narrower.access_token), 403);
+    let again = refreshed(send, client_id, &narrower.refresh_token, None);
+    assert_eq!(again.scope, "openid todos:read todos:write");
+    assert_eq!(adds(&again.access_token), 201);
+
+    // Another client can't use it, and trying doesn't use it up.
+    let elsewhere = refresh(send, other, &again.refresh_token, None);
+    assert_eq!(elsewhere.status, 400, "{}", elsewhere.text());
+    assert_eq!(elsewhere.json()["error"], "invalid_grant");
+    let kept = refreshed(send, client_id, &again.refresh_token, None);
+
+    // Revoking an access token refuses it after; its refresh token still
+    // works.
+    let revoked = revoke(send, client_id, &kept.access_token);
+    assert_eq!(revoked.status, 200, "{}", revoked.text());
+    assert_eq!(revoked.header("cache-control"), ["no-store"]);
+    assert_eq!(lists(&kept.access_token), 401);
+    let last = refreshed(send, client_id, &kept.refresh_token, None);
+    assert_eq!(lists(&last.access_token), 200);
+
+    // Another client can't revoke it; a token that isn't one is answered
+    // as revoked; a client that isn't one is refused.
+    let theirs = revoke(send, other, &last.refresh_token);
+    assert_eq!(theirs.status, 400, "{}", theirs.text());
+    assert_eq!(theirs.json()["error"], "unauthorized_client");
+    let unknown = revoke(
+        send,
+        client_id,
+        &format!("jadpo_refresh_{}", "0".repeat(64)),
+    );
+    assert_eq!(unknown.status, 200, "{}", unknown.text());
+    let nobody = revoke(
+        send,
+        "00000000-0000-4000-8000-000000000000",
+        &last.access_token,
+    );
+    assert_eq!(nobody.status, 401, "{}", nobody.text());
+    assert_eq!(nobody.json()["error"], "invalid_client");
+    assert_eq!(lists(&last.access_token), 200);
+
+    // Revoking a refresh token ends it and the access tokens of its
+    // approval.
+    let ended = revoke(send, client_id, &last.refresh_token);
+    assert_eq!(ended.status, 200, "{}", ended.text());
+    let refused = refresh(send, client_id, &last.refresh_token, None);
+    assert_eq!(refused.status, 400, "{}", refused.text());
+    assert_eq!(refused.json()["error"], "invalid_grant");
+    assert_eq!(lists(&last.access_token), 401);
 }
 
 #[test]
@@ -749,7 +928,14 @@ fn a_client_signs_in_through_the_golden_todo_built_as_a_deployable() {
     // No credential reached the log.
     while let Ok(line) = lines.try_recv() {
         let line = line.to_string();
-        for secret in [SESSION, CSRF, SESSION_KEY, FIELD_KEY, "jadpo_oauth_"] {
+        for secret in [
+            SESSION,
+            CSRF,
+            SESSION_KEY,
+            FIELD_KEY,
+            "jadpo_oauth_",
+            "jadpo_refresh_",
+        ] {
             assert!(!line.contains(secret), "{line}");
         }
     }
