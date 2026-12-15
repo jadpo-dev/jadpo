@@ -56,6 +56,7 @@ use jadpo_runtime::unfinished::{self, Record};
 use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Symbol, Table, Token};
 
 use crate::database::Address;
+use crate::migrate::Where;
 use crate::run::{Call, Reply, quoted};
 use crate::schedules::{clock, now, plural, tick_every, unreadable, url_of};
 
@@ -370,7 +371,7 @@ impl Project {
 
     /// Each store with its database's address: all of them, or with
     /// `--url`, the one it names.
-    fn databases(&self, call: &Call) -> Result<Vec<(String, Holds, Address)>, Reply> {
+    fn databases(&self, call: &Call) -> Result<Vec<(String, Holds, Where)>, Reply> {
         if call.value("--url").is_some() {
             let chosen = match call.value("--store") {
                 Some(store) => match self.stores.iter().find(|(name, _)| name == store) {
@@ -406,7 +407,7 @@ impl Project {
             };
             let url = call.value("--url").unwrap_or_default().to_string();
             let url = Address::of(call, &self.loaded, &chosen.0, url)?;
-            return Ok(vec![(chosen.0, chosen.1, url)]);
+            return Ok(vec![(chosen.0, chosen.1, Where::Postgres(url))]);
         }
         if let Some(store) = call.value("--store") {
             return Err(Reply::failed(arguments(
@@ -417,8 +418,14 @@ impl Project {
         }
         let mut out = Vec::new();
         for (store, holds) in &self.stores {
+            // A D1 store's database is its local D1, under `.jadpo/d1/`
+            // (chunk Q20d).
+            if let Some(local) = crate::migrate::local_d1(&self.loaded, store) {
+                out.push((store.clone(), *holds, local));
+                continue;
+            }
             match url_of(call, &self.root, &self.loaded, store)? {
-                Some(url) => out.push((store.clone(), *holds, url)),
+                Some(url) => out.push((store.clone(), *holds, Where::Postgres(url))),
                 None => {
                     return Err(Reply::failed(arguments(
                         format!("`jadpo deliveries` needs the address of the database `{store}`"),
@@ -478,7 +485,7 @@ impl Project {
 /// it is `deliveries.unavailable`.
 fn with_database<T>(
     store: &str,
-    url: &Address,
+    url: &Where,
     work: impl for<'d> FnOnce(
         &'d dyn jadpo_runtime::Database,
     )
@@ -494,8 +501,9 @@ fn with_database<T>(
     };
     let runtime = jadpo_host_native::Runtime::new()
         .map_err(|error| failed(jadpo_runtime::StoreError::Fault(error.to_string())))?;
-    let database = url.open().map_err(failed)?;
-    runtime.block_on(work(&database)).map_err(failed)
+    url.with(store, |database| runtime.block_on(work(database)))
+        .and_then(|done| done)
+        .map_err(failed)
 }
 
 /// Who the operator is, as the machine names them: `USER`, else
@@ -983,14 +991,14 @@ fn list(call: &Call, project: &Project) -> Reply {
     {
         Some(item) => {
             let home = stores.get(&item.id).cloned().unwrap_or_default();
-            let url = databases
+            match databases
                 .iter()
                 .find(|(store, _, _)| *store == home)
-                .map(|(_, _, url)| url.clone())
-                .unwrap_or_default();
-            match record_of(&databases, &home, &url, item) {
-                Ok(record) => record.is_some(),
-                Err(reply) => return reply,
+                .map(|(_, _, url)| record_of(&databases, &home, url, item))
+            {
+                Some(Ok(record)) => record.is_some(),
+                Some(Err(reply)) => return reply,
+                None => false,
             }
         }
         None => false,
@@ -1226,7 +1234,7 @@ fn list_screen(
 // --- actions ----------------------------------------------------------------
 
 /// Each store's database, with what it holds and its address.
-type Databases = Vec<(String, Holds, Address)>;
+type Databases = Vec<(String, Holds, Where)>;
 
 /// The one item whose id ends with `suffix` at `now`, with the store it
 /// is in and its database's address, and every store's database:
@@ -1239,9 +1247,9 @@ fn locate(
     suffix: &str,
     command: &str,
     now: i64,
-) -> Result<(Databases, String, Address, Item), Reply> {
+) -> Result<(Databases, String, Where, Item), Reply> {
     let databases = project.databases(call)?;
-    let mut found: Vec<(String, Address, Item)> = Vec::new();
+    let mut found: Vec<(String, Where, Item)> = Vec::new();
     for (store, holds, url) in &databases {
         let items = with_database(store, url, |database| {
             let holds = *holds;
@@ -1292,9 +1300,9 @@ fn locate(
 fn record_of(
     databases: &Databases,
     store: &str,
-    url: &Address,
+    url: &Where,
     item: &Item,
-) -> Result<Option<(String, Address, Record)>, Reply> {
+) -> Result<Option<(String, Where, Record)>, Reply> {
     match item.kind {
         Kind::ScheduleRun | Kind::Message | Kind::Batch => Ok(None),
         Kind::Request => {

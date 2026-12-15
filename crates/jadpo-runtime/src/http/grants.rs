@@ -109,6 +109,34 @@ pub(crate) const END: &str =
 /// to be revoked from `$3`, giving its `id`.
 pub(crate) const END_REVOKING: &str = "WITH \"ended\" AS (DELETE FROM \"jadpo_grants\" WHERE \"connection\" = $1 AND \"owner\" = $2 RETURNING \"id\", \"connection\", \"owner\", \"access_token\", \"refresh_token\") INSERT INTO \"jadpo_grant_revocations\" (\"id\", \"connection\", \"owner\", \"access_token\", \"refresh_token\", \"since\", \"attempts\", \"next_at\") SELECT \"id\", \"connection\", \"owner\", \"access_token\", \"refresh_token\", $3, 0, $3 FROM \"ended\" RETURNING \"id\"";
 
+/// [`END_REVOKING`] on a store that runs no write inside a `WITH` (D1;
+/// chunk Q20d), in one transaction: the grant deleted, giving back what
+/// its revocation keeps ...
+pub(crate) const ENDED_ALONE: &str = "DELETE FROM \"jadpo_grants\" WHERE \"connection\" = $1 AND \"owner\" = $2 RETURNING \"id\", \"connection\", \"owner\", \"access_token\", \"refresh_token\"";
+
+/// ... and its revocation kept, from `$6`, giving its `id`.
+pub(crate) const KEEP_REVOKING: &str = "INSERT INTO \"jadpo_grant_revocations\" (\"id\", \"connection\", \"owner\", \"access_token\", \"refresh_token\", \"since\", \"attempts\", \"next_at\") VALUES ($1, $2, $3, $4, $5, $6, 0, $6) RETURNING \"id\"";
+
+/// [`END_REVOKING`]'s rows on D1 (chunk Q20d).
+async fn end_revoking_apart(
+    database: &dyn crate::Database,
+    params: [SqlValue; 3],
+) -> Result<Vec<crate::Row>, crate::StoreError> {
+    let [name, owner, since] = params;
+    let kept = crate::apart::in_one(database, move |tx| {
+        Box::pin(async move {
+            let mut kept = Vec::new();
+            for mut row in tx.query(ENDED_ALONE, &[name, owner]).await? {
+                row.push(since.clone());
+                kept.extend(tx.query(KEEP_REVOKING, &row).await?);
+            }
+            Ok(Some(kept))
+        })
+    })
+    .await?;
+    Ok(kept.unwrap_or_default())
+}
+
 /// Claims the revocations due at `$1` until `$2`, at most `$3`, skipping
 /// those another instance holds.
 pub(crate) const CLAIM: &str = "UPDATE \"jadpo_grant_revocations\" SET \"next_at\" = $2 WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_grant_revocations\" WHERE \"next_at\" <= $1 ORDER BY \"next_at\", \"id\" LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING \"id\", \"connection\", \"owner\", \"access_token\", \"refresh_token\", \"attempts\"";
@@ -531,16 +559,16 @@ impl<'a> Site<'a> {
             .ok_or(AUTHENTICATION_UNAVAILABLE)?;
         let name = SqlValue::Text(self.connection.name.clone());
         let ended = if self.connection.revoke.is_some() {
-            database
-                .query_once(
-                    END_REVOKING,
-                    &[
-                        name,
-                        SqlValue::Uuid(owner),
-                        SqlValue::Timestamp(now.saturating_mul(1000)),
-                    ],
-                )
-                .await
+            let params = [
+                name,
+                SqlValue::Uuid(owner),
+                SqlValue::Timestamp(now.saturating_mul(1000)),
+            ];
+            if database.speaks_sqlite() {
+                end_revoking_apart(database, params).await
+            } else {
+                database.query_once(END_REVOKING, &params).await
+            }
         } else {
             database
                 .query_once(END, &[name, SqlValue::Uuid(owner)])

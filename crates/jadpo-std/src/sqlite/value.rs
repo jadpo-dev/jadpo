@@ -32,6 +32,25 @@ pub enum Stored {
     Blob(Vec<u8>),
 }
 
+/// `stored` written out as SQLite reads it back, for a statement that
+/// takes no parameters: a migration's batch (chunk Q20d).
+pub fn literal(stored: &Stored) -> String {
+    match stored {
+        Stored::Null => "NULL".into(),
+        // `-9223372036854775808` is read as a minus and a real.
+        Stored::Integer(i64::MIN) => "(-9223372036854775807 - 1)".into(),
+        Stored::Integer(n) => n.to_string(),
+        Stored::Real(x) if x.is_nan() => "NULL".into(),
+        Stored::Real(x) if x.is_infinite() => if *x > 0.0 { "9e999" } else { "-9e999" }.into(),
+        Stored::Real(x) => format!("{x:?}"),
+        Stored::Text(text) => format!("'{}'", text.replace('\'', "''")),
+        Stored::Blob(bytes) => {
+            let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            format!("X'{hex}'")
+        }
+    }
+}
+
 /// `value` as a D1 column holds it; why not, for a type D1 holds no form
 /// of yet.
 pub fn bind(value: &SqlValue) -> Result<Stored, String> {

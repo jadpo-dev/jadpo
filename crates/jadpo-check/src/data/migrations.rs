@@ -1049,7 +1049,14 @@ impl Decide<'_> {
         // A field a rule across the entity's fields reads is filled in
         // Jadpo, which holds each record to the rule first (chunk Q18).
         let held = !self.rules_reading(need).is_empty();
-        let sql = (!json && !need.in_jadpo && !held)
+        // A store on D1 runs no SQL form, which is PostgreSQL's (area 19):
+        // its backfills are worked out in Jadpo (chunk Q20d).
+        let d1 = self
+            .before
+            .stores
+            .get(&need.store)
+            .is_some_and(jadpo_graph::sqlite::is_sqlite);
+        let sql = (!json && !need.in_jadpo && !held && !d1)
             .then(|| super::backfill::sql(self.db, self.project, &checked.body, &row, scale))
             .flatten();
         let jadpo = match sql {
@@ -2313,8 +2320,31 @@ fn decision_problems(
             return out;
         }
     };
-    let written = migration.sql.as_ref().and_then(|s| s.as_ref().ok());
-    if written.map(String::as_str) != Some(sql.to_document(&migration.name).as_str()) {
+    // Each document the migration has: `postgres.sql` unless every store
+    // is on D1, `sqlite.sql` when any is (chunk Q20d).
+    let (postgres, sqlite) = jadpo_graph::sqlite::files(after);
+    fn text(file: &Option<Result<String, String>>) -> Option<&str> {
+        file.as_ref()
+            .and_then(|s| s.as_ref().ok())
+            .map(String::as_str)
+    }
+    let stale = [
+        (
+            postgres,
+            text(&migration.sql),
+            sql.to_document(&migration.name),
+            migration.sql_path(),
+        ),
+        (
+            sqlite,
+            text(&migration.sqlite),
+            sql.to_sqlite_document(&migration.name),
+            migration.sqlite_path(),
+        ),
+    ]
+    .into_iter()
+    .find(|(has, written, wanted, _)| *has && *written != Some(wanted.as_str()));
+    if let Some((_, _, _, path)) = stale {
         out.push(
             Diagnostic::new(
                 &rule::MIGRATION_UNFINISHED,
@@ -2322,8 +2352,7 @@ fn decision_problems(
             )
             .at(at, "decided")
             .reason(format!(
-                "Its decisions are all written in `changes.jadpo`, but `{}` was written before them, so it doesn't carry them out.",
-                migration.sql_path()
+                "Its decisions are all written in `changes.jadpo`, but `{path}` was written before them, so it doesn't carry them out."
             ))
             .next("Run `jadpo migrate new` to finish it"),
         );

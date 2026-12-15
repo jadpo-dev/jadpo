@@ -6016,8 +6016,11 @@ Every statement Jadpo writes, `jadpo-sql`'s and the runtime's own, is
 PostgreSQL text; `jadpo_std::sqlite::translate` rewrites it for SQLite in
 one place (`$n` as `?n`, `xmin` as the `jadpo_version` column every
 entity's table keeps and every `UPDATE` moves on, an array parameter read
-through `json_each`, PostgreSQL's functions as SQLite's, a lateral join
-as a plain one), and refuses what it can't (`Untranslatable`). The D1 driver
+through `json_each`, PostgreSQL's functions as SQLite's, `jsonb_set` as
+`json_set` and `#-` as `json_remove`, `cardinality` as
+`json_array_length`, `session_user` as `'d1'` since D1 has no roles, a
+lateral join as a plain one), and refuses what it can't
+(`Untranslatable`). The D1 driver
 (`jadpo_drivers::d1`) translates each statement once and caches it, binds
 each value as SQLite keeps it (`jadpo_std::sqlite::value`: a boolean 0 or
 1, a uuid its text, an instant ISO text to the millisecond, a list JSON
@@ -6073,7 +6076,27 @@ calls is taken over (`steps::TAKE_TO_SEND`, `TAKE`) and then its step
 written only while the run's generation still holds it (`SEND_TAKEN`,
 `ANSWER_TAKEN`, `NEW_KEY_TAKEN`), where `SEND`, `ANSWER` and `NEW_KEY`
 do both; and the unfinished-records alert is counted
-(`unfinished::MARKED_BEFORE`) and then marked (`MARK`). The rest
+(`unfinished::MARKED_BEFORE`) and then marked (`MARK`). The rest of the
+runtime does the same (chunk Q20d), each change and its log row in one
+transaction through `apart::in_one`, which commits what its steps give
+and makes a concurrent change found at the commit no change: an
+operator's command on a delivery reads its event (`DELIVERY_EVENT`),
+moves it (`MOVE_DELIVERY`), retries or abandons its record
+(`unfinished::change_in`) and logs it (`LOG_ITEM`), where
+`ACT_DELIVERY` and its `_WITH_RECORD` forms are one statement, as a
+message (`MOVE_MESSAGE`), a schedule's run (`WITHDRAW_REQUEST`), a
+request's record (`ABANDON_TAKEN`) and a batch run's cancel
+(`RUNNING_RUN`, `ASK_CANCEL`) are logged; a flag's change and its row of
+`jadpo_flag_changes` (`INSERT_ALONE`, `UPDATE_ALONE`, `DELETE_ALONE`,
+`LOG_CHANGE`); a batch's start reads a keyed run first (`STARTED`), then
+inserts (`START_ALONE`) in the action's transaction, and the sweep
+deletes ended runs and then their cancels (`ENDED_RUNS`,
+`ENDED_CANCELS`); a grant ended for revoking is deleted and then kept
+(`ENDED_ALONE`, `KEEP_REVOKING`); and an AI call's windows are taken by
+one upsert that writes only while neither is over its limit
+(`TAKE_SQLITE`), since D1 runs one statement at a time. A schedule's
+metrics read its records (`watch::METRICS_ROWS`) and work the medians out
+as `percentile_cont` does. The rest
 of those paths is one text for both engines: `wake_sql` and
 `watch::latest_runs_sql` take each breaker's earliest held delivery and
 each schedule's latest run by a subquery that orders and takes one, not
@@ -6084,13 +6107,27 @@ adds, not an interval; and `translate` writes `extract(epoch FROM x)` as
 as the difference of two `julianday`s, rounded to the millisecond where
 `HELD_MS` makes it whole, and a write's `RETURNING` with the written
 table's name in place of its alias, the only name SQLite reads there. A
-unit test holds every statement those paths
-send to a translation, and each one a D1 transaction holds to a preview
+unit test holds every system statement to a translation, but those
+written for PostgreSQL alone, each listed with the statements a D1 store
+sends in its place, and each one a D1 transaction holds to a preview
 (`statements::on_d1`). Migrations are
 written per store engine (`jadpo_graph::sqlite::migration_sql`, the
-section `sqlite.sql` holds), and `jadpo_runtime::migrate` applies each to
-a store that `speaks_sqlite` as one D1 batch with its row in
-`jadpo_migrations`; with `--remote`, through Cloudflare's D1 HTTP API
+section `sqlite.sql` holds). A table SQLite's `ALTER TABLE` can't change
+is made again (`rebuild`): `PRAGMA defer_foreign_keys`, the table created
+as `<table>__new` with every table whose references reach it, each row
+copied with its version, the old ones dropped and the new renamed, then
+their indexes. A D1 store's backfill is always worked out in Jadpo
+(`jadpo_check::data::migrations` gives it `Decided::InJadpo`), written
+as a `-- fill` part: the rows read with their versions and the `UPDATE`
+each new value goes through. A check is held where SQLite compares
+exactly (`check_condition`), a decimal's bounds and a rule reading a
+decimal left to the application, and a table is made again only when
+what SQLite holds changes. `jadpo_runtime::migrate` applies each migration
+to a store that `speaks_sqlite` as one D1 batch with its row in
+`jadpo_migrations`, a fill's values worked out before it is sent and
+written as literals after guards holding each row read to its version
+(`fill_sqlite`), the batch made again on a concurrent change at most
+three times; with `--remote`, through Cloudflare's D1 HTTP API
 (`jadpo_drivers::d1::Cloudflare`, posting to the database's `raw`
 endpoint with the API token, a batch as one `sql` text). What a D1
 store's queries and writes would send is translated by `jadpo check`

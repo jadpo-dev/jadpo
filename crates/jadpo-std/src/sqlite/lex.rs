@@ -266,9 +266,9 @@ pub(crate) fn parse(sql: &str) -> Result<Vec<Node>, Untranslatable> {
             }
             _ => {
                 // The longest operator that starts here.
-                const OPS: [&str; 22] = [
-                    "->>", "#>>", "::", "<=", ">=", "<>", "!=", "||", "->", "#>", "@>", "<@", "&&",
-                    "!~", "~*", "<->", ",", ".", ";", "=", "<", ">",
+                const OPS: [&str; 23] = [
+                    "->>", "#>>", "::", "<=", ">=", "<>", "!=", "||", "->", "#>", "#-", "@>", "<@",
+                    "&&", "!~", "~*", "<->", ",", ".", ";", "=", "<", ">",
                 ];
                 let rest: String = chars.iter().skip(at).take(3).collect();
                 let op = OPS

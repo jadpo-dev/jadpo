@@ -7,14 +7,15 @@
 //! is created whole: its primary key, unique constraints, foreign keys and
 //! checks inside `CREATE TABLE`, and each entity's table with its row
 //! version, [`jadpo_std::sqlite::VERSION`], last. A later migration adds a
-//! table, an optional column or an index; any other change to a D1 store
-//! is refused until SQLite's way of making it, a table rebuilt, is built.
+//! table, an optional column or an index as it is; any other change makes
+//! the table again (chunk Q20d), after the backfills that fill its new
+//! required columns, each worked out in Jadpo or given by `UPDATE`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_std::sqlite::{self, Constraint, Tables};
 
-use crate::migration::{Refusal, Sql, Statement};
+use crate::migration::{Decided, Needed, NeededKind, Refusal, Sql, Statement, decisions_needed};
 use crate::schema::{Change, Check, Holds, OnDelete, Schema, Store, Table, changes};
 use jadpo_std::SqlType;
 
@@ -106,113 +107,456 @@ fn versioned(table: &Table) -> bool {
 }
 
 /// The SQL from `before` to `after` for their stores on D1, written for
-/// SQLite; what it can't make yet is refused.
-pub fn migration_sql(before: &Schema, after: &Schema) -> Result<Sql, Vec<Refusal>> {
+/// SQLite, with `decided` giving each decision the migration needs, as
+/// [`crate::migration::migration_sql`] takes it; what it can't make yet
+/// is refused.
+///
+/// SQLite changes a table it already holds only by adding a column, so
+/// any other change makes the table again (area 5, "Actions on D1"):
+/// each column the migration adds is added first, as optional, so a
+/// backfill can fill it; then, with foreign keys checked only at the
+/// batch's end, the table is created under another name as the snapshot
+/// now has it, every row is copied into it with its row version, the old
+/// table goes and the new one takes its name, and its indexes are made
+/// again. Every table whose references reach it is made again with it,
+/// so that dropping the old table deletes no row of theirs and leaves no
+/// reference to a table that is gone.
+pub fn migration_sql(
+    before: &Schema,
+    after: &Schema,
+    decided: &dyn Fn(&Needed) -> Option<Decided>,
+) -> Result<Sql, Vec<Refusal>> {
     let before = stores_on(before, true);
     let after = stores_on(after, true);
+    let needed = decisions_needed(&before, &after);
     let mut out = Sql::default();
     let mut refusals = Vec::new();
-    let mut later: BTreeMap<String, Vec<Statement>> = BTreeMap::new();
-    let table_in = |schema: &Schema, store: &str, table: &str| -> Option<Table> {
-        schema.stores.get(store)?.tables.get(table).cloned()
-    };
-    let not_yet = |change: String| {
-        Refusal {
+    let not_yet = |change: String, reason: &str| Refusal {
         change,
-        reason: "SQLite changes a table it already holds by making it again, which isn't built for a D1 store yet: a D1 store takes new tables, new optional fields and new indexes.".into(),
-    }
+        reason: reason.to_string(),
     };
-    for change in changes(&before, &after) {
-        let (store, _) = change.table();
-        let statements = out.stores.entry(store.to_string()).or_default();
-        match &change {
-            Change::AddStore { .. } => {}
-            Change::AddTable { store, table } => {
-                let Some(def) = table_in(&after, store, table) else {
-                    continue;
-                };
-                match create_table(table, &def) {
-                    Ok(sql) => statements.push(Statement {
-                        sql,
-                        does: "create table",
-                    }),
-                    Err(refused) => refusals.extend(refused),
+    for (store, now) in &after.stores {
+        let was = before.stores.get(store);
+        let held = |table: &str| was.and_then(|s| s.tables.get(table));
+        // The tables made again, and those whose references reach them.
+        let mut rebuilt: BTreeSet<String> = now
+            .tables
+            .iter()
+            .filter(|(name, def)| held(name).is_some_and(|old| needs_rebuild(old, def)))
+            .map(|(name, _)| name.clone())
+            .collect();
+        loop {
+            let reaching: Vec<String> = now
+                .tables
+                .iter()
+                .filter(|(name, def)| {
+                    !rebuilt.contains(*name)
+                        && held(name).is_some_and(|old| {
+                            old.foreign_keys
+                                .values()
+                                .chain(def.foreign_keys.values())
+                                .any(|key| rebuilt.contains(&key.table))
+                        })
+                })
+                .map(|(name, _)| name.clone())
+                .collect();
+            if reaching.is_empty() {
+                break;
+            }
+            rebuilt.extend(reaching);
+        }
+        let mut phases = Phases::default();
+        for change in changes(&before, &after) {
+            if change.table().0 != store {
+                continue;
+            }
+            match &change {
+                Change::AddStore { .. } | Change::RetireTable { .. } => {}
+                Change::AddTable { table, .. } => {
+                    let Some(def) = now.tables.get(table) else {
+                        continue;
+                    };
+                    match create_table(table, table, def, &|target| target.to_string()) {
+                        Ok(sql) => phases.create.push(Statement {
+                            sql,
+                            does: "create table",
+                        }),
+                        Err(refused) => refusals.extend(refused),
+                    }
+                    for name in def.indexes.keys() {
+                        match create_index(table, name, def) {
+                            Ok(statement) => phases.indexes.push(statement),
+                            Err(refused) => refusals.push(refused),
+                        }
+                    }
                 }
-                for name in def.indexes.keys() {
-                    match create_index(table, name, &def) {
-                        Ok(statement) => later.entry(store.clone()).or_default().push(statement),
+                // A retired table goes for good, with its rows.
+                Change::DropTable { table, .. } => phases.drop.push(Statement {
+                    sql: format!("DROP TABLE {}", sqlite::quoted(table)),
+                    does: "drop table",
+                }),
+                Change::AddColumn { table, column, .. } => {
+                    let Some(def) = now.tables.get(table) else {
+                        continue;
+                    };
+                    // Added as optional to a table made again, which makes
+                    // it required once its backfill has filled it.
+                    let optional = rebuilt.contains(table);
+                    match column_def(table, column, def, optional) {
+                        Ok(sql) => phases.add.push(Statement {
+                            sql: format!("ALTER TABLE {} ADD COLUMN {sql}", sqlite::quoted(table)),
+                            does: "add column",
+                        }),
                         Err(refused) => refusals.push(refused),
                     }
                 }
-            }
-            Change::AddColumn {
-                store,
-                table,
-                column,
-            } => {
-                let Some(def) = table_in(&after, store, table) else {
-                    continue;
-                };
-                let Some(col) = def.columns.get(column) else {
-                    continue;
-                };
-                if !col.nullable && col.default.is_none() {
-                    refusals.push(Refusal {
-                        change: format!("required column `{table}.{column}` added"),
-                        reason: "A D1 store adds a column only as optional or with a value every row starts with: filling the rows already there isn't built for D1 yet. Add the field as optional, set it on every record, then make it required in a later migration.".into(),
-                    });
-                    continue;
-                }
-                match column_def(table, column, &def) {
-                    Ok(sql) => statements.push(Statement {
-                        sql: format!("ALTER TABLE {} ADD COLUMN {sql}", sqlite::quoted(table)),
-                        does: "add column",
-                    }),
-                    Err(refused) => refusals.push(refused),
-                }
-            }
-            Change::AddIndex { store, table, name } => {
-                let Some(def) = table_in(&after, store, table) else {
-                    continue;
-                };
-                // A new table's indexes come with it.
-                if before
-                    .stores
-                    .get(store)
-                    .is_some_and(|s| !s.tables.contains_key(table))
-                    || !before.stores.contains_key(store)
+                // A table made again has its indexes made again with it.
+                Change::AddIndex { table, name, .. }
+                    if held(table).is_some() && !rebuilt.contains(table) =>
                 {
-                    continue;
+                    if let Some(def) = now.tables.get(table) {
+                        match create_index(table, name, def) {
+                            Ok(statement) => phases.indexes.push(statement),
+                            Err(refused) => refusals.push(refused),
+                        }
+                    }
                 }
-                match create_index(table, name, &def) {
-                    Ok(statement) => later.entry(store.clone()).or_default().push(statement),
-                    Err(refused) => refusals.push(refused),
+                Change::DropIndex { table, name, .. } if !rebuilt.contains(table) => {
+                    phases.add.insert(
+                        0,
+                        Statement {
+                            sql: format!("DROP INDEX {}", sqlite::quoted(name)),
+                            does: "drop index",
+                        },
+                    );
                 }
+                Change::ReviveTable { .. } => refusals.push(not_yet(
+                    describe(&change),
+                    "Bringing a retired table back isn't built for a D1 store yet.",
+                )),
+                // What a table made again, or a new one, holds.
+                _ => {}
             }
-            Change::DropIndex { name, .. } => statements.push(Statement {
-                sql: format!("DROP INDEX {}", sqlite::quoted(name)),
-                does: "drop index",
-            }),
-            // A new table's constraints are made with it.
-            Change::AddUnique { store, table, .. }
-            | Change::AddForeignKey { store, table, .. }
-            | Change::AddCheck { store, table, .. }
-                if !before
-                    .stores
-                    .get(store)
-                    .is_some_and(|s| s.tables.contains_key(table)) => {}
-            Change::RetireTable { .. } => {}
-            other => refusals.push(not_yet(describe(other))),
+        }
+        for need in needed.iter().filter(|need| &need.store == store) {
+            match fill(need, now, held(&need.table), decided) {
+                Ok(statements) => phases.fill.extend(statements),
+                Err(refused) => refusals.push(refused),
+            }
+        }
+        if !rebuilt.is_empty() {
+            match rebuild(now, was, &rebuilt) {
+                Ok((statements, indexes)) => {
+                    phases.rebuild = statements;
+                    phases.indexes.splice(0..0, indexes);
+                }
+                Err(refused) => refusals.extend(refused),
+            }
+        }
+        let statements = phases.into_statements();
+        if !statements.is_empty() {
+            out.stores.insert(store.clone(), statements);
         }
     }
-    for (store, statements) in later {
-        out.stores.entry(store).or_default().extend(statements);
-    }
-    out.stores.retain(|_, statements| !statements.is_empty());
     if refusals.is_empty() {
         Ok(out)
     } else {
         Err(refusals)
+    }
+}
+
+/// A store's statements, by when they run.
+#[derive(Default)]
+struct Phases {
+    drop: Vec<Statement>,
+    create: Vec<Statement>,
+    add: Vec<Statement>,
+    fill: Vec<Statement>,
+    rebuild: Vec<Statement>,
+    indexes: Vec<Statement>,
+}
+
+impl Phases {
+    fn into_statements(self) -> Vec<Statement> {
+        [
+            self.drop,
+            self.create,
+            self.add,
+            self.fill,
+            self.rebuild,
+            self.indexes,
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+/// Whether SQLite holds `new` only once the table `old` is made again: a
+/// column gone, or declared otherwise (its type, whether it is required,
+/// the value it starts with), a required column with no value to start
+/// with added, or a key, a unique rule, a reference or a check changed.
+fn needs_rebuild(old: &Table, new: &Table) -> bool {
+    let declared = |column: &crate::schema::Column| {
+        (
+            sqlite::column_type(&column.sql_type),
+            column.nullable,
+            column.default.clone(),
+        )
+    };
+    old.columns
+        .keys()
+        .any(|name| !new.columns.contains_key(name))
+        || new
+            .columns
+            .iter()
+            .any(|(name, column)| match old.columns.get(name) {
+                Some(was) => declared(was) != declared(column),
+                None => !column.nullable && column.default.is_none(),
+            })
+        || old.primary_key != new.primary_key
+        || old.unique != new.unique
+        || old.foreign_keys != new.foreign_keys
+        || held_checks(old) != held_checks(new)
+}
+
+/// The checks `def`'s table holds on SQLite, each one's condition.
+fn held_checks(def: &Table) -> BTreeMap<&String, String> {
+    def.checks
+        .iter()
+        .filter_map(|(name, check)| match check_condition(check, def) {
+            Held::Exactly(condition) => Some((name, condition)),
+            Held::ByTheApplication | Held::Not => None,
+        })
+        .collect()
+}
+
+/// The name a table is created under while it is made again.
+fn rebuilding(table: &str) -> String {
+    format!("{table}__new")
+}
+
+/// The statements making `tables` of `store` again, and their indexes:
+/// each created under another name, referring to the others by theirs,
+/// filled with every row of the old one, which goes, children first, and
+/// renamed, which renames each reference to it.
+fn rebuild(
+    store: &Store,
+    was: Option<&Store>,
+    tables: &BTreeSet<String>,
+) -> Result<(Vec<Statement>, Vec<Statement>), Vec<Refusal>> {
+    let mut refusals = Vec::new();
+    let mut out = vec![Statement {
+        sql: "PRAGMA defer_foreign_keys = on".into(),
+        does: "check references at the end",
+    }];
+    let mut indexes = Vec::new();
+    let target = |name: &str| {
+        if tables.contains(name) {
+            rebuilding(name)
+        } else {
+            name.to_string()
+        }
+    };
+    for name in tables {
+        let Some(def) = store.tables.get(name) else {
+            continue;
+        };
+        match create_table(&rebuilding(name), name, def, &target) {
+            Ok(sql) => out.push(Statement {
+                sql,
+                does: "make table again",
+            }),
+            Err(refused) => refusals.extend(refused),
+        }
+        for index in def.indexes.keys() {
+            match create_index(name, index, def) {
+                Ok(statement) => indexes.push(statement),
+                Err(refused) => refusals.push(refused),
+            }
+        }
+    }
+    for name in tables {
+        let Some(def) = store.tables.get(name) else {
+            continue;
+        };
+        let mut columns: Vec<String> = def
+            .ordered()
+            .into_iter()
+            .map(|(column, _)| sqlite::quoted(column))
+            .collect();
+        if versioned(def) {
+            columns.push(sqlite::quoted(sqlite::VERSION));
+        }
+        let columns = columns.join(", ");
+        out.push(Statement {
+            sql: format!(
+                "INSERT INTO {} ({columns}) SELECT {columns} FROM {}",
+                sqlite::quoted(&rebuilding(name)),
+                sqlite::quoted(name)
+            ),
+            does: "copy rows",
+        });
+    }
+    // A table another refers to goes after it: dropping a table deletes
+    // its rows first, and a row referring to one of them would be
+    // deleted or kept from going with it.
+    let refers = |from: &str, to: &str| {
+        from != to
+            && was
+                .and_then(|s| s.tables.get(from))
+                .is_some_and(|t| t.foreign_keys.values().any(|key| key.table == to))
+    };
+    let mut left: Vec<&String> = tables.iter().collect();
+    while !left.is_empty() {
+        let at = left
+            .iter()
+            .position(|name| !left.iter().any(|other| refers(other, name)))
+            .unwrap_or(0);
+        let name = left.remove(at);
+        out.push(Statement {
+            sql: format!("DROP TABLE {}", sqlite::quoted(name)),
+            does: "drop table made again",
+        });
+    }
+    for name in tables {
+        out.push(Statement {
+            sql: format!(
+                "ALTER TABLE {} RENAME TO {}",
+                sqlite::quoted(&rebuilding(name)),
+                sqlite::quoted(name)
+            ),
+            does: "rename table made again",
+        });
+    }
+    if refusals.is_empty() {
+        Ok((out, indexes))
+    } else {
+        Err(refusals)
+    }
+}
+
+/// What filling `need`'s column takes on D1, before its table is made
+/// again with the column required: a value worked out in Jadpo for each
+/// row, or the same value for every row, given by `UPDATE`. A backfill
+/// with a SQL form is worked out in Jadpo too, since a SQL form is
+/// PostgreSQL's (area 19, "SQL forms"). Nothing while the decision is
+/// still to make.
+fn fill(
+    need: &Needed,
+    store: &Store,
+    old: Option<&Table>,
+    decided: &dyn Fn(&Needed) -> Option<Decided>,
+) -> Result<Vec<Statement>, Refusal> {
+    let not_yet = |what: &str| Refusal {
+        change: format!("`{}`", need.key()),
+        reason: format!("{what}, which isn't built for a D1 store yet."),
+    };
+    let Some(def) = store.tables.get(&need.table) else {
+        return Ok(Vec::new());
+    };
+    match need.kind {
+        NeededKind::Backfill => {}
+        NeededKind::Retire | NeededKind::RetireEntity | NeededKind::DropEntity => {
+            return Ok(Vec::new());
+        }
+        NeededKind::DropField => return Ok(Vec::new()),
+        NeededKind::Refit => {
+            return Err(not_yet(
+                "Its type allows less than it did, so the stored values it no longer allows need a new one",
+            ));
+        }
+        NeededKind::Unreadable => {
+            return Err(not_yet(
+                "Its type may no longer read every value stored, so each is checked",
+            ));
+        }
+    }
+    // The field's columns, from its first.
+    let columns: Vec<(&String, &crate::schema::Column)> = def
+        .ordered()
+        .into_iter()
+        .filter(|(_, column)| {
+            !column.retired && column.field.as_deref() == Some(need.field.as_str())
+        })
+        .collect();
+    let Some((first, _)) = columns.first() else {
+        return Ok(Vec::new());
+    };
+    let version = def
+        .columns
+        .iter()
+        .find(|(_, column)| column.version && !column.retired)
+        .map(|(name, _)| name.as_str());
+    match decided(need) {
+        None => Ok(Vec::new()),
+        // A converted field that may be `none`, given `none`: its new
+        // column starts empty.
+        Some(Decided::Backfill(value)) if value.starts_with("NULL") => Ok(Vec::new()),
+        Some(Decided::Backfill(value)) => {
+            let mut sql = jadpo_sql::table::fill(
+                &need.table,
+                first,
+                &value,
+                &[jadpo_sql::table::is_null(first)],
+            );
+            if let Some(version) = version {
+                sql = jadpo_sql::table::with_bump(
+                    &sql,
+                    &jadpo_sql::table::version_bump(&need.table, version),
+                );
+            }
+            let translated = sqlite::translate(&sql, &tables(store))
+                .map_err(|why| not_yet(&format!("Its backfill is `{value}`: {why}")))?;
+            Ok(vec![Statement {
+                sql: translated.sql,
+                does: "fill existing rows",
+            }])
+        }
+        Some(Decided::InJadpo { reads, .. }) => {
+            if def.primary_key.columns != ["id"] {
+                return Err(not_yet("Its records are keyed by more than an `id`"));
+            }
+            let mut read: Vec<String> = vec![sqlite::quoted("id"), sqlite::quoted(sqlite::VERSION)];
+            read.extend(reads.iter().map(|column| sqlite::quoted(column)));
+            let table = sqlite::quoted(&need.table);
+            // A column the table already held fills its rows without a
+            // value; a new one fills every row.
+            let filter = if old.is_some_and(|old| old.columns.contains_key(*first)) {
+                format!(" WHERE {} IS NULL", sqlite::quoted(first))
+            } else {
+                String::new()
+            };
+            let mut set: Vec<String> = columns
+                .iter()
+                .enumerate()
+                .map(|(at, (column, _))| format!("{} = ?{}", sqlite::quoted(column), at + 2))
+                .collect();
+            set.push(format!(
+                "{v} = {v} + 1",
+                v = sqlite::quoted(sqlite::VERSION)
+            ));
+            if let Some(version) = version {
+                set.push(format!("{v} = {v} + 1", v = sqlite::quoted(version)));
+            }
+            Ok(vec![Statement {
+                sql: format!(
+                    "{marker}{field} {how}: each row read, worked out in Jadpo and written in this batch, held to the version it was read at\n\
+                     SELECT {read} FROM {table}{filter} ORDER BY \"id\";\n\
+                     UPDATE {table} SET {set} WHERE \"id\" = ?1",
+                    marker = jadpo_std::FILL_MARKER,
+                    field = need.key(),
+                    how = jadpo_std::IN_JADPO,
+                    read = read.join(", "),
+                    set = set.join(", "),
+                ),
+                does: "fill existing rows in Jadpo",
+            }])
+        }
+        Some(Decided::Computed(_)) => Err(not_yet(
+            "Its backfill has a SQL form, which is PostgreSQL's: on D1 it is worked out in Jadpo",
+        )),
+        Some(Decided::Retired | Decided::Dropped) => Ok(Vec::new()),
     }
 }
 
@@ -253,8 +597,9 @@ fn describe(change: &Change) -> String {
 }
 
 /// One column as SQLite declares it: its name, type, whether it is
-/// required, and the value a row written without it starts with.
-fn column_def(table: &str, column: &str, def: &Table) -> Result<String, Refusal> {
+/// required (never when `optional`), and the value a row written without
+/// it starts with.
+fn column_def(table: &str, column: &str, def: &Table, optional: bool) -> Result<String, Refusal> {
     let Some(col) = def.columns.get(column) else {
         return Err(Refusal {
             change: format!("column `{table}.{column}`"),
@@ -280,7 +625,7 @@ fn column_def(table: &str, column: &str, def: &Table) -> Result<String, Refusal>
         return Err(unsupported(&format!("It is `{}`", col.sql_type)));
     };
     let mut out = format!("{} {}", sqlite::quoted(column), sqlite::declared(ty));
-    if !col.nullable {
+    if !col.nullable && !optional {
         out.push_str(" NOT NULL");
     }
     if let Some(default) = &col.default {
@@ -289,12 +634,18 @@ fn column_def(table: &str, column: &str, def: &Table) -> Result<String, Refusal>
     Ok(out)
 }
 
-/// `CREATE TABLE` for `def`, whole.
-fn create_table(name: &str, def: &Table) -> Result<String, Vec<Refusal>> {
+/// `CREATE TABLE` for `def`, table `name`, whole, created as `created`,
+/// each reference to a table `target` names as it is called meanwhile.
+fn create_table(
+    created: &str,
+    name: &str,
+    def: &Table,
+    target: &dyn Fn(&str) -> String,
+) -> Result<String, Vec<Refusal>> {
     let mut refusals = Vec::new();
     let mut lines: Vec<String> = Vec::new();
     for (column, _) in def.ordered() {
-        match column_def(name, column, def) {
+        match column_def(name, column, def, false) {
             Ok(line) => lines.push(line),
             Err(refused) => refusals.push(refused),
         }
@@ -336,7 +687,7 @@ fn create_table(name: &str, def: &Table) -> Result<String, Vec<Refusal>> {
             "CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {} ({}) ON DELETE {}",
             sqlite::quoted(constraint),
             list(&key.columns),
-            sqlite::quoted(&key.table),
+            sqlite::quoted(&target(&key.table)),
             list(&["id".to_string()]),
             match key.on_delete {
                 OnDelete::Restrict => "RESTRICT",
@@ -347,13 +698,16 @@ fn create_table(name: &str, def: &Table) -> Result<String, Vec<Refusal>> {
     }
     for (constraint, check) in &def.checks {
         match check_condition(check, def) {
-            Some(condition) => lines.push(format!(
+            Held::Exactly(condition) => lines.push(format!(
                 "CONSTRAINT {} CHECK ({condition})",
                 sqlite::quoted(constraint)
             )),
-            None => refusals.push(Refusal {
+            Held::ByTheApplication => {}
+            Held::Not => refusals.push(Refusal {
                 change: format!("check `{constraint}` on `{name}`"),
-                reason: "It checks a rule across fields, a geometry's type or a decimal's bounds in the database, which a D1 store doesn't yet: a column's variants, a number's bounds and a text's or bytes' lengths are checked there.".into(),
+                reason:
+                    "It checks a geometry's type in the database, which a D1 store doesn't hold."
+                        .into(),
             }),
         }
     }
@@ -362,20 +716,57 @@ fn create_table(name: &str, def: &Table) -> Result<String, Vec<Refusal>> {
     }
     Ok(format!(
         "CREATE TABLE {} (\n    {}\n)",
-        sqlite::quoted(name),
+        sqlite::quoted(created),
         lines.join(",\n    ")
     ))
 }
 
+/// What a D1 store's table holds of a check.
+enum Held {
+    /// A `CHECK` constraint with this condition.
+    Exactly(String),
+    /// Nothing: what it checks SQLite can't test exactly, so it is the
+    /// application's alone, as a rule with no exact SQL form is on
+    /// PostgreSQL (area 5, "Actions on D1"; chunk Q20d).
+    ByTheApplication,
+    /// Refused: a geometry's type, which a D1 store doesn't hold.
+    Not,
+}
+
 /// What `check` holds, as SQLite writes it: a column's variants, an
-/// integer's or a real's bounds, and a text's or bytes' lengths, which
+/// integer's or a real's bounds, a text's or bytes' lengths, which
 /// SQLite's `length` counts as Jadpo does, in characters for text and in
-/// bytes for a blob. `None` for what it can't hold yet: a rule across
-/// fields, a geometry's type, a decimal's bounds (a decimal is text on
-/// SQLite, which a bound would compare as text), and a check of nothing.
-fn check_condition(check: &Check, def: &Table) -> Option<String> {
-    if check.geography || check.rule.is_some() || check.column.is_empty() {
-        return None;
+/// bytes for a blob, and a rule across fields whose condition reads no
+/// decimal. A decimal is text on SQLite, which a bound or a comparison
+/// would compare as text, so its bounds and a rule reading one are the
+/// application's alone; every other value a rule's exact SQL form reads
+/// compares on SQLite as on PostgreSQL, an instant as UTC text of one
+/// width and a date as `YYYY-MM-DD`, which sort as they compare.
+fn check_condition(check: &Check, def: &Table) -> Held {
+    if check.geography {
+        return Held::Not;
+    }
+    if let Some(rule) = &check.rule {
+        // A rule added to a table the build before wrote waits for the
+        // next migration, as on PostgreSQL.
+        if rule.waiting {
+            return Held::ByTheApplication;
+        }
+        let condition = rule.condition();
+        let decimal = quoted_names(&condition).iter().any(|column| {
+            def.columns
+                .get(column)
+                .and_then(|col| sqlite::column_type(&col.sql_type))
+                == Some(SqlType::Numeric)
+        });
+        return if decimal || condition.is_empty() {
+            Held::ByTheApplication
+        } else {
+            Held::Exactly(condition)
+        };
+    }
+    if check.column.is_empty() {
+        return Held::ByTheApplication;
     }
     let column = sqlite::quoted(&check.column);
     let mut parts = Vec::new();
@@ -392,13 +783,12 @@ fn check_condition(check: &Check, def: &Table) -> Option<String> {
             .columns
             .get(&check.column)
             .and_then(|col| sqlite::column_type(&col.sql_type));
-        if rules.min.is_some() || rules.max.is_some() {
-            if !matches!(
+        if (rules.min.is_some() || rules.max.is_some())
+            && matches!(
                 ty,
                 Some(SqlType::Int2 | SqlType::Int4 | SqlType::Int8 | SqlType::Float8)
-            ) {
-                return None;
-            }
+            )
+        {
             if let Some(min) = &rules.min {
                 parts.push(format!("{column} >= {min}"));
             }
@@ -413,7 +803,40 @@ fn check_condition(check: &Check, def: &Table) -> Option<String> {
             parts.push(format!("length({column}) <= {n}"));
         }
     }
-    (!parts.is_empty()).then(|| parts.join(" AND "))
+    if parts.is_empty() {
+        Held::ByTheApplication
+    } else {
+        Held::Exactly(parts.join(" AND "))
+    }
+}
+
+/// The names quoted in `sql`, `"ends"`, outside its strings.
+fn quoted_names(sql: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut chars = sql.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                for c in chars.by_ref() {
+                    if c == '\'' {
+                        break;
+                    }
+                }
+            }
+            '"' => {
+                let mut name = String::new();
+                for c in chars.by_ref() {
+                    if c == '"' {
+                        break;
+                    }
+                    name.push(c);
+                }
+                out.push(name);
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// `CREATE INDEX` for index `name` of `def`.
@@ -457,6 +880,7 @@ fn create_index(table: &str, name: &str, def: &Table) -> Result<Statement, Refus
 mod tests {
     use super::*;
     use crate::schema::{Column, ForeignKey, Index, Key, Unique};
+    use std::collections::BTreeMap;
 
     fn column(position: u32, sql_type: &str, nullable: bool) -> Column {
         Column {
@@ -543,7 +967,7 @@ mod tests {
 
     #[test]
     fn a_table_is_created_whole_with_its_row_version() {
-        let sql = migration_sql(&Schema::default(), &todo()).unwrap();
+        let sql = migration_sql(&Schema::default(), &todo(), &|_| None).unwrap();
         assert_eq!(
             sql.to_document("initial"),
             "-- initial: written by `jadpo migrate new` from the snapshots; never edit it by hand.\n\n\
@@ -567,39 +991,247 @@ mod tests {
         assert_eq!(table.unique.len(), 2);
     }
 
+    /// `todo()` with a `user` table its `todo` refers to.
+    fn with_user() -> Schema {
+        let mut schema = todo();
+        let mut user = Table {
+            holds: Holds::Entity("User".into()),
+            retired: false,
+            columns: BTreeMap::new(),
+            primary_key: Key {
+                name: "user_pkey".into(),
+                columns: vec!["id".into()],
+            },
+            unique: BTreeMap::new(),
+            foreign_keys: BTreeMap::new(),
+            indexes: BTreeMap::new(),
+            checks: BTreeMap::new(),
+        };
+        user.columns.insert("id".into(), column(0, "uuid", false));
+        user.columns.insert("name".into(), column(1, "text", true));
+        schema
+            .stores
+            .get_mut("main")
+            .unwrap()
+            .tables
+            .insert("user".into(), user);
+        schema
+    }
+
+    fn table_of<'s>(schema: &'s mut Schema, name: &str) -> &'s mut Table {
+        schema
+            .stores
+            .get_mut("main")
+            .unwrap()
+            .tables
+            .get_mut(name)
+            .unwrap()
+    }
+
+    fn statements(sql: &Sql) -> Vec<&str> {
+        sql.stores["main"].iter().map(|s| s.sql.as_str()).collect()
+    }
+
+    /// A rule across fields is held by a `CHECK` where SQLite compares
+    /// as PostgreSQL does, and a decimal's bounds, or a rule reading a
+    /// decimal, are the application's alone (chunk Q20d).
     #[test]
-    fn a_change_sqlite_makes_by_a_rebuild_is_refused() {
+    fn a_rule_is_held_where_sqlite_compares_exactly_and_a_decimal_s_bounds_are_the_application_s() {
+        let mut after = todo();
+        let todo = table_of(&mut after, "todo");
+        todo.columns
+            .insert("due_at".into(), column(4, "timestamptz(3)", false));
+        todo.columns
+            .insert("price".into(), column(5, "numeric(10, 2)", false));
+        let rule = |name: &str, condition: &str, waiting: bool| Check {
+            column: String::new(),
+            values: Vec::new(),
+            geography: false,
+            rules: None,
+            rule: Some(crate::schema::RuleHeld {
+                name: name.into(),
+                written: String::new(),
+                conditions: vec![condition.into()],
+                waiting,
+            }),
+        };
+        todo.checks.insert(
+            "todo_due_after_deleted_rule".into(),
+            rule(
+                "due_after_deleted",
+                "\"due_at\" >= \"deleted_at\" AND \"title\" <> 'it''s \"price\"'",
+                false,
+            ),
+        );
+        todo.checks.insert(
+            "todo_priced_rule".into(),
+            rule("priced", "\"price\" > 0", false),
+        );
+        todo.checks.insert(
+            "todo_price_rules".into(),
+            Check {
+                column: "price".into(),
+                values: Vec::new(),
+                geography: false,
+                rules: Some(crate::schema::Bounds {
+                    min: Some("0.50".into()),
+                    max: None,
+                    min_length: None,
+                    max_length: None,
+                }),
+                rule: None,
+            },
+        );
+        let sql = migration_sql(&with_user_only(), &after, &|_| None).unwrap();
+        let created = statements(&sql)
+            .into_iter()
+            .find(|s| s.starts_with("CREATE TABLE \"todo\""))
+            .unwrap()
+            .to_string();
+        assert!(
+            created.contains(
+                "CONSTRAINT \"todo_due_after_deleted_rule\" CHECK (\"due_at\" >= \"deleted_at\" AND \"title\" <> 'it''s \"price\"')"
+            ),
+            "{created}"
+        );
+        assert!(!created.contains("todo_priced_rule"), "{created}");
+        assert!(!created.contains("todo_price_rules"), "{created}");
+        // A rule's check waiting for the next migration is in no table
+        // yet, so the table isn't made again for it.
+        let before = after.clone();
+        let mut later = after.clone();
+        table_of(&mut later, "todo").checks.insert(
+            "todo_waits_rule".into(),
+            rule("waits", "\"due_at\" > \"deleted_at\"", true),
+        );
+        let sql = migration_sql(&before, &later, &|_| None).unwrap();
+        assert!(
+            sql.stores.get("main").is_none_or(Vec::is_empty),
+            "{:#?}",
+            sql.stores
+        );
+    }
+
+    /// `with_user()` without its `todo`.
+    fn with_user_only() -> Schema {
+        let mut schema = with_user();
+        schema.stores.get_mut("main").unwrap().tables.remove("todo");
+        schema
+    }
+
+    #[test]
+    fn a_changed_table_is_made_again_with_the_tables_that_refer_to_it() {
+        let before = with_user();
+        // A field that may now be `none`: SQLite changes whether a column
+        // is required only by making its table again.
+        let mut after = with_user();
+        table_of(&mut after, "todo")
+            .columns
+            .get_mut("title")
+            .unwrap()
+            .nullable = true;
+        let sql = migration_sql(&before, &after, &|_| None).unwrap();
+        assert_eq!(
+            statements(&sql),
+            [
+                "PRAGMA defer_foreign_keys = on",
+                "CREATE TABLE \"todo__new\" (\n    \
+                 \"id\" TEXT NOT NULL,\n    \
+                 \"owner_id\" TEXT NOT NULL,\n    \
+                 \"title\" TEXT,\n    \
+                 \"deleted_at\" TEXT,\n    \
+                 \"jadpo_version\" INTEGER NOT NULL DEFAULT 1,\n    \
+                 CONSTRAINT \"todo_pkey\" PRIMARY KEY (\"id\"),\n    \
+                 CONSTRAINT \"todo_title_key\" UNIQUE (\"title\"),\n    \
+                 CONSTRAINT \"todo_owner_id_fkey\" FOREIGN KEY (\"owner_id\") REFERENCES \"user\" (\"id\") ON DELETE RESTRICT\n\
+                 )",
+                "INSERT INTO \"todo__new\" (\"id\", \"owner_id\", \"title\", \"deleted_at\", \"jadpo_version\") SELECT \"id\", \"owner_id\", \"title\", \"deleted_at\", \"jadpo_version\" FROM \"todo\"",
+                "DROP TABLE \"todo\"",
+                "ALTER TABLE \"todo__new\" RENAME TO \"todo\"",
+                "CREATE INDEX \"todo_owner_id_idx\" ON \"todo\" (\"owner_id\") WHERE \"deleted_at\" IS NULL",
+            ]
+        );
+        // A table others refer to is made again with them, so dropping it
+        // deletes none of their rows: the one referring goes first, and
+        // refers to the other by the name it has meanwhile.
+        let mut after = with_user();
+        table_of(&mut after, "user")
+            .columns
+            .get_mut("name")
+            .unwrap()
+            .nullable = false;
+        let sql = migration_sql(&before, &after, &|_| None).unwrap();
+        let made = statements(&sql);
+        assert!(
+            made.iter()
+                .any(|s| s.starts_with("CREATE TABLE \"todo__new\"")
+                    && s.contains("REFERENCES \"user__new\" (\"id\") ON DELETE RESTRICT")),
+            "{made:#?}"
+        );
+        let at = |text: &str| made.iter().position(|s| *s == text).unwrap();
+        assert!(at("DROP TABLE \"todo\"") < at("DROP TABLE \"user\""));
+        assert!(at("ALTER TABLE \"user__new\" RENAME TO \"user\"") > at("DROP TABLE \"user\""));
+        // An optional column alone is added, the table left as it is.
+        let mut after = todo();
+        table_of(&mut after, "todo")
+            .columns
+            .insert("notes".into(), column(4, "text", true));
+        let sql = migration_sql(&todo(), &after, &|_| None).unwrap();
+        assert_eq!(
+            statements(&sql),
+            ["ALTER TABLE \"todo\" ADD COLUMN \"notes\" TEXT"]
+        );
+    }
+
+    #[test]
+    fn a_backfill_fills_a_new_required_column_before_its_table_is_made_again() {
         let before = todo();
         let mut after = todo();
-        let table = after
-            .stores
-            .get_mut("main")
-            .unwrap()
-            .tables
-            .get_mut("todo")
-            .unwrap();
-        table.columns.get_mut("title").unwrap().nullable = true;
-        table
+        table_of(&mut after, "todo")
             .columns
-            .insert("notes".into(), column(4, "text", true));
-        let refused = migration_sql(&before, &after).unwrap_err();
-        assert_eq!(refused.len(), 1);
-        assert_eq!(refused[0].change, "column `todo.title` changed");
-        // An optional column alone is added.
-        let mut after = todo();
-        after
-            .stores
-            .get_mut("main")
-            .unwrap()
-            .tables
-            .get_mut("todo")
-            .unwrap()
-            .columns
-            .insert("notes".into(), column(4, "text", true));
-        let sql = migration_sql(&before, &after).unwrap();
+            .insert("rank".into(), column(4, "bigint", false));
+        // The same value for every row, by `UPDATE`.
+        let sql = migration_sql(&before, &after, &|_| Some(Decided::Backfill("3".into()))).unwrap();
+        let made = statements(&sql);
+        assert_eq!(made[0], "ALTER TABLE \"todo\" ADD COLUMN \"rank\" INTEGER");
         assert_eq!(
-            sql.stores["main"][0].sql,
-            "ALTER TABLE \"todo\" ADD COLUMN \"notes\" TEXT"
+            made[1],
+            "UPDATE \"todo\" SET \"rank\" = 3, \"jadpo_version\" = \"jadpo_version\" + 1 WHERE \"rank\" IS NULL"
+        );
+        assert_eq!(made[2], "PRAGMA defer_foreign_keys = on");
+        assert!(
+            made[3].contains("\"rank\" INTEGER NOT NULL,"),
+            "{}",
+            made[3]
+        );
+        // A value worked out in Jadpo for each row: the rows are read,
+        // with their versions, and each written back in the batch.
+        let sql = migration_sql(&before, &after, &|_| {
+            Some(Decided::InJadpo {
+                reads: vec!["title".into()],
+                code: "digest".into(),
+                held: Vec::new(),
+            })
+        })
+        .unwrap();
+        let made = statements(&sql);
+        assert_eq!(
+            made[1],
+            "-- fill Todo.f4 in Jadpo: each row read, worked out in Jadpo and written in this batch, held to the version it was read at\n\
+             SELECT \"id\", \"jadpo_version\", \"title\" FROM \"todo\" ORDER BY \"id\";\n\
+             UPDATE \"todo\" SET \"rank\" = ?2, \"jadpo_version\" = \"jadpo_version\" + 1 WHERE \"id\" = ?1"
+        );
+        let steps = jadpo_std::migration::Migration {
+            name: "m".into(),
+            digest: String::new(),
+            sql: crate::migration::sections(&sql.to_document("m"))
+                .remove(0)
+                .sql,
+        }
+        .steps();
+        assert!(
+            matches!(&steps[..], [jadpo_std::migration::Step::Mixed(parts)] if parts.len() == 3),
+            "{steps:#?}"
         );
     }
 
@@ -608,7 +1240,9 @@ mod tests {
         let mut schema = todo();
         schema.stores.get_mut("main").unwrap().driver = "postgres".into();
         assert_eq!(
-            migration_sql(&Schema::default(), &schema).unwrap().count(),
+            migration_sql(&Schema::default(), &schema, &|_| None)
+                .unwrap()
+                .count(),
             0
         );
     }

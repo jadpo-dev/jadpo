@@ -4360,12 +4360,14 @@ digits are its time.
   is, and settle the item in the log.
 - **Who did it.** Every command writes a row of `jadpo_operator_actions`
   ([System tables](05-data.md#system-tables)) in the store the item is
-  in, in the same statement as its change. The row holds when, which
-  command, the item and its state then, the name the operator's machine
-  gives (`USER`, else `LOGNAME` or `USERNAME`), and the database role
-  PostgreSQL authenticated, which the statement reads itself
-  (`session_user`), so it can't be faked. The CLI shows both under the
-  result: `logged  sam · role app_owner`. A row is kept 30 days, as a
+  in, in the same statement as its change, or on D1 in the same batch.
+  The row holds when, which command, the item and its state then, the
+  name the operator's machine gives (`USER`, else `LOGNAME` or
+  `USERNAME`), and the database role PostgreSQL authenticated, which the
+  statement reads itself (`session_user`), so it can't be faked. D1 has
+  no roles, so a D1 store's row holds `d1`
+  ([Actions on D1](05-data.md#actions-on-d1)). The CLI shows both under
+  the result: `logged  sam · role app_owner`. A row is kept 30 days, as a
   run record is, and after that until its delivery or run is gone. So an
   item still on record keeps the last thing done to it, and a dismissed
   run stays dismissed; then the tick deletes the row. Jadpo has no
@@ -4376,7 +4378,8 @@ digits are its time.
   entity, which is where deliveries are, and `schedules: { store: }`.
   Each is found as `jadpo schedules` finds its database: `--url` (with
   `--store` when there are several), else the connection's setting,
-  else a running `jadpo dev`'s database. The commands run none of the
+  else a running `jadpo dev`'s database, and a store on D1 on the local
+  D1. The commands run none of the
   app's code, and read none of its settings beyond those addresses.
 
 ### Unfinished multi-step runs
@@ -4475,7 +4478,9 @@ records and checks every part of a schedule's life, so you find out.
   gives ([Database and other connection URLs](10-configuration-and-time.md#database-and-other-connection-urls)),
   else the one a running `jadpo dev` started for the session. `jadpo dev`
   notes that one in `build/dev/stores.json`, and removes it when it
-  stops. There is no `--env` flag: an environment is its configuration.
+  stops. A store on D1 is read on this machine's local D1 under
+  `.jadpo/d1/` unless `--url` names another
+  ([Actions on D1](05-data.md#actions-on-d1)). There is no `--env` flag: an environment is its configuration.
   Times are UTC, as schedules count them.
 - **`jadpo why <schedule>`** answers "why didn't it run?", in the shape
   of every `jadpo why` answer ([Debugging](17-debugging-and-review.md)).
