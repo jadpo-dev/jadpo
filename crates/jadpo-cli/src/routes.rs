@@ -190,6 +190,28 @@ pub fn routes(call: &Call) -> Reply {
         }
         lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
     }
+    // An OAuth provider's endpoints, in the same API (area 8, "Acting as
+    // an OAuth provider").
+    if jadpo_check::identity::identity(db, project)
+        .oauth()
+        .is_some()
+        && let Some(api) = jadpo_check::routes::served::sign_in_api(db, project)
+    {
+        for step in jadpo_std::oauth::OAuthStep::ALL {
+            lines.push(Line {
+                api: api.clone(),
+                method: step.method().word().to_string(),
+                path: step.path(),
+                runs: format!("generated {}", step.label()),
+                authentication: "none",
+                limit: limit::generated(step.authentication(), Vec::new()),
+                file: String::new(),
+                line: 0,
+                place: "generated".to_string(),
+            });
+        }
+        lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
+    }
     // Each grant's routes, in the same API (area 11, "Connecting"; chunk
     // K12).
     if let Some(api) = jadpo_check::routes::served::grants_api(db, project) {

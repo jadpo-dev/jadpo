@@ -133,7 +133,7 @@ const EXEMPT: &[(&str, &str)] = &[
     ),
     (
         "setting AuthenticationMethod.oauth_token",
-        "not built: acting as an OAuth provider, after the first build (Sign-in and identity)",
+        "declared by `oauth_provider:`, never written; teaching examples are brought up to date in the phase's examples chunk (Sign-in and identity)",
     ),
     // Layout places later areas fill.
     (

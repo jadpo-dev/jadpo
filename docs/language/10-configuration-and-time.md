@@ -2845,6 +2845,7 @@ key in the `jadpo: { }` group, and a failure's is its code:
 | Confirming a request | a route asks for a passkey's confirmation ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey)) | `confirmation_required` |
 | External identity tokens | an API accepts external identity tokens ([Ways to sign in](08-identity.md#ways-to-sign-in)) | `authentication_misconfigured` |
 | Outgoing webhooks | an entity's records register addresses for [outgoing webhooks](16-built-in-services.md#outgoing-webhooks) | `webhook_address_invalid`, `webhook_addresses_full` |
+| Acting as an OAuth provider | the app declares [`oauth_provider:`](08-identity.md#acting-as-an-oauth-provider) | `oauth_request_expired`, `oauth_client_invalid` |
 
 The failures of signing in that only some methods can give
 (`user_disabled`, `service_disabled`, `csrf_rejected`) are on only where an
@@ -3884,6 +3885,7 @@ is in [Personal data](15-personal-data.md#retention).
 | Locale data a deployable carries | Built: its supported locales' only, with the text a `Locale` the app doesn't support is written in (see [Locales](#locales)). |
 | Unaccepted wording in the approval report | Built: [`jadpo approval`](17-debugging-and-review.md#wording-not-yet-accepted) lists it, as `jadpo translations missing` does. |
 | Moving a message to `shared/translations/` | Built: `layout.promotion_required` for a public message a second domain calls, whose edit moves its type, its wording, its record lines and its calls ([Where translations live](#where-translations-live)). |
+| `oauth.request`, `oauth.approve` and `oauth.deny` | Built: [Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider). |
 | Other members of `clock`, `translations`, `sessions` and `oauth` | Not built yet: a member these pages don't describe is `toolchain.not_built_yet` until its area is built. |
 
 ## Errors

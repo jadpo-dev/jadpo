@@ -47,9 +47,24 @@ impl Planner<'_> {
             && sessions
         {
             let holder = statements::holder();
-            gated.tokens = self.gated(entity, Effect::Read, 2, &holder, statements::tokens);
-            gated.revoke_token =
-                self.gated(entity, Effect::Update, 1, &holder, statements::revoke_token);
+            // An OAuth client's access token is no API token of the
+            // person's: `sessions.tokens` doesn't list it, nor
+            // `sessions.revoke_token` end it (area 8, "Acting as an OAuth
+            // provider").
+            let oauth = identity.oauth().is_some();
+            let api_token = |held: &str| -> String {
+                if oauth {
+                    format!("{} AND {held}", statements::NO_CLIENT)
+                } else {
+                    held.to_string()
+                }
+            };
+            gated.tokens = self.gated(entity, Effect::Read, 2, &holder, |held| {
+                statements::tokens(&api_token(held))
+            });
+            gated.revoke_token = self.gated(entity, Effect::Update, 1, &holder, |held| {
+                statements::revoke_token(&api_token(held))
+            });
             gated.browser_sessions = self.gated(
                 entity,
                 Effect::Read,
@@ -166,6 +181,21 @@ impl Planner<'_> {
             privacy: self.privacy_plan(db, project, identity, user),
             providers: self.providers_plan(identity),
             grants: self.grants_plan(db, project),
+            oauth: identity
+                .oauth()
+                .map(|oauth| jadpo_std::oauth::OAuthProviderPlan {
+                    issuer: oauth.issuer.clone(),
+                    consent: oauth.consent.clone(),
+                    scopes: oauth
+                        .scopes
+                        .iter()
+                        .map(|(scope, description)| jadpo_std::oauth::OAuthScopePlan {
+                            name: scope.name.clone(),
+                            token: scope.token.clone(),
+                            description: description.clone(),
+                        })
+                        .collect(),
+                }),
         })
     }
 

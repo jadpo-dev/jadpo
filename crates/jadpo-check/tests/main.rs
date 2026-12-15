@@ -94,6 +94,7 @@ mod money;
 mod named_collections;
 mod not_values;
 mod numbers;
+mod oauth_provider;
 mod one_error;
 mod operation_conditions;
 mod other_names;

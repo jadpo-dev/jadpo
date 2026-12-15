@@ -115,6 +115,7 @@ pub fn record_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
                     }
                     Generating::Provider(name) => provider_entries(name),
                     Generating::Grant(name) => grant_entries(name),
+                    Generating::OAuth => oauth_entries(),
                     Generating::Unsubscribe => vec![unsubscribe_entry()],
                     Generating::OpenApi(served) => vec![openapi_entry(served)],
                     Generating::Flags(served) => vec![flags_entry(db, project, served)],
@@ -539,6 +540,35 @@ fn provider_entries(name: &str) -> Vec<Generated> {
                 at: (shown, order_of(step.method())),
                 entry,
                 sections,
+            }
+        })
+        .collect()
+}
+
+/// An OAuth provider's five routes (area 8, "Acting as an OAuth
+/// provider"), as the record lists them: the runtime's, anyone may call
+/// each; the authorization a redirect to the consent page, the token
+/// endpoint form-encoded, the key set and the two discovery documents
+/// fixed.
+fn oauth_entries() -> Vec<Generated> {
+    use jadpo_std::oauth::OAuthStep;
+    OAuthStep::ALL
+        .into_iter()
+        .map(|step| {
+            let shown = step.path();
+            let mut entry = Entry::new(format!("{} {shown}", step.method().word()))
+                .with("generated oauth provider")
+                .with("authentication none");
+            match step {
+                OAuthStep::Authorize => entry.push("redirect consent"),
+                OAuthStep::Token => entry.push("input form"),
+                OAuthStep::Jwks | OAuthStep::OpenIdConfiguration | OAuthStep::ServerMetadata => {}
+            }
+            entry.push(format!("status {}", step.code()));
+            Generated {
+                at: (shown, order_of(step.method())),
+                entry,
+                sections: Vec::new(),
             }
         })
         .collect()

@@ -171,6 +171,7 @@ pub fn sign_in_api(db: &dyn Db, project: Project) -> Option<String> {
     if identity.passkeys().is_none()
         && identity.magic_link_routes().is_none()
         && identity.providers.is_empty()
+        && identity.oauth().is_none()
     {
         return None;
     }

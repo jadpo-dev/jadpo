@@ -415,6 +415,11 @@ pub const SESSIONS: SystemTable = SystemTable {
         // by spaces (area 8, "API tokens"; chunk 10.13b): `NULL` for one
         // that may do whatever its person may, and for a browser session.
         column("scopes", SqlType::Text, true),
+        // The OAuth client an access token was issued to (area 8, "Acting
+        // as an OAuth provider"): `NULL` for every other session or token.
+        // Only a project with `oauth_provider:` has it
+        // ([`SESSIONS_CLIENT`]), so no other needs a migration for it.
+        column("client_id", SqlType::Uuid, true),
     ],
     primary_key: &["id"],
     unique: &[SystemUnique {
@@ -702,6 +707,86 @@ pub const PROVIDER_SIGN_INS: SystemTable = SystemTable {
         columns: &["expires_at"],
         reason: "system provider sign-ins",
     }],
+};
+
+/// The column of [`SESSIONS`] only a project with `oauth_provider:`
+/// keeps: the client an access token was issued to.
+pub const SESSIONS_CLIENT: &str = "client_id";
+
+/// The client applications that may ask people for access (area 8,
+/// "Acting as an OAuth provider"), in the user store: each by its
+/// `client_id`, its redirect URIs separated by spaces, and for a
+/// confidential client its secret's verifier, never the secret.
+pub const OAUTH_CLIENTS: SystemTable = SystemTable {
+    table: "jadpo_oauth_clients",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("name", SqlType::Text, false),
+        column("redirect_uris", SqlType::Text, false),
+        column("secret_verifier", SqlType::Text, true),
+        column("registered_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["registered_at"],
+        reason: "system OAuth clients",
+    }],
+};
+
+/// Authorization requests under way, for ten minutes each: the client's
+/// request as checked, the verifier of the cookie binding it to its
+/// browser, and once approved the verifier of its code, the person who
+/// approved it and how their session started. Taken once by its code.
+pub const OAUTH_REQUESTS: SystemTable = SystemTable {
+    table: "jadpo_oauth_requests",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("client_id", SqlType::Uuid, false),
+        column("redirect_uri", SqlType::Text, false),
+        column("scopes", SqlType::Text, false),
+        column("state", SqlType::Text, true),
+        column("code_challenge", SqlType::Text, false),
+        column("nonce", SqlType::Text, true),
+        column("binding", SqlType::Text, false),
+        column("code", SqlType::Text, true),
+        column("user_id", SqlType::Uuid, true),
+        column("sign_in_method", SqlType::Text, true),
+        column("strength", SqlType::Text, true),
+        column("auth_time", SqlType::Timestamp, true),
+        column("expires_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["code"],
+        rule: "system OAuth requests",
+    }],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["expires_at"],
+        reason: "system OAuth requests",
+    }],
+};
+
+/// The key ID tokens are signed with: a P-256 key held as data, made once
+/// by the runtime and kept sealed with `field_encryption_key:`, by what it
+/// is for (`id_token`) and the `kid` the key set publishes it under.
+pub const OAUTH_KEYS: SystemTable = SystemTable {
+    table: "jadpo_oauth_keys",
+    columns: &[
+        column("purpose", SqlType::Text, false),
+        column("kid", SqlType::Text, false),
+        column("sealed", SqlType::Bytes, false),
+        column("made_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["purpose"],
+    unique: &[SystemUnique {
+        columns: &["kid"],
+        rule: "system OAuth keys",
+    }],
+    foreign_keys: &[],
+    indexes: &[],
 };
 
 /// OAuth grants (area 11, "Where grants are kept"; chunk K12): one for
@@ -1357,7 +1442,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 40] = [
+pub const ALL: [&SystemTable; 43] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1373,6 +1458,9 @@ pub const ALL: [&SystemTable; 40] = [
     &SIGN_IN_REQUESTS,
     &SIGN_IN_LINKS,
     &PROVIDER_SIGN_INS,
+    &OAUTH_CLIENTS,
+    &OAUTH_REQUESTS,
+    &OAUTH_KEYS,
     &GRANTS,
     &GRANT_STARTS,
     &GRANT_REVOCATIONS,

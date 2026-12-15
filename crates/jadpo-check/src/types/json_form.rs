@@ -72,6 +72,7 @@ pub(crate) fn no_json_form(
             Prim::ApiToken
             | Prim::ServiceKey
             | Prim::WebhookSecret
+            | Prim::ClientSecret
             | Prim::PostgresUrl
             | Prim::RedisUrl
             | Prim::SigningKey

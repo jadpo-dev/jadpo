@@ -43,6 +43,9 @@ pub enum Generating {
     /// A connection's three grant routes under `/connections/<name>`
     /// (area 11, "Connecting"; chunk K12), by the connection's name.
     Grant(String),
+    /// The OAuth provider's endpoints, discovery documents and key set
+    /// (area 8, "Acting as an OAuth provider"), each at its absolute path.
+    OAuth,
     /// `GET <prefix>/openapi.json` (area 7, "OpenAPI").
     OpenApi(Served),
     /// `GET <prefix>/flags` (area 16, "Flags in browsers and apps"; chunk
@@ -64,7 +67,7 @@ pub struct GeneratedRoute {
     /// Its path, a placeholder in braces: `/auth/passkey/{passkey_id}`.
     pub path: String,
     /// What generates it: `exchange`, `passkey`, `magic_link`,
-    /// `provider`, `grant`, `openapi`, `flags`, `webhook` or
+    /// `provider`, `grant`, `oauth`, `openapi`, `flags`, `webhook` or
     /// `confirmation`.
     pub generated: &'static str,
     /// Who may call it: `none`, `caller`, `service`, `user` or `signature`.
@@ -159,6 +162,15 @@ impl Generating {
                     } else {
                         "none"
                     },
+                })
+                .collect(),
+            Generating::OAuth => jadpo_std::oauth::OAuthStep::ALL
+                .into_iter()
+                .map(|step| GeneratedRoute {
+                    method: step.method(),
+                    path: step.path(),
+                    generated: "oauth",
+                    authentication: "none",
                 })
                 .collect(),
             Generating::OpenApi(served) => vec![GeneratedRoute {
@@ -276,6 +288,11 @@ pub fn generating(db: &dyn Db, project: Project) -> BTreeMap<String, Vec<Generat
                 for provider in &identity.providers {
                     out.push(Generating::Provider(provider.name.clone()));
                 }
+            }
+            // Acting as an OAuth provider, at the origin the consent page
+            // is served from (area 8, "Acting as an OAuth provider").
+            if signs_in_here && identity.oauth().is_some() {
+                out.push(Generating::OAuth);
             }
             // Each grant's routes, at the origin the provider sends the
             // person back to (area 11, "Connecting"; chunk K12).

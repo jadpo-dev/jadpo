@@ -287,6 +287,10 @@ pub struct Ctx<'p> {
     /// The cookie binding a `same_browser:` magic link to this browser,
     /// as the request being answered sent it (area 8; chunk 7.3b3).
     sign_in_cookie: Option<String>,
+    /// The cookie binding an OAuth client's request for access to this
+    /// browser, as the request being answered sent it (area 8, "Acting as
+    /// an OAuth provider").
+    oauth_cookie: Option<String>,
     /// Why a sign-in was refused while answering the request, for the
     /// host's log line (area 8, "Events"; chunk 7.3b4).
     sign_in_refused: Option<SignInRefused>,
@@ -463,6 +467,7 @@ impl<'p> Ctx<'p> {
             client: None,
             outside: None,
             sign_in_cookie: None,
+            oauth_cookie: None,
             sign_in_refused: None,
             unpoliced: false,
             rolls_back: false,
@@ -1251,6 +1256,18 @@ impl<'p> Ctx<'p> {
     /// Sets the cookie binding a magic link to the request's browser.
     pub fn set_sign_in_cookie(&mut self, cookie: Option<String>) {
         self.sign_in_cookie = cookie;
+    }
+
+    /// The cookie binding an OAuth client's request to the browser the
+    /// request being answered came from, when it sent one.
+    pub fn oauth_cookie(&self) -> Option<&str> {
+        self.oauth_cookie.as_deref()
+    }
+
+    /// Sets the cookie binding an OAuth client's request to the request's
+    /// browser.
+    pub fn set_oauth_cookie(&mut self, cookie: Option<String>) {
+        self.oauth_cookie = cookie;
     }
 
     /// Gives the test passkey, by its device's number, that the next

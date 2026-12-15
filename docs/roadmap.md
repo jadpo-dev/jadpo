@@ -513,7 +513,7 @@ work below (Richard, 2026-11-08).
      call goes in the audit log naming the client; tools only, no
      resources or prompts (Richard, 2026-12-15). Done when an agent calls a golden todo action as an MCP tool,
      under policy.
-     Rows: area 7, "Actions as tools for agents".
+     Rows: area 7, "Actions as tools for agents"; area 8, "Refresh tokens".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
    - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
    - [x] **Q20c Events and schedules on D1**: area 5, "Actions on D1"; area 12, "When a provider keeps failing"; docs/compiler-runtime.md, "D1".
@@ -529,12 +529,15 @@ work below (Richard, 2026-11-08).
      `jadpo migrate apply --remote` reaches it, where today they read only
      the local D1; and an action on D1 that starts two keyed batch runs,
      which today fails on the second because it reads a table it already
-     holds a write to. Done when a migration that lowers an `Int` field's
-     `max:` and refits the rows above it applies to a D1 store on
-     workerd's local D1, and `jadpo deliveries --remote` lists a D1
-     store's deliveries through Cloudflare's API, and an action on D1
-     starts two keyed batch runs.
-     Rows: area 5, "D1".
+     holds a write to; and `oauth_provider:` with the user entity on D1,
+     which `jadpo check` refuses with `toolchain.not_built_yet`. Done when
+     a migration that lowers an `Int` field's `max:` and refits the rows
+     above it applies to a D1 store on workerd's local D1, and `jadpo
+     deliveries --remote` lists a D1 store's deliveries through
+     Cloudflare's API, and an action on D1 starts two keyed batch runs,
+     and a client signs in through an app acting as an OAuth provider
+     whose users are on D1.
+     Rows: area 5, "D1"; area 8, "Acting as an OAuth provider".
 7. Client consumption declarations: a frontend saying which routes and
    fields it uses, so a change to the API knows which clients it breaks.
    The contract and the generated TypeScript client are built
@@ -618,30 +621,16 @@ work below (Richard, 2026-11-08).
       secret is configured (an ES256 token the app signs with its private
       key, team ID and key ID) and how its `form_post` callback is taken,
       which needs a binding cookie a cross-site `POST` carries.
-      Rows: area 8, "`Driver.apple` and `oauth_provider:`".
+      Rows: area 8, "`Driver.apple`".
     - [x] **N2 Scopes**: area 9, "Scopes" and its notes; area 8, "`external_token`" and its notes; area 13, "Signing in for a route test"; compiler-runtime, "Scopes".
-    - [ ] **N3 Acting as an OAuth provider** `opus · xhigh`
-      after Q20d: area 8, "Ways to sign in" and its notes, question 13 and
-      the decision "Acting as an OAuth provider"; area 9, "Scopes".
-      `oauth_provider: { scopes: }` in `authentication.jadpo`, the
-      authorization-code flow with PKCE, the token, discovery and key-set
-      endpoints, ID tokens, `OAuthClient.register`, `list` and `revoke`, a
-      consent route the app writes calling `oauth.approve`, and
-      `AuthenticationMethod.oauth_token`, and its scopes narrowing policy as
-      an `external_token`'s do. The syntax, endpoints and flow are the notes'
-      decision "Acting as an OAuth provider: the details". Done when a test
-      client signs in through the golden todo with PKCE and calls a route
-      with its token, and a token without a scope the route's grant needs is
-      refused, on both executors.
-      Rows: area 8, "`Driver.apple` and `oauth_provider:`" and "Scopes on
-      `oauth_token`"; area 9, "Scopes on `oauth_token` tokens"; area 10,
-      "Other members".
+    - [x] **N3 Acting as an OAuth provider**: area 8, "Acting as an OAuth provider" and its notes; area 9, "Scopes"; compiler-runtime, "Acting as an OAuth provider".
     - [ ] **N3b Refresh, revocation and client credentials for OAuth
       clients** `opus · high` after N3: area 8, "Acting as an OAuth
       provider". Refresh tokens that rotate, the revocation endpoint, and
       client credentials for server-to-server clients. Done when a refreshed
       token keeps its scopes and a revoked one is refused, on both
       executors.
+      Rows: area 8, "Refresh tokens"; area 10, "Other members".
 13. Telemetry other services can read (areas 16, 17 and 18), added
     2026-11-14. Apps chained across Jadpo and other services, traced end to
     end, with what a monitoring, analytics or backup service needs to read

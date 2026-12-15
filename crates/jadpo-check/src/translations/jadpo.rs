@@ -59,9 +59,12 @@ pub fn api_features(db: &dyn Db, project: Project, api: &str) -> BTreeSet<Featur
         out.insert(Feature::BotCheck);
     }
     let methods = crate::routes::apis::accepted_methods(db, project, api);
-    let users = methods
-        .iter()
-        .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
+    let users = methods.iter().any(|method| {
+        matches!(
+            method,
+            M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+        )
+    });
     let services = methods.contains(&M::ServiceKey);
     let browser = methods.contains(&M::BrowserSession);
     let callers: Vec<_> = routes
@@ -107,6 +110,9 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     }
     if !crate::identity::identity(db, project).providers.is_empty() {
         out.insert(Feature::Providers);
+    }
+    if crate::identity::identity(db, project).oauth().is_some() {
+        out.insert(Feature::OAuthProvider);
     }
     if crate::privacy::privacy(db, project).takes_requests() {
         out.insert(Feature::Privacy);

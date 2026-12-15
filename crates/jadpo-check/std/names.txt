@@ -39,7 +39,11 @@
 # any of the app's object types (areas 2 and 11), in `jadpo-std`'s
 # `provider`. `RegisteredWebhook` is what the webhooks entity's `webhooks`
 # lists of the addresses its records register (area 16), its fields in
-# `jadpo-std`'s `outgoing`.
+# `jadpo-std`'s `outgoing`. `OAuthClient` holds the client applications an
+# OAuth provider keeps, and `OAuthRequest`, `OAuthRequestedScope`,
+# `OAuthRedirect`, `RegisteredClient` and `IssuedClient` are what its
+# operations give (area 8, "Acting as an OAuth provider"), their names in
+# `jadpo-std`'s `oauth`.
 [types]
 Page Nearest
 File FileContents FileUpload UploadSlot Principal Response Access AiStream
@@ -63,6 +67,8 @@ FieldAccess OnDelete Generated FieldChange EntityChange
 ApiChange PersonalData Erasure SearchLanguage RateLimitKey FlagKey
 AuditEntry AuditFieldChange AuditEntryRecorded AuditChange AuditBy
 PersonErased PersonalDataExport AnyObject GrantRevoked
+OAuthClient OAuthRequest OAuthRequestedScope OAuthRedirect RegisteredClient
+IssuedClient
 
 # Standard-library namespaces and the operations the pages name so far,
 # always called through the namespace (area 10); none waits for a stub

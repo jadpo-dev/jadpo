@@ -4558,8 +4558,9 @@ can't turn back into the secret.
 
 - `jadpo_sessions`, browser sessions and API tokens: each one's user, the
   verifiers of its token and a browser session's CSRF token, when it
-  started and ends, and the scopes an API token was issued narrowed to. Only in the store the principal's user entity lives
-  in.
+  started and ends, and the scopes an API token was issued narrowed to;
+  and, in an app that is an OAuth provider, the client an access token was
+  given to. Only in the store the principal's user entity lives in.
 - `jadpo_service_keys`: each key's service, its verifier, and when it was
   issued and expires. Only in the store its service entity lives in.
 - `jadpo_passkeys`: each passkey's user, its credential ID, the user
@@ -4574,6 +4575,12 @@ can't turn back into the secret.
   a user, when `on_first_sign_in:` decides an external token's first
   sign-in ([A person the app has not seen](08-identity.md#a-person-the-app-has-not-seen)).
   Only in the store the principal's user entity lives in.
+- `jadpo_oauth_clients`, `jadpo_oauth_requests` and `jadpo_oauth_keys`,
+  when the app is an OAuth provider: each client, with its secret's
+  verifier; each request for access under way, with its code's verifier;
+  and the key ID tokens are signed with, sealed
+  ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)).
+  Beside the sessions they start.
 - `jadpo_ai_content`: each model call `ai: { keep_content: }` keeps, by
   the caller it was made for, with its messages and answer sealed and
   whether a streamed answer was given up before its end
@@ -4734,7 +4741,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Ids the client makes (`supplied: true`) | Built: a create's `id`, held to version 7 and to a day ahead of the clock, a taken one refused in any tenant, on PostgreSQL and D1 ([Ids the client makes](#ids-the-client-makes)). |
 | Migrations, computed backfills and the test database | Built. |
 | PostgreSQL over TLS and through Hyperdrive | Partly built: both connect. Not built yet: checking a Hyperdrive configuration's caching on a real deploy. |
-| D1, and actions on it as reads first and one checked batch of writes | Partly built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare, a table made again and a backfill worked out in Jadpo ([Actions on D1](#actions-on-d1), "Its migrations"). Delivering events and running schedules on D1, the tick's sweep and a connection's circuit breaker among them, and the rest of the runtime: a batch's run, a feature flag's change, AI budgets, passkeys, privacy requests and the operator's commands ([Actions on D1](#actions-on-d1), "Events and schedules", "The rest of the runtime"). Not built yet: a migration on D1 whose type allows less than it did, or may no longer read every value stored; the operator's commands against a D1 store on Cloudflare, which read only the local D1; and an action that starts more than one keyed batch run, which fails on the second. |
+| D1, and actions on it as reads first and one checked batch of writes | Partly built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare, a table made again and a backfill worked out in Jadpo ([Actions on D1](#actions-on-d1), "Its migrations"). Delivering events and running schedules on D1, the tick's sweep and a connection's circuit breaker among them, and the rest of the runtime: a batch's run, a feature flag's change, AI budgets, passkeys, privacy requests and the operator's commands ([Actions on D1](#actions-on-d1), "Events and schedules", "The rest of the runtime"). Not built yet: a migration on D1 whose type allows less than it did, or may no longer read every value stored; the operator's commands against a D1 store on Cloudflare, which read only the local D1; an action that starts more than one keyed batch run, which fails on the second; and [acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider) with the user entity on D1. |
 | Lifecycles | Built. |
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |

@@ -2095,6 +2095,9 @@ impl Reader<'_> {
                 jadpo_std::Builtin::WebhookSecret => {
                     ("A webhook's secret", "a webhook's secret", "secret")
                 }
+                jadpo_std::Builtin::ClientSecret => {
+                    ("A client's secret", "an OAuth client's secret", "secret")
+                }
                 jadpo_std::Builtin::SignInCode => ("A sign-in code", "a sign-in code", "code"),
                 jadpo_std::Builtin::SignInToken => {
                     ("A sign-in link's token", "a sign-in link's token", "token")
@@ -2105,6 +2108,8 @@ impl Reader<'_> {
                 "A sign-in code is made as the email carrying it is sent, and the runtime keeps only its verifier, so a copy of the database signs no one in; the application's own email and sending are given it only to send it.".to_string()
             } else if credential == jadpo_std::Builtin::SignInToken {
                 "A sign-in link's token is made as the email carrying it is sent, and the runtime keeps only its verifier, so a copy of the database signs no one in; the application's own route is given it only to redeem it.".to_string()
+            } else if credential == jadpo_std::Builtin::ClientSecret {
+                "An OAuth client's secret is shown once, in the output of the action that registers the client, and the runtime keeps only its verifier, so a copy of the database lets no client in.".to_string()
             } else if credential == jadpo_std::Builtin::WebhookSecret {
                 "A webhook's secret is shown once, in the output of the action that registers its address, and the runtime keeps it sealed with the application's `field_encryption_key:` beside the address, where only its deliveries open it.".to_string()
             } else {
@@ -2121,6 +2126,8 @@ impl Reader<'_> {
                     "Remove `{name}`, and give the {given} in the output of the action that {}",
                     if credential == jadpo_std::Builtin::WebhookSecret {
                         "registers its address"
+                    } else if credential == jadpo_std::Builtin::ClientSecret {
+                        "registers the client"
                     } else {
                         "issues it"
                     }
@@ -3704,6 +3711,7 @@ fn held_credential(
             credential @ (jadpo_std::Builtin::ApiToken
             | jadpo_std::Builtin::ServiceKey
             | jadpo_std::Builtin::WebhookSecret
+            | jadpo_std::Builtin::ClientSecret
             | jadpo_std::Builtin::SignInCode
             | jadpo_std::Builtin::SignInToken),
         ) => Some(credential),
@@ -4023,10 +4031,31 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
     if let Some(store) = crate::identity::identity(db, project).sessions_store()
         && let Some(found) = schema.stores.get_mut(store)
     {
-        found.tables.insert(
-            SESSIONS.to_string(),
-            columns::system_table(&system::SESSIONS),
-        );
+        let mut sessions = columns::system_table(&system::SESSIONS);
+        // Which OAuth client an access token was given to, only where the
+        // app acts as an OAuth provider (area 8, "Acting as an OAuth
+        // provider").
+        if crate::identity::identity(db, project).oauth().is_none() {
+            sessions.columns.remove(system::SESSIONS_CLIENT);
+        }
+        found.tables.insert(SESSIONS.to_string(), sessions);
+    }
+    // The clients an OAuth provider keeps, the requests a person is asked
+    // to approve and the key ID tokens are signed with, beside the
+    // sessions its access tokens are.
+    if let Some(store) = crate::identity::identity(db, project).sessions_store()
+        && crate::identity::identity(db, project).oauth().is_some()
+        && let Some(found) = schema.stores.get_mut(store)
+    {
+        for table in [
+            &system::OAUTH_CLIENTS,
+            &system::OAUTH_REQUESTS,
+            &system::OAUTH_KEYS,
+        ] {
+            found
+                .tables
+                .insert(table.table.to_string(), columns::system_table(table));
+        }
     }
     if let Some(store) = crate::identity::identity(db, project).sessions_store()
         && crate::identity::identity(db, project).passkeys().is_some()
