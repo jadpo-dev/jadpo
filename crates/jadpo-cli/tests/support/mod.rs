@@ -11,6 +11,18 @@ pub mod fake_sqs;
 pub mod probes;
 pub mod rust_dist;
 
+/// A port nothing listens on, held for as long as the returned socket is
+/// kept: bound but never told to listen, so a connection to it is refused
+/// and no other process can be given the port meanwhile.
+pub fn unlistened_port() -> (tokio::net::TcpSocket, u16) {
+    let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+    socket
+        .bind("127.0.0.1:0".parse().expect("an address"))
+        .expect("a port");
+    let port = socket.local_addr().expect("its address").port();
+    (socket, port)
+}
+
 /// A slow machine adds the run's duration to the footer (` in 0.1 s`);
 /// snapshots compare the output without it. Rich output ends the footer
 /// with a colour reset, so escape sequences after the time are kept and
