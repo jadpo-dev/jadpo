@@ -62,6 +62,10 @@ pub enum Fact {
     /// email"; chunk 10.13b): the entity's name. It reads one record
     /// behind the action's own line, never the entity's `read:`.
     LooksUp(String),
+    /// `Entity.redeem(token)` (area 9, "Joining by an invitation"; chunk
+    /// F3): the invitation entity's name. It deletes one record behind its
+    /// token, never the entity's `delete:`.
+    Redeems(String),
 }
 
 /// A batch an action starts, without positions.
@@ -155,6 +159,11 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
                 if jadpo_std::read::lookup_field(operation).is_some() =>
             {
                 Fact::LooksUp(entity.name().to_string())
+            }
+            Callee::Entity { entity, operation }
+                if operation == crate::policy::invitations::REDEEM =>
+            {
+                Fact::Redeems(entity.name().to_string())
             }
             Callee::Query(query) => Fact::Queries(query.name().to_string()),
             Callee::Action(key) => Fact::Action(key.clone()),

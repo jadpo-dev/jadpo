@@ -389,6 +389,83 @@ impl Body<'_> {
         (found, Some(field))
     }
 
+    /// `Entity.redeem(token)` (area 9, "Joining by an invitation"; chunk
+    /// F3): for an entity with `invitation:`, deletes the record whose
+    /// token's digest matches and hasn't expired and gives it back, or
+    /// fails with the entity's not-found failure; only in an action. Its
+    /// one argument is the token, text.
+    pub(super) fn entity_redeem(&mut self, entity: &str, call: &ast::CallExpr, span: Span) -> Ty {
+        let written = format!("{entity}.{}", crate::policy::invitations::REDEEM);
+        if !crate::policy::invitations::declares(self.db, self.project, entity) {
+            self.args_only(call);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_UNKNOWN_CALLEE,
+                    format!("`{entity}` has no operation `redeem`"),
+                )
+                .at(span, "not an invitation")
+                .reason(format!(
+                    "`redeem` is the operation generated for an entity with an `invitation:` section: it uses one invitation's token to join its tenant. `{entity}` has no `invitation:`, so it has `get`, `create`, `update` and `delete`, with one more for each transition its lifecycle names."
+                ))
+                .next(format!(
+                    "Redeem an invitation entity's token, or give `{entity}` an `invitation:` if each record is an invitation"
+                )),
+            );
+            return Ty::Error;
+        }
+        let redeemed = Ty::Named(entity.to_string());
+        if self.context != super::Context::Action {
+            let who = super::capital(self.context.with_a());
+            self.args_only(call);
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_REDEEM_CONTEXT,
+                    format!("{who} can't call `{written}`"),
+                )
+                .at(span, "outside an action")
+                .reason(format!(
+                    "`{written}` uses an invitation once, for the person signed in who holds its token, and the membership it lets in is created in the same action, so only an action calls it, never a function, a query, a test or a schedule's code."
+                ))
+                .next(format!(
+                    "Call `{written}` in an action that creates the membership, and call that action from here"
+                )),
+            );
+            return redeemed;
+        }
+        self.read_in_loop(span.clone(), &written);
+        let args = Self::arguments(call);
+        match args.as_slice() {
+            [arg] if arg.name().is_none() => {
+                if let Some(value) = arg.expr() {
+                    // Any text: the token, of whatever type the app gave it.
+                    let given = self.infer(&value);
+                    if !matches!(given, Ty::Error)
+                        && self.table.base_prim(&given) != Some(Prim::Text)
+                    {
+                        self.check(&value, &Ty::Prim(Prim::Text));
+                    }
+                }
+            }
+            _ => {
+                self.args_only(call);
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::TYPE_ARGUMENT_COUNT,
+                        format!("`{written}` takes one argument, the token"),
+                    )
+                    .at(self.span(call), "the token")
+                    .reason(format!(
+                        "`{written}(token)` uses the `{entity}` whose token's digest is `hash.sha256(token)`, if it hasn't expired."
+                    ))
+                    .next(format!("Call `{written}(token)`")),
+                );
+                return redeemed;
+            }
+        }
+        self.not_found_of(entity, span, &written);
+        redeemed
+    }
+
     fn argument_count(&mut self, call: &ast::CallExpr, written: &str, entity: &str, given: usize) {
         let snake = crate::case::to_snake(entity);
         self.out.push(

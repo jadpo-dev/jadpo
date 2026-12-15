@@ -376,6 +376,23 @@ pub const SEND: &str = "WITH \"holder\" AS (UPDATE \"jadpo_step_records\" SET \"
 /// outcome `$5` and its answer, sealed, `$6`.
 pub const ANSWER: &str = "WITH \"holder\" AS (UPDATE \"jadpo_step_records\" SET \"generation\" = $2, \"taken_at\" = $3 WHERE \"id\" = $1 AND \"generation\" <= $2 RETURNING \"id\") UPDATE \"jadpo_steps\" SET \"outcome\" = $5, \"answer\" = $6, \"answered_at\" = $3 FROM \"holder\" WHERE \"jadpo_steps\".\"record_id\" = \"holder\".\"id\" AND \"jadpo_steps\".\"position\" = $4 RETURNING \"jadpo_steps\".\"position\"";
 
+/// Record `$1` taken over by generation `$2` at `$3`, from an equal or
+/// older one, unless an operator abandoned it: [`SEND`]'s first half on a
+/// store that runs no write inside a `WITH` (D1; chunk Q20c).
+pub const TAKE_TO_SEND: &str = "UPDATE \"jadpo_step_records\" SET \"generation\" = $2, \"taken_at\" = $3 WHERE \"id\" = $1 AND \"generation\" <= $2 AND \"state\" <> 'abandoned' RETURNING \"id\"";
+
+/// [`SEND`]'s second half: the step written while generation `$2` still
+/// holds the record, as [`SEND`] writes it.
+pub const SEND_TAKEN: &str = "INSERT INTO \"jadpo_steps\" (\"record_id\", \"position\", \"operation\", \"fingerprint\", \"key_generation\", \"dispatched_at\") SELECT \"id\", $4, $5, $6::jsonb, $7, $3 FROM \"jadpo_step_records\" WHERE \"id\" = $1 AND \"generation\" = $2 AND \"state\" <> 'abandoned' ON CONFLICT (\"record_id\", \"position\") DO UPDATE SET \"record_id\" = EXCLUDED.\"record_id\" RETURNING \"jadpo_steps\".\"position\"";
+
+/// Record `$1` taken over by generation `$2` at `$3`, from an equal or
+/// older one: [`ANSWER`]'s and [`NEW_KEY`]'s first half on D1.
+pub const TAKE: &str = "UPDATE \"jadpo_step_records\" SET \"generation\" = $2, \"taken_at\" = $3 WHERE \"id\" = $1 AND \"generation\" <= $2 RETURNING \"id\"";
+
+/// [`ANSWER`]'s second half: the answer kept while generation `$2` still
+/// holds the record.
+pub const ANSWER_TAKEN: &str = "UPDATE \"jadpo_steps\" SET \"outcome\" = $5, \"answer\" = $6, \"answered_at\" = $3 WHERE \"record_id\" = $1 AND \"position\" = $4 AND EXISTS (SELECT 1 FROM \"jadpo_step_records\" AS \"r\" WHERE \"r\".\"id\" = $1 AND \"r\".\"generation\" = $2) RETURNING \"position\"";
+
 /// Record `$1` held as `diverged` by generation `$2` at `$3`, with what
 /// differed, `$4`: the step, its operation and the fields, never a value.
 pub const DIVERGE: &str = "UPDATE \"jadpo_step_records\" SET \"state\" = 'diverged', \"problem\" = $4::jsonb, \"generation\" = $2, \"taken_at\" = $3 WHERE \"id\" = $1 AND \"generation\" <= $2 RETURNING \"id\"";
@@ -886,8 +903,7 @@ async fn written(ctx: &mut Ctx<'_>, at: StepAt) -> Result<(), Unanswered> {
             .await
             .map_err(|_| unavailable())?;
     }
-    let written = database
-        .query_once(SEND, &step_params)
+    let written = fenced(database, SEND, TAKE_TO_SEND, SEND_TAKEN, &step_params)
         .await
         .map_err(|_| unavailable())?;
     if written.is_empty() {
@@ -1006,19 +1022,21 @@ pub async fn answered(ctx: &mut Ctx<'_>, at: StepAt, answer: Answered) -> Result
             at.position
         ))));
     };
-    let written = database
-        .query_once(
-            ANSWER,
-            &[
-                SqlValue::Uuid(id),
-                SqlValue::Int8(generation),
-                micros(now),
-                SqlValue::Int4(i32::try_from(at.position).unwrap_or(i32::MAX)),
-                SqlValue::Text(answer.outcome().to_string()),
-                SqlValue::Bytes(sealed),
-            ],
-        )
-        .await;
+    let written = fenced(
+        database,
+        ANSWER,
+        TAKE,
+        ANSWER_TAKEN,
+        &[
+            SqlValue::Uuid(id),
+            SqlValue::Int8(generation),
+            micros(now),
+            SqlValue::Int4(i32::try_from(at.position).unwrap_or(i32::MAX)),
+            SqlValue::Text(answer.outcome().to_string()),
+            SqlValue::Bytes(sealed),
+        ],
+    )
+    .await;
     match written {
         Ok(rows) if !rows.is_empty() => {}
         _ => return Err(Unanswered::Failure(Box::new(crate::unavailable()))),
@@ -1039,6 +1057,35 @@ pub async fn answered(ctx: &mut Ctx<'_>, at: StepAt, answer: Answered) -> Result
         return Err(Unanswered::Fault(FaultKind::Crashed));
     }
     Ok(())
+}
+
+/// [`NEW_KEY`]'s second half on D1, after [`TAKE`]: the step's key
+/// generation moved while generation `$2` still holds the record.
+pub const NEW_KEY_TAKEN: &str = "UPDATE \"jadpo_steps\" SET \"key_generation\" = $5, \"dispatched_at\" = $3 WHERE \"record_id\" = $1 AND \"position\" = $4 AND EXISTS (SELECT 1 FROM \"jadpo_step_records\" AS \"r\" WHERE \"r\".\"id\" = $1 AND \"r\".\"generation\" = $2) RETURNING \"position\"";
+
+/// Runs `statement`, [`SEND`], [`ANSWER`] or [`NEW_KEY`], each of which
+/// takes the record over and writes its step in one statement. A store
+/// that runs no write inside a `WITH` (D1; chunk Q20c) takes the two
+/// apart: the record taken by `take`, then the step written by `taken`
+/// only while the record is still this generation's, as conditional as
+/// the one.
+async fn fenced(
+    database: &dyn crate::Database,
+    statement: &str,
+    take: &str,
+    taken: &str,
+    params: &[SqlValue],
+) -> Result<Vec<crate::Row>, crate::StoreError> {
+    if !database.speaks_sqlite() {
+        return database.query_once(statement, params).await;
+    }
+    let held = database
+        .query_once(take, params.get(..3).unwrap_or(params))
+        .await?;
+    if held.is_empty() {
+        return Ok(Vec::new());
+    }
+    database.query_once(taken, params).await
 }
 
 /// Step `$4` of record `$1` moved to key generation `$5` at `$3`, by
@@ -1069,18 +1116,20 @@ pub async fn new_key(ctx: &mut Ctx<'_>, at: StepAt) -> Result<StepAt, Unanswered
         };
         (database, record.id, record.generation)
     };
-    let written = database
-        .query_once(
-            NEW_KEY,
-            &[
-                SqlValue::Uuid(id),
-                SqlValue::Int8(generation),
-                micros(now),
-                SqlValue::Int4(i32::try_from(at.position).unwrap_or(i32::MAX)),
-                SqlValue::Int4(i32::try_from(next.key_generation).unwrap_or(i32::MAX)),
-            ],
-        )
-        .await;
+    let written = fenced(
+        database,
+        NEW_KEY,
+        TAKE,
+        NEW_KEY_TAKEN,
+        &[
+            SqlValue::Uuid(id),
+            SqlValue::Int8(generation),
+            micros(now),
+            SqlValue::Int4(i32::try_from(at.position).unwrap_or(i32::MAX)),
+            SqlValue::Int4(i32::try_from(next.key_generation).unwrap_or(i32::MAX)),
+        ],
+    )
+    .await;
     match written {
         Ok(rows) if !rows.is_empty() => {}
         _ => return Err(Unanswered::Failure(Box::new(crate::unavailable()))),

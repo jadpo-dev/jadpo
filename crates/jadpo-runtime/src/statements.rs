@@ -136,6 +136,7 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         ("files::UNMARK", crate::files::UNMARK.to_string()),
         ("files::KEEP_PUT", crate::files::KEEP_PUT.to_string()),
         ("files::RELEASED", crate::files::RELEASED.to_string()),
+        ("breaker::CLOSE", crate::breaker::CLOSE.to_string()),
         ("breaker::FAILED", crate::breaker::FAILED.to_string()),
         ("breaker::HOLD", crate::breaker::HOLD.to_string()),
         (
@@ -151,6 +152,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         (
             "breaker::UNAVAILABLE",
             crate::breaker::UNAVAILABLE.to_string(),
+        ),
+        (
+            "breaker::release_held_sql",
+            crate::breaker::release_held_sql(),
         ),
         ("breaker::succeeded_sql", crate::breaker::succeeded_sql()),
         ("breaker::wake_sql", crate::breaker::wake_sql()),
@@ -609,6 +614,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "schedules::ENDED_SESSIONS",
             crate::schedules::ENDED_SESSIONS.to_string(),
         ),
+        (
+            "schedules::BY_HAND_DELIVERIES",
+            crate::schedules::BY_HAND_DELIVERIES.to_string(),
+        ),
         ("schedules::ENSURE", crate::schedules::ENSURE.to_string()),
         (
             "schedules::EXPIRED_KEYS",
@@ -634,6 +643,14 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         (
             "schedules::SETTLED_BY_HAND",
             crate::schedules::SETTLED_BY_HAND.to_string(),
+        ),
+        (
+            "schedules::SETTLED_EVENTS",
+            crate::schedules::SETTLED_EVENTS.to_string(),
+        ),
+        (
+            "schedules::SETTLED_FOUND",
+            crate::schedules::SETTLED_FOUND.to_string(),
         ),
         ("schedules::SKIP", crate::schedules::SKIP.to_string()),
         ("schedules::TICKED", crate::schedules::TICKED.to_string()),
@@ -682,13 +699,27 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::schedules::watch::history_sql(),
         ),
         ("steps::ANSWER", crate::steps::ANSWER.to_string()),
+        (
+            "steps::ANSWER_TAKEN",
+            crate::steps::ANSWER_TAKEN.to_string(),
+        ),
         ("steps::CREATE", crate::steps::CREATE.to_string()),
         ("steps::DELETE", crate::steps::DELETE.to_string()),
         ("steps::DIVERGE", crate::steps::DIVERGE.to_string()),
         ("steps::NEW_KEY", crate::steps::NEW_KEY.to_string()),
+        (
+            "steps::NEW_KEY_TAKEN",
+            crate::steps::NEW_KEY_TAKEN.to_string(),
+        ),
         ("steps::OPEN", crate::steps::OPEN.to_string()),
         ("steps::SEND", crate::steps::SEND.to_string()),
+        ("steps::SEND_TAKEN", crate::steps::SEND_TAKEN.to_string()),
         ("steps::STEPS", crate::steps::STEPS.to_string()),
+        ("steps::TAKE", crate::steps::TAKE.to_string()),
+        (
+            "steps::TAKE_TO_SEND",
+            crate::steps::TAKE_TO_SEND.to_string(),
+        ),
         (
             "unfinished::ABANDON",
             crate::unfinished::ABANDON.to_string(),
@@ -700,6 +731,11 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         (
             "unfinished::ABANDONED",
             crate::unfinished::ABANDONED.to_string(),
+        ),
+        ("unfinished::MARK", crate::unfinished::MARK.to_string()),
+        (
+            "unfinished::MARKED_BEFORE",
+            crate::unfinished::MARKED_BEFORE.to_string(),
         ),
         (
             "unfinished::OLD_ACTIONS",
@@ -859,5 +895,158 @@ mod tests {
         for name in found {
             assert!(listed.contains(&name.as_str()), "{name} isn't listed");
         }
+    }
+}
+
+/// What the runtime runs on a D1 store to deliver events, run schedules,
+/// hold a circuit breaker, sweep its system tables and keep the record of
+/// an action's changing calls has a SQLite form (area 5, "Actions on D1";
+/// chunk Q20c).
+#[cfg(test)]
+mod on_d1 {
+    use jadpo_std::sqlite::{Column, Constraint, Table, Tables};
+
+    /// Every system table, as a D1 store's migration makes it.
+    fn system_tables() -> Tables {
+        let tables = jadpo_std::system::ALL
+            .iter()
+            .map(|system| {
+                let named = |columns: &[&str], end: &str| {
+                    format!("{}_{}_{end}", system.table, columns.join("_"))
+                };
+                let mut unique = vec![Constraint::unique(
+                    &format!("{}_pkey", system.table),
+                    system.primary_key,
+                )];
+                unique.extend(
+                    system
+                        .unique
+                        .iter()
+                        .map(|key| Constraint::unique(&named(key.columns, "key"), key.columns)),
+                );
+                Table {
+                    name: system.table.to_string(),
+                    columns: system
+                        .columns
+                        .iter()
+                        .filter_map(|column| {
+                            Some(Column {
+                                name: column.name.to_string(),
+                                ty: jadpo_std::sqlite::column_type(
+                                    &column.sql_type.postgres_column(),
+                                )?,
+                                default: column.default.map(str::to_string),
+                            })
+                        })
+                        .collect(),
+                    versioned: false,
+                    unique,
+                    references: system
+                        .foreign_keys
+                        .iter()
+                        .map(|key| Constraint {
+                            name: named(key.columns, "fkey"),
+                            columns: key.columns.iter().map(|c| c.to_string()).collect(),
+                            table: Some(key.table.to_string()),
+                            restricts: false,
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        Tables { tables }.with_runtime()
+    }
+
+    /// Sent on their own, so each needs only a translation.
+    const ALONE: &[&str] = &[
+        "outbox::CLAIM",
+        "outbox::DUE",
+        "outbox::FIND_HANDLED",
+        "outbox::GIVE_UP",
+        "outbox::HANDED_ON",
+        "outbox::MARK_SENDING",
+        "outbox::PARK",
+        "outbox::PARK_LOST",
+        "outbox::RELEASE",
+        "outbox::SETTLE",
+        "breaker::CLOSE",
+        "breaker::FAILED",
+        "breaker::HOLD",
+        "breaker::PROBE_UNUSED",
+        "breaker::RAISE",
+        "breaker::READ",
+        "breaker::TAKE_PROBE",
+        "breaker::UNAVAILABLE",
+        "breaker::release_held_sql",
+        "breaker::wake_sql",
+        "schedules::CLAIM",
+        "schedules::CLAIM_REQUESTED",
+        "schedules::ENDED",
+        "schedules::ENDED_SERVICE_KEYS",
+        "schedules::ENDED_SESSIONS",
+        "schedules::ENSURE",
+        "schedules::EXPIRED_KEYS",
+        "schedules::OLD_DELIVERY_ACTIONS",
+        "schedules::OLD_RUN_ACTIONS",
+        "schedules::OLD_RUNS",
+        "schedules::RECORD",
+        "schedules::REGRID",
+        "schedules::RELEASE",
+        "schedules::SETTLED_FOUND",
+        "schedules::SKIP",
+        "schedules::TICKED",
+        "schedules::housekeeping::CLAIM",
+        "schedules::housekeeping::RELEASE",
+        "schedules::watch::RAISE",
+        "schedules::watch::STATES",
+        "schedules::watch::STREAKS",
+        "schedules::watch::latest_runs_sql",
+        "steps::ANSWER_TAKEN",
+        "steps::CREATE",
+        "steps::DIVERGE",
+        "steps::NEW_KEY_TAKEN",
+        "steps::OPEN",
+        "steps::SEND_TAKEN",
+        "steps::STEPS",
+        "steps::TAKE",
+        "steps::TAKE_TO_SEND",
+        "unfinished::MARK",
+        "unfinished::MARKED_BEFORE",
+        "unfinished::METRIC",
+    ];
+
+    /// Held for a batch, an action's or the sweep's, so each needs a
+    /// preview too.
+    const IN_A_BATCH: &[&str] = &[
+        "outbox::INSERT_DELIVERIES",
+        "outbox::INSERT_HANDLED",
+        "outbox::INSERT_OUTBOX",
+        "schedules::BY_HAND_DELIVERIES",
+        "schedules::HANDLED",
+        "schedules::SETTLED_EVENTS",
+        "steps::DELETE",
+    ];
+
+    #[test]
+    fn what_delivers_ticks_holds_sweeps_and_records_steps_has_a_sqlite_form() {
+        let tables = system_tables();
+        let all = super::system_statements();
+        let mut refused = Vec::new();
+        for name in ALONE.iter().chain(IN_A_BATCH) {
+            let Some((_, sql)) = all.iter().find(|(listed, _)| listed == name) else {
+                panic!("{name} isn't listed");
+            };
+            match jadpo_std::sqlite::translate(sql, &tables) {
+                Ok(statement) => {
+                    if IN_A_BATCH.contains(name)
+                        && let Some(Err(why)) = &statement.preview
+                    {
+                        refused.push(format!("{name}'s preview: {why}"));
+                    }
+                }
+                Err(why) => refused.push(format!("{name}: {why}")),
+            }
+        }
+        assert!(refused.is_empty(), "{refused:#?}");
     }
 }

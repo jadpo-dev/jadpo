@@ -13,8 +13,8 @@
 //! changed compiles nothing; binds the module with wasm-bindgen's library
 //! (`jadpo_codegen::workers::bind`); and serves it under the workerd
 //! pinned in `tools/fixtures/workers/`, its network the machine's own and nothing
-//! past it. Then, for each project, it runs the route tests and the tests
-//! the compiler generates (area 13, "Tests generated for each route";
+//! past it. Then, for each project, it runs the route and schedule tests
+//! and the tests the compiler generates (area 13, "Tests generated for each route";
 //! chunk W2b) on the interpreter with records, seed 1, and asks the Worker
 //! to run each one by its key, a generated test with what it runs in
 //! place of a body: on a copy of each store's database made on a server the
@@ -255,11 +255,12 @@ fn compare(
         }
         ran => done(ran)?,
     };
-    // Its route tests and the tests generated for it, its routes' and its
-    // person entities' (area 13, "Tests generated for each route").
-    interpreted
-        .results
-        .retain(|result| result.test.kind == TestKind::Route || result.test.generated());
+    // Its route and schedule tests, and the tests generated for it, its
+    // routes' and its person entities' (area 13, "Tests generated for each
+    // route"): what a Worker serves and what its tick runs.
+    interpreted.results.retain(|result| {
+        matches!(result.test.kind, TestKind::Route | TestKind::Schedule) || result.test.generated()
+    });
     if interpreted.results.is_empty() {
         return Ok(Compared {
             tests: 0,

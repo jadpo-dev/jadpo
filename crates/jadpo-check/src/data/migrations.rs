@@ -1926,10 +1926,16 @@ pub fn migration_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         || crate::schedules::schedules_settings(db, project)
             .store
             .is_some();
-    if unknown_type || !super::data_clean(db, project) || !schedules_placed {
+    if unknown_type
+        || !super::data_clean(db, project)
+        || !schedules_placed
+        || !crate::policy::invitations::clean(db, project)
+    {
         // The schema is partial until the entities and the queries, which
-        // ask for indexes, check, while a field's type names nothing, and
-        // while the schedules have no store: their own errors come first.
+        // ask for indexes, check, while a field's type names nothing,
+        // while the schedules have no store, and while an invitation
+        // doesn't read (its token's key is the schema's): their own errors
+        // come first.
         return out;
     }
     let source = super::schema(db, project);

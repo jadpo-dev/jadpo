@@ -157,7 +157,14 @@ pub(crate) async fn read_as(
         }
     }
     let result = {
-        let transaction = match ctx.read_transaction(&plan.store).await {
+        // A statement that changes what it reads (chunk F3) runs in the
+        // action's transaction as a write.
+        let transaction = if plan.writes {
+            ctx.transaction(&plan.store).await
+        } else {
+            ctx.read_transaction(&plan.store).await
+        };
+        let transaction = match transaction {
             Ok(transaction) => transaction,
             Err(error) => return Err(refused(ctx, error, site)),
         };

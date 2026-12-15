@@ -285,6 +285,7 @@ impl Planner<'_> {
             redis: None,
             every: None,
             engine: None,
+            writes: false,
         })
     }
 
@@ -387,6 +388,7 @@ impl Planner<'_> {
                 redis: None,
                 every: None,
                 engine: None,
+                writes: false,
             },
             fields,
         })
@@ -510,6 +512,7 @@ impl Planner<'_> {
                 redis: None,
                 every: None,
                 engine: None,
+                writes: false,
             },
             fields: exported,
         })

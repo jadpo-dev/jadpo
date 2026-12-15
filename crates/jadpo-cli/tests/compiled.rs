@@ -1083,6 +1083,11 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
                 .expect("it checks"),
         ),
         (
+            "a company joined by an invitation".into(),
+            corpus_project(&crate::invitations::files(), "compiled-invitations")
+                .expect("it checks"),
+        ),
+        (
             "a member who left signs in again".into(),
             corpus_project(
                 &crate::signing_out_on_delete::files(),
@@ -1679,7 +1684,8 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             Some(kept_trace_project("workerd-kept-trace")),
         ),
         // The golden todo with its `main` store on D1, each test's
-        // database its own on the local D1 (chunk Q20).
+        // database its own on the local D1 (chunk Q20), its schedule's run
+        // and its subscribers' deliveries among them (chunk Q20c).
         (
             "the golden todo on D1",
             Some(crate::d1::golden_todo_on_d1("workerd-golden-d1")),
@@ -1737,7 +1743,8 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
         measured("the golden todo") > 0,
         "the golden todo's stack wasn't measured"
     );
-    // Each project's route tests and the tests generated for it.
+    // Each project's route and schedule tests and the tests generated for
+    // it.
     assert_eq!(
         counts,
         [
@@ -1752,10 +1759,10 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             (5, 5),
             (3, 3),
             (6, 6),
-            (3, 3),
+            (4, 4),
             (1, 1),
             (9, 8),
-            (20, 20)
+            (21, 21)
         ]
     );
     // Its run inside workerd kept its trace for `jadpo trace` (chunk E5).
@@ -1767,7 +1774,7 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
     let shown = kept_trace_shown(&kept_trace, "workerd");
     assert!(shown.contains("  ran       inside workerd"), "{shown}");
     println!(
-        "compared on workerd: {} route and generated tests of {} projects with the interpreter's records, every one passing but the one meant to fail, in {:.0?}",
+        "compared on workerd: {} route, schedule and generated tests of {} projects with the interpreter's records, every one passing but the one meant to fail, in {:.0?}",
         counts.iter().map(|(tests, _)| tests).sum::<usize>(),
         counts.len(),
         started.elapsed()

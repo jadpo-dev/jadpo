@@ -58,6 +58,13 @@ pub const METRIC: &str = "SELECT count(*), min(\"started_at\") FROM \"jadpo_step
 /// unfinished past a day.
 pub const RAISE: &str = "WITH \"before\" AS (SELECT count(*) AS \"n\" FROM \"jadpo_step_records\" WHERE \"state\" <> 'abandoned' AND \"alerted_at\" IS NOT NULL), \"marked\" AS (UPDATE \"jadpo_step_records\" SET \"alerted_at\" = $2 WHERE \"state\" <> 'abandoned' AND \"started_at\" <= $1 AND \"alerted_at\" IS NULL RETURNING 1) SELECT (SELECT count(*) FROM \"marked\"), (SELECT \"n\" FROM \"before\")";
 
+/// [`RAISE`]'s first half on D1: how many not abandoned had been marked.
+pub const MARKED_BEFORE: &str = "SELECT count(*) FROM \"jadpo_step_records\" WHERE \"state\" <> 'abandoned' AND \"alerted_at\" IS NOT NULL";
+
+/// [`RAISE`]'s second half on D1: marks at `$2` the records unfinished
+/// since `$1` that no tick has marked, a row for each.
+pub const MARK: &str = "UPDATE \"jadpo_step_records\" SET \"alerted_at\" = $2 WHERE \"state\" <> 'abandoned' AND \"started_at\" <= $1 AND \"alerted_at\" IS NULL RETURNING 1";
+
 /// The metric on one store's unfinished records (area 11, "Personal
 /// data": "a metric and a no-setup alert watch the number of unfinished
 /// records and the age of the oldest").
@@ -111,12 +118,24 @@ pub(crate) async fn raise(
     if !metric.alerts(now) {
         return Ok((metric, None));
     }
-    let rows = database
-        .query_once(
-            RAISE,
-            &[micros(now.saturating_sub(ALERT_AFTER_MS)), micros(now)],
-        )
-        .await?;
+    let params = [micros(now.saturating_sub(ALERT_AFTER_MS)), micros(now)];
+    let rows = if database.speaks_sqlite() {
+        // D1 runs no write inside a `WITH` (chunk Q20c): how many were
+        // marked before, then the marking, each conditional as [`RAISE`]'s
+        // halves are, so of several ticks still one raises it.
+        let before = database.query_once(MARKED_BEFORE, &[]).await?;
+        let marked = database.query_once(MARK, &params).await?;
+        let before = match before.first().and_then(|row| row.first()) {
+            Some(SqlValue::Int8(n)) => *n,
+            _ => 0,
+        };
+        vec![vec![
+            SqlValue::Int8(i64::try_from(marked.len()).unwrap_or(i64::MAX)),
+            SqlValue::Int8(before),
+        ]]
+    } else {
+        database.query_once(RAISE, &params).await?
+    };
     let count = |at: usize| match rows.first().and_then(|row| row.get(at)) {
         Some(SqlValue::Int8(n)) => *n,
         _ => 0,
