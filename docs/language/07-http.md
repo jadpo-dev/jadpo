@@ -2641,24 +2641,49 @@ does a write's repeat answered from its `Idempotency-Key`.
 
 Not built yet.
 
-An app will be able to serve chosen actions as tools over MCP, the
-protocol coding agents and chat assistants use to call tools, so you can
-build an app for agents as you build one for client apps.
+An app can serve chosen actions as tools over MCP, the protocol coding
+agents and chat assistants use to call tools, so you can build an app for
+agents as you build one for client apps.
 
-A separate declaration will list which actions are tools. It is
-independent of `routes`, so an action can be reached over HTTP, over MCP,
-both or neither. A tool's name, description, input schema and failures
-come from its action's name, doc comment, input type and declared
-failures, as the [OpenAPI](#openapi) document comes from routes. Policy
+A `tools` declaration lists which actions are tools. It lives in a
+domain's `tools/` folder, one declaration to a file named after it, as a
+route group does, and its `///` comment describes the server to the
+agent:
+
+```text
+/// Todos an agent can manage for the person who signed it in.
+tools Todos {
+    actions: [add_todo, edit_todo, todos_page]
+}
+```
+
+It is independent of `routes`, so an action can be reached over HTTP,
+over MCP, both or neither. A query may be a tool too, as a route may run
+one. `api:` names the API that serves the tools, and is needed only when
+the app declares more than one.
+
+Nothing is written for each tool: it comes from its action, as the
+[OpenAPI](#openapi) document comes from routes. Its name is the action's
+name and its description the action's doc comment, followed by the
+failures it declares. Each parameter is one argument of the tool, named
+as the parameter and described by its type's JSON Schema, except a
+`Principal` parameter, which is the person the agent acts for. Policy
 applies to a tool's call as it does to a route's
 ([Policy](09-policy.md)).
 
-An agent signs in as an OAuth client of the app, which acts as an OAuth
-provider ([Sign-in and identity](08-identity.md)), since MCP's
-authorization uses OAuth; its token's scopes narrow what policy allows,
-and it can register itself as a client, as MCP clients do. A tool's calls
-are rate limited by the limits its action's route would have, counted per
-OAuth client. Each call is recorded in the audit log with the client that
+The API serves MCP's Streamable HTTP transport at `<prefix>/mcp`. An agent
+signs in as an OAuth client of the app, which acts as an OAuth provider
+([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)),
+since MCP's authorization uses OAuth. It finds the provider from the
+metadata at `/.well-known/oauth-protected-resource<prefix>/mcp`, registers
+itself as a client, and asks the person for a token for the endpoint
+alone. The token's scopes narrow what policy allows, and the app's routes
+refuse it, as the endpoint refuses a token issued for the routes.
+
+A tool's calls are rate limited by the strictest limit its action's
+routes count, or its API's when the action has no route, counted for
+each pair of OAuth client and person, apart from the person's own
+requests. Each call is recorded in the audit log, naming the client that
 made it. An app serves tools only, not MCP's resources or prompts.
 
 ## What is built

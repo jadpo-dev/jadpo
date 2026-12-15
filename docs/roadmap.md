@@ -513,7 +513,26 @@ work below (Richard, 2026-11-08).
      call goes in the audit log naming the client; tools only, no
      resources or prompts (Richard, 2026-12-15). Done when an agent calls a golden todo action as an MCP tool,
      under policy.
-     Rows: area 7, "Actions as tools for agents"; area 8, "Client credentials".
+     Rows: area 7, "Actions as tools for agents"; area 8, "Clients registering themselves".
+   - [ ] **V9b Clients named by a metadata document** `opus · high` after V9:
+     area 8, "Clients that register themselves", and area 7's notes, "An
+     app's actions as MCP tools: the details". MCP's 2026-07-28 revision
+     prefers client ID metadata documents to RFC 7591: a client's
+     `client_id` is an `https` address whose JSON document names it and
+     its redirect URIs, which the app fetches when the client first asks.
+     The discovery document says `client_id_metadata_document_supported`;
+     the `client_id` must match the document's address exactly, and the
+     redirect URI one the document lists. The fetch goes to an address the
+     client chooses, so it is bounded and guarded against server-side
+     request forgery: `https` only, public addresses only (no loopback,
+     private, link-local or metadata ranges, checked on the address each
+     connection resolves to, so a DNS answer can't redirect it), no
+     redirects, a short timeout and a small size limit, and its answer kept
+     for a while under the document's cache headers. Done when an MCP
+     client that names itself by a metadata document signs in and calls a
+     golden todo tool, on the interpreter and a native deployable, and a
+     document at a private address is refused.
+     Rows: area 8, "Client ID metadata documents".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
    - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
    - [x] **Q20c Events and schedules on D1**: area 5, "Actions on D1"; area 12, "When a provider keeps failing"; docs/compiler-runtime.md, "D1".

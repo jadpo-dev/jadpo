@@ -5960,6 +5960,31 @@ routes Clients {
 - A route returns a client through an `Output` type of yours, as here, so
   only the fields you choose are sent.
 
+### Clients that register themselves
+
+Not built yet.
+
+An agent that calls your app's [tools](07-http.md#actions-as-tools-for-agents)
+registers itself, as MCP clients do, so no one has to register it by hand.
+While your app serves tools, Jadpo answers OAuth's dynamic client
+registration (RFC 7591) at `POST /oauth/register`, open to anyone and
+limited to ten registrations a minute from one address:
+
+- A client registered this way is public: it proves itself with PKCE
+  alone, since a secret a client gave itself proves nothing about who it
+  is. Asking for any other `token_endpoint_auth_method` is refused.
+- Its redirect URIs are held to the rules `OAuthClient.register` holds them
+  to.
+- `OAuthClient.list` lists it with the rest, and `OAuthClient.revoke`
+  removes it.
+- The person still approves it on your consent page, which shows the name
+  the client gave itself.
+
+A token for the tools is asked for with RFC 8707's `resource`, naming the
+MCP endpoint. Jadpo keeps the resource with the token, its refresh tokens
+and the request that led to it, and such a token is accepted at that
+endpoint and nowhere else, so an agent's token can't call your routes.
+
 ### Tokens and scopes
 
 An access token is `jadpo_oauth_` and 64 hexadecimal digits. Jadpo keeps it
@@ -6143,7 +6168,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Everything else on this page | Built. |
 | `Driver.apple` | Not built yet. |
 | [Acting as an OAuth provider](#acting-as-an-oauth-provider) | Partly built: `oauth_provider:`, its endpoints, the consent operations, `OAuthClient`, access tokens narrowed to their scopes, refresh tokens that rotate, the revocation endpoint, and ID tokens, interpreted and compiled. Not built yet: with the user entity on a D1 store, where it is `toolchain.not_built_yet`. |
-| Client credentials for OAuth clients, and clients registering themselves | Not built yet: the `client_credentials` grant answers `unsupported_grant_type`, and a client is registered only by an action of the app's. |
+| Client credentials for OAuth clients | Not built yet: the `client_credentials` grant answers `unsupported_grant_type`. |
+| [Clients registering themselves](#clients-that-register-themselves) and tokens for one MCP endpoint | Not built yet: a client is registered only by an action of the app's. |
+| Client ID metadata documents | Not built yet: a client can't name itself by the address of a document describing it, as MCP's 2026-07-28 revision prefers. |
 | Scope declarations, `external_token: { scopes: }`, with [policy's scopes](09-policy.md#scopes) | Built. |
 | Scopes on issued tokens, `api_token: { scopes: }` and `sessions.issue_token(user_id, scopes:)` | Built. |
 | Scopes on `oauth_token` | Built: `oauth_provider:` declares them, and an access token is narrowed to those the person approved. |
