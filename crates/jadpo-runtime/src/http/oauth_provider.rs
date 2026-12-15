@@ -22,8 +22,16 @@
 //!   in the form), then the code, once, its client, redirect URI, expiry
 //!   and PKCE verifier. It keeps an access token, `jadpo_oauth_` and 64
 //!   hexadecimal digits, as a `jadpo_sessions` row with the client's id,
-//!   narrowed to the scopes approved, for an hour; with `openid`, an ID
-//!   token signed ES256. Its refusals are RFC 6749 §5.2's.
+//!   narrowed to the scopes approved, for an hour; a refresh token,
+//!   `jadpo_refresh_` and 64, as its verifier in
+//!   `jadpo_oauth_refresh_tokens`, for 30 days; with `openid`, an ID token
+//!   signed ES256. A `refresh_token` grant uses its token once, for its
+//!   own client, and gives the next access and refresh tokens with the
+//!   scopes approved, or fewer asked for; a token used already ends
+//!   every token of its approval (RFC 9700 §4.14.2). Its refusals are RFC
+//!   6749 §5.2's.
+//! - **`POST /oauth/revoke`** ends a client's own access token, or its
+//!   refresh token with every token of that approval (RFC 7009).
 //! - **`GET /oauth/jwks`** and the two discovery documents describe the
 //!   rest. The ID tokens' key is 32 random bytes made once and kept sealed
 //!   in `jadpo_oauth_keys` with `field_encryption_key:`.
@@ -34,8 +42,8 @@ use std::rc::Rc;
 use jadpo_std::http::IdentityPlan;
 use jadpo_std::oauth::{
     ACCESS_TOKEN_MS, ACCESS_TOKEN_PREFIX, CLIENT_SECRET_PREFIX, ISSUED_CLIENT, OAUTH_REDIRECT,
-    OAUTH_REQUEST, OAUTH_REQUESTED_SCOPE, OAuthProviderPlan, OAuthStep, OPENID, REGISTERED_CLIENT,
-    REQUEST_MS,
+    OAUTH_REQUEST, OAUTH_REQUESTED_SCOPE, OAuthProviderPlan, OAuthStep, OPENID, REFRESH_TOKEN_MS,
+    REFRESH_TOKEN_PREFIX, REGISTERED_CLIENT, REQUEST_MS,
 };
 use jadpo_std::read::SqlType;
 use jadpo_value::Value;
@@ -102,6 +110,10 @@ pub(crate) const REVOKE: &str = "DELETE FROM \"jadpo_oauth_clients\" WHERE \"id\
 /// Ends every access token given to a client, `$1`.
 pub(crate) const REVOKE_TOKENS: &str = "DELETE FROM \"jadpo_sessions\" WHERE \"client_id\" = $1";
 
+/// Ends every refresh token given to a client, `$1`.
+pub(crate) const REVOKE_REFRESH: &str =
+    "DELETE FROM \"jadpo_oauth_refresh_tokens\" WHERE \"client_id\" = $1";
+
 /// Drops every request a client, `$1`, has under way.
 pub(crate) const REVOKE_REQUESTS: &str =
     "DELETE FROM \"jadpo_oauth_requests\" WHERE \"client_id\" = $1";
@@ -139,6 +151,45 @@ pub(crate) const CONSENTING: &str = "SELECT \"started_at\", \"sign_in_method\", 
 /// scope-tokens and its client.
 pub(crate) const ISSUE: &str = "INSERT INTO \"jadpo_sessions\" (\"id\", \"principal_id\", \"verifier\", \"csrf_verifier\", \"started_at\", \"ends_at\", \"sign_in_method\", \"strength\", \"scopes\", \"client_id\") VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9)";
 
+/// Keeps a refresh token: `$1` to `$11` its `id`, the approval it
+/// continues, its client, person, verifier and scope-tokens, how the
+/// person's session started, the access token issued with it, and when it
+/// starts and ends.
+pub(crate) const PUT_REFRESH: &str = "INSERT INTO \"jadpo_oauth_refresh_tokens\" (\"id\", \"grant_id\", \"client_id\", \"principal_id\", \"verifier\", \"scopes\", \"sign_in_method\", \"strength\", \"access_id\", \"started_at\", \"ends_at\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)";
+
+/// Uses a refresh token once, by `$1` its verifier, for `$2` its own
+/// client, at `$3` the time now, when it is neither used nor ended: the
+/// approval it continues, its person, scope-tokens and how their session
+/// started.
+pub(crate) const USE_REFRESH: &str = "UPDATE \"jadpo_oauth_refresh_tokens\" SET \"replaced_at\" = $3 WHERE \"verifier\" = $1 AND \"client_id\" = $2 AND \"replaced_at\" IS NULL AND \"ends_at\" > $3 RETURNING \"grant_id\", \"principal_id\", \"scopes\", \"sign_in_method\", \"strength\"";
+
+/// A refresh token used already, by `$1` its verifier: the approval it
+/// continued.
+pub(crate) const REPLACED_REFRESH: &str = "SELECT \"grant_id\" FROM \"jadpo_oauth_refresh_tokens\" WHERE \"verifier\" = $1 AND \"replaced_at\" IS NOT NULL";
+
+/// A refresh token, used or not, by `$1` its verifier: the approval it
+/// continues and its client.
+pub(crate) const REFRESH_OF: &str = "SELECT \"grant_id\", \"client_id\" FROM \"jadpo_oauth_refresh_tokens\" WHERE \"verifier\" = $1";
+
+/// Ends every access token issued with a refresh token of the approval
+/// `$1`.
+pub(crate) const END_GRANT_TOKENS: &str = "DELETE FROM \"jadpo_sessions\" WHERE \"id\" IN (SELECT \"access_id\" FROM \"jadpo_oauth_refresh_tokens\" WHERE \"grant_id\" = $1)";
+
+/// Ends every refresh token of the approval `$1`.
+pub(crate) const END_GRANT: &str =
+    "DELETE FROM \"jadpo_oauth_refresh_tokens\" WHERE \"grant_id\" = $1";
+
+/// Drops the refresh tokens that ended before `$1`, used or not.
+pub(crate) const SWEEP_REFRESH: &str =
+    "DELETE FROM \"jadpo_oauth_refresh_tokens\" WHERE \"ends_at\" <= $1";
+
+/// The client an access token was given to, by `$1` its verifier.
+pub(crate) const ACCESS_OF: &str = "SELECT \"client_id\" FROM \"jadpo_sessions\" WHERE \"verifier\" = $1 AND \"client_id\" IS NOT NULL";
+
+/// Ends an access token, by `$1` its verifier, given to `$2`.
+pub(crate) const REVOKE_ACCESS: &str =
+    "DELETE FROM \"jadpo_sessions\" WHERE \"verifier\" = $1 AND \"client_id\" = $2";
+
 /// The ID tokens' key, by `$1` what it is for.
 pub(crate) const KEY: &str =
     "SELECT \"kid\", \"sealed\" FROM \"jadpo_oauth_keys\" WHERE \"purpose\" = $1";
@@ -175,6 +226,7 @@ pub(crate) async fn answer(
     let mut response = match step {
         OAuthStep::Authorize => site.authorize(ctx, request, request_id).await,
         OAuthStep::Token => site.token(ctx, request).await,
+        OAuthStep::Revoke => site.revoke(ctx, request).await,
         OAuthStep::Jwks => site.jwks(ctx, request_id).await,
         OAuthStep::OpenIdConfiguration | OAuthStep::ServerMetadata => site.metadata(),
     };
@@ -404,25 +456,32 @@ impl<'a> Site<'a> {
         ctx: &mut Ctx<'_>,
         request: &Request,
     ) -> Result<Response, TokenRefusal> {
-        if request.body.len() > TOKEN_BODY_BYTES {
-            return Err(TokenRefusal::Request("The request is too large."));
-        }
-        let form = std::str::from_utf8(&request.body)
-            .ok()
-            .and_then(super::query_values)
-            .ok_or(TokenRefusal::Request("The request isn't form-encoded."))?;
-        if form.values().any(|values| values.len() > 1) {
-            return Err(TokenRefusal::Request(
-                "A parameter is given more than once.",
-            ));
-        }
+        let form = form_of(request)?;
         let one = |name: &str| form.get(name).and_then(|values| values.first()).cloned();
-        match one("grant_type").as_deref() {
-            Some("authorization_code") => {}
+        let refreshing = match one("grant_type").as_deref() {
+            Some("authorization_code") => false,
+            Some("refresh_token") => true,
             Some(_) => return Err(TokenRefusal::UnsupportedGrant),
             None => return Err(TokenRefusal::Request("`grant_type` is required.")),
+        };
+        let client_id = self.client(ctx, request, &form).await?;
+        if refreshing {
+            self.refresh(ctx, &form, client_id).await
+        } else {
+            self.code(ctx, &form, client_id).await
         }
-        // The client: by Basic (RFC 6749 §2.3.1), else in the form.
+    }
+
+    /// The client a token or revocation request comes from: by Basic (RFC
+    /// 6749 §2.3.1), else in the form; a confidential client with its
+    /// secret, a public one with none.
+    async fn client(
+        &self,
+        ctx: &mut Ctx<'_>,
+        request: &Request,
+        form: &Form,
+    ) -> Result<[u8; 16], TokenRefusal> {
+        let one = |name: &str| form.get(name).and_then(|values| values.first()).cloned();
         let basic = match request.header("authorization") {
             Some(header) => Some(basic_credentials(header).ok_or(TokenRefusal::Client(true))?),
             None => None,
@@ -444,8 +503,10 @@ impl<'a> Site<'a> {
             .as_deref()
             .and_then(parse_uuid)
             .ok_or(TokenRefusal::Client(used_basic))?;
-        let unavailable = TokenRefusal::Unavailable;
-        let database = ctx.host().database(&self.plan.store).ok_or(unavailable)?;
+        let database = ctx
+            .host()
+            .database(&self.plan.store)
+            .ok_or(TokenRefusal::Unavailable)?;
         let rows = database
             .query_once(CLIENT, &[SqlValue::Uuid(client_id)])
             .await
@@ -459,9 +520,25 @@ impl<'a> Site<'a> {
             (SqlValue::Null(_), None) => {}
             _ => return Err(TokenRefusal::Client(used_basic)),
         }
+        Ok(client_id)
+    }
+
+    /// The `authorization_code` grant: the code taken once, then checked
+    /// against its client, redirect URI, expiry and PKCE verifier.
+    async fn code(
+        &self,
+        ctx: &mut Ctx<'_>,
+        form: &Form,
+        client_id: [u8; 16],
+    ) -> Result<Response, TokenRefusal> {
+        let one = |name: &str| form.get(name).and_then(|values| values.first()).cloned();
         let code = one("code").ok_or(TokenRefusal::Request("`code` is required."))?;
         let code_verifier =
             one("code_verifier").ok_or(TokenRefusal::Request("`code_verifier` is required."))?;
+        let database = ctx
+            .host()
+            .database(&self.plan.store)
+            .ok_or(TokenRefusal::Unavailable)?;
         // Taken once, whatever comes of it.
         let rows = database
             .query_once(TAKE, &[SqlValue::Text(verifier(&code))])
@@ -497,40 +574,29 @@ impl<'a> Site<'a> {
             return Err(TokenRefusal::Grant);
         }
         let asked = super::identity::scope_tokens(scopes);
-        let openid = asked.iter().any(|token| token == OPENID);
-        let narrowed: Vec<&str> = asked
-            .iter()
-            .map(String::as_str)
-            .filter(|token| *token != OPENID)
-            .collect();
-        let (Some(secret), Some(id)) = (new_token(ctx), ctx.new_id()) else {
+        let Some(grant) = ctx.new_id() else {
             return Err(TokenRefusal::Server);
         };
-        let token = format!("{ACCESS_TOKEN_PREFIX}{secret}");
-        database
-            .query_once(
-                ISSUE,
-                &[
-                    SqlValue::Uuid(id),
-                    SqlValue::Uuid(*user),
-                    SqlValue::Text(verifier(&token)),
-                    micros(now),
-                    micros(now.saturating_add(ACCESS_TOKEN_MS)),
-                    method.clone(),
-                    strength.clone(),
-                    SqlValue::Text(narrowed.join(" ")),
-                    SqlValue::Uuid(client_id),
-                ],
-            )
+        let issuing = Issuing {
+            grant,
+            client: client_id,
+            user: *user,
+            method: method.clone(),
+            strength: strength.clone(),
+            approved: asked.clone(),
+        };
+        let database = ctx
+            .host()
+            .database(&self.plan.store)
+            .ok_or(TokenRefusal::Unavailable)?;
+        let mut transaction = database
+            .begin()
             .await
             .map_err(|_| TokenRefusal::Unavailable)?;
-        let mut body = String::from("{\"access_token\":");
-        jadpo_value::json::write_string(&token, &mut body);
-        body.push_str(",\"token_type\":\"Bearer\",\"expires_in\":");
-        body.push_str(&(ACCESS_TOKEN_MS / 1000).to_string());
-        body.push_str(",\"scope\":");
-        jadpo_value::json::write_string(&asked.join(" "), &mut body);
-        if openid {
+        let issued = issuing.issue(ctx, transaction.as_mut(), &asked).await;
+        let (access, refresh) = finish(ctx, &self.plan.store, transaction, issued).await?;
+        let mut body = token_body(&access, &refresh, &asked);
+        if asked.iter().any(|token| token == OPENID) {
             let (kid, key) = self.key(ctx).await.map_err(|_| TokenRefusal::Server)?;
             let client = format_uuid(&client_id);
             let mut claims = String::from("{\"iss\":");
@@ -555,16 +621,178 @@ impl<'a> Site<'a> {
             jadpo_value::json::write_string(&signed, &mut body);
         }
         body.push('}');
-        Ok(Response {
-            status: 200,
-            headers: vec![
-                ("content-type".to_string(), "application/json".to_string()),
-                ("cache-control".to_string(), "no-store".to_string()),
-                ("pragma".to_string(), "no-cache".to_string()),
+        Ok(token_response(body))
+    }
+
+    /// The `refresh_token` grant (RFC 6749 §6): the token used once, for
+    /// its own client, replaced by the next with the same approval; the
+    /// access token with the scopes approved, or those of them `scope`
+    /// asks for. A token used already is a stolen one's or a replayed
+    /// one's, so every token of its approval ends (RFC 9700 §4.14.2).
+    async fn refresh(
+        &self,
+        ctx: &mut Ctx<'_>,
+        form: &Form,
+        client_id: [u8; 16],
+    ) -> Result<Response, TokenRefusal> {
+        let one = |name: &str| form.get(name).and_then(|values| values.first()).cloned();
+        let token =
+            one("refresh_token").ok_or(TokenRefusal::Request("`refresh_token` is required."))?;
+        let kept = verifier(&token);
+        let now = ctx.now();
+        let database = ctx
+            .host()
+            .database(&self.plan.store)
+            .ok_or(TokenRefusal::Unavailable)?;
+        let mut transaction = database
+            .begin()
+            .await
+            .map_err(|_| TokenRefusal::Unavailable)?;
+        let used = transaction
+            .query(
+                USE_REFRESH,
+                &[
+                    SqlValue::Text(kept.clone()),
+                    SqlValue::Uuid(client_id),
+                    micros(now),
+                ],
+            )
+            .await;
+        let row = match used {
+            Ok(rows) => rows.into_iter().next(),
+            Err(_) => {
+                let _ = transaction.rollback().await;
+                return Err(TokenRefusal::Unavailable);
+            }
+        };
+        let Some(
+            [
+                SqlValue::Uuid(grant),
+                SqlValue::Uuid(user),
+                SqlValue::Text(scopes),
+                method,
+                strength,
             ],
-            body: body.into_bytes(),
-            ..Response::default()
-        })
+        ) = row.as_deref()
+        else {
+            let _ = transaction.rollback().await;
+            self.replayed(ctx, &kept).await?;
+            return Err(TokenRefusal::Grant);
+        };
+        let approved = super::identity::scope_tokens(scopes);
+        // Fewer scopes may be asked for, never another (RFC 6749 §6).
+        let asked = match one("scope") {
+            None => approved.clone(),
+            Some(scope) => {
+                let asked: Vec<String> = super::identity::scope_tokens(&scope);
+                if asked.is_empty() || asked.iter().any(|token| !approved.contains(token)) {
+                    let _ = transaction.rollback().await;
+                    return Err(TokenRefusal::Scope);
+                }
+                approved
+                    .iter()
+                    .filter(|token| asked.contains(token))
+                    .cloned()
+                    .collect()
+            }
+        };
+        let issuing = Issuing {
+            grant: *grant,
+            client: client_id,
+            user: *user,
+            method: method.clone(),
+            strength: strength.clone(),
+            approved,
+        };
+        let issued = issuing.issue(ctx, transaction.as_mut(), &asked).await;
+        let (access, refresh) = finish(ctx, &self.plan.store, transaction, issued).await?;
+        let mut body = token_body(&access, &refresh, &asked);
+        body.push('}');
+        Ok(token_response(body))
+    }
+
+    /// Ends every token of the approval a refresh token that was used
+    /// already continued, when `kept` is one's verifier.
+    async fn replayed(&self, ctx: &mut Ctx<'_>, kept: &str) -> Result<(), TokenRefusal> {
+        let database = ctx
+            .host()
+            .database(&self.plan.store)
+            .ok_or(TokenRefusal::Unavailable)?;
+        let rows = database
+            .query_once(REPLACED_REFRESH, &[SqlValue::Text(kept.to_string())])
+            .await
+            .map_err(|_| TokenRefusal::Unavailable)?;
+        if let Some([SqlValue::Uuid(grant)]) = rows.first().map(Vec::as_slice) {
+            end_grant(database, *grant).await?;
+        }
+        Ok(())
+    }
+
+    /// `POST /oauth/revoke` (RFC 7009): the client's own access token
+    /// ended, or its refresh token with every token of that approval. A
+    /// token that isn't one, or has ended, is answered as revoked; one
+    /// given to another client is refused.
+    async fn revoke(&self, ctx: &mut Ctx<'_>, request: &Request) -> Response {
+        match self.revoking(ctx, request).await {
+            Ok(()) => Response {
+                status: 200,
+                headers: vec![("cache-control".to_string(), "no-store".to_string())],
+                ..Response::default()
+            },
+            Err(refusal) => refusal.response(),
+        }
+    }
+
+    async fn revoking(&self, ctx: &mut Ctx<'_>, request: &Request) -> Result<(), TokenRefusal> {
+        let form = form_of(request)?;
+        let client_id = self.client(ctx, request, &form).await?;
+        let token = form
+            .get("token")
+            .and_then(|values| values.first())
+            .cloned()
+            .ok_or(TokenRefusal::Request("`token` is required."))?;
+        // `token_type_hint` is ignored: the prefix says which kind it is.
+        // An access token may carry its signed part.
+        let database = ctx
+            .host()
+            .database(&self.plan.store)
+            .ok_or(TokenRefusal::Unavailable)?;
+        let another = || Err(TokenRefusal::OtherClient);
+        if token.starts_with(ACCESS_TOKEN_PREFIX) {
+            let whole = token.split('.').next().unwrap_or_default();
+            let kept = SqlValue::Text(verifier(whole));
+            let rows = database
+                .query_once(ACCESS_OF, std::slice::from_ref(&kept))
+                .await
+                .map_err(|_| TokenRefusal::Unavailable)?;
+            match rows.first().map(Vec::as_slice) {
+                None => Ok(()),
+                Some([SqlValue::Uuid(given_to)]) if *given_to == client_id => {
+                    database
+                        .query_once(REVOKE_ACCESS, &[kept, SqlValue::Uuid(client_id)])
+                        .await
+                        .map_err(|_| TokenRefusal::Unavailable)?;
+                    Ok(())
+                }
+                Some(_) => another(),
+            }
+        } else if token.starts_with(REFRESH_TOKEN_PREFIX) {
+            let rows = database
+                .query_once(REFRESH_OF, &[SqlValue::Text(verifier(&token))])
+                .await
+                .map_err(|_| TokenRefusal::Unavailable)?;
+            match rows.first().map(Vec::as_slice) {
+                None => Ok(()),
+                Some([SqlValue::Uuid(grant), SqlValue::Uuid(given_to)])
+                    if *given_to == client_id =>
+                {
+                    end_grant(database, *grant).await
+                }
+                Some(_) => another(),
+            }
+        } else {
+            Ok(())
+        }
     }
 
     /// The ID tokens' key and its `kid`, made and kept once.
@@ -687,6 +915,7 @@ impl<'a> Site<'a> {
         for (name, step) in [
             ("authorization_endpoint", OAuthStep::Authorize),
             ("token_endpoint", OAuthStep::Token),
+            ("revocation_endpoint", OAuthStep::Revoke),
             ("jwks_uri", OAuthStep::Jwks),
         ] {
             put(name, format!("{base}{}", step.path()).into());
@@ -696,11 +925,16 @@ impl<'a> Site<'a> {
         put("scopes_supported", words(&scopes));
         put("response_types_supported", words(&["code"]));
         put("response_modes_supported", words(&["query"]));
-        put("grant_types_supported", words(&["authorization_code"]));
-        put("code_challenge_methods_supported", words(&["S256"]));
         put(
-            "token_endpoint_auth_methods_supported",
-            words(&["none", "client_secret_basic", "client_secret_post"]),
+            "grant_types_supported",
+            words(&["authorization_code", "refresh_token"]),
+        );
+        put("code_challenge_methods_supported", words(&["S256"]));
+        let methods = ["none", "client_secret_basic", "client_secret_post"];
+        put("token_endpoint_auth_methods_supported", words(&methods));
+        put(
+            "revocation_endpoint_auth_methods_supported",
+            words(&methods),
         );
         put("subject_types_supported", words(&["public"]));
         put("id_token_signing_alg_values_supported", words(&["ES256"]));
@@ -716,6 +950,184 @@ impl<'a> Site<'a> {
             serde_json::Value::Object(document).to_string(),
             "public, max-age=300",
         )
+    }
+}
+
+/// A token or revocation request's form.
+type Form = BTreeMap<String, Vec<String>>;
+
+/// A token or revocation request's form-encoded body, each parameter at
+/// most once.
+fn form_of(request: &Request) -> Result<Form, TokenRefusal> {
+    if request.body.len() > TOKEN_BODY_BYTES {
+        return Err(TokenRefusal::Request("The request is too large."));
+    }
+    let form = std::str::from_utf8(&request.body)
+        .ok()
+        .and_then(super::query_values)
+        .ok_or(TokenRefusal::Request("The request isn't form-encoded."))?;
+    if form.values().any(|values| values.len() > 1) {
+        return Err(TokenRefusal::Request(
+            "A parameter is given more than once.",
+        ));
+    }
+    Ok(form)
+}
+
+/// What an access token and the refresh token beside it are issued for.
+struct Issuing {
+    /// The approval they continue: one for each code exchanged, shared by
+    /// every refresh token rotated from it.
+    grant: [u8; 16],
+    client: [u8; 16],
+    user: [u8; 16],
+    method: SqlValue,
+    strength: SqlValue,
+    /// Every scope-token the person approved, `openid` among them when
+    /// asked for: what each refresh token keeps.
+    approved: Vec<String>,
+}
+
+impl Issuing {
+    /// Keeps, in `transaction`, an access token for `asked`, which policy
+    /// narrows to all but `openid`, and a refresh token for the whole
+    /// approval.
+    async fn issue(
+        &self,
+        ctx: &mut Ctx<'_>,
+        transaction: &mut dyn crate::Transaction,
+        asked: &[String],
+    ) -> Result<(String, String), TokenRefusal> {
+        let (Some(access), Some(refresh), Some(access_id), Some(refresh_id)) =
+            (new_token(ctx), new_token(ctx), ctx.new_id(), ctx.new_id())
+        else {
+            return Err(TokenRefusal::Server);
+        };
+        let access = format!("{ACCESS_TOKEN_PREFIX}{access}");
+        let refresh = format!("{REFRESH_TOKEN_PREFIX}{refresh}");
+        let now = ctx.now();
+        let narrowed: Vec<&str> = asked
+            .iter()
+            .map(String::as_str)
+            .filter(|token| *token != OPENID)
+            .collect();
+        let steps: [(&str, Vec<SqlValue>); 2] = [
+            (
+                ISSUE,
+                vec![
+                    SqlValue::Uuid(access_id),
+                    SqlValue::Uuid(self.user),
+                    SqlValue::Text(verifier(&access)),
+                    micros(now),
+                    micros(now.saturating_add(ACCESS_TOKEN_MS)),
+                    self.method.clone(),
+                    self.strength.clone(),
+                    SqlValue::Text(narrowed.join(" ")),
+                    SqlValue::Uuid(self.client),
+                ],
+            ),
+            (
+                PUT_REFRESH,
+                vec![
+                    SqlValue::Uuid(refresh_id),
+                    SqlValue::Uuid(self.grant),
+                    SqlValue::Uuid(self.client),
+                    SqlValue::Uuid(self.user),
+                    SqlValue::Text(verifier(&refresh)),
+                    SqlValue::Text(self.approved.join(" ")),
+                    self.method.clone(),
+                    self.strength.clone(),
+                    SqlValue::Uuid(access_id),
+                    micros(now),
+                    micros(now.saturating_add(REFRESH_TOKEN_MS)),
+                ],
+            ),
+        ];
+        for (statement, params) in &steps {
+            transaction
+                .execute(statement, params)
+                .await
+                .map_err(|_| TokenRefusal::Unavailable)?;
+        }
+        Ok((access, refresh))
+    }
+}
+
+/// Commits `transaction` when `issued` holds, else rolls it back; then
+/// drops the refresh tokens that have ended, on its own, so two requests
+/// sweeping at once never refuse a token.
+async fn finish(
+    ctx: &mut Ctx<'_>,
+    store: &str,
+    transaction: Box<dyn crate::Transaction>,
+    issued: Result<(String, String), TokenRefusal>,
+) -> Result<(String, String), TokenRefusal> {
+    match issued {
+        Ok(tokens) => {
+            transaction
+                .commit()
+                .await
+                .map_err(|_| TokenRefusal::Unavailable)?;
+            let now = ctx.now();
+            if let Some(database) = ctx.host().database(store) {
+                let _ = database.query_once(SWEEP_REFRESH, &[micros(now)]).await;
+            }
+            Ok(tokens)
+        }
+        Err(refusal) => {
+            let _ = transaction.rollback().await;
+            Err(refusal)
+        }
+    }
+}
+
+/// Ends every refresh token of the approval `grant`, and every access
+/// token issued with one.
+async fn end_grant(database: &dyn crate::Database, grant: [u8; 16]) -> Result<(), TokenRefusal> {
+    let mut transaction = database
+        .begin()
+        .await
+        .map_err(|_| TokenRefusal::Unavailable)?;
+    for statement in [END_GRANT_TOKENS, END_GRANT] {
+        if transaction
+            .execute(statement, &[SqlValue::Uuid(grant)])
+            .await
+            .is_err()
+        {
+            let _ = transaction.rollback().await;
+            return Err(TokenRefusal::Unavailable);
+        }
+    }
+    transaction
+        .commit()
+        .await
+        .map_err(|_| TokenRefusal::Unavailable)
+}
+
+/// A token response's members up to the ID token, left open for it.
+fn token_body(access: &str, refresh: &str, asked: &[String]) -> String {
+    let mut body = String::from("{\"access_token\":");
+    jadpo_value::json::write_string(access, &mut body);
+    body.push_str(",\"token_type\":\"Bearer\",\"expires_in\":");
+    body.push_str(&(ACCESS_TOKEN_MS / 1000).to_string());
+    body.push_str(",\"refresh_token\":");
+    jadpo_value::json::write_string(refresh, &mut body);
+    body.push_str(",\"scope\":");
+    jadpo_value::json::write_string(&asked.join(" "), &mut body);
+    body
+}
+
+/// A token response, never kept (RFC 6749 §5.1).
+fn token_response(body: String) -> Response {
+    Response {
+        status: 200,
+        headers: vec![
+            ("content-type".to_string(), "application/json".to_string()),
+            ("cache-control".to_string(), "no-store".to_string()),
+            ("pragma".to_string(), "no-cache".to_string()),
+        ],
+        body: body.into_bytes(),
+        ..Response::default()
     }
 }
 
@@ -791,9 +1203,17 @@ enum TokenRefusal {
     /// one.
     Client(bool),
     /// `invalid_grant`: the code unknown, used, expired, another client's
-    /// or another redirect URI's, or the verifier not its challenge's.
+    /// or another redirect URI's, or the verifier not its challenge's; or
+    /// the refresh token unknown, used, ended or another client's.
     Grant,
-    /// `unsupported_grant_type`: only `authorization_code` is taken.
+    /// `invalid_scope`: a refresh asking for a scope its approval
+    /// doesn't hold.
+    Scope,
+    /// `unauthorized_client`: a token revoked by a client it wasn't given
+    /// to (RFC 7009 §2.1).
+    OtherClient,
+    /// `unsupported_grant_type`: only `authorization_code` and
+    /// `refresh_token` are taken.
     UnsupportedGrant,
     /// `temporarily_unavailable`, 503.
     Unavailable,
@@ -813,12 +1233,22 @@ impl TokenRefusal {
             TokenRefusal::Grant => (
                 400,
                 "invalid_grant",
-                "The code is unknown, used, expired, or doesn't match the client, the redirect URI or the verifier.",
+                "The code or refresh token is unknown, used or expired, or doesn't match the client, the redirect URI or the verifier.",
+            ),
+            TokenRefusal::Scope => (
+                400,
+                "invalid_scope",
+                "A refresh can ask only for scopes the person approved.",
+            ),
+            TokenRefusal::OtherClient => (
+                400,
+                "unauthorized_client",
+                "That token was given to another client.",
             ),
             TokenRefusal::UnsupportedGrant => (
                 400,
                 "unsupported_grant_type",
-                "Only the authorization_code grant is taken.",
+                "Only the authorization_code and refresh_token grants are taken.",
             ),
             TokenRefusal::Unavailable => (
                 503,
@@ -1289,7 +1719,8 @@ pub async fn clients(ctx: &mut Ctx<'_>, plan: Option<&IdentityPlan>, site: u32) 
 }
 
 /// `OAuthClient.revoke(client_id)` at site `site`: the client removed,
-/// with its requests under way and every access token given to it.
+/// with its requests under way and every access and refresh token given
+/// to it.
 pub async fn revoke(
     ctx: &mut Ctx<'_>,
     plan: Option<&IdentityPlan>,
@@ -1313,7 +1744,7 @@ pub async fn revoke(
             site,
         );
     };
-    for statement in [REVOKE_TOKENS, REVOKE_REQUESTS, REVOKE] {
+    for statement in [REVOKE_TOKENS, REVOKE_REFRESH, REVOKE_REQUESTS, REVOKE] {
         if let Err(error) = execute(ctx, &plan.store, statement, &[SqlValue::Uuid(id)]).await {
             return stopped(ctx, error, site);
         }

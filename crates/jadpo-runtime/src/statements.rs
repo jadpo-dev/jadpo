@@ -374,6 +374,46 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::http::oauth_provider::PUT_KEY.to_string(),
         ),
         (
+            "http::oauth_provider::REVOKE_REFRESH",
+            crate::http::oauth_provider::REVOKE_REFRESH.to_string(),
+        ),
+        (
+            "http::oauth_provider::PUT_REFRESH",
+            crate::http::oauth_provider::PUT_REFRESH.to_string(),
+        ),
+        (
+            "http::oauth_provider::USE_REFRESH",
+            crate::http::oauth_provider::USE_REFRESH.to_string(),
+        ),
+        (
+            "http::oauth_provider::REPLACED_REFRESH",
+            crate::http::oauth_provider::REPLACED_REFRESH.to_string(),
+        ),
+        (
+            "http::oauth_provider::REFRESH_OF",
+            crate::http::oauth_provider::REFRESH_OF.to_string(),
+        ),
+        (
+            "http::oauth_provider::END_GRANT_TOKENS",
+            crate::http::oauth_provider::END_GRANT_TOKENS.to_string(),
+        ),
+        (
+            "http::oauth_provider::END_GRANT",
+            crate::http::oauth_provider::END_GRANT.to_string(),
+        ),
+        (
+            "http::oauth_provider::SWEEP_REFRESH",
+            crate::http::oauth_provider::SWEEP_REFRESH.to_string(),
+        ),
+        (
+            "http::oauth_provider::ACCESS_OF",
+            crate::http::oauth_provider::ACCESS_OF.to_string(),
+        ),
+        (
+            "http::oauth_provider::REVOKE_ACCESS",
+            crate::http::oauth_provider::REVOKE_ACCESS.to_string(),
+        ),
+        (
             "http::magic_links::ASKED",
             crate::http::magic_links::ASKED.to_string(),
         ),

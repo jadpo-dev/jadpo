@@ -4575,10 +4575,12 @@ can't turn back into the secret.
   a user, when `on_first_sign_in:` decides an external token's first
   sign-in ([A person the app has not seen](08-identity.md#a-person-the-app-has-not-seen)).
   Only in the store the principal's user entity lives in.
-- `jadpo_oauth_clients`, `jadpo_oauth_requests` and `jadpo_oauth_keys`,
-  when the app is an OAuth provider: each client, with its secret's
-  verifier; each request for access under way, with its code's verifier;
-  and the key ID tokens are signed with, sealed
+- `jadpo_oauth_clients`, `jadpo_oauth_requests`,
+  `jadpo_oauth_refresh_tokens` and `jadpo_oauth_keys`, when the app is an
+  OAuth provider: each client, with its secret's verifier; each request
+  for access under way, with its code's verifier; each refresh token's
+  verifier, with the approval it continues; and the key ID tokens are
+  signed with, sealed
   ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)).
   Beside the sessions they start.
 - `jadpo_ai_content`: each model call `ai: { keep_content: }` keeps, by

@@ -1,14 +1,17 @@
 //! Acting as an OAuth provider (area 8, "Acting as an OAuth provider"):
 //! what `authentication { oauth_provider: }` declares, the routes the
 //! runtime answers for it, and the names of what its operations give.
-//! OAuth 2.1's authorization-code flow with PKCE, and OpenID Connect's ID
-//! tokens, discovery document and key set; no implicit or password
-//! grants.
+//! OAuth 2.1's authorization-code flow with PKCE, refresh tokens that
+//! rotate, RFC 7009's revocation, and OpenID Connect's ID tokens,
+//! discovery document and key set; no implicit or password grants.
 
 use crate::http::Authentication;
 
 /// What an access token starts with, before its 64 hexadecimal digits.
 pub const ACCESS_TOKEN_PREFIX: &str = "jadpo_oauth_";
+
+/// What a refresh token starts with, before its 64 hexadecimal digits.
+pub const REFRESH_TOKEN_PREFIX: &str = "jadpo_refresh_";
 
 /// What a confidential client's secret starts with, before its 64
 /// hexadecimal digits.
@@ -16,6 +19,10 @@ pub const CLIENT_SECRET_PREFIX: &str = "jadpo_client_secret_";
 
 /// How long an access token lasts: an hour, in milliseconds.
 pub const ACCESS_TOKEN_MS: i64 = 3_600_000;
+
+/// How long a refresh token lasts: 30 days, in milliseconds. Each use
+/// replaces it with a new one that lasts as long.
+pub const REFRESH_TOKEN_MS: i64 = 30 * 24 * 3_600_000;
 
 /// How long an authorization request lasts, its code with it: ten
 /// minutes, in milliseconds.
@@ -65,9 +72,13 @@ pub enum OAuthStep {
     /// `GET /oauth/authorize`: checks the client's request, keeps it ten
     /// minutes and sends the browser to the app's consent page.
     Authorize,
-    /// `POST /oauth/token`: the code traded for an access token, and an ID
-    /// token when `openid` was asked for, form-encoded (RFC 6749 §4.1.3).
+    /// `POST /oauth/token`: the code traded for an access token, a refresh
+    /// token and, when `openid` was asked for, an ID token; or a refresh
+    /// token traded for the next two (RFC 6749 §§4.1.3, 6), form-encoded.
     Token,
+    /// `POST /oauth/revoke`: an access or refresh token ended by the client
+    /// it was given to (RFC 7009), form-encoded.
+    Revoke,
     /// `GET /oauth/jwks`: the public key ID tokens are signed with.
     Jwks,
     /// `GET /.well-known/openid-configuration` (OpenID Connect Discovery).
@@ -78,9 +89,10 @@ pub enum OAuthStep {
 }
 
 impl OAuthStep {
-    pub const ALL: [OAuthStep; 5] = [
+    pub const ALL: [OAuthStep; 6] = [
         OAuthStep::Authorize,
         OAuthStep::Token,
+        OAuthStep::Revoke,
         OAuthStep::Jwks,
         OAuthStep::OpenIdConfiguration,
         OAuthStep::ServerMetadata,
@@ -88,7 +100,7 @@ impl OAuthStep {
 
     pub fn method(self) -> crate::HttpMethod {
         match self {
-            OAuthStep::Token => crate::HttpMethod::Post,
+            OAuthStep::Token | OAuthStep::Revoke => crate::HttpMethod::Post,
             _ => crate::HttpMethod::Get,
         }
     }
@@ -98,6 +110,7 @@ impl OAuthStep {
         let (first, second) = match self {
             OAuthStep::Authorize => ("oauth", "authorize"),
             OAuthStep::Token => ("oauth", "token"),
+            OAuthStep::Revoke => ("oauth", "revoke"),
             OAuthStep::Jwks => ("oauth", "jwks"),
             OAuthStep::OpenIdConfiguration => (".well-known", "openid-configuration"),
             OAuthStep::ServerMetadata => (".well-known", "oauth-authorization-server"),
@@ -138,6 +151,7 @@ impl OAuthStep {
         match self {
             OAuthStep::Authorize => "OAuth authorization",
             OAuthStep::Token => "OAuth token endpoint",
+            OAuthStep::Revoke => "OAuth revocation endpoint",
             OAuthStep::Jwks => "OAuth key set",
             OAuthStep::OpenIdConfiguration => "OpenID Connect discovery document",
             OAuthStep::ServerMetadata => "OAuth server metadata",
@@ -230,5 +244,7 @@ mod tests {
         paths.dedup();
         assert_eq!(paths.len(), OAuthStep::ALL.len());
         assert_eq!(OAuthStep::Token.path(), "/oauth/token");
+        assert_eq!(OAuthStep::Revoke.path(), "/oauth/revoke");
+        assert_eq!(OAuthStep::Revoke.method(), crate::HttpMethod::Post);
     }
 }

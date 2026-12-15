@@ -545,10 +545,10 @@ fn provider_entries(name: &str) -> Vec<Generated> {
         .collect()
 }
 
-/// An OAuth provider's five routes (area 8, "Acting as an OAuth
+/// An OAuth provider's six routes (area 8, "Acting as an OAuth
 /// provider"), as the record lists them: the runtime's, anyone may call
-/// each; the authorization a redirect to the consent page, the token
-/// endpoint form-encoded, the key set and the two discovery documents
+/// each; the authorization a redirect to the consent page, the token and
+/// revocation endpoints form-encoded, the key set and the two discovery documents
 /// fixed.
 fn oauth_entries() -> Vec<Generated> {
     use jadpo_std::oauth::OAuthStep;
@@ -561,7 +561,7 @@ fn oauth_entries() -> Vec<Generated> {
                 .with("authentication none");
             match step {
                 OAuthStep::Authorize => entry.push("redirect consent"),
-                OAuthStep::Token => entry.push("input form"),
+                OAuthStep::Token | OAuthStep::Revoke => entry.push("input form"),
                 OAuthStep::Jwks | OAuthStep::OpenIdConfiguration | OAuthStep::ServerMetadata => {}
             }
             entry.push(format!("status {}", step.code()));
