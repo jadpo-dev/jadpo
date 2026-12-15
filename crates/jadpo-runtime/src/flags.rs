@@ -405,6 +405,24 @@ pub const UPDATE_STATE: &str = "WITH \"c\" AS (UPDATE \"jadpo_flags\" SET \"valu
 /// The row deleted, so everyone gets the `default:`, with its log row.
 pub const DELETE_STATE: &str = "WITH \"c\" AS (DELETE FROM \"jadpo_flags\" WHERE \"flag\" = $1 AND \"set_at\" = $6 RETURNING \"flag\") INSERT INTO \"jadpo_flag_changes\" (\"id\", \"made_at\", \"flag\", \"action\", \"was\", \"now\", \"operator\", \"role\") SELECT $3, $2, \"c\".\"flag\", $4, $7, NULL, $5, session_user FROM \"c\" RETURNING \"role\"";
 
+/// [`INSERT_STATE`], [`UPDATE_STATE`] and [`DELETE_STATE`] on a store
+/// that runs no write inside a `WITH` (D1; chunk Q20d), each with the
+/// same parameters, giving back the flag when it changed, and followed in
+/// the same transaction by its log row, [`LOG_CHANGE`].
+pub const INSERT_ALONE: &str = "INSERT INTO \"jadpo_flags\" (\"flag\", \"value\", \"users\", \"shares\", \"set_at\", \"tenants\") VALUES ($1, $2, $3, $4, $5, $10) ON CONFLICT (\"flag\") DO NOTHING RETURNING \"flag\"";
+
+pub const UPDATE_ALONE: &str = "UPDATE \"jadpo_flags\" SET \"value\" = $2, \"users\" = $3, \"shares\" = $4, \"set_at\" = $5, \"tenants\" = $12 WHERE \"flag\" = $1 AND \"set_at\" = $10 RETURNING \"flag\"";
+
+/// [`DELETE_STATE`]'s first six parameters alone: D1 takes as many
+/// parameters as a statement names.
+pub const DELETE_ALONE: &str =
+    "DELETE FROM \"jadpo_flags\" WHERE \"flag\" = $1 AND \"set_at\" = $6 RETURNING \"flag\"";
+
+/// A change's log row on D1: id `$1`, made at `$2` to flag `$3`, action
+/// `$4`, its state before `$5` and after `$6`, by `$7`. The role it was
+/// logged as.
+pub const LOG_CHANGE: &str = "INSERT INTO \"jadpo_flag_changes\" (\"id\", \"made_at\", \"flag\", \"action\", \"was\", \"now\", \"operator\", \"role\") VALUES ($1, $2, $3, $4, $5, $6, $7, session_user) RETURNING \"role\"";
+
 /// Every flag's row, in name order.
 pub async fn stored(database: &dyn crate::Database) -> Result<Vec<Stored>, crate::StoreError> {
     let rows = database.query_once(READ_STORED, &[]).await?;
@@ -503,64 +521,97 @@ pub async fn change(
     };
     let logged = |kept: &Given| SqlValue::Json(kept.json().to_string());
     let micros = SqlValue::Timestamp(at.saturating_mul(1000));
-    let rows = match (was, now) {
+    let made = micros.clone();
+    let (sql, alone, params, before, after): (_, _, Vec<SqlValue>, _, _) = match (was, now) {
         (None, None) => return Ok(Changed::Moved),
-        (None, Some(now)) => {
-            database
-                .query_once(
-                    INSERT_STATE,
-                    &[
-                        SqlValue::Text(flag.to_string()),
-                        text(&now.value),
-                        now.users_column(),
-                        now.shares_column(),
-                        micros,
-                        SqlValue::Uuid(id),
-                        SqlValue::Text(action.to_string()),
-                        logged(now),
-                        SqlValue::Text(operator.to_string()),
-                        now.tenants_column(),
-                    ],
-                )
-                .await?
+        (None, Some(now)) => (
+            INSERT_STATE,
+            INSERT_ALONE,
+            vec![
+                SqlValue::Text(flag.to_string()),
+                text(&now.value),
+                now.users_column(),
+                now.shares_column(),
+                micros,
+                SqlValue::Uuid(id),
+                SqlValue::Text(action.to_string()),
+                logged(now),
+                SqlValue::Text(operator.to_string()),
+                now.tenants_column(),
+            ],
+            SqlValue::Null(jadpo_std::SqlType::Json),
+            logged(now),
+        ),
+        (Some(was), Some(now)) => (
+            UPDATE_STATE,
+            UPDATE_ALONE,
+            vec![
+                SqlValue::Text(flag.to_string()),
+                text(&now.value),
+                now.users_column(),
+                now.shares_column(),
+                micros,
+                SqlValue::Uuid(id),
+                SqlValue::Text(action.to_string()),
+                logged(now),
+                SqlValue::Text(operator.to_string()),
+                SqlValue::Timestamp(was.set_at),
+                logged(&was.kept),
+                now.tenants_column(),
+            ],
+            logged(&was.kept),
+            logged(now),
+        ),
+        (Some(was), None) => (
+            DELETE_STATE,
+            DELETE_ALONE,
+            vec![
+                SqlValue::Text(flag.to_string()),
+                micros,
+                SqlValue::Uuid(id),
+                SqlValue::Text(action.to_string()),
+                SqlValue::Text(operator.to_string()),
+                SqlValue::Timestamp(was.set_at),
+                logged(&was.kept),
+            ],
+            logged(&was.kept),
+            SqlValue::Null(jadpo_std::SqlType::Json),
+        ),
+    };
+    let rows = if database.speaks_sqlite() {
+        let log = vec![
+            SqlValue::Uuid(id),
+            made,
+            SqlValue::Text(action.to_string()),
+            before,
+            after,
+            SqlValue::Text(operator.to_string()),
+        ];
+        let mut params = params;
+        if alone == DELETE_ALONE {
+            params.truncate(6);
         }
-        (Some(was), Some(now)) => {
-            database
-                .query_once(
-                    UPDATE_STATE,
-                    &[
-                        SqlValue::Text(flag.to_string()),
-                        text(&now.value),
-                        now.users_column(),
-                        now.shares_column(),
-                        micros,
-                        SqlValue::Uuid(id),
-                        SqlValue::Text(action.to_string()),
-                        logged(now),
-                        SqlValue::Text(operator.to_string()),
-                        SqlValue::Timestamp(was.set_at),
-                        logged(&was.kept),
-                        now.tenants_column(),
-                    ],
-                )
-                .await?
-        }
-        (Some(was), None) => {
-            database
-                .query_once(
-                    DELETE_STATE,
-                    &[
-                        SqlValue::Text(flag.to_string()),
-                        micros,
-                        SqlValue::Uuid(id),
-                        SqlValue::Text(action.to_string()),
-                        SqlValue::Text(operator.to_string()),
-                        SqlValue::Timestamp(was.set_at),
-                        logged(&was.kept),
-                    ],
-                )
-                .await?
-        }
+        crate::apart::in_one(database, move |tx| {
+            Box::pin(async move {
+                let Some(changed) = crate::apart::first(tx, alone, &params).await? else {
+                    return Ok(None);
+                };
+                let mut log = log;
+                log.insert(
+                    2,
+                    changed
+                        .into_iter()
+                        .next()
+                        .unwrap_or(SqlValue::Null(jadpo_std::SqlType::Text)),
+                );
+                crate::apart::first(tx, LOG_CHANGE, &log).await
+            })
+        })
+        .await?
+        .into_iter()
+        .collect()
+    } else {
+        database.query_once(sql, &params).await?
     };
     Ok(match rows.first().and_then(|row| row.first()) {
         Some(SqlValue::Text(role)) => Changed::Logged { role: role.clone() },

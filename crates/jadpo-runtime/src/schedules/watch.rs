@@ -68,6 +68,11 @@ pub const STREAKS: &str = "SELECT \"r\".\"schedule\", count(*) FILTER (WHERE \"r
 /// milliseconds.
 pub const METRICS: &str = "SELECT count(*), count(*) FILTER (WHERE \"outcome\" <> 'skipped'), count(*) FILTER (WHERE \"outcome\" = 'failed'), count(*) FILTER (WHERE \"outcome\" = 'skipped'), (percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM \"ended_at\" - \"started_at\") * 1000) FILTER (WHERE \"outcome\" <> 'skipped' AND \"ended_at\" IS NOT NULL))::int8, (max(extract(epoch FROM \"ended_at\" - \"started_at\") * 1000) FILTER (WHERE \"outcome\" <> 'skipped'))::int8, (percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM \"started_at\" - \"due_slot\") * 1000) FILTER (WHERE \"outcome\" <> 'skipped'))::int8, (max(extract(epoch FROM \"started_at\" - \"due_slot\") * 1000) FILTER (WHERE \"outcome\" <> 'skipped'))::int8 FROM \"jadpo_schedule_runs\" WHERE \"schedule\" = $1";
 
+/// [`METRICS`] on a store with no `percentile_cont` (D1; chunk Q20d):
+/// schedule `$1`'s records, each one's outcome, start, end and due time,
+/// which [`metrics`] works the same figures out from.
+pub const METRICS_ROWS: &str = "SELECT \"outcome\", \"started_at\", \"ended_at\", \"due_slot\" FROM \"jadpo_schedule_runs\" WHERE \"schedule\" = $1";
+
 /// Pauses (`$2` true) or resumes schedule `$1`, when it isn't so already;
 /// its next due time.
 pub const SET_PAUSED: &str = "UPDATE \"jadpo_schedules\" SET \"paused\" = $2 WHERE \"schedule\" = $1 AND \"paused\" <> $2 RETURNING \"next_run_at\"";
@@ -729,6 +734,12 @@ pub async fn history(
 
 /// Schedule `key`'s metrics over the records kept.
 pub async fn metrics(database: &dyn Database, key: &str) -> Result<Metrics, StoreError> {
+    if database.speaks_sqlite() {
+        let rows = database
+            .query_once(METRICS_ROWS, &[SqlValue::Text(key.to_string())])
+            .await?;
+        return Ok(metrics_of(&rows));
+    }
     let rows = database
         .query_once(METRICS, &[SqlValue::Text(key.to_string())])
         .await?;
@@ -746,6 +757,61 @@ pub async fn metrics(database: &dyn Database, key: &str) -> Result<Metrics, Stor
         median_delay_ms: int(row.get(6)),
         most_delay_ms: int(row.get(7)),
     })
+}
+
+/// [`METRICS`]'s figures from [`METRICS_ROWS`]'s records: a median as
+/// `percentile_cont(0.5)` takes it, between the two middle values of an
+/// even count, and each figure in whole milliseconds rounded as
+/// PostgreSQL rounds a `float8` to an `int8`.
+fn metrics_of(rows: &[crate::Row]) -> Metrics {
+    let at = |row: &crate::Row, i: usize| match row.get(i) {
+        Some(SqlValue::Timestamp(micros)) => Some(*micros),
+        _ => None,
+    };
+    let mut out = Metrics::default();
+    let (mut took, mut late) = (Vec::new(), Vec::new());
+    for row in rows {
+        out.records += 1;
+        match text(row.first()).as_deref() {
+            Some(SKIPPED) => {
+                out.skipped += 1;
+                continue;
+            }
+            Some("failed") => out.failed += 1,
+            _ => {}
+        }
+        out.runs += 1;
+        let started = at(row, 1);
+        if let (Some(started), Some(ended)) = (started, at(row, 2)) {
+            took.push(ended - started);
+        }
+        if let (Some(started), Some(due)) = (started, at(row, 3)) {
+            late.push(started - due);
+        }
+    }
+    out.median_ms = median_ms(&mut took);
+    out.longest_ms = took.iter().max().map(|micros| whole_ms(*micros as f64));
+    out.median_delay_ms = median_ms(&mut late);
+    out.most_delay_ms = late.iter().max().map(|micros| whole_ms(*micros as f64));
+    out
+}
+
+/// The median of `micros`, in whole milliseconds.
+fn median_ms(micros: &mut [i64]) -> Option<i64> {
+    micros.sort_unstable();
+    let n = micros.len();
+    let middle = |i: usize| micros.get(i).map(|m| *m as f64);
+    let median = if n % 2 == 1 {
+        middle(n / 2)?
+    } else {
+        (middle(n.checked_sub(2)? / 2)? + middle(n / 2)?) / 2.0
+    };
+    Some(whole_ms(median))
+}
+
+/// `micros` as whole milliseconds, half to even as `rint` rounds.
+fn whole_ms(micros: f64) -> i64 {
+    (micros / 1000.0).round_ties_even() as i64
 }
 
 /// Makes `schedule`'s state row if no tick has yet, its first run due one
@@ -976,6 +1042,48 @@ mod tests {
     use super::*;
 
     const MINUTE: i64 = 60_000;
+
+    /// On D1 a schedule's metrics are worked out from its records as
+    /// PostgreSQL's [`METRICS`] works them out (chunk Q20d).
+    #[test]
+    fn a_schedule_s_metrics_on_d1_are_worked_out_as_postgresql_works_them_out() {
+        let record = |outcome: &str, due: i64, started: i64, ended: Option<i64>| {
+            vec![
+                SqlValue::Text(outcome.into()),
+                SqlValue::Timestamp(started),
+                ended.map_or(SqlValue::Null(SqlType::Timestamp), SqlValue::Timestamp),
+                SqlValue::Timestamp(due),
+            ]
+        };
+        let rows = vec![
+            record("succeeded", 0, 1_000, Some(3_000)),
+            record("failed", 0, 2_000, Some(7_500)),
+            record("skipped", 0, 9_000, Some(9_000)),
+            record("running", 0, 4_000, None),
+        ];
+        assert_eq!(
+            metrics_of(&rows),
+            Metrics {
+                records: 4,
+                runs: 3,
+                failed: 1,
+                skipped: 1,
+                // 2 ms and 5.5 ms: their middle, 3.75 ms, rounds to 4.
+                median_ms: Some(4),
+                longest_ms: Some(6),
+                // 1, 2 and 4 ms late.
+                median_delay_ms: Some(2),
+                most_delay_ms: Some(4),
+            }
+        );
+        // Half a millisecond rounds to the even one, as `rint` does.
+        let even = vec![
+            record("succeeded", 0, 0, Some(2_000)),
+            record("succeeded", 0, 0, Some(3_000)),
+        ];
+        assert_eq!(metrics_of(&even).median_ms, Some(2));
+        assert_eq!(metrics_of(&[]), Metrics::default());
+    }
 
     fn watched(every: i64) -> Watched {
         Watched {

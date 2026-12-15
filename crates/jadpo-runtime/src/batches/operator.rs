@@ -94,11 +94,11 @@ pub struct Problem {
 /// The runs in states `$1`, those running first, then most recently
 /// ended first, at most `$2`: each with the cancel asked of it and the
 /// last thing an operator did to it.
-pub const LIST: &str = "SELECT \"r\".\"id\", \"r\".\"batch\", \"r\".\"state\", \"r\".\"items_done\", \"r\".\"problems\", \"r\".\"estimated_total\", \"r\".\"failure\", \"r\".\"started_at\", \"r\".\"stepped_at\", \"r\".\"finished_at\", \"c\".\"requested_at\", \"a\".\"acted_at\", \"a\".\"action\", \"a\".\"operator\", \"a\".\"role\" FROM \"jadpo_batch_runs\" AS \"r\" LEFT JOIN \"jadpo_batch_cancels\" AS \"c\" ON \"c\".\"run_id\" = \"r\".\"id\" LEFT JOIN LATERAL (SELECT \"acted_at\", \"action\", \"operator\", \"role\" FROM \"jadpo_operator_actions\" WHERE \"item\" = \"r\".\"id\" ORDER BY \"acted_at\" DESC, \"id\" DESC LIMIT 1) AS \"a\" ON TRUE WHERE \"r\".\"state\" = ANY($1::text[]) ORDER BY \"r\".\"state\" = 'running' DESC, COALESCE(\"r\".\"finished_at\", \"r\".\"started_at\") DESC, \"r\".\"id\" DESC LIMIT $2";
+pub const LIST: &str = "SELECT \"r\".\"id\", \"r\".\"batch\", \"r\".\"state\", \"r\".\"items_done\", \"r\".\"problems\", \"r\".\"estimated_total\", \"r\".\"failure\", \"r\".\"started_at\", \"r\".\"stepped_at\", \"r\".\"finished_at\", \"c\".\"requested_at\", \"a\".\"acted_at\", \"a\".\"action\", \"a\".\"operator\", \"a\".\"role\" FROM \"jadpo_batch_runs\" AS \"r\" LEFT JOIN \"jadpo_batch_cancels\" AS \"c\" ON \"c\".\"run_id\" = \"r\".\"id\" LEFT JOIN \"jadpo_operator_actions\" AS \"a\" ON \"a\".\"id\" = (SELECT \"l\".\"id\" FROM \"jadpo_operator_actions\" AS \"l\" WHERE \"l\".\"item\" = \"r\".\"id\" ORDER BY \"l\".\"acted_at\" DESC, \"l\".\"id\" DESC LIMIT 1) WHERE \"r\".\"state\" = ANY($1::text[]) ORDER BY \"r\".\"state\" = 'running' DESC, COALESCE(\"r\".\"finished_at\", \"r\".\"started_at\") DESC, \"r\".\"id\" DESC LIMIT $2";
 
 /// The runs whose id, as 32 hex digits, ends with `$1`, read as
 /// [`LIST`] reads them.
-pub const FIND: &str = "SELECT \"r\".\"id\", \"r\".\"batch\", \"r\".\"state\", \"r\".\"items_done\", \"r\".\"problems\", \"r\".\"estimated_total\", \"r\".\"failure\", \"r\".\"started_at\", \"r\".\"stepped_at\", \"r\".\"finished_at\", \"c\".\"requested_at\", \"a\".\"acted_at\", \"a\".\"action\", \"a\".\"operator\", \"a\".\"role\" FROM \"jadpo_batch_runs\" AS \"r\" LEFT JOIN \"jadpo_batch_cancels\" AS \"c\" ON \"c\".\"run_id\" = \"r\".\"id\" LEFT JOIN LATERAL (SELECT \"acted_at\", \"action\", \"operator\", \"role\" FROM \"jadpo_operator_actions\" WHERE \"item\" = \"r\".\"id\" ORDER BY \"acted_at\" DESC, \"id\" DESC LIMIT 1) AS \"a\" ON TRUE WHERE right(replace(\"r\".\"id\"::text, '-', ''), length($1::text)) = $1::text";
+pub const FIND: &str = "SELECT \"r\".\"id\", \"r\".\"batch\", \"r\".\"state\", \"r\".\"items_done\", \"r\".\"problems\", \"r\".\"estimated_total\", \"r\".\"failure\", \"r\".\"started_at\", \"r\".\"stepped_at\", \"r\".\"finished_at\", \"c\".\"requested_at\", \"a\".\"acted_at\", \"a\".\"action\", \"a\".\"operator\", \"a\".\"role\" FROM \"jadpo_batch_runs\" AS \"r\" LEFT JOIN \"jadpo_batch_cancels\" AS \"c\" ON \"c\".\"run_id\" = \"r\".\"id\" LEFT JOIN \"jadpo_operator_actions\" AS \"a\" ON \"a\".\"id\" = (SELECT \"l\".\"id\" FROM \"jadpo_operator_actions\" AS \"l\" WHERE \"l\".\"item\" = \"r\".\"id\" ORDER BY \"l\".\"acted_at\" DESC, \"l\".\"id\" DESC LIMIT 1) WHERE substr(replace(\"r\".\"id\"::text, '-', ''), 33 - length($1::text)) = $1::text";
 
 /// How many runs are in each state.
 pub const COUNTS: &str = "SELECT \"state\", count(*) FROM \"jadpo_batch_runs\" GROUP BY \"state\"";
@@ -112,6 +112,18 @@ pub const PROBLEMS_PAGE: &str = "SELECT \"row\", \"column\", \"rule\" FROM \"jad
 /// row commit together. The role it was logged as; no row when the run
 /// had ended or a cancel was already asked.
 pub const CANCEL_LOGGED: &str = "WITH \"r\" AS (SELECT \"id\", \"batch\" FROM \"jadpo_batch_runs\" WHERE \"id\" = $1 AND \"state\" = 'running'), \"c\" AS (INSERT INTO \"jadpo_batch_cancels\" (\"run_id\", \"requested_at\") SELECT \"id\", $2 FROM \"r\" ON CONFLICT (\"run_id\") DO NOTHING RETURNING \"run_id\") INSERT INTO \"jadpo_operator_actions\" (\"id\", \"acted_at\", \"action\", \"kind\", \"item\", \"target\", \"event\", \"was\", \"operator\", \"role\") SELECT $3, $2, 'cancel', 'batch_run', \"r\".\"id\", \"r\".\"batch\", NULL, 'running', $4, session_user FROM \"r\" JOIN \"c\" ON \"c\".\"run_id\" = \"r\".\"id\" RETURNING \"role\"";
+
+/// [`CANCEL_LOGGED`] on a store that runs no write inside a `WITH` (D1;
+/// chunk Q20d), in one transaction: run `$1`'s batch, while it is
+/// running ...
+pub const RUNNING_RUN: &str =
+    "SELECT \"batch\" FROM \"jadpo_batch_runs\" WHERE \"id\" = $1 AND \"state\" = 'running'";
+
+/// ... the cancel asked of it at `$2`, while it is still running and
+/// none was asked already, giving back the run's id ...
+pub const ASK_CANCEL: &str = "INSERT INTO \"jadpo_batch_cancels\" (\"run_id\", \"requested_at\") SELECT \"id\", $2 FROM \"jadpo_batch_runs\" WHERE \"id\" = $1 AND \"state\" = 'running' ON CONFLICT (\"run_id\") DO NOTHING RETURNING \"run_id\"";
+
+// ... and its log row, [`crate::deliveries::LOG_ITEM`].
 
 /// Sets failed run `$1` aside with `jadpo deliveries dismiss`, at `$2`
 /// with id `$3` by `$4`, unless an operator already has: its log row, as a
@@ -210,6 +222,38 @@ pub async fn cancel(
     operator: &str,
     now: i64,
 ) -> Result<Done, StoreError> {
+    if database.speaks_sqlite() {
+        let id = SqlValue::Uuid(*run);
+        let log = crate::deliveries::LogRow {
+            id: SqlValue::Uuid(log_id(host, now)?),
+            now: micros(now),
+            action: SqlValue::Text("cancel".into()),
+            was: SqlValue::Text(RUNNING.into()),
+            operator: SqlValue::Text(operator.to_string()),
+        };
+        let done = crate::apart::in_one(database, move |tx| {
+            Box::pin(async move {
+                use crate::apart::first;
+                let Some(running) = first(tx, RUNNING_RUN, std::slice::from_ref(&id)).await? else {
+                    return Ok(None);
+                };
+                if first(tx, ASK_CANCEL, &[id.clone(), log.now.clone()])
+                    .await?
+                    .is_none()
+                {
+                    return Ok(None);
+                }
+                let batch = running
+                    .into_iter()
+                    .next()
+                    .unwrap_or(SqlValue::Null(SqlType::Text));
+                let params = log.params("batch_run", id, batch, SqlValue::Null(SqlType::Text));
+                first(tx, crate::deliveries::LOG_ITEM, &params).await
+            })
+        })
+        .await?;
+        return Ok(logged(&done.into_iter().collect::<Vec<_>>()));
+    }
     let rows = database
         .query_once(
             CANCEL_LOGGED,

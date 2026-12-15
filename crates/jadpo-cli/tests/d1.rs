@@ -592,3 +592,235 @@ fn a_supplied_id_is_created_changed_and_refused_again_on_the_local_d1() {
     assert_eq!(tested.code, 0, "{}{}", tested.stdout, tested.stderr);
     assert!(tested.stdout.contains("1 passed"), "{}", tested.stdout);
 }
+
+const ITEM: &str = "domains/shop/entities/item.jadpo";
+const CODE_INT: &str = "entity Item {\n    id: Uuid\n    code: Int\n    note: Int?\n}\n";
+const CODE_TEXT: &str = "entity Item {\n    id: Uuid\n    code: Text\n    note: Text?\n}\n";
+
+/// The rows `sql` gives on the local D1 kept in `root`, each value as its
+/// JSON.
+fn on_local_d1(root: &Path, sql: &str) -> Vec<Vec<String>> {
+    let local = jadpo_test::local_d1::LocalD1::start(Some(&root.join(".jadpo/d1")))
+        .unwrap_or_else(|why| panic!("{why}"));
+    let body = serde_json::json!({ "sql": sql, "params": [] }).to_string();
+    let answer: serde_json::Value =
+        serde_json::from_str(&local_d1(&local.url("main"), &body)).expect("an answer");
+    let rows = answer[0]["results"]["rows"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{answer}"))
+        .clone();
+    rows.iter()
+        .map(|row| {
+            row.as_array()
+                .expect("a row")
+                .iter()
+                .map(|value| match value {
+                    serde_json::Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Changing a column's type on D1 (area 5, "Actions on D1"; chunk Q20d):
+/// the field moves to a new column, which the backfill fills from the old
+/// one, worked out in Jadpo since a D1 store runs no SQL form, and the
+/// table is made again so the new column is required and the old one,
+/// retired, isn't, every row kept with its version.
+#[test]
+fn a_column_whose_type_changes_is_filled_and_its_table_made_again_on_the_local_d1() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("d1-conversion");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("domains/shop/entities")).expect("folders");
+    fs::write(
+        root.join("app.jadpo"),
+        "application {\n    connections: {\n        main: {\n            driver: Driver.d1\n        }\n    }\n}\n",
+    )
+    .expect("app.jadpo");
+    fs::write(root.join(ITEM), CODE_INT).expect("the entity");
+    let ok = |out: Output| {
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        out
+    };
+    ok(jadpo(&root, &["migrate", "new", "initial"]));
+    ok(jadpo(&root, &["migrate", "apply"]));
+    on_local_d1(
+        &root,
+        "INSERT INTO \"item\" (\"id\", \"code\", \"note\", \"jadpo_version\") VALUES ('01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2e', 7, NULL, 1), ('01a26996-7dc0-7c1a-9d2e-4f6a8b0c1d2f', 42, 5, 3)",
+    );
+    fs::write(root.join(ITEM), CODE_TEXT).expect("the entity");
+    ok(jadpo(&root, &["migrate", "new", "second"]));
+    let name = fs::read_dir(root.join("database/migrations"))
+        .expect("migrations")
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .find(|name| name.ends_with("_second"))
+        .expect("the second migration");
+    let folder = root.join("database/migrations").join(&name);
+    fs::write(
+        folder.join("changes.jadpo"),
+        "migration {\n    Item.code: {\n        backfill: text.from(Item.code)\n    }\n    Item.note: {\n        backfill: none\n    }\n}\n",
+    )
+    .expect("the decisions");
+    ok(jadpo(&root, &["migrate", "new"]));
+    let sql = fs::read_to_string(folder.join("sqlite.sql")).expect("sqlite.sql");
+    for expected in [
+        "ALTER TABLE \"item\" ADD COLUMN \"code__2\" TEXT;\n",
+        "-- fill Item.code in Jadpo: each row read",
+        "SELECT \"id\", \"jadpo_version\", \"code\" FROM \"item\" ORDER BY \"id\";\n",
+        "UPDATE \"item\" SET \"code__2\" = ?2, \"jadpo_version\" = \"jadpo_version\" + 1 WHERE \"id\" = ?1;\n",
+        "PRAGMA defer_foreign_keys = on;\n",
+        "\"code\" INTEGER,\n",
+        "\"code__2\" TEXT NOT NULL,\n",
+        "ALTER TABLE \"item__new\" RENAME TO \"item\";\n",
+    ] {
+        assert!(sql.contains(expected), "{expected}\n{sql}");
+    }
+    ok(jadpo(&root, &["records", "update"]));
+    ok(jadpo(&root, &["check"]));
+    ok(jadpo(&root, &["migrate", "apply"]));
+    assert_eq!(
+        on_local_d1(
+            &root,
+            "SELECT \"code\", \"code__2\", \"note\", \"note__2\", \"jadpo_version\" FROM \"item\" ORDER BY \"code\""
+        ),
+        [
+            ["7", "7", "null", "null", "2"],
+            ["42", "42", "5", "null", "4"]
+        ]
+    );
+    let made = on_local_d1(
+        &root,
+        "SELECT \"sql\" FROM sqlite_master WHERE \"name\" = 'item'",
+    );
+    let made = &made[0][0];
+    assert!(made.contains("\"code\" INTEGER,\n"), "{made}");
+    assert!(made.contains("\"code__2\" TEXT NOT NULL,\n"), "{made}");
+}
+
+/// `jadpo <args>` as the operator `sam` at `at`, seconds since 1970, as a
+/// terminal with colour off shows it, bold taken out.
+fn operating(root: &Path, at: i64, args: &[&str]) -> Output {
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let env = Environment::empty()
+        .with_var("SOURCE_DATE_EPOCH", &at.to_string())
+        .with_var("USER", "sam")
+        .with_terminals(true, true, true)
+        .with_var("TERM", "xterm-256color")
+        .with_var("NO_COLOR", "1");
+    let mut output = run(&args, &env.with_cwd(root));
+    output.stdout = output.stdout.replace("\x1b[1m", "").replace("\x1b[0m", "");
+    output.stderr = output.stderr.replace("\x1b[1m", "").replace("\x1b[0m", "");
+    output
+}
+
+/// `jadpo deliveries` on a D1 store (area 5, "Actions on D1"; area 14,
+/// "Operator commands"; chunk Q20d): its failed deliveries are listed
+/// from the local D1, and retried and dismissed there, each only from the
+/// state it applies to and logged with who did it, as role `d1`, since D1
+/// has no roles.
+#[test]
+fn a_d1_store_s_deliveries_are_listed_retried_and_dismissed_on_the_local_d1() {
+    let root = golden_todo_on_d1("d1-deliveries");
+    let applied = jadpo(&root, &["migrate", "apply"]);
+    assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
+    // Two of `ReminderPrepared`'s deliveries to `send_reminder` that
+    // failed, the second tried last.
+    on_local_d1(
+        &root,
+        "INSERT INTO \"jadpo_outbox\" (\"id\", \"event\", \"payload\", \"emitted_at\", \"encoding\", \"depth\") VALUES ('01a26996-7dc0-7c1a-9d2e-0000000000e1', 'event todo.ReminderPrepared', '{}', '2026-01-15T12:00:00.000Z', 1, 0), ('01a26996-7dc0-7c1a-9d2e-0000000000e2', 'event todo.ReminderPrepared', '{}', '2026-01-15T12:01:00.000Z', 1, 0)",
+    );
+    on_local_d1(
+        &root,
+        "INSERT INTO \"jadpo_deliveries\" (\"id\", \"outbox_id\", \"subscriber\", \"status\", \"attempts\", \"last_failure\", \"last_tried_at\") VALUES ('01a26996-7dc0-7c1a-9d2e-00000000d001', '01a26996-7dc0-7c1a-9d2e-0000000000e1', 'subscriber todo.send_reminder', 'failed', 5, '{\"code\":\"mail_down\",\"kind\":\"failure\"}', '2026-01-15T12:30:00.000Z'), ('01a26996-7dc0-7c1a-9d2e-00000000d002', '01a26996-7dc0-7c1a-9d2e-0000000000e2', 'subscriber todo.send_reminder', 'failed', 5, '{\"code\":\"mail_down\",\"kind\":\"failure\"}', '2026-01-15T12:31:00.000Z')",
+    );
+    // 2026-01-15T13:00:00Z.
+    let one = 1_768_482_000;
+    let listed = operating(&root, one, &["deliveries"]);
+    assert_eq!(listed.code, 0, "{}{}", listed.stdout, listed.stderr);
+    for line in [
+        "0000d002  ReminderPrepared → send_reminder  ✗ failed  12:31:00 · mail_down\n",
+        "0000d001  ReminderPrepared → send_reminder  ✗ failed  12:30:00 · mail_down\n",
+        "✗ 2 failed\n",
+    ] {
+        assert!(listed.stdout.contains(line), "{line}\n{}", listed.stdout);
+    }
+
+    let retried = operating(&root, one + 60, &["deliveries", "retry", "0000d001"]);
+    assert_eq!(retried.code, 0, "{}{}", retried.stdout, retried.stderr);
+    assert_eq!(
+        retried.stdout,
+        "✓ Queued `0000d001` for retry: the app's next tick sends `ReminderPrepared` to `send_reminder` again, with a fresh retry budget\n    logged  sam · role d1\n"
+    );
+    let again = operating(&root, one + 70, &["deliveries", "retry", "0000d001"]);
+    assert_eq!(again.code, 1, "{}{}", again.stdout, again.stderr);
+    assert!(
+        again
+            .stderr
+            .contains("✗ error  `0000d001` hasn't failed, so there is nothing to retry\n"),
+        "{}",
+        again.stderr
+    );
+    let dismissed = operating(&root, one + 120, &["deliveries", "dismiss", "0000d002"]);
+    assert_eq!(
+        dismissed.code, 0,
+        "{}{}",
+        dismissed.stdout, dismissed.stderr
+    );
+    assert_eq!(
+        dismissed.stdout,
+        "✓ Dismissed `0000d002`: `send_reminder` won't receive `ReminderPrepared`\n    logged  sam · role d1\n"
+    );
+    let set_aside = operating(&root, one + 130, &["deliveries", "--state", "dismissed"]);
+    assert!(
+        set_aside
+            .stdout
+            .contains("0000d002  ReminderPrepared → send_reminder  – dismissed  13:02:00 · sam\n"),
+        "{}",
+        set_aside.stdout
+    );
+
+    // Each moved from the state it was in, the retried one with a fresh
+    // budget, and each change logged.
+    assert_eq!(
+        on_local_d1(
+            &root,
+            "SELECT \"status\", \"attempts\", \"retried_at\", \"next_attempt_at\" FROM \"jadpo_deliveries\" ORDER BY \"id\""
+        ),
+        [
+            [
+                "pending",
+                "0",
+                "2026-01-15T13:01:00.000Z",
+                "2026-01-15T13:01:00.000Z"
+            ],
+            ["dismissed", "5", "null", "null"],
+        ]
+    );
+    assert_eq!(
+        on_local_d1(
+            &root,
+            "SELECT \"action\", \"kind\", \"target\", \"event\", \"was\", \"operator\", \"role\" FROM \"jadpo_operator_actions\" ORDER BY \"acted_at\""
+        ),
+        [
+            [
+                "retry",
+                "delivery",
+                "subscriber todo.send_reminder",
+                "event todo.ReminderPrepared",
+                "failed",
+                "sam",
+                "d1"
+            ],
+            [
+                "dismiss",
+                "delivery",
+                "subscriber todo.send_reminder",
+                "event todo.ReminderPrepared",
+                "failed",
+                "sam",
+                "d1"
+            ],
+        ]
+    );
+}

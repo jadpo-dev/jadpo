@@ -536,17 +536,20 @@ work below (Richard, 2026-11-08).
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
    - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
    - [x] **Q20c Events and schedules on D1**: area 5, "Actions on D1"; area 12, "When a provider keeps failing"; docs/compiler-runtime.md, "D1".
-   - [ ] **Q20d Table rebuilds and the rest of the runtime on D1** `opus · xhigh`
-     Area 5, "Actions on D1". What Q20c left: a migration on D1 that makes
-     a table again, runs a backfill, or checks a rule across fields or a
-     decimal's bounds; and a SQLite form for the runtime's statements
-     outside delivery and the tick that still write inside a `WITH`, read
-     through a lateral join or call a function SQLite lacks: the
-     operator's commands on deliveries, runs and batches, a batch's run,
-     a feature flag's change, AI budgets, renaming a passkey, and privacy
-     requests. Done when a migration that changes a column's type and runs
-     a backfill applies to a D1 store on workerd's local D1, and `jadpo
-     deliveries` lists a D1 store's deliveries.
+   - [x] **Q20d Table rebuilds and the rest of the runtime on D1**: area 5, "Actions on D1" ("Its migrations", "The rest of the runtime"); area 12, "What an operator sees"; area 16, "The log"; docs/compiler-runtime.md, "D1".
+   - [ ] **Q20e Refits and operator commands on Cloudflare's D1** `opus · high`
+     Area 5, "Actions on D1". What Q20d left: a migration on D1 whose
+     field's type allows less than it did, giving the stored values it no
+     longer allows new ones, and one whose type may no longer read every
+     value stored, each value checked, both refused when the migration is
+     written; and the operator's commands (`jadpo deliveries`, `jadpo
+     schedules`, `jadpo flags`, `jadpo batches`, `jadpo runs`, `jadpo
+     privacy`, `jadpo ai usage`) against a D1 store on Cloudflare, as
+     `jadpo migrate apply --remote` reaches it, where today they read only
+     the local D1. Done when a migration that lowers an `Int` field's
+     `max:` and refits the rows above it applies to a D1 store on
+     workerd's local D1, and `jadpo deliveries --remote` lists a D1
+     store's deliveries through Cloudflare's API.
      Rows: area 5, "D1".
 7. A versioned application contract for frontend clients: a public contract
    derived by the compiler, client consumption declarations and generated

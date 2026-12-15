@@ -813,6 +813,90 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "webhooks::replies::RETAKE",
             crate::webhooks::replies::RETAKE.to_string(),
         ),
+        // Their forms on a store that runs no write inside a `WITH`
+        // (D1; chunk Q20d).
+        (
+            "ai_budget::TAKE_SQLITE",
+            crate::ai_budget::TAKE_SQLITE.to_string(),
+        ),
+        (
+            "batches::ENDED_CANCELS",
+            crate::batches::ENDED_CANCELS.to_string(),
+        ),
+        (
+            "batches::ENDED_RUNS",
+            crate::batches::ENDED_RUNS.to_string(),
+        ),
+        ("batches::STARTED", crate::batches::STARTED.to_string()),
+        (
+            "batches::START_ALONE",
+            crate::batches::START_ALONE.to_string(),
+        ),
+        (
+            "batches::operator::ASK_CANCEL",
+            crate::batches::operator::ASK_CANCEL.to_string(),
+        ),
+        (
+            "batches::operator::RUNNING_RUN",
+            crate::batches::operator::RUNNING_RUN.to_string(),
+        ),
+        (
+            "deliveries::DELIVERY_EVENT",
+            crate::deliveries::DELIVERY_EVENT.to_string(),
+        ),
+        (
+            "deliveries::LOG_ITEM",
+            crate::deliveries::LOG_ITEM.to_string(),
+        ),
+        (
+            "deliveries::MOVE_DELIVERY",
+            crate::deliveries::MOVE_DELIVERY.to_string(),
+        ),
+        (
+            "deliveries::MOVE_MESSAGE",
+            crate::deliveries::MOVE_MESSAGE.to_string(),
+        ),
+        (
+            "deliveries::WITHDRAW_REQUEST",
+            crate::deliveries::WITHDRAW_REQUEST.to_string(),
+        ),
+        (
+            "flags::DELETE_ALONE",
+            crate::flags::DELETE_ALONE.to_string(),
+        ),
+        (
+            "flags::INSERT_ALONE",
+            crate::flags::INSERT_ALONE.to_string(),
+        ),
+        ("flags::LOG_CHANGE", crate::flags::LOG_CHANGE.to_string()),
+        (
+            "flags::UPDATE_ALONE",
+            crate::flags::UPDATE_ALONE.to_string(),
+        ),
+        (
+            "http::grants::ENDED_ALONE",
+            crate::http::grants::ENDED_ALONE.to_string(),
+        ),
+        (
+            "http::grants::KEEP_REVOKING",
+            crate::http::grants::KEEP_REVOKING.to_string(),
+        ),
+        (
+            "unfinished::ABANDON_TAKEN",
+            crate::unfinished::ABANDON_TAKEN.to_string(),
+        ),
+        (
+            "unfinished::RETRY_RECORD",
+            crate::unfinished::RETRY_RECORD.to_string(),
+        ),
+        (
+            "unfinished::RETRY_STEP",
+            crate::unfinished::RETRY_STEP.to_string(),
+        ),
+        (
+            "schedules::watch::METRICS_ROWS",
+            crate::schedules::watch::METRICS_ROWS.to_string(),
+        ),
     ]
 }
 
@@ -957,67 +1041,144 @@ mod on_d1 {
         Tables { tables }.with_runtime()
     }
 
-    /// Sent on their own, so each needs only a translation.
-    const ALONE: &[&str] = &[
-        "outbox::CLAIM",
-        "outbox::DUE",
-        "outbox::FIND_HANDLED",
-        "outbox::GIVE_UP",
-        "outbox::HANDED_ON",
-        "outbox::MARK_SENDING",
-        "outbox::PARK",
-        "outbox::PARK_LOST",
-        "outbox::RELEASE",
-        "outbox::SETTLE",
-        "breaker::CLOSE",
-        "breaker::FAILED",
-        "breaker::HOLD",
-        "breaker::PROBE_UNUSED",
-        "breaker::RAISE",
-        "breaker::READ",
-        "breaker::TAKE_PROBE",
-        "breaker::UNAVAILABLE",
-        "breaker::release_held_sql",
-        "breaker::wake_sql",
-        "schedules::CLAIM",
-        "schedules::CLAIM_REQUESTED",
-        "schedules::ENDED",
-        "schedules::ENDED_SERVICE_KEYS",
-        "schedules::ENDED_SESSIONS",
-        "schedules::ENSURE",
-        "schedules::EXPIRED_KEYS",
-        "schedules::OLD_DELIVERY_ACTIONS",
-        "schedules::OLD_RUN_ACTIONS",
-        "schedules::OLD_RUNS",
-        "schedules::RECORD",
-        "schedules::REGRID",
-        "schedules::RELEASE",
-        "schedules::SETTLED_FOUND",
-        "schedules::SKIP",
-        "schedules::TICKED",
-        "schedules::housekeeping::CLAIM",
-        "schedules::housekeeping::RELEASE",
-        "schedules::watch::RAISE",
-        "schedules::watch::STATES",
-        "schedules::watch::STREAKS",
-        "schedules::watch::latest_runs_sql",
-        "steps::ANSWER_TAKEN",
-        "steps::CREATE",
-        "steps::DIVERGE",
-        "steps::NEW_KEY_TAKEN",
-        "steps::OPEN",
-        "steps::SEND_TAKEN",
-        "steps::STEPS",
-        "steps::TAKE",
-        "steps::TAKE_TO_SEND",
-        "unfinished::MARK",
-        "unfinished::MARKED_BEFORE",
-        "unfinished::METRIC",
+    /// Written for PostgreSQL alone, each with the statements a store on
+    /// D1 runs in its place: a write inside a `WITH` taken apart, a
+    /// function SQLite lacks worked out in Jadpo (chunks Q20c, Q20d).
+    const POSTGRES_ONLY: &[(&str, &[&str])] = &[
+        ("ai_budget::TAKE", &["ai_budget::TAKE_SQLITE"]),
+        (
+            "batches::ENDED",
+            &["batches::ENDED_RUNS", "batches::ENDED_CANCELS"],
+        ),
+        (
+            "batches::START",
+            &["batches::STARTED", "batches::START_ALONE"],
+        ),
+        (
+            "batches::operator::CANCEL_LOGGED",
+            &[
+                "batches::operator::RUNNING_RUN",
+                "batches::operator::ASK_CANCEL",
+                "deliveries::LOG_ITEM",
+            ],
+        ),
+        (
+            "breaker::succeeded_sql",
+            &["breaker::CLOSE", "breaker::release_held_sql"],
+        ),
+        (
+            "deliveries::ABANDON_WITH_RECORD",
+            &[
+                "deliveries::DELIVERY_EVENT",
+                "deliveries::MOVE_DELIVERY",
+                "unfinished::ABANDON",
+                "deliveries::LOG_ITEM",
+            ],
+        ),
+        (
+            "deliveries::ACT_DELIVERY",
+            &[
+                "deliveries::DELIVERY_EVENT",
+                "deliveries::MOVE_DELIVERY",
+                "deliveries::LOG_ITEM",
+            ],
+        ),
+        (
+            "deliveries::ACT_MESSAGE",
+            &["deliveries::MOVE_MESSAGE", "deliveries::LOG_ITEM"],
+        ),
+        (
+            "deliveries::CANCEL_REQUEST",
+            &["deliveries::WITHDRAW_REQUEST", "deliveries::LOG_ITEM"],
+        ),
+        (
+            "deliveries::RETRY_WITH_RECORD",
+            &[
+                "deliveries::DELIVERY_EVENT",
+                "deliveries::MOVE_DELIVERY",
+                "unfinished::RETRY_RECORD",
+                "unfinished::RETRY_STEP",
+                "deliveries::LOG_ITEM",
+            ],
+        ),
+        (
+            "flags::DELETE_STATE",
+            &["flags::DELETE_ALONE", "flags::LOG_CHANGE"],
+        ),
+        (
+            "flags::INSERT_STATE",
+            &["flags::INSERT_ALONE", "flags::LOG_CHANGE"],
+        ),
+        (
+            "flags::UPDATE_STATE",
+            &["flags::UPDATE_ALONE", "flags::LOG_CHANGE"],
+        ),
+        (
+            "http::grants::END_REVOKING",
+            &["http::grants::ENDED_ALONE", "http::grants::KEEP_REVOKING"],
+        ),
+        (
+            "http::idempotency::CLAIM",
+            &["http::idempotency::CLAIM_ALONE"],
+        ),
+        (
+            "outbox::claim_breakers_sql",
+            &["outbox::CLAIM", "breaker::READ"],
+        ),
+        (
+            "schedules::SETTLED",
+            &[
+                "schedules::SETTLED_FOUND",
+                "schedules::SETTLED_EVENTS",
+                "schedules::HANDLED",
+            ],
+        ),
+        (
+            "schedules::SETTLED_BY_HAND",
+            &["schedules::BY_HAND_DELIVERIES", "schedules::HANDLED"],
+        ),
+        (
+            "schedules::watch::METRICS",
+            &["schedules::watch::METRICS_ROWS"],
+        ),
+        ("steps::ANSWER", &["steps::TAKE", "steps::ANSWER_TAKEN"]),
+        ("steps::NEW_KEY", &["steps::TAKE", "steps::NEW_KEY_TAKEN"]),
+        ("steps::SEND", &["steps::TAKE_TO_SEND", "steps::SEND_TAKEN"]),
+        (
+            "unfinished::ABANDON_REQUEST",
+            &["unfinished::ABANDON_TAKEN", "deliveries::LOG_ITEM"],
+        ),
+        (
+            "unfinished::RAISE",
+            &["unfinished::MARKED_BEFORE", "unfinished::MARK"],
+        ),
+        (
+            "unfinished::RETRY",
+            &["unfinished::RETRY_RECORD", "unfinished::RETRY_STEP"],
+        ),
     ];
 
-    /// Held for a batch, an action's or the sweep's, so each needs a
-    /// preview too.
+    /// Held for a batch, an action's, the sweep's or that of a change
+    /// taken apart, so each needs a preview too.
     const IN_A_BATCH: &[&str] = &[
+        "batches::ENDED_CANCELS",
+        "batches::ENDED_RUNS",
+        "batches::START_ALONE",
+        "batches::operator::ASK_CANCEL",
+        "deliveries::LOG_ITEM",
+        "deliveries::MOVE_DELIVERY",
+        "deliveries::MOVE_MESSAGE",
+        "deliveries::WITHDRAW_REQUEST",
+        "flags::DELETE_ALONE",
+        "flags::INSERT_ALONE",
+        "flags::LOG_CHANGE",
+        "flags::UPDATE_ALONE",
+        "http::grants::ENDED_ALONE",
+        "http::grants::KEEP_REVOKING",
+        "unfinished::ABANDON",
+        "unfinished::ABANDON_TAKEN",
+        "unfinished::RETRY_RECORD",
+        "unfinished::RETRY_STEP",
         "outbox::INSERT_DELIVERIES",
         "outbox::INSERT_HANDLED",
         "outbox::INSERT_OUTBOX",
@@ -1028,22 +1189,34 @@ mod on_d1 {
     ];
 
     #[test]
-    fn what_delivers_ticks_holds_sweeps_and_records_steps_has_a_sqlite_form() {
+    fn every_system_statement_has_a_sqlite_form() {
         let tables = system_tables();
         let all = super::system_statements();
+        let listed = |name: &str| all.iter().any(|(listed, _)| *listed == name);
         let mut refused = Vec::new();
-        for name in ALONE.iter().chain(IN_A_BATCH) {
-            let Some((_, sql)) = all.iter().find(|(listed, _)| listed == name) else {
-                panic!("{name} isn't listed");
-            };
+        for (name, instead) in POSTGRES_ONLY {
+            assert!(listed(name), "{name} isn't listed");
+            for name in *instead {
+                assert!(listed(name), "{name} isn't listed");
+            }
+        }
+        for name in IN_A_BATCH {
+            assert!(listed(name), "{name} isn't listed");
+        }
+        for (name, sql) in &all {
+            let postgres_only = POSTGRES_ONLY.iter().any(|(only, _)| only == name);
             match jadpo_std::sqlite::translate(sql, &tables) {
                 Ok(statement) => {
+                    if postgres_only {
+                        refused.push(format!("{name} has a SQLite form: list it no longer"));
+                    }
                     if IN_A_BATCH.contains(name)
                         && let Some(Err(why)) = &statement.preview
                     {
                         refused.push(format!("{name}'s preview: {why}"));
                     }
                 }
+                Err(_) if postgres_only => {}
                 Err(why) => refused.push(format!("{name}: {why}")),
             }
         }
