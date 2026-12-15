@@ -194,7 +194,10 @@ pub fn acts_of<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> BTree
                 // A lookup is behind the action's own line, never the
                 // entity's `read:` (chunk 10.13b), which
                 // `policy.lookup_unchecked` holds it to.
-                | Fact::LooksUp(_) => continue,
+                | Fact::LooksUp(_)
+                // Redeeming is behind the invitation's token, never the
+                // entity's `delete:` (chunk F3).
+                | Fact::Redeems(_) => continue,
             };
             found.insert(act);
         }

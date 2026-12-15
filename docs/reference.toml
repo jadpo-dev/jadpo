@@ -502,6 +502,7 @@ topics = [
   "anyone-signed-in-or-anyone",
   "readers-chosen-per-record",
   "tenancy",
+  "joining-by-an-invitation",
   "action-permissions",
   "field-restrictions",
   "fields-shown-by-role",

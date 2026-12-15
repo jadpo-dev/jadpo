@@ -720,3 +720,13 @@ loss
 # `PhoneKind` names, beside area 19's phone example, whose customer typed a
 # mobile number (chunk T10)
 mobile
+# Words the language itself defines: an entity's `invitation:` section and
+# its `expires:` part (area 9, "Joining by an invitation"; chunk F3), and
+# the ordinary English the redeeming code says it with
+invitation
+invited
+expires_at
+joining
+joined
+made
+again

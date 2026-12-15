@@ -45,6 +45,7 @@
 
 pub mod calls;
 pub mod flow;
+pub mod invitations;
 pub mod lookups;
 pub mod outputs;
 pub mod proof;
@@ -603,6 +604,8 @@ impl RootPolicy {
 pub struct Access {
     pub root: RootPolicy,
     pub memberships: Vec<Membership>,
+    /// Each invitation entity's `invitation:` (chunk F3).
+    pub invitations: Vec<invitations::Invitation>,
     /// Each entity's policy, by entity name; an entity without `policy:`
     /// has one whose every list is empty.
     pub entities: BTreeMap<String, EntityPolicy>,
@@ -642,6 +645,12 @@ impl Access {
 
     pub fn membership(&self, entity: &str) -> Option<&Membership> {
         self.memberships.iter().find(|m| m.entity == entity)
+    }
+
+    /// The `invitation:` of `entity`, when it declares one that reads
+    /// cleanly (chunk F3).
+    pub fn invitation(&self, entity: &str) -> Option<&invitations::Invitation> {
+        self.invitations.iter().find(|i| i.entity == entity)
     }
 
     /// When a reference from a record of `from` to one of `to` stays
@@ -3192,6 +3201,7 @@ pub fn access(db: &dyn Db, project: Project) -> Arc<Access> {
     Arc::new(Access {
         root: root_read(db, project).model.clone(),
         memberships: (**memberships(db, project)).clone(),
+        invitations: (**invitations::invitations(db, project)).clone(),
         entities,
         narrows: crate::identity::identity(db, project).narrows(),
     })
@@ -3371,6 +3381,14 @@ pub fn policy_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnos
         {
             out.extend(read.problems.iter().cloned());
         }
+        if let Some(read) = invitations::invitation_read(db, project, name)
+            && read
+                .problems
+                .iter()
+                .all(|p| p.primary.as_ref().is_none_or(|l| l.span.path == *path))
+        {
+            out.extend(read.problems.iter().cloned());
+        }
         if let Some(read) = policy_read(db, project, name)
             && read.path == *path
         {
@@ -3397,6 +3415,9 @@ pub fn policy_clean(db: &dyn Db, project: Project) -> bool {
         membership_read(db, project, name)
             .as_ref()
             .is_none_or(|read| read.problems.is_empty())
+            && invitations::invitation_read(db, project, name)
+                .as_ref()
+                .is_none_or(|read| read.problems.is_empty())
             && policy_read(db, project, name)
                 .as_ref()
                 .is_none_or(|read| read.problems.is_empty())

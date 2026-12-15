@@ -56,6 +56,7 @@ pub(crate) fn redis_read(
         redis: Some(Box::new(redis)),
         every: None,
         engine: None,
+        writes: false,
     }
 }
 

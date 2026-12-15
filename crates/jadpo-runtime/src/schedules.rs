@@ -80,6 +80,7 @@ pub mod watch;
 pub mod why;
 
 use crate::race::join_all;
+use std::collections::BTreeSet;
 
 use jadpo_std::schedule::{SchedulePlan, ScheduleRun, SchedulesPlan};
 
@@ -203,11 +204,24 @@ pub const EXPIRED_KEYS: &str = "DELETE FROM \"jadpo_idempotency_keys\" WHERE (\"
 /// nothing subscribes to), and whether its handled record was here.
 pub const SETTLED: &str = "WITH \"gone\" AS (DELETE FROM \"jadpo_outbox\" WHERE \"id\" IN (SELECT \"o\".\"id\" FROM \"jadpo_outbox\" AS \"o\" WHERE \"o\".\"emitted_at\" <= $1 AND NOT EXISTS (SELECT 1 FROM \"jadpo_deliveries\" AS \"d\" WHERE \"d\".\"outbox_id\" = \"o\".\"id\" AND \"d\".\"status\" <> 'succeeded') ORDER BY \"o\".\"emitted_at\" LIMIT $2) RETURNING \"id\"), \"their_deliveries\" AS (SELECT \"d\".\"id\", \"d\".\"outbox_id\" FROM \"jadpo_deliveries\" AS \"d\" WHERE \"d\".\"outbox_id\" IN (SELECT \"id\" FROM \"gone\")), \"handled\" AS (DELETE FROM \"jadpo_handled_deliveries\" WHERE \"id\" IN (SELECT \"id\" FROM \"their_deliveries\") RETURNING \"id\") SELECT \"g\".\"id\", \"v\".\"id\", \"h\".\"id\" IS NOT NULL FROM \"gone\" AS \"g\" LEFT JOIN \"their_deliveries\" AS \"v\" ON \"v\".\"outbox_id\" = \"g\".\"id\" LEFT JOIN \"handled\" AS \"h\" ON \"h\".\"id\" = \"v\".\"id\"";
 
+/// [`SETTLED`] on a store that runs no write inside a `WITH` (D1; chunk
+/// Q20c), in one transaction, which D1 commits as one batch: the events
+/// it would take, each with its deliveries ([`SETTLED_FOUND`]); those
+/// events deleted, the condition checked again ([`SETTLED_EVENTS`]); then
+/// the handled records here of the deliveries of those that went
+/// ([`HANDLED`]).
+pub const SETTLED_FOUND: &str = "SELECT \"o\".\"id\", \"d\".\"id\" FROM \"jadpo_outbox\" AS \"o\" LEFT JOIN \"jadpo_deliveries\" AS \"d\" ON \"d\".\"outbox_id\" = \"o\".\"id\" WHERE \"o\".\"id\" IN (SELECT \"e\".\"id\" FROM \"jadpo_outbox\" AS \"e\" WHERE \"e\".\"emitted_at\" <= $1 AND NOT EXISTS (SELECT 1 FROM \"jadpo_deliveries\" AS \"s\" WHERE \"s\".\"outbox_id\" = \"e\".\"id\" AND \"s\".\"status\" <> 'succeeded') ORDER BY \"e\".\"emitted_at\" LIMIT $2)";
+
+/// Events `$1` that every subscriber has had, deleted with their delivery
+/// records: [`SETTLED`]'s first half, its condition checked again.
+pub const SETTLED_EVENTS: &str = "DELETE FROM \"jadpo_outbox\" WHERE \"id\" = ANY($1::uuid[]) AND NOT EXISTS (SELECT 1 FROM \"jadpo_deliveries\" AS \"s\" WHERE \"s\".\"outbox_id\" = \"jadpo_outbox\".\"id\" AND \"s\".\"status\" <> 'succeeded') RETURNING \"id\"";
+
 /// The handled records, among deliveries `$1`, that a subscriber writing
 /// another store kept here, once [`SETTLED`] has deleted those deliveries
-/// with their event in the event's store (chunk 6.10).
+/// with their event in the event's store (chunk 6.10); on D1, the ones
+/// [`SETTLED_EVENTS`] and [`BY_HAND_DELIVERIES`] took kept here too.
 pub const HANDLED: &str =
-    "DELETE FROM \"jadpo_handled_deliveries\" WHERE \"id\" = ANY($1::uuid[]) RETURNING 1";
+    "DELETE FROM \"jadpo_handled_deliveries\" WHERE \"id\" = ANY($1::uuid[]) RETURNING \"id\"";
 
 /// Deliveries an operator dismissed, cancelled or abandoned (chunk 7.5c),
 /// with no action on them logged after `$1`, at most `$2` (chunk 6.13):
@@ -215,6 +229,11 @@ pub const HANDLED: &str =
 /// store go in the same statement, as [`SETTLED`]'s do. A row for each:
 /// its id, and whether its handled record was here.
 pub const SETTLED_BY_HAND: &str = "WITH \"gone\" AS (DELETE FROM \"jadpo_deliveries\" WHERE \"id\" IN (SELECT \"d\".\"id\" FROM \"jadpo_deliveries\" AS \"d\" WHERE \"d\".\"status\" IN ('dismissed', 'cancelled', 'abandoned') AND NOT EXISTS (SELECT 1 FROM \"jadpo_operator_actions\" AS \"a\" WHERE \"a\".\"item\" = \"d\".\"id\" AND \"a\".\"acted_at\" > $1) LIMIT $2) AND \"status\" IN ('dismissed', 'cancelled', 'abandoned') RETURNING \"id\"), \"handled\" AS (DELETE FROM \"jadpo_handled_deliveries\" WHERE \"id\" IN (SELECT \"id\" FROM \"gone\") RETURNING \"id\") SELECT \"g\".\"id\", \"h\".\"id\" IS NOT NULL FROM \"gone\" AS \"g\" LEFT JOIN \"handled\" AS \"h\" ON \"h\".\"id\" = \"g\".\"id\"";
+
+/// [`SETTLED_BY_HAND`]'s first half on D1 (chunk Q20c): the deliveries
+/// it takes, deleted; their handled records here go after, by
+/// [`HANDLED`], in the same transaction.
+pub const BY_HAND_DELIVERIES: &str = "DELETE FROM \"jadpo_deliveries\" WHERE \"id\" IN (SELECT \"d\".\"id\" FROM \"jadpo_deliveries\" AS \"d\" WHERE \"d\".\"status\" IN ('dismissed', 'cancelled', 'abandoned') AND NOT EXISTS (SELECT 1 FROM \"jadpo_operator_actions\" AS \"a\" WHERE \"a\".\"item\" = \"d\".\"id\" AND \"a\".\"acted_at\" > $1) LIMIT $2) AND \"status\" IN ('dismissed', 'cancelled', 'abandoned') RETURNING \"id\"";
 
 /// An operator's log rows on deliveries, written at or before `$1`, whose
 /// delivery is gone, at most `$2` (chunk 6.13): a delivery still on
@@ -1411,10 +1430,13 @@ async fn settle(
         if budget.spent() {
             return Ok(false);
         }
-        let rows = database
-            .query_once(SETTLED, &[micros(before), SqlValue::Int8(DELETE_BATCH)])
-            .await
-            .map_err(|error| (store.to_string(), error))?;
+        let params = [micros(before), SqlValue::Int8(DELETE_BATCH)];
+        let rows = if database.speaks_sqlite() {
+            settled_apart(database, &params).await
+        } else {
+            database.query_once(SETTLED, &params).await
+        }
+        .map_err(|error| (store.to_string(), error))?;
         let mut events = std::collections::BTreeSet::new();
         let mut elsewhere = Vec::new();
         for row in &rows {
@@ -1457,13 +1479,13 @@ async fn settle_by_hand(
         if budget.spent() {
             return Ok(false);
         }
-        let rows = database
-            .query_once(
-                SETTLED_BY_HAND,
-                &[micros(before), SqlValue::Int8(DELETE_BATCH)],
-            )
-            .await
-            .map_err(|error| (store.to_string(), error))?;
+        let params = [micros(before), SqlValue::Int8(DELETE_BATCH)];
+        let rows = if database.speaks_sqlite() {
+            by_hand_apart(database, &params).await
+        } else {
+            database.query_once(SETTLED_BY_HAND, &params).await
+        }
+        .map_err(|error| (store.to_string(), error))?;
         let mut elsewhere = Vec::new();
         for row in &rows {
             match row.as_slice() {
@@ -1479,6 +1501,122 @@ async fn settle_by_hand(
         }
     }
     Ok(false)
+}
+
+/// [`SETTLED`]'s rows on a store that runs no write inside a `WITH` (D1;
+/// chunk Q20c), its statements in one transaction, which D1 commits as
+/// one batch whose guards hold each write to what it read.
+async fn settled_apart(
+    database: &dyn Database,
+    params: &[SqlValue],
+) -> Result<Vec<crate::Row>, StoreError> {
+    let mut tx = database.begin().await?;
+    let rows = settled_in(&mut *tx, params).await;
+    finish(tx, rows).await
+}
+
+async fn settled_in(
+    tx: &mut dyn crate::Transaction,
+    params: &[SqlValue],
+) -> Result<Vec<crate::Row>, StoreError> {
+    let found = tx.query(SETTLED_FOUND, params).await?;
+    let events: BTreeSet<[u8; 16]> = found.iter().filter_map(|row| first_id(row)).collect();
+    if events.is_empty() {
+        return Ok(Vec::new());
+    }
+    let events = events.into_iter().map(SqlValue::Uuid).collect();
+    let gone = ids(tx
+        .query(SETTLED_EVENTS, &[SqlValue::Array(SqlType::Uuid, events)])
+        .await?);
+    let found: Vec<([u8; 16], SqlValue)> = found
+        .into_iter()
+        .filter_map(|row| match row.as_slice() {
+            [SqlValue::Uuid(event), delivery] if gone.contains(event) => {
+                Some((*event, delivery.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let deliveries: Vec<SqlValue> = found
+        .iter()
+        .filter(|(_, delivery)| matches!(delivery, SqlValue::Uuid(_)))
+        .map(|(_, delivery)| delivery.clone())
+        .collect();
+    let here = handled_here(tx, deliveries).await?;
+    Ok(found
+        .into_iter()
+        .map(|(event, delivery)| {
+            let kept = matches!(&delivery, SqlValue::Uuid(id) if here.contains(id));
+            vec![SqlValue::Uuid(event), delivery, SqlValue::Bool(kept)]
+        })
+        .collect())
+}
+
+/// [`SETTLED_BY_HAND`]'s rows on D1, as [`settled_apart`] gives
+/// [`SETTLED`]'s.
+async fn by_hand_apart(
+    database: &dyn Database,
+    params: &[SqlValue],
+) -> Result<Vec<crate::Row>, StoreError> {
+    let mut tx = database.begin().await?;
+    let rows = by_hand_rows(&mut *tx, params).await;
+    finish(tx, rows).await
+}
+
+async fn by_hand_rows(
+    tx: &mut dyn crate::Transaction,
+    params: &[SqlValue],
+) -> Result<Vec<crate::Row>, StoreError> {
+    let gone = ids(tx.query(BY_HAND_DELIVERIES, params).await?);
+    let here = handled_here(tx, gone.iter().copied().map(SqlValue::Uuid).collect()).await?;
+    Ok(gone
+        .into_iter()
+        .map(|id| vec![SqlValue::Uuid(id), SqlValue::Bool(here.contains(&id))])
+        .collect())
+}
+
+/// Deletes the handled records here of `deliveries` ([`HANDLED`]): the
+/// deliveries whose records went.
+async fn handled_here(
+    tx: &mut dyn crate::Transaction,
+    deliveries: Vec<SqlValue>,
+) -> Result<BTreeSet<[u8; 16]>, StoreError> {
+    if deliveries.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let rows = tx
+        .query(HANDLED, &[SqlValue::Array(SqlType::Uuid, deliveries)])
+        .await?;
+    Ok(ids(rows))
+}
+
+/// The ids heading `rows`.
+fn ids(rows: Vec<crate::Row>) -> BTreeSet<[u8; 16]> {
+    rows.iter().filter_map(|row| first_id(row)).collect()
+}
+
+fn first_id(row: &[SqlValue]) -> Option<[u8; 16]> {
+    match row.first() {
+        Some(SqlValue::Uuid(id)) => Some(*id),
+        _ => None,
+    }
+}
+
+/// Commits `tx` when `rows` came, or rolls it back.
+async fn finish(
+    tx: Box<dyn crate::Transaction>,
+    rows: Result<Vec<crate::Row>, StoreError>,
+) -> Result<Vec<crate::Row>, StoreError> {
+    match rows {
+        Ok(rows) => {
+            tx.commit().await?;
+            Ok(rows)
+        }
+        Err(error) => {
+            let _ = tx.rollback().await;
+            Err(error)
+        }
+    }
 }
 
 /// Deletes the handled records of deliveries `ids`, whose records `store`

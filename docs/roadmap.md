@@ -207,48 +207,10 @@ Richard, 2026-12-12: gaps found while building an offline-first app with
 web, iOS, Android and desktop clients. Taken in this order, before the
 chunks below.
 
-- [ ] **F5 Two small fixes** `sonnet · high`: a sign-in send limit
-  (area 8, the magic-link table's `resend_after:` and `codes_per_hour:`)
-  follows `jadpo test`'s clock (area 13, "Controlling time"), so a test
-  that signs in twice advances the clock instead of waiting; and `order:`
-  by a `Uuid` is allowed, as `query.order_field` and area 6, "Order and
-  pages", already say (`<` and `>` on a `Uuid` stay refused). Done when a
-  test signs in twice with no wait and a query ordered by a `Uuid` field
-  runs on both executors and PostgreSQL.
-- [ ] **F1 Calls from another origin** `opus · high`: area 7 and area 8,
-  "`browser_session`". An API's `allowed_origins:` lists the origins a
-  browser may call it from; Jadpo answers preflight requests and sends
-  the CORS headers, with `Vary: Origin`, only to a listed origin, and
-  never a wildcard with credentials. The `browser_session` cookie stays
-  `SameSite=Strict`: an origin on the same site (`app.example.com` calling
-  `api.example.com`) sends it; an origin on another site (a desktop
-  webview's `tauri://localhost`) signs in with a token instead, and
-  `jadpo check` says so when it lists one with `browser_session` as the
-  only sign-in. Record the setting's exact shape on area 7. Done when a
-  same-site page signed in by cookie, and a cross-site origin with a
-  token, each call the API from a browser test, and an unlisted origin
-  gets no CORS headers.
-- [ ] **F2 An id the caller supplies** `opus · xhigh`: reopens area 5's
-  notes, "Identity" question 1, for offline-first clients that must know
-  a new record's id before they reach the server. An entity opts in; the
-  id is a UUID v7, refused when its time is far in the future (record the
-  window); a taken id fails as a conflict, the same failure whether the
-  row is in this tenant or another, so it reveals nothing; generated ids
-  stay the default. Update area 5, area 6 and their notes. Done when a
-  record created with a supplied id is then updated by that id, and a
-  second create with the same id is refused, on both executors.
-- [ ] **F3 Joining by an invitation** `opus · high`: decided by Richard
-  on 2026-12-12, since no area page said how someone who isn't a member
-  joins a tenant: an `invitation:` section on an app-written entity, as
-  `membership:` is, naming its scope, a unique hashed token, a role and an
-  expiry, and a generated `<Entity>.redeem(token)` that deletes the
-  matching unexpired invitation and lets the caller's membership with its
-  role join, with the same failure for a wrong, used or expired token.
-  Record it on area 9, "Founding a tenant", and area 8, "Starting and
-  ending a session". The entity, its routes, the link or code and the
-  email stay the app's, written in a guide. Done when the guide's code
-  passes `jadpo test` on both executors, including an expired, a used and
-  a wrong-tenant invitation.
+- [x] **F5 Two small fixes**: area 8, "Magic links in tests" and its send limits; area 6, "What can be sorted"; area 13, "Controlling time".
+- [x] **F1 Calls from another origin**: area 7, "Calls from another origin", and its notes; area 8, "`browser_session`"; `api.allowed_origins_invalid`, `api.origin_cookie_only`.
+- [x] **F2 An id the caller supplies**: area 5 and its notes, "An id the caller supplies"; area 6 and its notes.
+- [x] **F3 Joining by an invitation**: [Joining by an invitation](language/09-policy.md#joining-by-an-invitation) on area 9, its decision in the notes of areas 8 and 9, and the guide [Invite people to a company](guides/24-invite-people-to-a-company.md).
 - [ ] **F4 A generated TypeScript client** `opus · xhigh` **needs a
   maintainer** to approve the design first: the first chunk of item 7
   below. The app's public contract as the compiler derives it, and a
@@ -561,16 +523,18 @@ work below (Richard, 2026-11-08).
      Rows: area 7, "Actions as tools for agents".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
    - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
-   - [ ] **Q20c Events, schedules and table rebuilds on D1** `opus · xhigh`
-     Area 5, "Actions on D1"; area 12, "Events" and "Schedules". What Q20b
-     left: the runtime's statements that deliver an event, claim a
-     schedule's run, hold a circuit breaker and sweep the system tables
-     given a SQLite form (a write inside a `WITH`, an interval, `extract`,
-     a lateral join), so a test that delivers an event or runs a schedule
-     passes on a D1 store; and a migration on D1 that makes a table again,
-     runs a backfill, or checks a rule across fields or a decimal's
-     bounds. Done when the golden todo's schedule and subscribers run on D1
-     under workerd.
+   - [x] **Q20c Events and schedules on D1**: area 5, "Actions on D1"; area 12, "When a provider keeps failing"; docs/compiler-runtime.md, "D1".
+   - [ ] **Q20d Table rebuilds and the rest of the runtime on D1** `opus · xhigh`
+     Area 5, "Actions on D1". What Q20c left: a migration on D1 that makes
+     a table again, runs a backfill, or checks a rule across fields or a
+     decimal's bounds; and a SQLite form for the runtime's statements
+     outside delivery and the tick that still write inside a `WITH`, read
+     through a lateral join or call a function SQLite lacks: the
+     operator's commands on deliveries, runs and batches, a batch's run,
+     a feature flag's change, AI budgets, renaming a passkey, and privacy
+     requests. Done when a migration that changes a column's type and runs
+     a backfill applies to a D1 store on workerd's local D1, and `jadpo
+     deliveries` lists a D1 store's deliveries.
      Rows: area 5, "D1".
 7. A versioned application contract for frontend clients: a public contract
    derived by the compiler, client consumption declarations and generated

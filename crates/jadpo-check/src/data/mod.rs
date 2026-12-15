@@ -51,9 +51,10 @@ use crate::types::{Const, Def, FieldsBase, Ty, TypeRef, TypeView, json_form};
 pub use columns::column_type;
 
 /// The sections an entity may hold besides its fields (area 5, "Where
-/// things live"), with area 9's `membership:`. `policy:` and `membership:`
-/// are read by [`crate::policy`]; `caches:` by [`crate::caches`].
-pub const SECTIONS: [&str; 7] = [
+/// things live"), with area 9's `membership:` and `invitation:`. `policy:`,
+/// `membership:` and `invitation:` are read by [`crate::policy`];
+/// `caches:` by [`crate::caches`].
+pub const SECTIONS: [&str; 8] = [
     "store",
     "unique",
     "indexes",
@@ -61,6 +62,7 @@ pub const SECTIONS: [&str; 7] = [
     "caches",
     "policy",
     "membership",
+    "invitation",
 ];
 
 /// What an index's `kind:` might be written as when it means a full-text
@@ -1175,7 +1177,7 @@ impl Reader<'_> {
                 "indexes" => indexes = Some(member.clone()),
                 "lifecycle" => lifecycle = Some(member.clone()),
                 // Read by `crate::policy` (area 9).
-                "policy" | "membership" => {}
+                "policy" | "membership" | "invitation" => {}
                 // A record cache (area 5, "A record cache"; chunk Q9b), read
                 // once the store is.
                 "caches" => cached = Some((member.clone(), key_span)),
@@ -3817,7 +3819,18 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             })
             .tables;
         let within = crate::policy::unique_within(db, project, &entity.name);
-        let mut table = table_of(entity, &by_name, within.as_deref(), totals);
+        // An invitation's token is found before its tenant is known, so its
+        // key holds across the whole application (area 9, "Joining by an
+        // invitation"; chunk F3).
+        let token = crate::policy::invitations::invitation(db, project, &entity.name)
+            .map(|invitation| invitation.token);
+        let mut table = table_of(
+            entity,
+            &by_name,
+            within.as_deref(),
+            token.as_deref(),
+            totals,
+        );
         // What an engine keeps of its records, whose changes a trigger
         // notes for it, and the table it notes them in (area 16, "An
         // engine instead of PostgreSQL"; chunk C4).
@@ -4660,6 +4673,7 @@ fn table_of(
     entity: &EntityModel,
     by_name: &BTreeMap<&str, &EntityModel>,
     within: Option<&str>,
+    token: Option<&str>,
     totals: &[totals::Total],
 ) -> physical::Table {
     let table = entity.table.as_str();
@@ -4843,7 +4857,9 @@ fn table_of(
                 physical::Unique {
                     columns: key_columns(
                         columns.iter().map(|(name, _)| name.clone()).collect(),
-                        tenancy.as_deref(),
+                        tenancy
+                            .as_deref()
+                            .filter(|_| token != Some(field.name.as_str())),
                     ),
                     rule: format!("{}.{}", entity.born, field.born),
                     // A value kept whole as its JSON is keyed by its

@@ -55,11 +55,14 @@ pub(crate) enum Row<'r> {
     /// The row of the table the statement reaches.
     Table,
     /// A record being created: each field's value as SQL, by field name,
-    /// and whether it is a membership that founds its tenant, given the
-    /// `id` of the tenant record the same action created (area 9).
+    /// whether it is a membership that founds its tenant, given the `id`
+    /// of the tenant record the same action created, and whether it joins
+    /// its tenant, given the tenant and role of an invitation the same
+    /// action redeemed (area 9; chunk F3).
     New {
         values: &'r [(String, String)],
         founds: bool,
+        joins: bool,
         /// Each column's value as SQL, by column name: what a grant's
         /// `when:` is tested on (chunk F6).
         columns: &'r [(String, String)],
@@ -535,6 +538,20 @@ impl Planner<'_> {
                     founding.extend(self.nobody_in(&at)?);
                     tenants.push(Who::Condition(jadpo_sql::policy::grouped(&founding)));
                 }
+                // A new membership whose tenant and role an invitation the
+                // same action redeemed gave makes its member, the caller,
+                // one of the tenant's: the redeemed invitation proves its
+                // tenant (area 9, "Joining by an invitation"; chunk F3).
+                if let Row::New { joins: true, .. } = row
+                    && let Some(held) = self.access.membership(&entity.name)
+                    && held.scope.as_deref() == Some(tenancy.via.as_str())
+                {
+                    let member = self.value_of(entity, &held.member, row)?;
+                    let caller = bind.caller(CallerPart::User);
+                    tenants.push(Who::Condition(jadpo_sql::policy::names_caller(
+                        &member, &caller,
+                    )));
+                }
                 if system {
                     let system = bind.caller(CallerPart::System);
                     let tenant = bind.caller(CallerPart::SystemTenant);
@@ -663,6 +680,7 @@ impl Planner<'_> {
         let row = Row::New {
             values: &values,
             founds: false,
+            joins: false,
             columns: &columns,
         };
         Some(Some(self.granted(
