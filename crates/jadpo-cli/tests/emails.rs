@@ -666,11 +666,7 @@ fn a_send_whose_outcome_is_unknown_is_parked_and_a_refused_one_fails() {
     let cards = Rc::new(MemoryFiles::new());
     let host = faked(&harness, server.port, &cards);
     // A port nothing listens on.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("address")
-        .port();
+    let (_held, closed) = crate::support::unlistened_port();
     let down = faked(&harness, closed, &cards);
     Runtime::new().expect("runtime").block_on(async {
         let join = |address: &str| {
