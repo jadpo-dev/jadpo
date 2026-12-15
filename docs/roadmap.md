@@ -632,22 +632,15 @@ work below (Richard, 2026-11-08).
       Rows: area 8, "`Driver.apple` and `oauth_provider:`".
     - [x] **N2 Scopes**: area 9, "Scopes" and its notes; area 8, "`external_token`" and its notes; area 13, "Signing in for a route test"; compiler-runtime, "Scopes".
     - [ ] **N3 Acting as an OAuth provider** `opus · xhigh`
-      **needs a maintainer** to approve the area 8 topic it is built from,
-      which only the notes' question 13 describes now: area 8, "Ways to sign
-      in" and its notes, question 13; area 9, "Scopes". `oauth_provider: {
-      scopes: }` in `authentication.jadpo`, the authorization-code flow with
-      PKCE, the token, discovery and key-set endpoints,
-      `OAuthClient.register`, `list` and `revoke`, a consent route the app
-      writes calling `oauth.approve`, and
+      after Q20d: area 8, "Ways to sign in" and its notes, question 13 and
+      the decision "Acting as an OAuth provider"; area 9, "Scopes".
+      `oauth_provider: { scopes: }` in `authentication.jadpo`, the
+      authorization-code flow with PKCE, the token, discovery and key-set
+      endpoints, ID tokens, `OAuthClient.register`, `list` and `revoke`, a
+      consent route the app writes calling `oauth.approve`, and
       `AuthenticationMethod.oauth_token`. Done when a test client signs in
       through the golden todo with PKCE and calls a route with its token, on
       both executors.
-      Recommended: access and refresh tokens opaque and kept as API tokens
-      are, so revocation and `revocation_delay:` apply unchanged; ID tokens
-      signed with a key held as data and published in the key set; an hour's
-      access token and a 30-day refresh token that rotates; dynamic client
-      registration, which MCP clients use, only with V9, an app's actions as
-      MCP tools.
       Rows: area 8, "`Driver.apple` and `oauth_provider:`"; area 10, "Other
       members".
     - [ ] **N3b Refresh, revocation and scopes for OAuth clients**

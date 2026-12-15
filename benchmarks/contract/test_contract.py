@@ -62,6 +62,18 @@ class ContractVerifier(unittest.TestCase):
         self.assertFalse(complete(own=False))
         reports[0]={**reports[0],'status':'failed'}
         self.assertFalse(complete())
+    def test_workerd_serves_on_a_socket_the_harness_holds_from_choosing_the_port(self):
+        import socket,sys
+        sock=worker.listener();port=sock.getsockname()[1]
+        try:
+            # Nothing else can bind the port while the harness holds it, and
+            # a child inheriting the descriptor answers on exactly that port.
+            with socket.socket() as other,self.assertRaises(OSError):other.bind(('127.0.0.1',port))
+            child=subprocess.Popen([sys.executable,'-c','import socket,sys;s=socket.socket(fileno=int(sys.argv[1]));c,_=s.accept();c.sendall(b"held");c.close()',str(sock.fileno())],pass_fds=(sock.fileno(),))
+        finally:sock.close()
+        try:
+            with socket.create_connection(('127.0.0.1',port),5) as connection:self.assertEqual(connection.recv(4),b'held')
+        finally:child.wait(timeout=10)
     def test_workerd_routes_the_same_socket_server_through_its_external_binding(self):
         self.assertEqual(worker.postgres_address("host='/tmp/socket space' port=5544 user=jadpo dbname=postgres"), 'unix:/tmp/socket space/.s.PGSQL.5544')
         self.assertEqual(worker.postgres_address('postgresql://u:p@localhost:5544/db?host=%2Ftmp%2Fsock'), 'unix:/tmp/sock/.s.PGSQL.5544')

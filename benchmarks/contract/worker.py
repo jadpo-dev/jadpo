@@ -14,9 +14,15 @@ import time
 from postgres import connection_parameters
 from contract import MILLIS, iso
 
-def port():
-    with socket.socket() as reserve:
-        reserve.bind(('127.0.0.1',0));return reserve.getsockname()[1]
+def listener():
+    """A listening loopback socket on a port the OS chose, kept open.
+
+    The port is never released and looked up again: workerd inherits this
+    very socket, so no other process can take the port between choosing it
+    and workerd serving on it, and a connection made before workerd is ready
+    waits in the backlog rather than reaching a stranger.
+    """
+    sock=socket.socket();sock.bind(('127.0.0.1',0));sock.listen(128);sock.set_inheritable(True);return sock
 
 def postgres_address(url):
     parameters=connection_parameters(url)
@@ -194,26 +200,44 @@ class Worker:
         shutil.copy(self.source/'tools/fixtures/workers/ratelimit-binding.mjs',folder/'ratelimit-binding.mjs')
         for limit in wrangler['ratelimits']:
             bindings.append(f'(name={json.dumps(limit["name"])},wrapped=(moduleName="golden:ratelimit",innerBindings=[(name="limit",json="{limit["simple"]["limit"]}"),(name="period",json="{limit["simple"]["period"]}"),(name="log",json="false")]))')
-        self.port=port()
         config=f'''using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
  services=[(name="app",worker = .app),(name="machine",network=(allow=["public","private","local"])),(name="hyperdrive",external=(address={json.dumps(address)},tcp=())),(name="fixture",external=(address="127.0.0.1:{self.fixture.server.server_port}",http=()))],
- sockets=[(name="http",address="127.0.0.1:{self.port}",http=(),service="app")],
+ sockets=[(name="http",address="127.0.0.1:0",http=(),service="app")],
  extensions=[(modules=[(name="golden:ratelimit",internal=true,esModule=embed "ratelimit-binding.mjs")])]);
 const app :Workerd.Worker=(modules=[{','.join(modules)}],compatibilityDate="2026-10-01",bindings=[{','.join(bindings)}],globalOutbound="machine");
 '''
         (folder/'config.capnp').write_text(config);return folder
     def start(self,changes=None,production=False):
         folder=self.configuration(changes,production);self.log=(folder/'workerd.log').open('w+')
-        self.process=subprocess.Popen([str(self.executable),'serve','config.capnp'],cwd=folder,stdout=self.log,stderr=self.log)
-        deadline=time.monotonic()+15
-        while time.monotonic()<deadline:
-            if self.process.poll() is not None:
-                self.log.seek(0);raise RuntimeError('workerd startup failed: '+self.log.read())
-            try:
-                connection=socket.create_connection(('127.0.0.1',self.port),.1);connection.close();return
-            except OSError:time.sleep(.03)
-        raise RuntimeError('workerd listener did not start')
+        # workerd serves on a socket this process opened (its config address
+        # is a placeholder that `--socket-fd` overrides), so the port is ours
+        # from the moment it is chosen. Our copy closes once workerd holds
+        # one, so a workerd that dies refuses connections instead of hanging.
+        sock=listener();self.port=sock.getsockname()[1]
+        try:
+            self.process=subprocess.Popen([str(self.executable),'serve','--socket-fd=http='+str(sock.fileno()),'config.capnp'],cwd=folder,stdout=self.log,stderr=self.log,pass_fds=(sock.fileno(),))
+        finally:sock.close()
+        try:
+            if production:return
+            # Ready is workerd answering a request, not a connection the
+            # backlog accepted: set the clock, as every restart must anyway.
+            deadline=time.monotonic()+15;failure=None
+            while time.monotonic()<deadline:
+                if self.process.poll() is not None:
+                    self.log.seek(0);raise RuntimeError('workerd startup failed: '+self.log.read())
+                try:
+                    connection=http.client.HTTPConnection('127.0.0.1',self.port,timeout=1)
+                    connection.request('POST','/control',json.dumps({'op':'clock','at':self.fixture.now}),{'content-type':'application/json'})
+                    response=connection.getresponse();response.read();connection.close()
+                    if response.status==200:return
+                    failure=f'status {response.status}'
+                except OSError as error:failure=str(error)
+                except http.client.HTTPException as error:failure=str(error)
+                time.sleep(.03)
+            raise RuntimeError('workerd did not answer within 15s: '+str(failure))
+        except Exception:
+            self.close_process();raise
     def close_process(self):
         if self.process:
             self.process.terminate()
@@ -222,7 +246,15 @@ const app :Workerd.Worker=(modules=[{','.join(modules)}],compatibilityDate="2026
             self.process=None;self.log.close()
     def exchange(self,command):
         connection=http.client.HTTPConnection('127.0.0.1',self.port,timeout=90)
-        connection.request('POST','/control',json.dumps(command),{'content-type':'application/json'});response=connection.getresponse();body=response.read();connection.close()
+        try:
+            connection.request('POST','/control',json.dumps(command),{'content-type':'application/json'});response=connection.getresponse();body=response.read();connection.close()
+        except (OSError,http.client.HTTPException) as error:
+            # Say whether workerd died, and what it last logged, rather than
+            # only that the connection broke.
+            code=self.process.poll()
+            if code is None:raise
+            self.log.flush();self.log.seek(0)
+            raise RuntimeError(f'workerd exited with {code} during {command["op"]}: '+self.log.read()[-2000:]) from error
         answer=json.loads(body)
         if response.status!=200:raise RuntimeError(f'workerd controller failed: {answer}')
         return answer
