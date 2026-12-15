@@ -1,0 +1,10 @@
+use market/entities { Stall }
+
+/// No stall has that id.
+type StallNotFound = Failure {
+    kind: FailureKind.not_found
+    message: "Stall not found."
+    client: {
+        stall_id: Stall.id
+    }
+}

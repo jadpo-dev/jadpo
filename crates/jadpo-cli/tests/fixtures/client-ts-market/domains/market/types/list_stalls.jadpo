@@ -1,0 +1,14 @@
+
+
+/// Which stalls to list.
+type ListStalls = Input {
+    after: PageCursor {
+        optional: true
+    }
+    page_size: PageSize {
+        default: 20
+    }
+    open_on: CalendarDate {
+        optional: true
+    }
+}

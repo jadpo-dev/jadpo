@@ -449,7 +449,8 @@
                 "properties": {
                   "todo_id": {
                     "format": "uuid",
-                    "type": "string"
+                    "type": "string",
+                    "x-jadpo-constraints": "Uuid"
                   }
                 },
                 "required": [
@@ -636,7 +637,8 @@
               "minLength": 1,
               "type": "string",
               "x-jadpo-constraints": "Text { min_length: 1, max_length: 200 }"
-            }
+            },
+            "x-jadpo-field": "request_tag"
           }
         ],
         "responses": {

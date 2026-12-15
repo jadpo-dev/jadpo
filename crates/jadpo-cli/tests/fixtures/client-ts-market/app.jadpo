@@ -1,0 +1,45 @@
+use market/entities { Trader }
+
+application {
+    display_name: "Market hall"
+    connections: {
+        mail: {
+            driver: Driver.smtp
+            host: config.smtp_host
+        }
+        sheets: {
+            driver: Driver.disk
+            path: "/var/lib/market/sheets"
+        }
+        local_model: {
+            driver: Driver.openai_compatible
+            url: config.model_url
+        }
+    }
+    email: {
+        connection: mail
+        from: config.mail_sender
+    }
+    ai: {
+        connection: local_model
+        models: {
+            default: config.drafting_model
+        }
+        limits: {
+            per_day: {
+                tokens: 2000000
+            }
+        }
+    }
+}
+
+principal {
+    user: {
+        subject: Trader.email
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}

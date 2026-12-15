@@ -44,8 +44,13 @@ fn markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
     paths.sort();
     for path in paths {
         // `build/` is generated (area 14) and never input, so a checkout
-        // that has run `jadpo check` reads the same examples as CI.
-        if path.is_dir() && path.file_name().is_some_and(|name| name == "build") {
+        // that has run `jadpo check` reads the same examples as CI. A web
+        // client's `node_modules/` and `dist/` are npm's and Vite's.
+        if path.is_dir()
+            && path
+                .file_name()
+                .is_some_and(|name| name == "build" || name == "node_modules" || name == "dist")
+        {
             continue;
         }
         if path.is_dir() {

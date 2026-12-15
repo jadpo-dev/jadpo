@@ -1,0 +1,14 @@
+{
+  "api": "main",
+  "contract": "d7acd63e4a6a",
+  "files": {
+    "index.d.ts": "sha256:2facfaec5f803154bf0ed5548b40f07eda102884a8cd9f418b212b9a3bd69f56",
+    "index.js": "sha256:0997feb903d8114b0d86bc602e22b474046da96cbb998a505aa472b3a8f8248a",
+    "package.json": "sha256:5ffbe183056e74adcb9203e5131f4b1e1904e29232a2d9ba3ad0b2a13e8c85c4",
+    "runtime.d.ts": "sha256:3eda51e9bf9e2110deaeba4d0aec778d8da9ce3405cb29f9c817db3c543e9924",
+    "runtime.js": "sha256:0554825b41cdf32451b5eac034924e6e1ccc0f3560744f65b70e9bd14e8be536"
+  },
+  "generated_by": "jadpo client ts",
+  "protocol": 1,
+  "source": "../../.."
+}

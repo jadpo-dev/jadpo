@@ -16,6 +16,7 @@ pub use crate::call::call;
 pub use crate::calls::calls;
 pub use crate::check::check;
 pub use crate::ci::ci;
+pub use crate::client_ts::client;
 pub use crate::config::config;
 pub use crate::declines::declines;
 pub use crate::deliveries::deliveries;

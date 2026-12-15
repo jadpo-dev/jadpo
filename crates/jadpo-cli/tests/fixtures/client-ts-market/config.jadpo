@@ -1,0 +1,11 @@
+config {
+    browser_origin: Url
+    mail_sender: Email
+    smtp_host: Hostname
+    model_url: Url {
+        default: "http://localhost:11434/v1"
+    }
+    drafting_model: ModelId {
+        default: "local/llama3.2"
+    }
+}

@@ -1,0 +1,19 @@
+use market/types { Question }
+use market/failures { HallUnavailable }
+use market/prompts { AnswerVisitor }
+
+/// Streams the assistant's answer as it is written.
+action ask_the_hall(asked: Question) fails HallUnavailable -> AiStream {
+    return attempt ai.stream(
+        AnswerVisitor {
+            question: asked.question
+        },
+        max_output: 300,
+        timeout: 8s
+    ) {
+        refused: HallUnavailable
+        timed_out: HallUnavailable
+        over_budget: HallUnavailable
+        too_long: HallUnavailable
+    }
+}
