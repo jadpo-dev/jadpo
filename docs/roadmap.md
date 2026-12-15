@@ -518,7 +518,7 @@ work below (Richard, 2026-11-08).
      them. Done when the command lists a Workers deployment's failures and
      each group's `jadpo incident` command explains it.
      Rows: area 17, "`jadpo incidents`".
-   - [ ] **V9 An app's actions as MCP tools** `opus · high` after N3:
+   - [ ] **V9 An app's actions as MCP tools** `opus · high` after N3b:
      area 7, "Actions as tools for agents", and its notes. An app serves chosen actions as an MCP
      server, so people can build apps for agents. Decided: a declaration
      separate from `routes` lists which actions are MCP tools, so an action
@@ -526,7 +526,7 @@ work below (Richard, 2026-11-08).
      description, input schema and failures come from the action's name,
      doc comment, input type and declared failures, as OpenAPI comes from
      routes; policy always applies as it does for a route. An agent signs
-     in as an OAuth client (N3), registering itself dynamically; rate
+     in as an OAuth client (N3, with refresh from N3b), registering itself dynamically; rate
      limits are its action's route limits counted per OAuth client; each
      call goes in the audit log naming the client; tools only, no
      resources or prompts (Richard, 2026-12-15). Done when an agent calls a golden todo action as an MCP tool,
@@ -638,20 +638,21 @@ work below (Richard, 2026-11-08).
       authorization-code flow with PKCE, the token, discovery and key-set
       endpoints, ID tokens, `OAuthClient.register`, `list` and `revoke`, a
       consent route the app writes calling `oauth.approve`, and
-      `AuthenticationMethod.oauth_token`. Done when a test client signs in
-      through the golden todo with PKCE and calls a route with its token, on
-      both executors.
-      Rows: area 8, "`Driver.apple` and `oauth_provider:`"; area 10, "Other
-      members".
-    - [ ] **N3b Refresh, revocation and scopes for OAuth clients**
-      `opus · high` after N3: area 8, "Narrowing an API token to scopes";
-      area 9, "Scopes". Refresh tokens that rotate, the revocation endpoint,
-      client credentials for server-to-server clients, and scopes on
-      `oauth_token` narrowing policy as an `external_token`'s do. Done when
-      a refreshed token keeps its scopes and a revoked one is refused, on
-      both executors.
-      Rows: area 8, "Scopes on `oauth_token`"; area 9, "Scopes on
-      `oauth_token` tokens".
+      `AuthenticationMethod.oauth_token`, and its scopes narrowing policy as
+      an `external_token`'s do. The syntax, endpoints and flow are the notes'
+      decision "Acting as an OAuth provider: the details". Done when a test
+      client signs in through the golden todo with PKCE and calls a route
+      with its token, and a token without a scope the route's grant needs is
+      refused, on both executors.
+      Rows: area 8, "`Driver.apple` and `oauth_provider:`" and "Scopes on
+      `oauth_token`"; area 9, "Scopes on `oauth_token` tokens"; area 10,
+      "Other members".
+    - [ ] **N3b Refresh, revocation and client credentials for OAuth
+      clients** `opus · high` after N3: area 8, "Acting as an OAuth
+      provider". Refresh tokens that rotate, the revocation endpoint, and
+      client credentials for server-to-server clients. Done when a refreshed
+      token keeps its scopes and a revoked one is refused, on both
+      executors.
 13. Telemetry other services can read (areas 16, 17 and 18), added
     2026-11-14. Apps chained across Jadpo and other services, traced end to
     end, with what a monitoring, analytics or backup service needs to read
