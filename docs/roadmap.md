@@ -545,10 +545,13 @@ work below (Richard, 2026-11-08).
      schedules`, `jadpo flags`, `jadpo batches`, `jadpo runs`, `jadpo
      privacy`, `jadpo ai usage`) against a D1 store on Cloudflare, as
      `jadpo migrate apply --remote` reaches it, where today they read only
-     the local D1. Done when a migration that lowers an `Int` field's
+     the local D1; and an action on D1 that starts two keyed batch runs,
+     which today fails on the second because it reads a table it already
+     holds a write to. Done when a migration that lowers an `Int` field's
      `max:` and refits the rows above it applies to a D1 store on
      workerd's local D1, and `jadpo deliveries --remote` lists a D1
-     store's deliveries through Cloudflare's API.
+     store's deliveries through Cloudflare's API, and an action on D1
+     starts two keyed batch runs.
      Rows: area 5, "D1".
 7. A versioned application contract for frontend clients: a public contract
    derived by the compiler, client consumption declarations and generated
