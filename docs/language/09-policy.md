@@ -883,7 +883,7 @@ reference to it:
 // domains/home/entities/list_share.jadpo
     policy: {
         create: [ShoppingList.update(list_id)]
-        read: [person_id, ShoppingList.read(list_id)]
+        read: [member_id, ShoppingList.read(list_id)]
         delete: [ShoppingList.update(list_id)]
     }
 ```
@@ -936,7 +936,7 @@ as a company's members are a membership whose scope is the company
 // domains/home/entities/list_share.jadpo
     membership: {
         scope: list_id
-        member: person_id
+        member: member_id
         role: role
     }
 ```
@@ -1014,13 +1014,13 @@ list is for, since `sharing` decides who may read it:
 `app.jadpo`:
 
 ```jadpo check project=shared-lists file=app.jadpo
-use home/entities { Person }
+use home/entities { Member }
 
 application {}
 
 principal {
     user: {
-        subject: Person.handle
+        subject: Member.handle
     }
 }
 ```
@@ -1055,8 +1055,8 @@ type Handle = Text {
 }
 ```
 
-```jadpo check project=shared-lists file=domains/home/types/name.jadpo hidden
-type Name = Text {
+```jadpo check project=shared-lists file=domains/home/types/label.jadpo hidden
+type Label = Text {
     min_length: 1
     max_length: 80
 }
@@ -1118,11 +1118,11 @@ type HandleTaken = Failure {
 People are shared by every household, and a household's members are a
 membership scoped to it, as in [Policy, end to end](#policy-end-to-end):
 
-```jadpo check project=shared-lists file=domains/home/entities/person.jadpo hidden
+```jadpo check project=shared-lists file=domains/home/entities/member.jadpo hidden
 use home/types { Handle }
 
 /// Someone who signs in.
-entity Person {
+entity Member {
     id: Uuid
     handle: Handle {
         unique: true
@@ -1137,12 +1137,12 @@ entity Person {
 ```
 
 ```jadpo check project=shared-lists file=domains/home/entities/household.jadpo hidden
-use home/types { HouseholdRole, Name }
+use home/types { HouseholdRole, Label }
 
 /// A home: the tenant every list belongs to.
 entity Household {
     id: Uuid
-    name: Name
+    name: Label
 
     policy: {
         read: [HouseholdRole.owner, HouseholdRole.member]
@@ -1151,7 +1151,7 @@ entity Household {
 ```
 
 ```jadpo check project=shared-lists file=domains/home/entities/household_member.jadpo hidden
-use home/entities { Household, Person }
+use home/entities { Household, Member }
 use home/types { HouseholdRole }
 
 /// Someone who lives in a household.
@@ -1160,21 +1160,21 @@ entity HouseholdMember {
     household_id: Household.id {
         on_delete: OnDelete.cascade
     }
-    person_id: Person.id {
+    member_id: Member.id {
         on_delete: OnDelete.cascade
     }
     role: HouseholdRole
 
     membership: {
         scope: household_id
-        member: person_id
+        member: member_id
         role: role
     }
 
     policy: {
         create: [HouseholdRole.owner]
-        read: [HouseholdRole.owner, person_id]
-        delete: [HouseholdRole.owner, person_id]
+        read: [HouseholdRole.owner, member_id]
+        delete: [HouseholdRole.owner, member_id]
     }
 }
 ```
@@ -1186,8 +1186,8 @@ is a membership scoped to the list:
 `domains/home/entities/shopping_list.jadpo`:
 
 ```jadpo check project=shared-lists file=domains/home/entities/shopping_list.jadpo
-use home/entities { Household, Person }
-use home/types { ListRole, Name, Sharing }
+use home/entities { Household, Member }
+use home/types { Label, ListRole, Sharing }
 
 /// A shopping list, for the whole household or for the people its owner
 /// chooses.
@@ -1196,10 +1196,10 @@ entity ShoppingList {
     household_id: Household.id {
         on_delete: OnDelete.cascade
     }
-    owner_id: Person.id {
+    owner_id: Member.id {
         on_delete: OnDelete.cascade
     }
-    name: Name
+    name: Label
     sharing: Sharing
 
     policy: {
@@ -1219,7 +1219,7 @@ entity ShoppingList {
 `domains/home/entities/list_share.jadpo`:
 
 ```jadpo check project=shared-lists file=domains/home/entities/list_share.jadpo
-use home/entities { Household, Person, ShoppingList }
+use home/entities { Household, Member, ShoppingList }
 use home/types { ListRole }
 
 /// Someone a list is shared with, and what they may do with it.
@@ -1231,20 +1231,20 @@ entity ListShare {
     list_id: ShoppingList.id {
         on_delete: OnDelete.cascade
     }
-    person_id: Person.id {
+    member_id: Member.id {
         on_delete: OnDelete.cascade
     }
     role: ListRole
 
     membership: {
         scope: list_id
-        member: person_id
+        member: member_id
         role: role
     }
 
     policy: {
         create: [ShoppingList.update(list_id)]
-        read: [person_id, ShoppingList.read(list_id)]
+        read: [member_id, ShoppingList.read(list_id)]
         delete: [ShoppingList.update(list_id)]
     }
 }
@@ -1282,8 +1282,8 @@ entity ListEntry {
 `domains/home/entities/item.jadpo`:
 
 ```jadpo check project=shared-lists file=domains/home/entities/item.jadpo
-use home/entities { Household, ListEntry, Person, ShoppingList }
-use home/types { Name }
+use home/entities { Household, ListEntry, Member, ShoppingList }
+use home/types { Label }
 
 /// Something to buy, on any number of lists.
 entity Item {
@@ -1291,10 +1291,10 @@ entity Item {
     household_id: Household.id {
         on_delete: OnDelete.cascade
     }
-    added_by_id: Person.id {
+    added_by_id: Member.id {
         on_delete: OnDelete.cascade
     }
-    name: Name
+    name: Label
 
     policy: {
         create: [added_by_id]
@@ -1310,18 +1310,18 @@ needs `update` on the list, from the entry's own `create:`, and on the
 item, since the entry links it:
 
 ```jadpo check project=shared-lists file=domains/home/actions/register.jadpo hidden
-use home/entities { Person }
+use home/entities { Member }
 use home/types { Handle }
 use home/failures { HandleTaken }
 
 /// Signs someone up; anyone may.
-action register(handle: Handle) fails HandleTaken -> Person {
-    return attempt Person.create {
+action register(handle: Handle) fails HandleTaken -> Member {
+    return attempt Member.create {
         set: {
             handle: handle
         }
         conflict: {
-            Person.handle: HandleTaken
+            Member.handle: HandleTaken
         }
     }
 }
@@ -1329,10 +1329,10 @@ action register(handle: Handle) fails HandleTaken -> Person {
 
 ```jadpo check project=shared-lists file=domains/home/actions/start_household.jadpo hidden
 use home/entities { Household, HouseholdMember }
-use home/types { HouseholdRole, Name }
+use home/types { HouseholdRole, Label }
 
 /// Starts a household with its founder as its owner.
-action start_household(name: Name, founder: Principal.user) -> Household {
+action start_household(name: Label, founder: Principal.user) -> Household {
     var household: Household = Household.create {
         set: {
             name: name
@@ -1341,7 +1341,7 @@ action start_household(name: Name, founder: Principal.user) -> Household {
     var owner: HouseholdMember = HouseholdMember.create {
         set: {
             household_id: household.id
-            person_id: founder.id
+            member_id: founder.id
             role: HouseholdRole.owner
         }
     }
@@ -1351,18 +1351,18 @@ action start_household(name: Name, founder: Principal.user) -> Household {
 ```
 
 ```jadpo check project=shared-lists file=domains/home/actions/join_household.jadpo hidden
-use home/entities { Household, HouseholdMember, HouseholdNotFound, Person, PersonNotFound }
+use home/entities { Household, HouseholdMember, HouseholdNotFound, Member, MemberNotFound }
 use home/types { HouseholdRole }
 
 /// Adds someone to a household; only its owners may.
 action join_household(
     household_id: Household.id,
-    person_id: Person.id
-) fails HouseholdNotFound, PersonNotFound -> HouseholdMember {
+    member_id: Member.id
+) fails HouseholdNotFound, MemberNotFound -> HouseholdMember {
     return attempt HouseholdMember.create {
         set: {
             household_id: household_id
-            person_id: person_id
+            member_id: member_id
             role: HouseholdRole.member
         }
     }
@@ -1371,12 +1371,12 @@ action join_household(
 
 ```jadpo check project=shared-lists file=domains/home/actions/make_list.jadpo hidden
 use home/entities { Household, HouseholdNotFound, ShoppingList }
-use home/types { ListView, Name, Sharing }
+use home/types { Label, ListView, Sharing }
 
 /// What making a list takes.
 type MakeList = Input {
     household_id: Household.id
-    name: Name
+    name: Label
     sharing: Sharing
 }
 
@@ -1398,21 +1398,21 @@ action make_list(input: MakeList, owner: Principal.user) fails HouseholdNotFound
 ```
 
 ```jadpo check project=shared-lists file=domains/home/actions/share_list.jadpo hidden
-use home/entities { ListShare, Person, PersonNotFound, ShoppingList, ShoppingListNotFound }
+use home/entities { ListShare, Member, MemberNotFound, ShoppingList, ShoppingListNotFound }
 use home/types { ListRole }
 
 /// Shares a list with someone in its household.
 action share_list(
     list_id: ShoppingList.id,
-    person_id: Person.id,
+    member_id: Member.id,
     role: ListRole
-) fails ShoppingListNotFound, PersonNotFound -> ListShare {
+) fails ShoppingListNotFound, MemberNotFound -> ListShare {
     var shared: ShoppingList = attempt ShoppingList.get(list_id)
     return attempt ListShare.create {
         set: {
             household_id: shared.household_id
             list_id: list_id
-            person_id: person_id
+            member_id: member_id
             role: role
         }
     }
@@ -1421,12 +1421,12 @@ action share_list(
 
 ```jadpo check project=shared-lists file=domains/home/actions/add_item.jadpo hidden
 use home/entities { Household, HouseholdNotFound, Item }
-use home/types { ItemView, Name }
+use home/types { ItemView, Label }
 
 /// What adding an item takes.
 type AddItem = Input {
     household_id: Household.id
-    name: Name
+    name: Label
 }
 
 /// Adds an item, on no list yet.
@@ -1657,7 +1657,7 @@ household:
 `domains/home/routes/lists.test.jadpo`:
 
 ```jadpo check project=shared-lists file=domains/home/routes/lists.test.jadpo
-use home/entities { Household, HouseholdMember, ListShare, Person }
+use home/entities { Household, HouseholdMember, ListShare, Member }
 use home/types { ItemView, ListRole, ListView, Sharing }
 use home/actions {
     AddItem,
@@ -1673,14 +1673,14 @@ use home/actions {
 }
 
 test "a list for chosen people is read only by them" {
-    var ann: Person = attempt register("ann")
-    var bob: Person = attempt register("bob")
-    var cyd: Person = attempt register("cyd")
+    var ann: Member = attempt register("ann")
+    var bob: Member = attempt register("bob")
+    var cyd: Member = attempt register("cyd")
     var flat: Household = start_household("Home", Principal.user(ann))
     var with_bob: HouseholdMember = attempt join_household(flat.id, bob.id)
     var with_cyd: HouseholdMember = attempt join_household(flat.id, cyd.id)
-    assert with_bob.person_id == bob.id
-    assert with_cyd.person_id == cyd.id
+    assert with_bob.member_id == bob.id
+    assert with_cyd.member_id == cyd.id
     var groceries: ListView = attempt make_list(
         MakeList {
             household_id: flat.id
@@ -1741,17 +1741,17 @@ test "a list for chosen people is read only by them" {
 }
 
 test "an item on two chosen lists is read by the people each names" {
-    var ann: Person = attempt register("ann")
-    var bob: Person = attempt register("bob")
-    var cyd: Person = attempt register("cyd")
-    var dee: Person = attempt register("dee")
+    var ann: Member = attempt register("ann")
+    var bob: Member = attempt register("bob")
+    var cyd: Member = attempt register("cyd")
+    var dee: Member = attempt register("dee")
     var flat: Household = start_household("Home", Principal.user(ann))
     var with_bob: HouseholdMember = attempt join_household(flat.id, bob.id)
     var with_cyd: HouseholdMember = attempt join_household(flat.id, cyd.id)
     var with_dee: HouseholdMember = attempt join_household(flat.id, dee.id)
-    assert with_bob.person_id == bob.id
-    assert with_cyd.person_id == cyd.id
-    assert with_dee.person_id == dee.id
+    assert with_bob.member_id == bob.id
+    assert with_cyd.member_id == cyd.id
+    assert with_dee.member_id == dee.id
     var party: ListView = attempt make_list(
         MakeList {
             household_id: flat.id
@@ -1829,11 +1829,11 @@ test "an item on two chosen lists is read by the people each names" {
 }
 
 test "an item goes on a list only by someone who may change both" {
-    var ann: Person = attempt register("ann")
-    var bob: Person = attempt register("bob")
+    var ann: Member = attempt register("ann")
+    var bob: Member = attempt register("bob")
     var flat: Household = start_household("Home", Principal.user(ann))
     var with_bob: HouseholdMember = attempt join_household(flat.id, bob.id)
-    assert with_bob.person_id == bob.id
+    assert with_bob.member_id == bob.id
     var candles: ItemView = attempt add_item(
         AddItem {
             household_id: flat.id
