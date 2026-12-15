@@ -1587,6 +1587,17 @@ impl Body<'_> {
                     "`{entity}.{field}` says `immutable: true`: it keeps the value its record was created with. Letting it change is the app owner's decision: removing `immutable: true` is a widening a person accepts."
                 ))
                 .next(format!("Remove `{field}` from the update, or ask the app's owner whether `{field}` may change"))
+        } else if rules.decides.iter().any(|f| f == field) {
+            problem
+                .reason(format!(
+                    "`{entity}.{field}` decides who may reach its record, through a grant's `when:` or another record's grant, so changing it changes who may read or change the record. That is a named action, listed with who may call it under `actions:` in `policy.jadpo`."
+                ))
+                .next(match &self.action {
+                    Some(action) => format!(
+                        "Remove `{field}` from the update, or list `{action}` under `actions:` in `policy.jadpo`"
+                    ),
+                    None => format!("Remove `{field}` from the update"),
+                })
         } else {
             problem
                 .reason(format!(

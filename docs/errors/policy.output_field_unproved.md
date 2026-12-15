@@ -245,6 +245,66 @@ error: `praised_notes` filters on `Note.appraisal`, which not every caller may r
 check failed: 1 error, 1 file
 ```
 
+A grant's `when:` shows the field it tests in the same way: who may read a
+note tells them whether it is a draft
+([An entry that holds only while the record says so](../language/09-policy.md#an-entry-that-holds-only-while-the-record-says-so)).
+So it tests only fields everyone the record's `read:` lets in may read:
+
+```jadpo check project=e-grant-condition-unproved expect=policy.output_field_unproved
+type Handle = Text {
+    max_length: 40
+}
+
+entity User {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+}
+
+principal {
+    user: {
+        subject: User.handle
+    }
+}
+
+type NoteText = Text {
+    max_length: 200
+}
+
+entity Note {
+    id: Uuid
+    owner_id: User.id {
+        on_delete: OnDelete.cascade
+    }
+    text: NoteText
+    draft: Bool {
+        policy: {
+            read: [owner_id]
+        }
+    }
+
+    policy: {
+        create: [owner_id]
+        read: [owner_id, Access.authenticated(when: draft == false)]
+    }
+}
+```
+
+```text output
+error: `when: draft == false` tests `Note.draft`, which not every caller may read
+ --> main.jadpo:36:26
+   |
+36 |         read: [owner_id, Access.authenticated(when: draft == false)]
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ tests `draft`
+  reason: Anyone `Note`'s `read:` lets in may read its records, anyone signed in while `draft == false` among them, and only the user `owner_id` points at may read `draft`. A grant's `when:` decides who reaches which records, which shows each one's `draft`, so it tests only fields every reader may read, as `visible:` does.
+  next: Test a field every reader may read, or give `draft`'s `read:` everyone `Note`'s `read:` names (agent)
+  rule: policy.output_field_unproved
+  help: https://jadpo.dev/docs/errors/policy.output_field_unproved
+
+check failed: 1 error, 1 file
+```
+
 A value made under a condition shows what the condition tests. So a
 verdict built from constants is refused when the `if` deciding it tests
 the appraisal:

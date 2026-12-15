@@ -212,19 +212,7 @@ chunks below.
 - [x] **F2 An id the caller supplies**: area 5 and its notes, "An id the caller supplies"; area 6 and its notes.
 - [x] **F3 Joining by an invitation**: [Joining by an invitation](language/09-policy.md#joining-by-an-invitation) on area 9, its decision in the notes of areas 8 and 9, and the guide [Invite people to a company](guides/24-invite-people-to-a-company.md).
 - [x] **F4 A generated TypeScript client**: [A TypeScript client](language/07-http.md#a-typescript-client), [`jadpo client`](language/14-tooling.md#jadpo-client), the guide [Call your API from a web app](guides/25-call-your-api-from-a-web-app.md), the golden todo's web client in [benchmarks/golden-todo/web](../benchmarks/golden-todo/web/), and the decisions in the notes pages of areas 7 and 14.
-- [ ] **F6 Readers chosen per record** `opus · xhigh` **needs a
-  maintainer** to approve the design first: area 9, "Grants" and "How
-  roles combine". Grants only add up, so an app can't say "everyone in
-  the household, unless this list is private, then only the people it
-  names", nor give an item that sits on several lists the readers of all
-  of them. Design, for approval: a role grant that holds only when the
-  record's own fields say so; a grant naming a list of accounts the record
-  holds; and readers reached through a link to other records (an item's
-  lists), without copying readers onto each record. Proved as every grant
-  is (what reaches an output, a stored copy, a query's `where:`), on both
-  executors and in the SQL a read becomes. Done when a list shared with
-  chosen people, and an item on two such lists, are read only by the
-  people they name, in a test on PostgreSQL.
+- [x] **F6 Readers chosen per record**: [Readers chosen per record](language/09-policy.md#readers-chosen-per-record), [`policy.grant_condition_invalid`](errors/policy.grant_condition_invalid.md), [`policy.grant_chained`](errors/policy.grant_chained.md) and the decision in [the notes](language/notes/09-policy.md).
 - [x] **F7 Pointing to the right name**: [One name for each operation](language/19-standard-library.md#what-every-operation-follows), [Erasure at providers](language/15-personal-data.md#erasure-at-providers), [`semantic.unknown_callee`](errors/semantic.unknown_callee.md) and the decisions in the notes of [area 19](language/notes/19-standard-library.md) and [area 15](language/notes/15-personal-data.md).
 
 ## The public registry
@@ -512,7 +500,7 @@ work below (Richard, 2026-11-08).
      them. Done when the command lists a Workers deployment's failures and
      each group's `jadpo incident` command explains it.
      Rows: area 17, "`jadpo incidents`".
-   - [ ] **V9 An app's actions as MCP tools** `opus · high` after N3:
+   - [ ] **V9 An app's actions as MCP tools** `opus · high` after N3b:
      area 7, "Actions as tools for agents", and its notes. An app serves chosen actions as an MCP
      server, so people can build apps for agents. Decided: a declaration
      separate from `routes` lists which actions are MCP tools, so an action
@@ -520,7 +508,7 @@ work below (Richard, 2026-11-08).
      description, input schema and failures come from the action's name,
      doc comment, input type and declared failures, as OpenAPI comes from
      routes; policy always applies as it does for a route. An agent signs
-     in as an OAuth client (N3), registering itself dynamically; rate
+     in as an OAuth client (N3, with refresh from N3b), registering itself dynamically; rate
      limits are its action's route limits counted per OAuth client; each
      call goes in the audit log naming the client; tools only, no
      resources or prompts (Richard, 2026-12-15). Done when an agent calls a golden todo action as an MCP tool,
@@ -639,20 +627,21 @@ work below (Richard, 2026-11-08).
       authorization-code flow with PKCE, the token, discovery and key-set
       endpoints, ID tokens, `OAuthClient.register`, `list` and `revoke`, a
       consent route the app writes calling `oauth.approve`, and
-      `AuthenticationMethod.oauth_token`. Done when a test client signs in
-      through the golden todo with PKCE and calls a route with its token, on
-      both executors.
-      Rows: area 8, "`Driver.apple` and `oauth_provider:`"; area 10, "Other
-      members".
-    - [ ] **N3b Refresh, revocation and scopes for OAuth clients**
-      `opus · high` after N3: area 8, "Narrowing an API token to scopes";
-      area 9, "Scopes". Refresh tokens that rotate, the revocation endpoint,
-      client credentials for server-to-server clients, and scopes on
-      `oauth_token` narrowing policy as an `external_token`'s do. Done when
-      a refreshed token keeps its scopes and a revoked one is refused, on
-      both executors.
-      Rows: area 8, "Scopes on `oauth_token`"; area 9, "Scopes on
-      `oauth_token` tokens".
+      `AuthenticationMethod.oauth_token`, and its scopes narrowing policy as
+      an `external_token`'s do. The syntax, endpoints and flow are the notes'
+      decision "Acting as an OAuth provider: the details". Done when a test
+      client signs in through the golden todo with PKCE and calls a route
+      with its token, and a token without a scope the route's grant needs is
+      refused, on both executors.
+      Rows: area 8, "`Driver.apple` and `oauth_provider:`" and "Scopes on
+      `oauth_token`"; area 9, "Scopes on `oauth_token` tokens"; area 10,
+      "Other members".
+    - [ ] **N3b Refresh, revocation and client credentials for OAuth
+      clients** `opus · high` after N3: area 8, "Acting as an OAuth
+      provider". Refresh tokens that rotate, the revocation endpoint, and
+      client credentials for server-to-server clients. Done when a refreshed
+      token keeps its scopes and a revoked one is refused, on both
+      executors.
 13. Telemetry other services can read (areas 16, 17 and 18), added
     2026-11-14. Apps chained across Jadpo and other services, traced end to
     end, with what a monitoring, analytics or backup service needs to read

@@ -730,3 +730,14 @@ joining
 joined
 made
 again
+# Ordinary English beside area 9's shared shopping lists (chunk F6): a grant
+# entry, the people chosen to read a list and how it is shared, as the
+# compiler already says them
+entry
+reader
+shared
+sharing
+chosen
+lists
+mine
+flat

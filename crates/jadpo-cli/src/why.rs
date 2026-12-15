@@ -91,6 +91,16 @@ enum Verdict {
 }
 
 impl Verdict {
+    /// Both holding: no match when either isn't one, else can't tell when
+    /// either can't be told.
+    fn both(self, other: Verdict) -> Verdict {
+        match (self, other) {
+            (Verdict::NoMatch, _) | (_, Verdict::NoMatch) => Verdict::NoMatch,
+            (Verdict::Unknown, _) | (_, Verdict::Unknown) => Verdict::Unknown,
+            _ => Verdict::Match,
+        }
+    }
+
     fn word(self) -> &'static str {
         match self {
             Verdict::Match => "match",
@@ -432,6 +442,15 @@ trait Records {
         entity: &EntityModel,
         member: &str,
     ) -> Result<Vec<(String, Option<String>)>, String>;
+
+    /// Whether the record of `entity` with `id` meets a grant's `when:`
+    /// now (chunk F6); `None` when it can't be told.
+    fn holds(
+        &self,
+        entity: &EntityModel,
+        id: &str,
+        condition: &jadpo_sql::Condition,
+    ) -> Result<Option<bool>, String>;
 }
 
 /// The local database: the one `--url` names, else each store's from its
@@ -520,6 +539,34 @@ fn sql_text(value: &jadpo_std::SqlValue) -> Option<String> {
 }
 
 impl Records for Local<'_> {
+    fn holds(
+        &self,
+        entity: &EntityModel,
+        id: &str,
+        condition: &jadpo_sql::Condition,
+    ) -> Result<Option<bool>, String> {
+        let store = entity
+            .store
+            .clone()
+            .ok_or_else(|| format!("`{}` has no store", entity.name))?;
+        let mut binding = Binding {
+            params: vec![jadpo_std::SqlValue::Text(id.to_string())],
+            now_ms: self.now_ms,
+        };
+        let Some(test) = jadpo_sql::condition(&mut binding, entity, condition, false) else {
+            return Ok(None);
+        };
+        let sql = format!(
+            "SELECT ({test}) FROM {} WHERE \"id\"::text = $1",
+            jadpo_sql::ident(&entity.table)
+        );
+        let rows = self.rows(&store, &sql, &binding.params)?;
+        Ok(match rows.first().and_then(|row| row.first()) {
+            Some(jadpo_std::SqlValue::Bool(bool)) => Some(*bool),
+            _ => None,
+        })
+    }
+
     fn find(&self, entity: &EntityModel, id: &str) -> Result<Vec<Found>, String> {
         let store = entity
             .store
@@ -939,7 +986,7 @@ impl Policy<'_> {
             .iter()
             .zip(&list.written)
             .map(|(grant, written)| {
-                let (facts, verdict, place) = self.grant(grant, row, caller);
+                let (facts, verdict, place) = self.grant(entity, grant, row, caller);
                 Check {
                     label: written.clone(),
                     facts,
@@ -966,11 +1013,38 @@ impl Policy<'_> {
     /// (a role's `requires:`).
     fn grant(
         &self,
+        entity: &EntityModel,
         grant: &Grant,
         row: Option<&Found>,
         caller: &Caller,
     ) -> (String, Verdict, Option<String>) {
         match grant {
+            Grant::When {
+                grant,
+                condition,
+                test,
+                ..
+            } => {
+                let (facts, verdict, place) = self.grant(entity, grant, row, caller);
+                let Some(row) = row else {
+                    return (
+                        format!("{facts}; the record isn't kept, so `{test}` can't be tested"),
+                        verdict.both(Verdict::Unknown),
+                        place,
+                    );
+                };
+                let (said, held) = match self.records.holds(entity, &row.id, condition) {
+                    Ok(Some(true)) => (format!("`{test}` holds"), Verdict::Match),
+                    Ok(Some(false)) => (format!("`{test}` doesn't hold"), Verdict::NoMatch),
+                    _ => (format!("`{test}` can't be tested"), Verdict::Unknown),
+                };
+                (format!("{facts}; {said}"), verdict.both(held), place)
+            }
+            Grant::Through {
+                entity: far,
+                effect,
+                hop,
+            } => self.through(far, *effect, hop, row, caller),
             Grant::Public => ("anyone, signed in or not".to_string(), Verdict::Match, None),
             Grant::Signed => {
                 let verdict = match caller {
@@ -1014,6 +1088,74 @@ impl Policy<'_> {
                 via,
             } => self.role(membership, role, via.as_deref(), row, caller),
         }
+    }
+
+    /// Another record's grant (chunk F6): through a reference, that
+    /// record's own list checked in turn; through a link entity, which
+    /// records it joins isn't read here.
+    fn through(
+        &self,
+        far: &str,
+        effect: Effect,
+        hop: &jadpo_check::policy::Hop,
+        row: Option<&Found>,
+        caller: &Caller,
+    ) -> (String, Verdict, Option<String>) {
+        let word = effect.word();
+        let jadpo_check::policy::Hop::Reference(via) = hop else {
+            return (
+                format!(
+                    "whoever may {word} a {far} it is joined to; `jadpo why` doesn't follow links, so ask it about that {far}"
+                ),
+                Verdict::Unknown,
+                None,
+            );
+        };
+        let Some(row) = row else {
+            return (
+                format!("the record isn't kept, so its {via} can't be read"),
+                Verdict::Unknown,
+                None,
+            );
+        };
+        let Some(id) = row.fields.get(via).cloned().flatten() else {
+            return (format!("{via} is none"), Verdict::NoMatch, None);
+        };
+        let Some(model) = self.known.entity(far) else {
+            return (
+                format!("{via} is {far} {}", short(&id)),
+                Verdict::Unknown,
+                None,
+            );
+        };
+        let found = match self.records.find(model, &id) {
+            Ok(found) => found,
+            Err(_) => {
+                return (
+                    format!("{via} is {far} {}, which can't be read", short(&id)),
+                    Verdict::Unknown,
+                    None,
+                );
+            }
+        };
+        let Some(record) = found.into_iter().find(|record| record.id == id) else {
+            return (
+                format!("{via} is {far} {}, which isn't there", short(&id)),
+                Verdict::NoMatch,
+                None,
+            );
+        };
+        let (_, verdict) = self.checks(model, effect, Some(&record), caller);
+        let said = match verdict {
+            Verdict::Match => format!("the caller may {word} it"),
+            Verdict::NoMatch => format!("the caller may not {word} it"),
+            Verdict::Unknown => format!("whether the caller may {word} it can't be told"),
+        };
+        (
+            format!("{via} is {far} {}; {said}", short(&id)),
+            verdict,
+            None,
+        )
     }
 
     fn role(
@@ -1213,7 +1355,7 @@ impl Policy<'_> {
                     ..line.clone()
                 };
                 let (facts, verdict, place) = match one.on(entity, memberships).first() {
-                    Some(grant) => self.grant(grant, row, caller),
+                    Some(grant) => self.grant(entity, grant, row, caller),
                     None => (
                         match who {
                             ActionWho::Field {
@@ -3092,6 +3234,15 @@ mod tests {
                 .map(|(_, _, role, at)| (role.to_string(), at.map(str::to_string)))
                 .collect())
         }
+
+        fn holds(
+            &self,
+            _entity: &EntityModel,
+            _id: &str,
+            _condition: &jadpo_sql::Condition,
+        ) -> Result<Option<bool>, String> {
+            Ok(None)
+        }
     }
 
     fn todo(deleted_at: Option<&str>) -> Found {
@@ -3181,6 +3332,57 @@ GET /todos/0192… answered 404 todo_not_found
         let data = answer.data("req_0b1e");
         assert_eq!(data["decisions"][0]["kind"], "concealment");
         assert_eq!(data["decisions"][0]["checks"][0]["verdict"], "no match");
+    }
+
+    /// A grant's `when:` is tested on the record as the database holds it,
+    /// and another record's grant through a link isn't followed (chunk F6).
+    #[test]
+    fn a_grants_condition_and_another_records_grant_say_what_they_test() {
+        let known = known();
+        let fake = Fake {
+            rows: vec![("Todo", todo(None))],
+            ..Fake::default()
+        };
+        let policy = Policy {
+            known: &known,
+            records: &fake,
+        };
+        let entity = known.entity("Todo").expect("a todo");
+        let row = todo(None);
+        let owner = Caller::user_as(OWNER.to_string());
+        let when = Grant::When {
+            grant: Box::new(Grant::Caller {
+                field: "owner_id".to_string(),
+                kind: jadpo_std::http::PrincipalKind::User,
+            }),
+            condition: jadpo_sql::Condition::IsNone {
+                field: "deleted_at".to_string(),
+                negated: false,
+            },
+            written: "owner_id(when: deleted_at == none)".to_string(),
+            test: "deleted_at == none".to_string(),
+        };
+        let (facts, verdict, _) = policy.grant(entity, &when, Some(&row), &owner);
+        assert_eq!(verdict, Verdict::Unknown);
+        assert!(
+            facts.ends_with("; `deleted_at == none` can't be tested"),
+            "{facts}"
+        );
+        let other = Caller::user_as(OTHER.to_string());
+        let (_, verdict, _) = policy.grant(entity, &when, Some(&row), &other);
+        assert_eq!(verdict, Verdict::NoMatch);
+        let linked = Grant::Through {
+            entity: "Todo".to_string(),
+            effect: Effect::Read,
+            hop: jadpo_check::policy::Hop::Link {
+                entity: "TodoLink".to_string(),
+                this: "todo_id".to_string(),
+                far: "other_id".to_string(),
+            },
+        };
+        let (facts, verdict, _) = policy.grant(entity, &linked, Some(&row), &owner);
+        assert_eq!(verdict, Verdict::Unknown);
+        assert!(facts.contains("doesn't follow links"), "{facts}");
     }
 
     /// The page's second example: a record its lifecycle hides, when it is

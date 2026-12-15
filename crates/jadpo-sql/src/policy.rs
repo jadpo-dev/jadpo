@@ -8,6 +8,13 @@
 //! parameters; a membership is an `EXISTS` of the caller's current
 //! membership, its table under an alias of its own so a membership's
 //! grants can test its own table.
+//!
+//! A grant that holds only while the record says so (`when:`) is its
+//! condition beside the grant, the columns unqualified as a lifecycle's
+//! `visible:` is; on a new record, over a row of its values. Another
+//! record's grant is an `EXISTS` of that record, through a reference or
+//! a link entity's records, its own grants and `visible:` inside, its
+//! table's name in the subquery its own (chunk F6).
 
 use crate::ident;
 
@@ -148,6 +155,45 @@ pub fn exists(membership: &Membership) -> String {
 
 /// The condition that lets anyone in, which a statement leaves out.
 pub const ANYONE: &str = "TRUE";
+
+/// `(<condition> AND <who>)`: a grant that holds only while the record's
+/// own fields meet `condition` (chunk F6).
+pub fn when(condition: &str, who: &str) -> String {
+    if who == ANYONE {
+        return format!("({condition})");
+    }
+    format!("({condition} AND {who})")
+}
+
+/// `EXISTS (SELECT 1 FROM (SELECT <value> AS "<column>", ...) AS
+/// "jadpo_row" WHERE <condition>)`: `condition`, written over a record's
+/// columns, tested on a new record's values (chunk F6).
+pub fn of_new(columns: &[(String, String)], condition: &str) -> String {
+    let row: Vec<String> = columns
+        .iter()
+        .map(|(column, value)| format!("{value} AS {}", ident(column)))
+        .collect();
+    format!(
+        "EXISTS (SELECT 1 FROM (SELECT {}) AS \"jadpo_row\" WHERE {condition})",
+        row.join(", ")
+    )
+}
+
+/// `EXISTS (SELECT 1 FROM "<table>" WHERE "<table>"."<column>" = <value>
+/// AND ...)`: a record of `table` whose `column` is `value`, meeting each
+/// of `tests` (chunk F6). Another record's grant, its `visible:` and
+/// grants among `tests`, or through a link entity's records, the far
+/// record's `EXISTS` among them. Its table is named only in it, so the
+/// tests' columns are its own.
+pub fn record_where(table: &str, column: &str, value: &str, tests: &[String]) -> String {
+    let mut all = vec![format!("{} = {value}", qualified(table, column))];
+    all.extend(tests.iter().filter(|test| *test != ANYONE).cloned());
+    format!(
+        "EXISTS (SELECT 1 FROM {} WHERE {})",
+        ident(table),
+        all.join(" AND ")
+    )
+}
 
 /// Whether any of `whos` lets the caller in: `FALSE` for none, [`ANYONE`]
 /// when anyone may.
@@ -348,6 +394,49 @@ mod tests {
         assert_eq!(unless_none("$1", "w"), "($1 IS NULL OR w)");
         assert_eq!(unless_unsupplied("$2", "w"), "(NOT $2 OR w)");
         assert_eq!(gate(&[Who::Condition("$1".into())]), "SELECT 1 WHERE $1");
+    }
+
+    #[test]
+    fn another_records_grant_is_an_exists_of_that_record() {
+        // `ShoppingList.read(list_id)` on a `ListShare`.
+        let list = record_where(
+            "shopping_list",
+            "id",
+            &qualified("list_share", "list_id"),
+            &["(\"shopping_list\".\"owner_id\" = $1 OR (\"sharing\" = $2 AND $3))".into()],
+        );
+        assert_eq!(
+            list,
+            "EXISTS (SELECT 1 FROM \"shopping_list\" WHERE \"shopping_list\".\"id\" = \"list_share\".\"list_id\" AND (\"shopping_list\".\"owner_id\" = $1 OR (\"sharing\" = $2 AND $3)))"
+        );
+        // `ShoppingList.read(ListEntry.item_id)` on an `Item`: the link's
+        // records, the list's inside.
+        let far = record_where(
+            "shopping_list",
+            "id",
+            &qualified("list_entry", "list_id"),
+            &["\"shopping_list\".\"owner_id\" = $1".into()],
+        );
+        assert_eq!(
+            record_where("list_entry", "item_id", &qualified("item", "id"), &[far]),
+            "EXISTS (SELECT 1 FROM \"list_entry\" WHERE \"list_entry\".\"item_id\" = \"item\".\"id\" AND EXISTS (SELECT 1 FROM \"shopping_list\" WHERE \"shopping_list\".\"id\" = \"list_entry\".\"list_id\" AND \"shopping_list\".\"owner_id\" = $1))"
+        );
+    }
+
+    #[test]
+    fn a_grants_condition_stands_beside_it_or_over_a_new_row() {
+        assert_eq!(when("\"sharing\" = $2", "$3"), "(\"sharing\" = $2 AND $3)");
+        assert_eq!(when("\"sharing\" = $2", ANYONE), "(\"sharing\" = $2)");
+        assert_eq!(
+            of_new(
+                &[
+                    ("sharing".into(), "$4".into()),
+                    ("owner_id".into(), "$5".into())
+                ],
+                "\"sharing\" = $2"
+            ),
+            "EXISTS (SELECT 1 FROM (SELECT $4 AS \"sharing\", $5 AS \"owner_id\") AS \"jadpo_row\" WHERE \"sharing\" = $2)"
+        );
     }
 
     #[test]

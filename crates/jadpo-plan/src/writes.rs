@@ -876,12 +876,19 @@ impl Planner<'_> {
                 // same statement (area 9).
                 let founds = self.founds(body, entity_model, set);
                 let joins = self.joins(body, entity_model, set);
+                let columns: Vec<(String, String)> =
+                    names.iter().cloned().zip(values.iter().cloned()).collect();
                 let row = Row::New {
                     values: &new,
                     founds,
                     joins,
+                    columns: &columns,
                 };
                 let condition = self.policy(&mut writing, entity_model, Effect::Create, &row)?;
+                // A link record needs `update` on the record it links,
+                // whoever's grants decide its own create (chunk F6).
+                let linked = self.links_updated(&mut writing, entity_model, &new)?;
+                let condition = all_of(condition, linked);
                 // A field whose own `policy:` narrows who may set it, set
                 // by the request: setting nothing is never refused.
                 let mut narrowed = Vec::new();
