@@ -512,19 +512,18 @@ work below (Richard, 2026-11-08).
      them. Done when the command lists a Workers deployment's failures and
      each group's `jadpo incident` command explains it.
      Rows: area 17, "`jadpo incidents`".
-   - [ ] **V9 An app's actions as MCP tools** **needs a maintainer**:
-     Richard plans it and its design first, then `opus · high`: area 7,
-     "Actions as tools for agents". An app serves chosen actions as an MCP
+   - [ ] **V9 An app's actions as MCP tools** `opus · high` after N3:
+     area 7, "Actions as tools for agents", and its notes. An app serves chosen actions as an MCP
      server, so people can build apps for agents. Decided: a declaration
      separate from `routes` lists which actions are MCP tools, so an action
      is reachable over HTTP, over MCP, both or neither; a tool's name,
      description, input schema and failures come from the action's name,
      doc comment, input type and declared failures, as OpenAPI comes from
-     routes; policy always applies as it does for a route. Open: how an
-     agent signs in and which scopes it gets (MCP's authorization uses
-     OAuth, so it likely depends on N3, acting as an OAuth provider); rate
-     limits; auditing what an agent did; and resources and prompts beyond
-     tools. Done when an agent calls a golden todo action as an MCP tool,
+     routes; policy always applies as it does for a route. An agent signs
+     in as an OAuth client (N3), registering itself dynamically; rate
+     limits are its action's route limits counted per OAuth client; each
+     call goes in the audit log naming the client; tools only, no
+     resources or prompts (Richard, 2026-12-15). Done when an agent calls a golden todo action as an MCP tool,
      under policy.
      Rows: area 7, "Actions as tools for agents".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
@@ -628,22 +627,15 @@ work below (Richard, 2026-11-08).
       Rows: area 8, "`Driver.apple` and `oauth_provider:`".
     - [x] **N2 Scopes**: area 9, "Scopes" and its notes; area 8, "`external_token`" and its notes; area 13, "Signing in for a route test"; compiler-runtime, "Scopes".
     - [ ] **N3 Acting as an OAuth provider** `opus · xhigh`
-      **needs a maintainer** to approve the area 8 topic it is built from,
-      which only the notes' question 13 describes now: area 8, "Ways to sign
-      in" and its notes, question 13; area 9, "Scopes". `oauth_provider: {
-      scopes: }` in `authentication.jadpo`, the authorization-code flow with
-      PKCE, the token, discovery and key-set endpoints,
-      `OAuthClient.register`, `list` and `revoke`, a consent route the app
-      writes calling `oauth.approve`, and
+      after Q20d: area 8, "Ways to sign in" and its notes, question 13 and
+      the decision "Acting as an OAuth provider"; area 9, "Scopes".
+      `oauth_provider: { scopes: }` in `authentication.jadpo`, the
+      authorization-code flow with PKCE, the token, discovery and key-set
+      endpoints, ID tokens, `OAuthClient.register`, `list` and `revoke`, a
+      consent route the app writes calling `oauth.approve`, and
       `AuthenticationMethod.oauth_token`. Done when a test client signs in
       through the golden todo with PKCE and calls a route with its token, on
       both executors.
-      Recommended: access and refresh tokens opaque and kept as API tokens
-      are, so revocation and `revocation_delay:` apply unchanged; ID tokens
-      signed with a key held as data and published in the key set; an hour's
-      access token and a 30-day refresh token that rotates; dynamic client
-      registration, which MCP clients use, only with V9, an app's actions as
-      MCP tools.
       Rows: area 8, "`Driver.apple` and `oauth_provider:`"; area 10, "Other
       members".
     - [ ] **N3b Refresh, revocation and scopes for OAuth clients**
