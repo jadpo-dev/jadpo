@@ -1064,9 +1064,9 @@ pub async fn approve(
         Err(stored) => return stored,
     };
     let Some(code) = new_token(ctx) else {
-        return defect(ctx, "an OAuth request approved with no randomness", site);
+        return defect(ctx, "an OAuth code made with no randomness", site);
     };
-    let approved = execute(
+    let marked = execute(
         ctx,
         &plan.store,
         APPROVE,
@@ -1080,7 +1080,7 @@ pub async fn approve(
         ],
     )
     .await;
-    match approved {
+    match marked {
         Ok(1) => {}
         Ok(_) => return failed(ctx, REQUEST_EXPIRED, site),
         Err(error) => return stopped(ctx, error, site),

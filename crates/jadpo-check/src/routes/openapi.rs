@@ -556,7 +556,7 @@ pub fn document(
                 "A service key, `jadpo_key_` and 64 hexadecimal digits, which a route whose action calls `issue_key` gives once.",
             ),
             jadpo_std::AuthenticationMethod::OauthToken => Some(
-                "An OAuth access token, `jadpo_oauth_` and 64 hexadecimal digits, which `/oauth/token` gives a client a person approved, for an hour. It acts for that person, narrowed to the scopes they approved.",
+                "An OAuth access token, `jadpo_oauth_` and 64 hexadecimal digits, which `/oauth/token` gives a client a person allowed, for an hour. It acts for that person, narrowed to the scopes they allowed.",
             ),
             _ => None,
         };
@@ -1600,7 +1600,7 @@ fn oauth_operation(step: jadpo_std::oauth::OAuthStep) -> Value {
     out.set(
         "description",
         match step {
-            S::Authorize => "OAuth 2.1 authorization with PKCE (`S256`): checks the client and its redirect URI, keeps the request ten minutes, sets the cookie binding it to this browser and sends the browser to the app's consent page with `?request=<id>`. A refused request is sent back to the redirect URI with `?error=`.",
+            S::Authorize => "OAuth 2.1 authorization with PKCE (`S256`): checks the client and its redirect URI, keeps the request for 10 minutes, sets the cookie binding it to this browser and sends the browser to the app's consent page with `?request=<id>`. A refused request is sent back to the redirect URI with `?error=`.",
             S::Token => "Trades an authorization code and its PKCE verifier for an access token, and an ID token when `openid` was asked for. Form-encoded, `grant_type=authorization_code`; a confidential client also sends its secret. Failures are RFC 6749 §5.2's.",
             S::Jwks => "The public key ID tokens are signed with, as a JSON Web Key Set (`ES256`).",
             S::OpenIdConfiguration => "The OpenID Connect discovery document: the issuer, the endpoints, the scopes and what is supported.",

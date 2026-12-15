@@ -31,11 +31,13 @@ pub fn may_read(held: &str) -> String {
     format!("SELECT 1 WHERE {held}")
 }
 
-/// A credential that isn't an OAuth client's access token (area 8,
-/// "Acting as an OAuth provider"): what an API token's listing and
-/// revocation add where the app acts as an OAuth provider, whose sessions
-/// have a `client_id`.
-pub const NO_CLIENT: &str = "\"client_id\" IS NULL";
+/// `held`, for a credential that isn't an OAuth client's access token
+/// (area 8, "Acting as an OAuth provider"): what an API token's listing
+/// and revocation add where the app acts as an OAuth provider, whose
+/// sessions have a `client_id`.
+pub fn no_client(held: &str) -> String {
+    format!("\"client_id\" IS NULL AND {held}")
+}
 
 /// A user's API tokens that haven't ended, oldest first, whose user the
 /// caller may read: `$1` the user, `$2` the time now.

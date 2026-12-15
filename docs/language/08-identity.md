@@ -5765,35 +5765,35 @@ action show_consent(input: AccessRequest) -> ConsentView {
     var asked: OAuthRequest = oauth.request(input.request_id)
     return ConsentView {
         client_name: asked.client_name
-        asks_for: list.map(asked.scopes, scope -> scope.description)
+        asking_for: list.map(asked.scopes, scope -> scope.description)
     }
 }
 ```
 
-`domains/journal/actions/allow.jadpo`:
+`domains/journal/actions/give_consent.jadpo`:
 
-```jadpo check project=oauth-provider file=domains/journal/actions/allow.jadpo
+```jadpo check project=oauth-provider file=domains/journal/actions/give_consent.jadpo
 use journal/types { AccessRequest, BackToClient }
 
 /// The person said yes.
-action allow(input: AccessRequest, member: Principal.user) -> BackToClient {
-    var approved: OAuthRedirect = oauth.approve(input.request_id, member)
+action give_consent(input: AccessRequest, member: Principal.user) -> BackToClient {
+    var next: OAuthRedirect = oauth.approve(input.request_id, member)
     return BackToClient {
-        address: approved.address
+        address: next.address
     }
 }
 ```
 
-`domains/journal/actions/refuse.jadpo`:
+`domains/journal/actions/refuse_consent.jadpo`:
 
-```jadpo check project=oauth-provider file=domains/journal/actions/refuse.jadpo
+```jadpo check project=oauth-provider file=domains/journal/actions/refuse_consent.jadpo
 use journal/types { AccessRequest, BackToClient }
 
 /// The person said no.
-action refuse(input: AccessRequest) -> BackToClient {
-    var denied: OAuthRedirect = oauth.deny(input.request_id)
+action refuse_consent(input: AccessRequest) -> BackToClient {
+    var next: OAuthRedirect = oauth.deny(input.request_id)
     return BackToClient {
-        address: denied.address
+        address: next.address
     }
 }
 ```
@@ -5802,7 +5802,7 @@ action refuse(input: AccessRequest) -> BackToClient {
 
 ```jadpo check project=oauth-provider file=domains/journal/routes/consent.jadpo
 use journal/types { AccessRequest, BackToClient, ConsentView }
-use journal/actions { allow, refuse, show_consent }
+use journal/actions { give_consent, refuse_consent, show_consent }
 
 routes Consent {
     prefix: /consent
@@ -5814,12 +5814,12 @@ routes Consent {
     POST /allow {
         input: AccessRequest
         output: BackToClient
-        run: allow(input, current_principal.user)
+        run: give_consent(input, current_principal.user)
     }
     POST /refuse {
         input: AccessRequest
         output: BackToClient
-        run: refuse(input)
+        run: refuse_consent(input)
     }
 }
 ```
@@ -5838,7 +5838,7 @@ type AccessRequest = Input {
 /// Which app is asking, and what for.
 type ConsentView = Output {
     client_name: Text
-    asks_for: List<Text>
+    asking_for: List<Text>
 }
 ```
 
@@ -5881,14 +5881,14 @@ use journal/types { ClientCreated, NewClient }
 
 /// Registers an app that keeps a secret on its own server.
 action add_client(input: NewClient) -> ClientCreated {
-    var registered: RegisteredClient = OAuthClient.register(
+    var made: RegisteredClient = OAuthClient.register(
         input.name,
         input.redirect_uris,
         confidential: true
     )
     return ClientCreated {
-        client_id: registered.client_id
-        client_secret: registered.client_secret
+        client_id: made.client_id
+        client_secret: made.client_secret
     }
 }
 ```

@@ -480,6 +480,7 @@ topics = [
   "routes-signed-in-by-default",
   "starting-and-ending-a-session",
   "narrowing-an-api-token-to-scopes",
+  "acting-as-an-oauth-provider",
   "deleting-someone-who-signs-in",
   "service-credentials",
   "the-application-and-revocation",

@@ -741,3 +741,13 @@ chosen
 lists
 mine
 flat
+# Words the language itself defines for acting as an OAuth provider (area
+# 8): `OAuthRequest`'s `client_id` and `client_name`, `RegisteredClient`'s
+# `client_secret` and `OAuthClient.register`'s `redirect_uris`, OAuth's own
+# names, which an app's types copy; and `clients`, programming vocabulary
+# the compiler already says
+client_id
+client_name
+client_secret
+redirect_uris
+clients

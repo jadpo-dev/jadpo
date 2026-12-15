@@ -54,7 +54,7 @@ impl Planner<'_> {
             let oauth = identity.oauth().is_some();
             let api_token = |held: &str| -> String {
                 if oauth {
-                    format!("{} AND {held}", statements::NO_CLIENT)
+                    statements::no_client(held)
                 } else {
                     held.to_string()
                 }
