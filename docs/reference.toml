@@ -454,6 +454,7 @@ topics = [
   "apis-and-versions",
   "calls-from-another-origin",
   "openapi",
+  "a-typescript-client",
   "the-public-api-record",
   "write-revisions",
   "webhooks",
@@ -980,7 +981,7 @@ commands = ["migrate", "seed", "call", "config", "translations"]
 [[group.page.section]]
 id = "commands-for-records-findings-and-review"
 title = "Commands for records, findings and review"
-commands = ["api", "records", "acceptance", "approval", "declines", "fix", "suggest"]
+commands = ["api", "client", "records", "acceptance", "approval", "declines", "fix", "suggest"]
 
 [[group.page.section]]
 id = "commands-for-background-work"

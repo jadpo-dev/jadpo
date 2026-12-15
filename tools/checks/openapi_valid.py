@@ -54,7 +54,7 @@ def documents(jadpo: str, work: Path) -> list[Path]:
     found = []
     for project in projects():
         copy = work / project.name
-        shutil.copytree(project, copy, ignore=shutil.ignore_patterns('typescript', 'build', '.jadpo'))
+        shutil.copytree(project, copy, ignore=shutil.ignore_patterns('typescript', 'build', '.jadpo', 'node_modules', 'dist'))
         checked = subprocess.run([jadpo, 'check'], cwd=copy, capture_output=True, text=True)
         if checked.returncode:
             sys.exit(f'`jadpo check` failed in {project.relative_to(ROOT)}:\n{checked.stdout}{checked.stderr}')

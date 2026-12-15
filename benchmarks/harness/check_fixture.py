@@ -18,7 +18,7 @@ WORK.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='configuration-', dir=WORK) as temporary:
     project = Path(temporary)
     shutil.copytree(PROJECT, project, dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns('typescript', 'build', '.jadpo'))
+                    ignore=shutil.ignore_patterns('typescript', 'build', '.jadpo', 'node_modules', 'dist'))
     def check(application, rule=None):
         (project / 'app.jadpo').write_text(application)
         answer = subprocess.run([jadpo, 'check', '--json'], cwd=project, capture_output=True, text=True)

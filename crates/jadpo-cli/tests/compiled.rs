@@ -70,7 +70,7 @@ fn copy_folder(from: &Path, to: &Path) {
         let path = entry.path();
         let target = to.join(entry.file_name());
         if path.is_dir() {
-            if entry.file_name() != ".jadpo" {
+            if ![".jadpo", "node_modules"].contains(&entry.file_name().to_string_lossy().as_ref()) {
                 copy_folder(&path, &target);
             }
         } else {

@@ -14,8 +14,8 @@
 pub(crate) mod answer;
 mod merge;
 pub(crate) mod model;
-mod notation;
-mod openapi;
+pub(crate) mod notation;
+pub(crate) mod openapi;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

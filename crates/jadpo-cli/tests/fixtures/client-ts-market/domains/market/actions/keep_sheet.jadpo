@@ -1,0 +1,20 @@
+use market/entities { Stall }
+use market/types { SheetUpload, StallView }
+use market/failures { StallNotFound }
+
+/// Keeps the price sheet a trader uploaded.
+action keep_sheet(stall_id: Stall.id, input: SheetUpload) fails StallNotFound -> StallView {
+    var stall: Stall = attempt Stall.get(stall_id)
+    var kept: Stall = Stall.update(stall) {
+        set: {
+            sheet: input.sheet
+        }
+    }
+    return StallView {
+        id: kept.id
+        name: kept.name
+        price: kept.price
+        stock: kept.stock
+        kind: kept.kind
+    }
+}

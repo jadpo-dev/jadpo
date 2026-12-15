@@ -134,6 +134,7 @@ fn bash_completes_commands_and_values() {
             "email",
             "why",
             "api",
+            "client",
             "records",
             "acceptance",
             "approval",

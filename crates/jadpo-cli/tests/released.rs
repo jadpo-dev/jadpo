@@ -101,14 +101,14 @@ fn without_rust() -> String {
 }
 
 /// Copies the golden todo's Jadpo project into `to`, without its
-/// TypeScript twin; with `workers`, its `app.jadpo` also counts rate
+/// TypeScript twin or its web client; with `workers`, its `app.jadpo` also counts rate
 /// limits in Cloudflare's binding and declares one deployable for Workers.
 fn golden(to: &Path, workers: bool) {
     let from = checkout().join("benchmarks/golden-todo");
     std::fs::create_dir_all(to).expect("a folder");
     for entry in std::fs::read_dir(&from).expect("a folder").flatten() {
         let name = entry.file_name();
-        if name == "typescript" || name == "build" || name == ".jadpo" {
+        if name == "typescript" || name == "web" || name == "build" || name == ".jadpo" {
             continue;
         }
         if entry.path().is_dir() {

@@ -211,13 +211,7 @@ chunks below.
 - [x] **F1 Calls from another origin**: area 7, "Calls from another origin", and its notes; area 8, "`browser_session`"; `api.allowed_origins_invalid`, `api.origin_cookie_only`.
 - [x] **F2 An id the caller supplies**: area 5 and its notes, "An id the caller supplies"; area 6 and its notes.
 - [x] **F3 Joining by an invitation**: [Joining by an invitation](language/09-policy.md#joining-by-an-invitation) on area 9, its decision in the notes of areas 8 and 9, and the guide [Invite people to a company](guides/24-invite-people-to-a-company.md).
-- [ ] **F4 A generated TypeScript client** `opus · xhigh` **needs a
-  maintainer** to approve the design first: the first chunk of item 7
-  below. The app's public contract as the compiler derives it, and a
-  TypeScript client generated from it (types for inputs, outputs and
-  failures, one function per route, sign-in by cookie or token), with a
-  React example. Done when the golden todo's web client is written
-  against the generated client and its tests pass.
+- [x] **F4 A generated TypeScript client**: [A TypeScript client](language/07-http.md#a-typescript-client), [`jadpo client`](language/14-tooling.md#jadpo-client), the guide [Call your API from a web app](guides/25-call-your-api-from-a-web-app.md), the golden todo's web client in [benchmarks/golden-todo/web](../benchmarks/golden-todo/web/), and the decisions in the notes pages of areas 7 and 14.
 - [x] **F6 Readers chosen per record**: [Readers chosen per record](language/09-policy.md#readers-chosen-per-record), [`policy.grant_condition_invalid`](errors/policy.grant_condition_invalid.md), [`policy.grant_chained`](errors/policy.grant_chained.md) and the decision in [the notes](language/notes/09-policy.md).
 - [x] **F7 Pointing to the right name**: [One name for each operation](language/19-standard-library.md#what-every-operation-follows), [Erasure at providers](language/15-personal-data.md#erasure-at-providers), [`semantic.unknown_callee`](errors/semantic.unknown_callee.md) and the decisions in the notes of [area 19](language/notes/19-standard-library.md) and [area 15](language/notes/15-personal-data.md).
 
@@ -506,19 +500,18 @@ work below (Richard, 2026-11-08).
      them. Done when the command lists a Workers deployment's failures and
      each group's `jadpo incident` command explains it.
      Rows: area 17, "`jadpo incidents`".
-   - [ ] **V9 An app's actions as MCP tools** **needs a maintainer**:
-     Richard plans it and its design first, then `opus · high`: area 7,
-     "Actions as tools for agents". An app serves chosen actions as an MCP
+   - [ ] **V9 An app's actions as MCP tools** `opus · high` after N3:
+     area 7, "Actions as tools for agents", and its notes. An app serves chosen actions as an MCP
      server, so people can build apps for agents. Decided: a declaration
      separate from `routes` lists which actions are MCP tools, so an action
      is reachable over HTTP, over MCP, both or neither; a tool's name,
      description, input schema and failures come from the action's name,
      doc comment, input type and declared failures, as OpenAPI comes from
-     routes; policy always applies as it does for a route. Open: how an
-     agent signs in and which scopes it gets (MCP's authorization uses
-     OAuth, so it likely depends on N3, acting as an OAuth provider); rate
-     limits; auditing what an agent did; and resources and prompts beyond
-     tools. Done when an agent calls a golden todo action as an MCP tool,
+     routes; policy always applies as it does for a route. An agent signs
+     in as an OAuth client (N3), registering itself dynamically; rate
+     limits are its action's route limits counted per OAuth client; each
+     call goes in the audit log naming the client; tools only, no
+     resources or prompts (Richard, 2026-12-15). Done when an agent calls a golden todo action as an MCP tool,
      under policy.
      Rows: area 7, "Actions as tools for agents".
    - [x] **Q20 The D1 driver**: area 5, "Actions on D1"; area 14, "`jadpo sql`", "`jadpo migrate`" and "The Wrangler file"; docs/compiler-runtime.md, "D1".
@@ -536,10 +529,11 @@ work below (Richard, 2026-11-08).
      a backfill applies to a D1 store on workerd's local D1, and `jadpo
      deliveries` lists a D1 store's deliveries.
      Rows: area 5, "D1".
-7. A versioned application contract for frontend clients: a public contract
-   derived by the compiler, client consumption declarations and generated
-   TypeScript bindings (a React example first); presentation stays in
-   ordinary frontend code.
+7. Client consumption declarations: a frontend saying which routes and
+   fields it uses, so a change to the API knows which clients it breaks.
+   The contract and the generated TypeScript client are built
+   ([A TypeScript client](language/07-http.md#a-typescript-client));
+   presentation stays in ordinary frontend code.
 8. `jadpo docs` serving the bundle offline
    ([documentation](documentation.md), "Not decided yet").
 9. [x] **D18 Areas by name**: the compiler and its pages name areas as the [language index](language/README.md) does; `tools/docs/language_docs.py` fails an error page or `jadpo help --json` text that names one by number.
@@ -621,22 +615,15 @@ work below (Richard, 2026-11-08).
       Rows: area 8, "`Driver.apple` and `oauth_provider:`".
     - [x] **N2 Scopes**: area 9, "Scopes" and its notes; area 8, "`external_token`" and its notes; area 13, "Signing in for a route test"; compiler-runtime, "Scopes".
     - [ ] **N3 Acting as an OAuth provider** `opus · xhigh`
-      **needs a maintainer** to approve the area 8 topic it is built from,
-      which only the notes' question 13 describes now: area 8, "Ways to sign
-      in" and its notes, question 13; area 9, "Scopes". `oauth_provider: {
-      scopes: }` in `authentication.jadpo`, the authorization-code flow with
-      PKCE, the token, discovery and key-set endpoints,
-      `OAuthClient.register`, `list` and `revoke`, a consent route the app
-      writes calling `oauth.approve`, and
+      after Q20d: area 8, "Ways to sign in" and its notes, question 13 and
+      the decision "Acting as an OAuth provider"; area 9, "Scopes".
+      `oauth_provider: { scopes: }` in `authentication.jadpo`, the
+      authorization-code flow with PKCE, the token, discovery and key-set
+      endpoints, ID tokens, `OAuthClient.register`, `list` and `revoke`, a
+      consent route the app writes calling `oauth.approve`, and
       `AuthenticationMethod.oauth_token`. Done when a test client signs in
       through the golden todo with PKCE and calls a route with its token, on
       both executors.
-      Recommended: access and refresh tokens opaque and kept as API tokens
-      are, so revocation and `revocation_delay:` apply unchanged; ID tokens
-      signed with a key held as data and published in the key set; an hour's
-      access token and a 30-day refresh token that rotates; dynamic client
-      registration, which MCP clients use, only with V9, an app's actions as
-      MCP tools.
       Rows: area 8, "`Driver.apple` and `oauth_provider:`"; area 10, "Other
       members".
     - [ ] **N3b Refresh, revocation and scopes for OAuth clients**
