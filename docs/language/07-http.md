@@ -2651,12 +2651,12 @@ agent:
 `domains/journal/tools/note_tools.jadpo`:
 
 ```jadpo check project=mcp-tools file=domains/journal/tools/note_tools.jadpo
-use journal/actions { add_note }
+use journal/actions { keep_note }
 use journal/queries { notes_page }
 
 /// Notes an agent can keep for the member who signed it in.
 tools NoteTools {
-    actions: [add_note, notes_page]
+    actions: [keep_note, notes_page]
 }
 ```
 
@@ -2670,14 +2670,14 @@ domain's names with its types and route groups, so `NoteTools` beside a
 Nothing is written for each tool: it comes from its action, as the
 [OpenAPI](#openapi) document comes from routes:
 
-`domains/journal/actions/add_note.jadpo`:
+`domains/journal/actions/keep_note.jadpo`:
 
-```jadpo check project=mcp-tools file=domains/journal/actions/add_note.jadpo
+```jadpo check project=mcp-tools file=domains/journal/actions/keep_note.jadpo
 use journal/entities { Note }
 use journal/types { NewNote, NoteView }
 
 /// Keeps a note for the member.
-action add_note(input: NewNote, caller: Principal.user) -> NoteView {
+action keep_note(input: NewNote, caller: Principal.user) -> NoteView {
     var note: Note = Note.create {
         set: {
             member_id: caller.id
@@ -2693,10 +2693,10 @@ action add_note(input: NewNote, caller: Principal.user) -> NoteView {
 
 ```jadpo check project=mcp-tools file=domains/journal/queries/notes_page.jadpo hidden
 use journal/entities { Note }
-use journal/types { ListNotes, NoteView }
+use journal/types { NoteListing, NoteView }
 
 /// The member's notes, newest first.
-query notes_page(input: ListNotes) -> Page<NoteView> {
+query notes_page(input: NoteListing) -> Page<NoteView> {
     from: Note
     order: [Note.id desc]
     page: {
@@ -2803,9 +2803,9 @@ type NoteView = Output {
 }
 ```
 
-```jadpo check project=mcp-tools file=domains/journal/types/list_notes.jadpo hidden
+```jadpo check project=mcp-tools file=domains/journal/types/note_listing.jadpo hidden
 /// Which page of notes.
-type ListNotes = Input {
+type NoteListing = Input {
     page_size: PageSize {
         default: 25
     }
@@ -2843,7 +2843,7 @@ entity Note {
 
 | What the agent sees | Where it comes from |
 |---|---|
-| The tool's name | The action's name, `add_note` |
+| The tool's name | The action's name, `keep_note` |
 | Its description | The action's `///` comment, then each failure it declares, by code and kind |
 | Its input schema | One property for each parameter, named as the parameter and described by its type's JSON Schema 2020-12, written as OpenAPI's are, its types under `$defs`; a parameter that may be left out isn't required |
 | `readOnlyHint` | Given to a query |
@@ -2908,7 +2908,7 @@ since MCP's authorization uses OAuth, so an app that serves tools declares
 
 The token's scopes narrow what policy allows, as any token's do
 ([Scopes](09-policy.md#scopes)): a `notes:read` token lists notes and is
-refused `add_note` with `not_permitted`.
+refused `keep_note` with `not_permitted`.
 
 ### Limits and the log
 

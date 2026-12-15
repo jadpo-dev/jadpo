@@ -517,7 +517,7 @@ impl Reader<'_> {
                         "`actions:` isn't a list of actions",
                     )
                     .at(span, "not a list of names")
-                    .reason("`actions:` lists, by name, the actions and queries the API serves as tools, at least one: `actions: [add_todo, todos_page]`.")
+                    .reason("`actions:` lists, by name, the actions and queries the API serves as tools, at least one: `actions: [<action>, <query>]`.")
                     .next("List each action by its name in `[...]`"),
                 );
                 return None;
@@ -647,7 +647,7 @@ impl Reader<'_> {
             self.out.push(
                 Diagnostic::new(&rule::TOOLS_ITEM_INVALID, "`actions:` lists actions by name")
                     .at(span, "not a name")
-                    .reason("`actions:` lists, by name, the actions and queries the API serves as tools: `actions: [add_todo, todos_page]`.")
+                    .reason("`actions:` lists, by name, the actions and queries the API serves as tools: `actions: [<action>, <query>]`.")
                     .next("Write the action's name"),
             );
             return None;
