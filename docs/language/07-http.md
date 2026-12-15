@@ -2447,7 +2447,7 @@ does a write's repeat answered from its `Idempotency-Key`.
 ## Actions as tools for agents
 <!-- topic: actions-as-tools-for-agents -->
 
-Not built yet, and its design isn't settled.
+Not built yet.
 
 An app will be able to serve chosen actions as tools over MCP, the
 protocol coding agents and chat assistants use to call tools, so you can
@@ -2461,10 +2461,13 @@ failures, as the [OpenAPI](#openapi) document comes from routes. Policy
 applies to a tool's call as it does to a route's
 ([Policy](09-policy.md)).
 
-Still to be decided: how an agent signs in and which scopes it gets, which
-depends on the app acting as an OAuth provider, since MCP's authorization
-uses OAuth; rate limits; how what an agent did is audited; and whether an
-app serves MCP's resources and prompts as well as tools.
+An agent signs in as an OAuth client of the app, which acts as an OAuth
+provider ([Sign-in and identity](08-identity.md)), since MCP's
+authorization uses OAuth; its token's scopes narrow what policy allows,
+and it can register itself as a client, as MCP clients do. A tool's calls
+are rate limited by the limits its action's route would have, counted per
+OAuth client. Each call is recorded in the audit log with the client that
+made it. An app serves tools only, not MCP's resources or prompts.
 
 ## What is built
 <!-- topic: http-built -->
