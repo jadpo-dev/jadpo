@@ -42,9 +42,8 @@ use std::rc::Rc;
 use jadpo_std::http::IdentityPlan;
 use jadpo_std::oauth::{
     ACCESS_TOKEN_MS, ACCESS_TOKEN_PREFIX, CLIENT_SECRET_PREFIX, ISSUED_CLIENT, MCP_TOKEN_PREFIX,
-    OAUTH_REDIRECT,
-    OAUTH_REQUEST, OAUTH_REQUESTED_SCOPE, OAuthProviderPlan, OAuthStep, OPENID, REFRESH_TOKEN_MS,
-    REFRESH_TOKEN_PREFIX, REGISTERED_CLIENT, REQUEST_MS,
+    OAUTH_REDIRECT, OAUTH_REQUEST, OAUTH_REQUESTED_SCOPE, OAuthProviderPlan, OAuthStep, OPENID,
+    REFRESH_TOKEN_MS, REFRESH_TOKEN_PREFIX, REGISTERED_CLIENT, REQUEST_MS,
 };
 use jadpo_std::read::SqlType;
 use jadpo_value::Value;
@@ -1103,7 +1102,10 @@ fn registration(request: &Request) -> Result<Registration, (&'static str, &'stat
             ));
         }
     }
-    let bad_uri = ("invalid_redirect_uri", "Each redirect URI must be https, or http on a loopback address, with no fragment.");
+    let bad_uri = (
+        "invalid_redirect_uri",
+        "Each redirect URI must be https, or http on a loopback address, with no fragment.",
+    );
     let Some(serde_json::Value::Array(given)) = metadata.get("redirect_uris") else {
         return Err(bad_uri);
     };

@@ -197,9 +197,17 @@ fn expected_declaration(p: &mut Parser<'_>) {
             ))
             .edit(TextEdit::insert(start, "type "));
     } else if p.at(IDENT) && p.nth(1) == L_BRACE {
-        let words = SINGLETONS
-            .iter()
-            .chain(["entity", "library", "routes", "schedule", "subscriber", "tools"].iter());
+        let words = SINGLETONS.iter().chain(
+            [
+                "entity",
+                "library",
+                "routes",
+                "schedule",
+                "subscriber",
+                "tools",
+            ]
+            .iter(),
+        );
         match crate::nearest(text, words.copied()) {
             Some(near) => {
                 error = error

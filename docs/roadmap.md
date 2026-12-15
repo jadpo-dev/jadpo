@@ -500,20 +500,7 @@ work below (Richard, 2026-11-08).
      them. Done when the command lists a Workers deployment's failures and
      each group's `jadpo incident` command explains it.
      Rows: area 17, "`jadpo incidents`".
-   - [ ] **V9 An app's actions as MCP tools** `opus · high` after N3b:
-     area 7, "Actions as tools for agents", and its notes. An app serves chosen actions as an MCP
-     server, so people can build apps for agents. Decided: a declaration
-     separate from `routes` lists which actions are MCP tools, so an action
-     is reachable over HTTP, over MCP, both or neither; a tool's name,
-     description, input schema and failures come from the action's name,
-     doc comment, input type and declared failures, as OpenAPI comes from
-     routes; policy always applies as it does for a route. An agent signs
-     in as an OAuth client (N3, with refresh from N3b), registering itself dynamically; rate
-     limits are its action's route limits counted per OAuth client; each
-     call goes in the audit log naming the client; tools only, no
-     resources or prompts (Richard, 2026-12-15). Done when an agent calls a golden todo action as an MCP tool,
-     under policy.
-     Rows: area 7, "Actions as tools for agents"; area 8, "Clients registering themselves".
+   - [x] **V9 An app's actions as MCP tools**: [Actions as tools for agents](language/07-http.md#actions-as-tools-for-agents), [Clients that register themselves](language/08-identity.md#clients-that-register-themselves), and "Actions as tools for agents" in [compiler-runtime](compiler-runtime.md).
    - [ ] **V9b Clients named by a metadata document** `opus · high` after V9:
      area 8, "Clients that register themselves", and area 7's notes, "An
      app's actions as MCP tools: the details". MCP's 2026-07-28 revision

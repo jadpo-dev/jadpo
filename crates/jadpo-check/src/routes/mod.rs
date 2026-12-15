@@ -908,11 +908,13 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         let oauth = crate::identity::identity(db, project)
             .oauth()
             .and_then(|_| {
-                jadpo_std::oauth::OAuthStep::served(serves_tools).into_iter().find(|step| {
-                    let segments: Vec<Segment> =
-                        step.segments().into_iter().map(Segment::Fixed).collect();
-                    route.method == step.method() && overlaps(&route.segments, &segments)
-                })
+                jadpo_std::oauth::OAuthStep::served(serves_tools)
+                    .into_iter()
+                    .find(|step| {
+                        let segments: Vec<Segment> =
+                            step.segments().into_iter().map(Segment::Fixed).collect();
+                        route.method == step.method() && overlaps(&route.segments, &segments)
+                    })
             });
         if let Some(step) = oauth {
             out.push(

@@ -93,7 +93,13 @@ pub(crate) fn metadata(app: &App<'_>, ctx: &mut Ctx<'_>, request_id: &str, at: u
         .identity
         .as_ref()
         .and_then(|identity| identity.oauth.as_ref())
-        .map(|oauth| oauth.scopes.iter().map(|scope| scope.token.as_str()).collect())
+        .map(|oauth| {
+            oauth
+                .scopes
+                .iter()
+                .map(|scope| scope.token.as_str())
+                .collect()
+        })
         .unwrap_or_default();
     let document = json!({
         "resource": resource(&issuer, mcp),
@@ -157,10 +163,8 @@ pub(crate) async fn answer(
     else {
         return challenge(app, &issuer, mcp, request_id, Some("invalid_token"));
     };
-    let signed_in = crate::boxed(|| {
-        super::identity::mcp_caller(app, ctx, route, &token, &address)
-    })
-    .await;
+    let signed_in =
+        crate::boxed(|| super::identity::mcp_caller(app, ctx, route, &token, &address)).await;
     let (mut caller, client) = match signed_in {
         Ok(found) => found,
         Err(refused) => {
@@ -184,7 +188,7 @@ pub(crate) async fn answer(
     );
     let call = match parse(&request.body) {
         Ok(call) => call,
-        Err(response) => return counted(ctx, &caller.key, request_id, response).await,
+        Err(response) => return counted(ctx, &caller.key, request_id, *response).await,
     };
     // A notification, or a client's answer, is taken and needs none.
     let Some(id) = call.id.clone() else {
@@ -201,12 +205,24 @@ pub(crate) async fn answer(
             "Unsupported protocol version",
             Some(json!({ "supported": SUPPORTED, "requested": version })),
         );
-        return counted(ctx, &caller.key, request_id, json_response(400, &error, "no-store")).await;
+        return counted(
+            ctx,
+            &caller.key,
+            request_id,
+            json_response(400, &error, "no-store"),
+        )
+        .await;
     }
     let modern = version == MODERN;
     if modern && let Some(mismatch) = mismatch(request, &call, &version) {
         let error = rpc_error(&id, HEADER_MISMATCH, mismatch, None);
-        return counted(ctx, &caller.key, request_id, json_response(400, &error, "no-store")).await;
+        return counted(
+            ctx,
+            &caller.key,
+            request_id,
+            json_response(400, &error, "no-store"),
+        )
+        .await;
     }
     let result = match call.method.as_str() {
         "initialize" => initialize(mcp, &call),
@@ -219,13 +235,23 @@ pub(crate) async fn answer(
         "tools/call" => {
             let Some(name) = call.params.get("name").and_then(Json::as_str) else {
                 let error = rpc_error(&id, INVALID_PARAMS, "`name` is required", None);
-                return counted(ctx, &caller.key, request_id, json_response(200, &error, "no-store"))
-                    .await;
+                return counted(
+                    ctx,
+                    &caller.key,
+                    request_id,
+                    json_response(200, &error, "no-store"),
+                )
+                .await;
             };
             let Some(tool) = mcp.tools.iter().find(|tool| tool.name == name) else {
                 let error = rpc_error(&id, INVALID_PARAMS, &format!("Unknown tool: {name}"), None);
-                return counted(ctx, &caller.key, request_id, json_response(200, &error, "no-store"))
-                    .await;
+                return counted(
+                    ctx,
+                    &caller.key,
+                    request_id,
+                    json_response(200, &error, "no-store"),
+                )
+                .await;
             };
             let arguments = match call.params.get("arguments") {
                 None | Some(Json::Null) => Json::Object(Map::new()),
@@ -273,8 +299,13 @@ pub(crate) async fn answer(
         }
         _ => {
             let error = rpc_error(&id, METHOD_NOT_FOUND, "Method not found", None);
-            return counted(ctx, &caller.key, request_id, json_response(404, &error, "no-store"))
-                .await;
+            return counted(
+                ctx,
+                &caller.key,
+                request_id,
+                json_response(404, &error, "no-store"),
+            )
+            .await;
         }
     };
     let response = json_response(200, &rpc_result(&id, with_era(result, modern)), "no-store");
@@ -331,7 +362,13 @@ fn challenge(
         .identity
         .as_ref()
         .and_then(|identity| identity.oauth.as_ref())
-        .map(|oauth| oauth.scopes.iter().map(|scope| scope.token.as_str()).collect())
+        .map(|oauth| {
+            oauth
+                .scopes
+                .iter()
+                .map(|scope| scope.token.as_str())
+                .collect()
+        })
         .unwrap_or_default();
     let mut header = format!(
         "Bearer resource_metadata=\"{}\"",
@@ -365,10 +402,10 @@ async fn counted(ctx: &Ctx<'_>, key: &str, request_id: &str, response: Response)
 }
 
 /// The message in `body`: one JSON-RPC request or notification.
-fn parse(body: &[u8]) -> Result<Call, Response> {
+fn parse(body: &[u8]) -> Result<Call, Box<Response>> {
     let Ok(value) = serde_json::from_slice::<Json>(body) else {
         let error = rpc_error(&Json::Null, PARSE_ERROR, "Parse error", None);
-        return Err(json_response(400, &error, "no-store"));
+        return Err(Box::new(json_response(400, &error, "no-store")));
     };
     let Json::Object(mut message) = value else {
         let error = rpc_error(
@@ -377,13 +414,15 @@ fn parse(body: &[u8]) -> Result<Call, Response> {
             "Each request is one JSON-RPC message",
             None,
         );
-        return Err(json_response(400, &error, "no-store"));
+        return Err(Box::new(json_response(400, &error, "no-store")));
     };
     let id = message.remove("id").filter(|id| !id.is_null());
     let method = match message.remove("method") {
         Some(Json::String(method)) => method,
         // A client's answer to a request of the server's, which sends none.
-        None if id.is_some() && (message.contains_key("result") || message.contains_key("error")) => {
+        None if id.is_some()
+            && (message.contains_key("result") || message.contains_key("error")) =>
+        {
             return Ok(Call {
                 id: None,
                 method: String::new(),
@@ -397,7 +436,7 @@ fn parse(body: &[u8]) -> Result<Call, Response> {
                 "`method` is required",
                 None,
             );
-            return Err(json_response(400, &error, "no-store"));
+            return Err(Box::new(json_response(400, &error, "no-store")));
         }
     };
     if message.get("jsonrpc").and_then(Json::as_str) != Some("2.0") {
@@ -407,7 +446,7 @@ fn parse(body: &[u8]) -> Result<Call, Response> {
             "`jsonrpc` must be \"2.0\"",
             None,
         );
-        return Err(json_response(400, &error, "no-store"));
+        return Err(Box::new(json_response(400, &error, "no-store")));
     }
     let params = match message.remove("params") {
         None | Some(Json::Null) => Map::new(),
@@ -419,7 +458,7 @@ fn parse(body: &[u8]) -> Result<Call, Response> {
                 "`params` must be an object",
                 None,
             );
-            return Err(json_response(200, &error, "no-store"));
+            return Err(Box::new(json_response(200, &error, "no-store")));
         }
     };
     Ok(Call { id, method, params })
@@ -441,7 +480,9 @@ fn mismatch(request: &Request, call: &Call, version: &str) -> Option<&'static st
     }
     if call.method == "tools/call" {
         let named = call.params.get("name").and_then(Json::as_str);
-        let header = request.header("mcp-name").map(|name| decoded_name(name.trim()));
+        let header = request
+            .header("mcp-name")
+            .map(|name| decoded_name(name.trim()));
         if header.as_deref() != named {
             return Some("Mcp-Name doesn't match the tool called");
         }
@@ -472,8 +513,11 @@ fn initialize(mcp: &McpPlan, call: &Call) -> Json {
         "capabilities": { "tools": {} },
         "serverInfo": { "name": mcp.name, "version": env!("CARGO_PKG_VERSION") },
     });
-    if let Some(instructions) = &mcp.instructions {
-        result["instructions"] = Json::from(instructions.as_str());
+    if let (Some(instructions), Json::Object(fields)) = (&mcp.instructions, &mut result) {
+        fields.insert(
+            "instructions".to_string(),
+            Json::from(instructions.as_str()),
+        );
     }
     result
 }
@@ -488,8 +532,11 @@ fn discover(mcp: &McpPlan) -> Json {
             SERVER_INFO_META: { "name": mcp.name, "version": env!("CARGO_PKG_VERSION") },
         },
     });
-    if let Some(instructions) = &mcp.instructions {
-        result["instructions"] = Json::from(instructions.as_str());
+    if let (Some(instructions), Json::Object(fields)) = (&mcp.instructions, &mut result) {
+        fields.insert(
+            "instructions".to_string(),
+            Json::from(instructions.as_str()),
+        );
     }
     result
 }
@@ -518,10 +565,7 @@ async fn call_tool(
         method: "POST".to_string(),
         path: request.path.clone(),
         query: None,
-        headers: vec![(
-            "content-type".to_string(),
-            "application/json".to_string(),
-        )],
+        headers: vec![("content-type".to_string(), "application/json".to_string())],
         body: arguments.to_string().into_bytes(),
         address: request.address.clone(),
         too_large: false,
@@ -548,13 +592,18 @@ async fn call_tool(
     let text = String::from_utf8_lossy(&response.body).into_owned();
     let failed = !(200..300).contains(&response.status);
     let mut result = Map::new();
-    let text = if text.is_empty() { "null".to_string() } else { text };
-    if !failed
-        && let Ok(value @ Json::Object(_)) = serde_json::from_str::<Json>(&text)
-    {
+    let text = if text.is_empty() {
+        "null".to_string()
+    } else {
+        text
+    };
+    if !failed && let Ok(value @ Json::Object(_)) = serde_json::from_str::<Json>(&text) {
         result.insert("structuredContent".to_string(), value);
     }
-    result.insert("content".to_string(), json!([{ "type": "text", "text": text }]));
+    result.insert(
+        "content".to_string(),
+        json!([{ "type": "text", "text": text }]),
+    );
     result.insert("isError".to_string(), Json::from(failed));
     (Json::Object(result), response)
 }
@@ -573,9 +622,11 @@ fn rpc_result(id: &Json, result: Json) -> Json {
 }
 
 fn rpc_error(id: &Json, code: i64, message: &str, data: Option<Json>) -> Json {
-    let mut error = json!({ "code": code, "message": message });
+    let mut error = Map::new();
+    error.insert("code".to_string(), Json::from(code));
+    error.insert("message".to_string(), Json::from(message));
     if let Some(data) = data {
-        error["data"] = data;
+        error.insert("data".to_string(), data);
     }
     json!({ "jsonrpc": "2.0", "id": id, "error": error })
 }

@@ -199,7 +199,10 @@ fn agent_calls_tools(send: Send<'_>) {
     assert_eq!(unnamed.status, 201, "{}", unnamed.text());
     assert_eq!(unnamed.json()["client_name"], "agent.example");
     for (metadata, error) in [
-        (json!({ "redirect_uris": ["http://agent.example/back"] }), "invalid_redirect_uri"),
+        (
+            json!({ "redirect_uris": ["http://agent.example/back"] }),
+            "invalid_redirect_uri",
+        ),
         (json!({ "redirect_uris": [] }), "invalid_redirect_uri"),
         (json!({}), "invalid_redirect_uri"),
         (
@@ -230,7 +233,10 @@ fn agent_calls_tools(send: Send<'_>) {
         ("redirect_uri", CALLBACK),
         ("scope", "todos:read"),
         ("state", "s"),
-        ("code_challenge", "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"),
+        (
+            "code_challenge",
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        ),
         ("code_challenge_method", "S256"),
         ("resource", "https://elsewhere.example/mcp"),
     ]);
@@ -349,7 +355,10 @@ fn agent_calls_tools(send: Send<'_>) {
     assert_eq!(edited["structuredContent"]["status"], "done");
     let page = called(send, &token, "todos_page", json!({ "input": {} }));
     assert_eq!(page["isError"], false, "{page}");
-    assert_eq!(page["structuredContent"]["items"][0]["id"], todo_id.as_str());
+    assert_eq!(
+        page["structuredContent"]["items"][0]["id"],
+        todo_id.as_str()
+    );
 
     // Failures are results, as a route's envelope.
     let past = called(
@@ -366,7 +375,12 @@ fn agent_calls_tools(send: Send<'_>) {
         json!({ "todo_id": "00000000-0000-4000-8000-00000000dead", "input": {} }),
     );
     assert_eq!(failure(&missing)["error"]["code"], "todo_not_found");
-    let invalid = called(send, &token, "add_todo", json!({ "input": { "title": "" } }));
+    let invalid = called(
+        send,
+        &token,
+        "add_todo",
+        json!({ "input": { "title": "" } }),
+    );
     assert_eq!(failure(&invalid)["error"]["code"], "invalid_input");
     let unknown = modern(
         send,
@@ -375,7 +389,12 @@ fn agent_calls_tools(send: Send<'_>) {
         "tools/call",
         json!({ "name": "delete_todo", "arguments": {} }),
     );
-    assert_eq!(unknown.json()["error"]["code"], -32602, "{}", unknown.text());
+    assert_eq!(
+        unknown.json()["error"]["code"],
+        -32602,
+        "{}",
+        unknown.text()
+    );
 
     // The headers say what the body does.
     let params = json!({
@@ -430,17 +449,17 @@ fn agent_calls_tools(send: Send<'_>) {
     let (reader, _) = signed_in(send, &client_id, "todos:read");
     let listed = called(send, &reader, "todos_page", json!({ "input": {} }));
     assert_eq!(listed["isError"], false, "{listed}");
-    let refused = called(send, &reader, "add_todo", json!({ "input": { "title": "No" } }));
+    let refused = called(
+        send,
+        &reader,
+        "add_todo",
+        json!({ "input": { "title": "No" } }),
+    );
     assert_eq!(failure(&refused)["error"]["code"], "not_permitted");
 
     // A token for the routes is refused by the endpoint.
-    let resource_less = super::oauth_provider::approved_for(
-        send,
-        &client_id,
-        "todos:read",
-        None,
-        None,
-    );
+    let resource_less =
+        super::oauth_provider::approved_for(send, &client_id, "todos:read", None, None);
     let route_token = send(
         "POST",
         "/oauth/token",

@@ -18,6 +18,9 @@ use jadpo_std::http::{
 use crate::queries::QueryPlan;
 use crate::types::{Types, last};
 
+/// A callable's number in the plan, by its key, when the plan keeps it.
+type Numbered<'a> = &'a dyn Fn(&Key) -> Option<u32>;
+
 /// Each API's MCP server while it serves tools (area 7, "Actions as tools
 /// for agents"; chunk V9): its endpoint and its metadata, which the
 /// runtime answers, and for each tool a route no request's path finds,
@@ -28,7 +31,7 @@ fn mcp(
     project: Project,
     codecs: &mut Codecs<'_>,
     out: &mut RouteTable,
-    (callable, queries): (&dyn Fn(&Key) -> Option<u32>, &[QueryPlan]),
+    (callable, queries): (Numbered<'_>, &[QueryPlan]),
     serving: &dyn Fn(&str) -> bool,
 ) {
     let lookup = jadpo_check::lookups::Lookup::new(db, project);
@@ -52,38 +55,35 @@ fn mcp(
             tools: Vec::new(),
             listed: jadpo_check::tools::listing(db, project, &api_name),
         };
-        let generated = |method: jadpo_std::HttpMethod, segments: Vec<String>, run: Run| RoutePlan {
-            key: format!(
-                "route {} /{}",
-                method.word(),
-                segments.join("/")
-            ),
-            method,
-            segments: segments.into_iter().map(Segment::Fixed).collect(),
-            api: api as u32,
-            input: None,
-            output: None,
-            status: jadpo_std::SuccessStatus::Ok,
-            deadline_ms: jadpo_std::http::DEFAULT_DEADLINE_MS,
-            run,
-            settle: None,
-            stream: false,
-            sends: None,
-            links: false,
-            immutable: false,
-            cache: None,
-            keys: None,
-            args: Vec::new(),
-            authentication: jadpo_std::http::Authentication::Public,
-            caller: None,
-            confirm: false,
-            bot_check: false,
-            // Counted by address unless it signs in, when the endpoint
-            // counts it for the pair of client and person.
-            rate_limit: None,
-            file: "generated".to_string(),
-            line: 0,
-        };
+        let generated =
+            |method: jadpo_std::HttpMethod, segments: Vec<String>, run: Run| RoutePlan {
+                key: format!("route {} /{}", method.word(), segments.join("/")),
+                method,
+                segments: segments.into_iter().map(Segment::Fixed).collect(),
+                api: api as u32,
+                input: None,
+                output: None,
+                status: jadpo_std::SuccessStatus::Ok,
+                deadline_ms: jadpo_std::http::DEFAULT_DEADLINE_MS,
+                run,
+                settle: None,
+                stream: false,
+                sends: None,
+                links: false,
+                immutable: false,
+                cache: None,
+                keys: None,
+                args: Vec::new(),
+                authentication: jadpo_std::http::Authentication::Public,
+                caller: None,
+                confirm: false,
+                bot_check: false,
+                // Counted by address unless it signs in, when the endpoint
+                // counts it for the pair of client and person.
+                rate_limit: None,
+                file: "generated".to_string(),
+                line: 0,
+            };
         out.routes.push(generated(
             jadpo_std::HttpMethod::Post,
             plan.endpoint.clone(),
@@ -732,7 +732,9 @@ pub(crate) fn table(
         && let Some(api) = passkey_api
         && serving(&out.apis[api].name)
     {
-        for step in jadpo_std::oauth::OAuthStep::served(jadpo_check::tools::serves_tools(db, project)) {
+        for step in
+            jadpo_std::oauth::OAuthStep::served(jadpo_check::tools::serves_tools(db, project))
+        {
             let segments = step.segments();
             // A client registering itself is counted against its address,
             // ten a minute (area 8, "Clients that register themselves").
@@ -1037,7 +1039,14 @@ pub(crate) fn table(
             line: 0,
         });
     }
-    mcp(db, project, &mut codecs, &mut out, (callable, queries), &serving);
+    mcp(
+        db,
+        project,
+        &mut codecs,
+        &mut out,
+        (callable, queries),
+        &serving,
+    );
     out.codecs = codecs.codecs;
     // A deployable's routes in the APIs it serves, numbered among those.
     if pruning.is_some() {

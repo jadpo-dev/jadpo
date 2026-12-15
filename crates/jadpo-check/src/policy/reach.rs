@@ -687,13 +687,9 @@ pub(crate) fn route_reach(
     // problems are reported where it is declared.
     if called.query
         && called.generated.is_none()
-        && crate::data::queries::query_read(
-            db,
-            project,
-            Name::new(db, called.name.clone()),
-        )
-        .as_ref()
-        .is_some_and(|read| read.model.is_none())
+        && crate::data::queries::query_read(db, project, Name::new(db, called.name.clone()))
+            .as_ref()
+            .is_some_and(|read| read.model.is_none())
     {
         return;
     }
@@ -787,7 +783,7 @@ pub(crate) fn route_reach(
     // A role that needs a way in counts only on an API that can
     // carry it (chunk A10): one whose every letting-in grant is
     // such a role can never succeed here.
-    let methods = crate::routes::apis::accepted_methods(db, project, &api);
+    let methods = crate::routes::apis::accepted_methods(db, project, api);
     let ways = super::requires::Ways::of(db, project);
     let uncarried = |grants: &[Grant]| -> Option<String> {
         let mut needs: Vec<String> = Vec::new();

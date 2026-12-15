@@ -20,9 +20,9 @@ use jadpo_std::http::{PrincipalKind, RouteLimit, RouteRateLimit};
 use jadpo_syntax::ast::{self, AstNode, Decl, Expr, MemberItem};
 
 use crate::lookups::{FailureView, Lookup, Name, NameView, SigView, file_at};
-use crate::types::TypeView;
 use crate::routes::limit::Written;
 use crate::tree::{self, node_span};
+use crate::types::TypeView;
 use crate::types::{Def, FieldsBase, Ty};
 
 /// What a `tools` declaration holds.
@@ -416,7 +416,11 @@ impl Reader<'_> {
         let name_span = self.span(&name_node);
         let mut actions: Option<ast::Member> = None;
         let mut api: Option<ast::Member> = None;
-        for item in decl.member_list().iter().flat_map(|list| list.member_items()) {
+        for item in decl
+            .member_list()
+            .iter()
+            .flat_map(|list| list.member_items())
+        {
             let (written, span) = match &item {
                 MemberItem::Member(member) => {
                     let Some(key) = member.member_key() else {
@@ -779,7 +783,11 @@ impl Reader<'_> {
 
     /// The `///` description of the declaration `symbol` is.
     fn doc_of(&self, symbol: &jadpo_db::Symbol) -> Option<String> {
-        let file = file_at(self.db, self.project, Name::new(self.db, symbol.path.clone()))?;
+        let file = file_at(
+            self.db,
+            self.project,
+            Name::new(self.db, symbol.path.clone()),
+        )?;
         let source = tree::source(self.db, file)?;
         let decl = tree::decl_at(&source, symbol.index)?;
         crate::graph::text::doc(decl.syntax())
