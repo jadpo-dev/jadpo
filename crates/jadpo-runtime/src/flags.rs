@@ -593,7 +593,10 @@ pub async fn change(
             after,
             SqlValue::Text(operator.to_string()),
         ];
-        let params: Vec<SqlValue> = taken.iter().map(|at| params[*at].clone()).collect();
+        let params: Vec<SqlValue> = taken
+            .iter()
+            .filter_map(|at| params.get(*at).cloned())
+            .collect();
         crate::apart::in_one(database, move |tx| {
             Box::pin(async move {
                 let Some(changed) = crate::apart::first(tx, alone, &params).await? else {
