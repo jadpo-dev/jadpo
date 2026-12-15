@@ -657,6 +657,61 @@ fn claims(
     Ok(Value::record(JWT_CLAIMS, ordered))
 }
 
+/// An ES256 signing key held as data (area 8, "Acting as an OAuth
+/// provider"): 32 random bytes reduced to a P-256 scalar, so the key is
+/// kept, sealed, as any 32-byte key is, and needs no generator of its own.
+pub struct Es256Key(p256::ecdsa::SigningKey);
+
+impl std::fmt::Debug for Es256Key {
+    /// Never the key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Es256Key")
+    }
+}
+
+impl Es256Key {
+    /// The key `secret`'s 32 bytes make.
+    pub fn from_secret(secret: &[u8; 32]) -> Es256Key {
+        use p256::elliptic_curve::ops::ReduceNonZero;
+        let scalar = p256::NonZeroScalar::reduce_nonzero(&p256::FieldBytes::from(*secret));
+        Es256Key(p256::ecdsa::SigningKey::from(scalar))
+    }
+
+    /// Its public point's `x` and `y`, unpadded Base64url, as a JWK
+    /// (RFC 7518 §6.2.1) carries them.
+    pub fn public(&self) -> Option<(String, String)> {
+        let point = self.0.verifying_key().to_sec1_point(false);
+        Some((
+            crate::encoding::to_base64url(point.x()?),
+            crate::encoding::to_base64url(point.y()?),
+        ))
+    }
+
+    /// The JWS in compact form (RFC 7515) of `payload`, a JSON object,
+    /// with `kid` in its header: `ES256`, its signature R and S, 32 bytes
+    /// each (RFC 7518 §3.4). Its nonce is RFC 6979's, so signing needs no
+    /// randomness.
+    pub fn sign(&self, kid: &str, payload: &str) -> Option<String> {
+        use p256::ecdsa::signature::hazmat::PrehashSigner;
+        let mut header = String::from("{\"alg\":\"ES256\",\"typ\":\"JWT\",\"kid\":");
+        crate::json::write_string(kid, &mut header);
+        header.push('}');
+        let signed = format!(
+            "{}.{}",
+            crate::encoding::to_base64url(header.as_bytes()),
+            crate::encoding::to_base64url(payload.as_bytes())
+        );
+        let signature: p256::ecdsa::Signature = self
+            .0
+            .sign_prehash(&crate::hash::sha256(signed.as_bytes()))
+            .ok()?;
+        Some(format!(
+            "{signed}.{}",
+            crate::encoding::to_base64url(&signature.to_bytes())
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1105,6 +1160,46 @@ mod tests {
         else {
             panic!("an RSA key");
         };
+    }
+
+    #[test]
+    fn a_key_held_as_data_signs_what_its_public_key_verifies() {
+        let key = Es256Key::from_secret(&[7; 32]);
+        let Some((x, y)) = key.public() else {
+            panic!("a point with coordinates");
+        };
+        let payload = format!(
+            "{{\"iss\":\"https://app.example.com\",\"sub\":\"member-42\",\"aud\":\"clinic\",\"exp\":{}}}",
+            NOW / 1000 + 3600
+        );
+        let Some(token) = key.sign("id-1", &payload) else {
+            panic!("a signature");
+        };
+        let claims = verify_jwt(
+            &token,
+            &[ec_key(&x, &y, Some("id-1"))],
+            Some("https://app.example.com"),
+            Some("clinic"),
+            NOW,
+        )
+        .expect("verifies");
+        assert_eq!(field(&claims, "sub"), &Value::text("member-42"));
+        // Another key's public point doesn't verify it.
+        let Some((other_x, other_y)) = Es256Key::from_secret(&[8; 32]).public() else {
+            panic!("a point with coordinates");
+        };
+        assert!(
+            verify_jwt(
+                &token,
+                &[ec_key(&other_x, &other_y, None)],
+                None,
+                Some("clinic"),
+                NOW
+            )
+            .is_err()
+        );
+        // The same secret makes the same key.
+        assert_eq!(Es256Key::from_secret(&[7; 32]).public(), Some((x, y)));
     }
 
     #[test]

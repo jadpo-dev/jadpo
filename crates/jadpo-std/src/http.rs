@@ -266,6 +266,9 @@ pub enum Run {
         numbers: Vec<u32>,
         member: Option<crate::flags::TenantMember>,
     },
+    /// One of the routes `oauth_provider:` generates (area 8, "Acting as
+    /// an OAuth provider"), which the runtime answers itself.
+    OAuth(crate::oauth::OAuthStep),
 }
 
 /// The last segment of each API's generated `GET <prefix>/flags`.
@@ -1139,6 +1142,13 @@ pub const TEST_PASSKEYS: &str = "test_passkeys";
 pub const TEST_PROVIDERS: &str = "test_providers";
 pub const TEST_ACCOUNT: &str = "TestAccount";
 
+/// The namespace an application's own consent page calls (area 8,
+/// "Acting as an OAuth provider").
+pub const OAUTH: &str = "oauth";
+
+/// The built-in name whose operations keep OAuth client applications.
+pub const OAUTH_CLIENT: &str = "OAuthClient";
+
 /// The `TestAccount` fields a test may leave out (chunk A10): the company
 /// the account belongs to and how strongly it signed in, `none` when left
 /// out.
@@ -1307,10 +1317,30 @@ pub enum SessionOp {
     /// provider's two routes with the local issuer as the provider, and
     /// giving the callback's `Response`.
     TestProviderSignIn,
+    /// `oauth.request(request_id)` (area 8, "Acting as an OAuth
+    /// provider"): what a client's authorization request asks, for the
+    /// app's own consent page, as an `OAuthRequest`.
+    OAuthRequest,
+    /// `oauth.approve(request_id, user)`: the request approved by the
+    /// signed-in person, giving the `OAuthRedirect` carrying its code.
+    OAuthApprove,
+    /// `oauth.deny(request_id)`: the request refused, giving the
+    /// `OAuthRedirect` carrying `error=access_denied`.
+    OAuthDeny,
+    /// `OAuthClient.register(name, redirect_uris, confidential)`: keeps a
+    /// client application, giving a `RegisteredClient` with its secret,
+    /// shown once, for a confidential one.
+    RegisterClient,
+    /// `OAuthClient.list()`: the registered clients, as `IssuedClient`s,
+    /// never a secret.
+    Clients,
+    /// `OAuthClient.revoke(client_id)`: removes a client and ends its
+    /// tokens.
+    RevokeClient,
 }
 
 impl SessionOp {
-    pub const ALL: [SessionOp; 25] = [
+    pub const ALL: [SessionOp; 31] = [
         SessionOp::Start,
         SessionOp::End,
         SessionOp::IssueToken,
@@ -1336,6 +1366,12 @@ impl SessionOp {
         SessionOp::TestPasskeySignIn,
         SessionOp::TestPasskeyConfirm,
         SessionOp::TestProviderSignIn,
+        SessionOp::OAuthRequest,
+        SessionOp::OAuthApprove,
+        SessionOp::OAuthDeny,
+        SessionOp::RegisterClient,
+        SessionOp::Clients,
+        SessionOp::RevokeClient,
     ];
 
     pub fn name(self) -> &'static str {
@@ -1364,14 +1400,22 @@ impl SessionOp {
             SessionOp::TestPasskeyRegister => "register",
             SessionOp::TestPasskeySignIn | SessionOp::TestProviderSignIn => "sign_in",
             SessionOp::TestPasskeyConfirm => "confirm",
+            SessionOp::OAuthRequest => "request",
+            SessionOp::OAuthApprove => "approve",
+            SessionOp::OAuthDeny => "deny",
+            SessionOp::RegisterClient => "register",
+            SessionOp::Clients => "list",
+            SessionOp::RevokeClient => "revoke",
         }
     }
 
     /// The namespace it is called through: `sessions`, `magic_links`, or
     /// none for the service entity's.
     pub fn namespace(self) -> Option<&'static str> {
-        if self.on_service() || self.on_webhooks() {
+        if self.on_service() || self.on_webhooks() || self.on_clients() {
             None
+        } else if self.oauth() {
+            Some(OAUTH)
         } else if self.magic_link() {
             Some(MAGIC_LINKS)
         } else if self.privacy() {
@@ -1447,6 +1491,38 @@ impl SessionOp {
         )
     }
 
+    /// The operation `oauth.<name>` names (area 8, "Acting as an OAuth
+    /// provider").
+    pub fn oauth_op(name: &str) -> Option<SessionOp> {
+        SessionOp::ALL
+            .into_iter()
+            .find(|op| op.oauth() && op.name() == name)
+    }
+
+    /// Whether it is one of the consent page's `oauth` operations.
+    pub fn oauth(self) -> bool {
+        matches!(
+            self,
+            SessionOp::OAuthRequest | SessionOp::OAuthApprove | SessionOp::OAuthDeny
+        )
+    }
+
+    /// The operation `OAuthClient.<name>` names.
+    pub fn client_op(name: &str) -> Option<SessionOp> {
+        SessionOp::ALL
+            .into_iter()
+            .find(|op| op.on_clients() && op.name() == name)
+    }
+
+    /// Whether it is one of `OAuthClient`'s operations, which keep the
+    /// client applications that may ask people for access.
+    pub fn on_clients(self) -> bool {
+        matches!(
+            self,
+            SessionOp::RegisterClient | SessionOp::Clients | SessionOp::RevokeClient
+        )
+    }
+
     /// The operation `<Service>.<name>` names on the service entity.
     pub fn key_op(name: &str) -> Option<SessionOp> {
         SessionOp::ALL
@@ -1484,7 +1560,11 @@ impl SessionOp {
     pub fn reads_only(self) -> bool {
         matches!(
             self,
-            SessionOp::Tokens | SessionOp::BrowserSessions | SessionOp::Keys | SessionOp::Webhooks
+            SessionOp::Tokens
+                | SessionOp::BrowserSessions
+                | SessionOp::Keys
+                | SessionOp::Webhooks
+                | SessionOp::Clients
         )
     }
 
@@ -1520,6 +1600,13 @@ impl SessionOp {
             SessionOp::IssueKey | SessionOp::Keys | SessionOp::RevokeKey => {
                 crate::AuthenticationMethod::ServiceKey
             }
+            // Acting as an OAuth provider gives `oauth_token`s.
+            SessionOp::OAuthRequest
+            | SessionOp::OAuthApprove
+            | SessionOp::OAuthDeny
+            | SessionOp::RegisterClient
+            | SessionOp::Clients
+            | SessionOp::RevokeClient => crate::AuthenticationMethod::OauthToken,
         }
     }
 }
@@ -1697,6 +1784,10 @@ pub struct IdentityPlan {
     /// grants"; chunk K12), when any is.
     #[serde(default)]
     pub grants: Option<GrantsPlan>,
+    /// `oauth_provider:` (area 8, "Acting as an OAuth provider"), when
+    /// declared.
+    #[serde(default)]
+    pub oauth: Option<crate::oauth::OAuthProviderPlan>,
 }
 
 /// The routes each connection whose credential is an OAuth grant

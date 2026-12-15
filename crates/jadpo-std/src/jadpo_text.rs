@@ -65,6 +65,10 @@ pub enum Feature {
     /// of a request whose challenge token doesn't pass, on once a route
     /// is checked.
     BotCheck,
+    /// Acting as an OAuth provider (area 8, "Acting as an OAuth
+    /// provider"): the failures of a consent and of registering a client,
+    /// on once `oauth_provider:` is declared.
+    OAuthProvider,
 }
 
 impl Feature {
@@ -87,6 +91,7 @@ impl Feature {
             Feature::Privacy => "Data requests",
             Feature::OutgoingWebhooks => "Outgoing webhooks",
             Feature::BotCheck => "Bot protection",
+            Feature::OAuthProvider => "Acting as an OAuth provider",
         }
     }
 
@@ -108,6 +113,7 @@ impl Feature {
             Feature::Privacy => "privacy",
             Feature::OutgoingWebhooks => "outgoing_webhooks",
             Feature::BotCheck => "bot_check",
+            Feature::OAuthProvider => "oauth_provider",
         }
     }
 
@@ -129,10 +135,11 @@ impl Feature {
             Feature::Privacy => "the application takes data requests",
             Feature::OutgoingWebhooks => "an entity's records register webhook addresses",
             Feature::BotCheck => "a route checks a challenge token",
+            Feature::OAuthProvider => "the application acts as an OAuth provider",
         }
     }
 
-    pub const ALL: [Feature; 15] = [
+    pub const ALL: [Feature; 16] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -148,6 +155,7 @@ impl Feature {
         Feature::Privacy,
         Feature::OutgoingWebhooks,
         Feature::BotCheck,
+        Feature::OAuthProvider,
     ];
 }
 
@@ -282,7 +290,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 69] = [
+pub static MESSAGES: [Message; 71] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -712,6 +720,18 @@ pub static MESSAGES: [Message; 69] = [
         Feature::Privacy,
         "A request was made for someone the application holds nothing about.",
         "We can't find that person.",
+    ),
+    failure(
+        "oauth_request_expired",
+        Feature::OAuthProvider,
+        "An app's request for access expired, was used, or came from another browser.",
+        "That request for access has expired. Go back to the app and start again.",
+    ),
+    failure(
+        "oauth_client_invalid",
+        Feature::OAuthProvider,
+        "A client has no name, no redirect URI, or one that isn't https or http on this device.",
+        "That app can't be registered. Give it a name and https:// addresses to return to.",
     ),
     failure(
         "webhook_address_invalid",

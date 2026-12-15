@@ -495,10 +495,12 @@ failure partner_not_found
 <!-- topic: ways-to-sign-in -->
 
 `authentication { }` in `authentication.jadpo` lists the ways your app
-lets a caller prove who they are. Jadpo has four, each a block with its
-own name, and each decides where the caller's credential travels. A web
-app starts with `browser_session`. Add `api_token` for your own mobile or
-command-line clients, and `service_key` for other systems:
+lets a caller prove who they are. Jadpo has four you write, each a block
+with its own name, and each decides where the caller's credential travels.
+A web app starts with `browser_session`. Add `api_token` for your own
+mobile or command-line clients, and `service_key` for other systems. A
+fifth, `oauth_token`, comes with
+[acting as an OAuth provider](#acting-as-an-oauth-provider):
 
 | Way in | Credential | Who | Use it for |
 |---|---|---|---|
@@ -506,6 +508,7 @@ command-line clients, and `service_key` for other systems:
 | `api_token` | `Authorization: Bearer` header | users | Your own mobile or command-line clients |
 | `external_token` | `Authorization: Bearer` JWT from an identity provider | users | An identity provider you already use, such as your company's single sign-on |
 | `service_key` | `Authorization: Bearer` header | services | Other systems, such as a partner's server |
+| `oauth_token` | `Authorization: Bearer` header, a token your app gave another app | users | Other apps a person lets act for them, such as an AI assistant's connector |
 
 Every way signs in a caller of a kind the [principal](#the-principal)
 declares. The principal, declared once in `app.jadpo`, says which stored
@@ -3593,6 +3596,22 @@ See [Built-in emails](16-built-in-services.md) for both settings.
 | `test_providers.sign_in` with no `providers:` | `semantic.auth_setting_required` |
 | `TestAccount` built with `{ ... }` anywhere but a test, fixture or seed | `type.not_record` |
 
+### OAuth provider settings and operations
+
+| What you wrote | Error |
+|---|---|
+| `oauth_provider:` without `browser_session:`, without its `origin:`, or without `field_encryption_key:` | `semantic.auth_setting_required` |
+| `oauth_provider:` without `issuer:`, `consent:` or `scopes:`, or a scope without `token:` or `description:` | `semantic.auth_setting_required` |
+| A setting `oauth_provider:` doesn't take | `semantic.auth_setting_unknown` |
+| `issuer:` not reading a `Url` setting, a `consent:` that isn't a path on your app's site, a scope that isn't a block, a `token:` that isn't a scope-token, `openid`, one token for two names, or no scope | `semantic.auth_setting_invalid` |
+| A scope's name reading one scope-token here and another in `api_token:` or `external_token:` | `semantic.auth_setting_invalid` |
+| `oauth_token:` written in `authentication { }` | `semantic.auth_method_unknown` |
+| `oauth.request`, `.approve` or `.deny`, or an `OAuthClient` operation, with no `oauth_provider:` | `semantic.auth_setting_required` |
+| One of them called outside an action | `type.auth_sessions_context` |
+| `OAuthClient.register` without `confidential:` written by name | `type.argument_count` |
+| A route running an action that keeps clients, not listed in root `policy { actions: }` | `policy.effect_ungranted` |
+| A route your app writes at one of the endpoints | `route.path_overlap` |
+
 ## Who is calling: `current_principal`
 <!-- topic: who-is-calling-current-principal -->
 
@@ -5491,6 +5510,491 @@ action widget_sign_in(input: TextedCode) fails CodeNotRecognised -> AppSignedIn 
   delay never widens a token. `IssuedToken`'s `scopes` lists them, and is
   `none` for a token that isn't narrowed and for a browser session.
 
+## Acting as an OAuth provider
+<!-- topic: acting-as-an-oauth-provider -->
+
+Other apps can act for the people who use yours: an AI assistant's
+connector that reads their notes, a calendar that adds to their todos, a
+partner's app. Each asks the person first, and then gets a token that does
+only what the person allowed. Your app is the OAuth provider, which OAuth
+2.1 and OpenID Connect call the authorization server. Jadpo is that server
+itself, so you run no other service.
+
+You write three things:
+
+- `oauth_provider:` in `authentication.jadpo`, with the scopes another app
+  can ask for, each with the words the person is shown;
+- the consent page, where the person says yes or no, and the routes it
+  calls;
+- an action that registers each app that may ask, called a client.
+
+Jadpo answers the rest: the endpoints a client calls, the one-time codes,
+the tokens, and the keys that sign them.
+
+Here a notes app lets other apps read a member's notes and write them.
+`config.jadpo` declares the settings it reads: the site's origin, where the
+consent page is; a key for what Jadpo keeps sealed; and the issuer, the
+address the tokens say they come from, which is usually the site's origin
+too:
+
+`config.jadpo`:
+
+```jadpo check project=oauth-provider file=config.jadpo
+config {
+    browser_origin: Url {
+        test: "https://notes.example"
+    }
+    field_encryption_key: EncryptionKey
+    oauth_issuer: Url {
+        test: "https://notes.example"
+    }
+}
+```
+
+`app.jadpo` gives the key to `field_encryption_key:`
+([Encrypted fields](15-personal-data.md#encrypted-fields)), and says a member
+is the person who signs in:
+
+`app.jadpo`:
+
+```jadpo check project=oauth-provider file=app.jadpo
+use journal/entities { Member }
+
+application {
+    field_encryption_key: config.field_encryption_key
+}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+}
+```
+
+`authentication.jadpo` declares the provider beside the browser session the
+person approves in:
+
+`authentication.jadpo`:
+
+```jadpo check project=oauth-provider file=authentication.jadpo
+authentication {
+    browser_session: {
+        cookie: "notes_session"
+        origin: config.browser_origin
+    }
+    oauth_provider: {
+        issuer: config.oauth_issuer
+        consent: "/oauth/consent"
+        scopes: {
+            notes_read: {
+                token: "notes:read"
+                description: "See your notes"
+            }
+            notes_write: {
+                token: "notes:write"
+                description: "Write notes for you"
+            }
+        }
+    }
+}
+```
+
+| Setting | What it says |
+|---|---|
+| `issuer:` | A `Url` setting: the address the tokens name as where they come from, which clients check |
+| `consent:` | The path of your consent page on the browser session's `origin:`, as a magic link's `link:` is |
+| `scopes:` | What another app can ask for: each scope's name, the `token:` a client asks with, and the `description:` the person is shown |
+
+A note's policy says which scope a client's token needs for each effect, as
+for any token narrowed to scopes ([Scopes](09-policy.md#scopes)):
+
+`domains/journal/entities/note.jadpo`:
+
+```jadpo check project=oauth-provider file=domains/journal/entities/note.jadpo
+use journal/entities { Member }
+use journal/types { NoteText }
+
+/// A note only its member reads.
+entity Note {
+    id: Uuid
+    member_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    text: NoteText
+
+    policy: {
+        create: [member_id]
+        read: [member_id]
+        update: [member_id]
+        delete: [member_id]
+        scopes: {
+            create: OAuthScope.notes_write
+            read: OAuthScope.notes_read
+            update: OAuthScope.notes_write
+        }
+    }
+}
+```
+
+```jadpo check project=oauth-provider file=domains/journal/entities/member.jadpo hidden
+use journal/types { Handle }
+
+/// Someone who keeps notes.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=oauth-provider file=domains/journal/types/handle.jadpo hidden
+/// A member's name.
+type Handle = Text {
+    max_length: 40
+}
+```
+
+```jadpo check project=oauth-provider file=domains/journal/types/note_text.jadpo hidden
+/// A note's text.
+type NoteText = Text {
+    max_length: 2000
+}
+```
+
+- `oauth_provider:` needs `browser_session:` with `origin:`, since the
+  person approves in their browser, and `field_encryption_key:`, since the
+  key that signs ID tokens is kept sealed. Without either it is
+  [`semantic.auth_setting_required`](../errors/semantic.auth_setting_required.md).
+- A scope's name is lower snake case, and policy writes it
+  `OAuthScope.<name>`. Its `token:` is what clients send, compared exactly.
+  `openid` is OpenID Connect's own, so you don't declare it.
+- A scope `api_token:` or `external_token:` declares too is one scope: its
+  name reads the same scope-token in each, or it is
+  [`semantic.auth_setting_invalid`](../errors/semantic.auth_setting_invalid.md).
+- `AuthenticationMethod.oauth_token` is the way in its tokens use. You
+  don't write `oauth_token:` yourself: `oauth_provider:` declares it, with
+  the browser session's signing key.
+
+### The endpoints
+
+Jadpo answers these in the first API that takes browser sessions. Each is
+open to anyone, since a client isn't a caller your app signs in:
+
+| Route | Does |
+|---|---|
+| `GET /oauth/authorize` | Where a client sends the person's browser to ask for access |
+| `POST /oauth/token` | Where the client exchanges the code it got back for tokens, sent as a form |
+| `GET /oauth/jwks` | The public keys that ID tokens are signed with |
+| `GET /.well-known/openid-configuration` | The discovery document: the endpoints, scopes and methods a client reads to set itself up |
+| `GET /.well-known/oauth-authorization-server` | The same document, at the address MCP clients read |
+
+- The discovery document gives each endpoint's address at the issuer's
+  origin.
+- A route of yours at one of these paths is
+  [`route.path_overlap`](../errors/route.path_overlap.md).
+- `jadpo routes`, the API record and OpenAPI list them.
+
+### How a client signs a person in
+
+1. The client sends the person's browser to `/oauth/authorize` with its
+   `client_id`, a `redirect_uri`, `response_type=code`, the scopes it
+   wants, a `state` and a PKCE challenge (`code_challenge`, with
+   `code_challenge_method=S256`). Jadpo checks each, keeps the request for
+   ten minutes, and sends the browser to your consent page:
+   `https://notes.example/oauth/consent?request=<id>`.
+2. Your consent page shows who is asking and for what, and asks. Its routes
+   run actions that call `oauth.request`, then `oauth.approve` or
+   `oauth.deny`. Each gives the address to send the browser back to the
+   client with: with a one-time code, or with `error=access_denied`.
+3. The client posts the code to `/oauth/token`, with the verifier its
+   challenge was made from. Jadpo answers with an access token, which lasts
+   an hour, and an ID token when the client asked for `openid`.
+4. The client calls your routes with `Authorization: Bearer` and the access
+   token. The person is the caller, narrowed to the scopes they approved.
+
+Jadpo holds each step to OAuth 2.1:
+
+- Only the authorization-code flow is built, and PKCE is required, with
+  `S256`. There is no implicit or password flow.
+- The redirect URI must be one registered for the client, exactly. Until
+  the client and its redirect URI check, `/oauth/authorize` answers 400 and
+  sends the browser nowhere, so a forged request can't send a browser
+  anywhere. After that, a mistake goes back to the client as `error=`,
+  with its `state`.
+- Every address the browser goes back with carries `iss`, the issuer, so a
+  client that signs in with several providers knows which one answered.
+- The request is bound to the browser that started it, by a cookie named
+  after the session's, `<cookie>_oauth` (`HttpOnly`, `Secure`,
+  `SameSite=Lax`, ten minutes). The session's own cookie is
+  `SameSite=Strict`, so it never arrives on a redirect from another site,
+  and the binding stops a person being shown someone else's request.
+- A code works once, for ten minutes, only for its client and only with
+  its verifier. An exchange that fails uses it up.
+- A public client proves itself with PKCE and its `client_id`. A
+  confidential client also sends its secret, as HTTP Basic or in the form.
+- The token endpoint answers a mistake as OAuth's JSON error
+  (`invalid_grant`, `invalid_client`, `invalid_request`), never with a
+  Jadpo failure body, since clients are written for OAuth's.
+
+### The consent page
+
+The page is yours, so it looks like the rest of your app. Its routes run
+actions calling three operations:
+
+| Operation | Does |
+|---|---|
+| `oauth.request(request_id: Uuid)` | Gives the `OAuthRequest`: `request_id`, `client_id`, `client_name`, `scopes`, each an `OAuthRequestedScope` with its `token` and `description`, and `openid`, whether the client asked who the person is |
+| `oauth.approve(request_id: Uuid, user: Principal.user)` | Approves the request for the signed-in person, and gives an `OAuthRedirect`, whose `address` is the client's redirect URI with the code, `state` and `iss` |
+| `oauth.deny(request_id: Uuid)` | Refuses it, and gives an `OAuthRedirect` whose `address` carries `error=access_denied` |
+
+The page reads the request's id from its address, sends it to these
+routes, and then sends the browser to the address it gets back:
+
+`domains/journal/actions/show_consent.jadpo`:
+
+```jadpo check project=oauth-provider file=domains/journal/actions/show_consent.jadpo
+use journal/types { AccessRequest, ConsentView }
+
+/// What the consent page asks the person.
+action show_consent(input: AccessRequest) -> ConsentView {
+    var asked: OAuthRequest = oauth.request(input.request_id)
+    return ConsentView {
+        client_name: asked.client_name
+        asking_for: list.map(asked.scopes, scope -> scope.description)
+    }
+}
+```
+
+`domains/journal/actions/give_consent.jadpo`:
+
+```jadpo check project=oauth-provider file=domains/journal/actions/give_consent.jadpo
+use journal/types { AccessRequest, BackToClient }
+
+/// The person said yes.
+action give_consent(input: AccessRequest, member: Principal.user) -> BackToClient {
+    var next: OAuthRedirect = oauth.approve(input.request_id, member)
+    return BackToClient {
+        address: next.address
+    }
+}
+```
+
+`domains/journal/actions/refuse_consent.jadpo`:
+
+```jadpo check project=oauth-provider file=domains/journal/actions/refuse_consent.jadpo
+use journal/types { AccessRequest, BackToClient }
+
+/// The person said no.
+action refuse_consent(input: AccessRequest) -> BackToClient {
+    var next: OAuthRedirect = oauth.deny(input.request_id)
+    return BackToClient {
+        address: next.address
+    }
+}
+```
+
+`domains/journal/routes/consent.jadpo`:
+
+```jadpo check project=oauth-provider file=domains/journal/routes/consent.jadpo
+use journal/types { AccessRequest, BackToClient, ConsentView }
+use journal/actions { give_consent, refuse_consent, show_consent }
+
+routes Consent {
+    prefix: /consent
+    POST / {
+        input: AccessRequest
+        output: ConsentView
+        run: show_consent(input)
+    }
+    POST /allow {
+        input: AccessRequest
+        output: BackToClient
+        run: give_consent(input, current_principal.user)
+    }
+    POST /refuse {
+        input: AccessRequest
+        output: BackToClient
+        run: refuse_consent(input)
+    }
+}
+```
+
+`domains/journal/types/access_request.jadpo`, `consent_view.jadpo` and
+`back_to_client.jadpo`:
+
+```jadpo check project=oauth-provider file=domains/journal/types/access_request.jadpo
+/// The request the consent page shows, from its address.
+type AccessRequest = Input {
+    request_id: Uuid
+}
+```
+
+```jadpo check project=oauth-provider file=domains/journal/types/consent_view.jadpo
+/// Which app is asking, and what for.
+type ConsentView = Output {
+    client_name: Text
+    asking_for: List<Text>
+}
+```
+
+```jadpo check project=oauth-provider file=domains/journal/types/back_to_client.jadpo
+/// Where the consent page sends the browser next.
+type BackToClient = Output {
+    address: Url
+}
+```
+
+- Only actions call these operations, as with `magic_links.redeem`.
+- `oauth.approve` needs the person's own browser session and the binding
+  cookie: the user it is given is the caller, signed in with the cookie in
+  the browser that asked. A token can't approve, so no client grants
+  itself another.
+- A request that expired, was used, or comes from another browser is the
+  built-in failure `oauth_request_expired` (401), as is one whose client
+  was removed meanwhile.
+- Approval is all or nothing: the client gets every scope it asked for, or
+  none.
+- `OAuthRequest`, `OAuthRequestedScope` and `OAuthRedirect` are built in.
+
+### Registering clients
+
+A client is an app that may ask. Jadpo keeps them, and your actions
+register, list and remove them, as they do service keys:
+
+| Operation | Does |
+|---|---|
+| `OAuthClient.register(name: Text, redirect_uris: List<Url>, confidential: Bool)` | Registers a client, and gives a `RegisteredClient`: its `client_id`, a `Uuid`, and for a confidential client its `client_secret`, shown only this once |
+| `OAuthClient.list()` | Gives every client as an `IssuedClient`: its `client_id`, `name`, `redirect_uris`, `confidential` and `registered_at`, never a secret |
+| `OAuthClient.revoke(client_id: Uuid)` | Removes the client, and ends its tokens and its requests under way |
+
+Here a signed-in member registers a partner's server:
+
+`domains/journal/actions/add_client.jadpo`:
+
+```jadpo check project=oauth-provider file=domains/journal/actions/add_client.jadpo
+use journal/types { ClientCreated, NewClient }
+
+/// Registers an app that keeps a secret on its own server.
+action add_client(input: NewClient) -> ClientCreated {
+    var made: RegisteredClient = OAuthClient.register(
+        input.name,
+        input.redirect_uris,
+        confidential: true
+    )
+    return ClientCreated {
+        client_id: made.client_id
+        client_secret: made.client_secret
+    }
+}
+```
+
+`policy.jadpo`:
+
+```jadpo check project=oauth-provider file=policy.jadpo
+use journal
+
+policy {
+    actions: {
+        journal.add_client: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=oauth-provider file=domains/journal/types/new_client.jadpo hidden
+/// An app to let ask for access.
+type NewClient = Input {
+    name: Text
+    redirect_uris: List<Url>
+}
+```
+
+```jadpo check project=oauth-provider file=domains/journal/types/client_created.jadpo hidden
+/// A registered app, and its secret, shown this once.
+type ClientCreated = Output {
+    client_id: Uuid
+    client_secret: ClientSecret?
+}
+```
+
+```jadpo check project=oauth-provider file=domains/journal/routes/clients.jadpo hidden migrate=initial
+use journal/types { ClientCreated, NewClient }
+use journal/actions { add_client }
+
+routes Clients {
+    prefix: /clients
+    POST / {
+        input: NewClient
+        output: ClientCreated
+        status: SuccessStatus.created
+        run: add_client(input)
+    }
+}
+```
+
+- `confidential:` is written by name. A client that can keep a secret, such
+  as a partner's server, is confidential. An app on a person's phone or
+  computer, or in their browser, can't, so it isn't, and proves itself with
+  PKCE alone.
+- A secret is `jadpo_client_secret_` and 64 hexadecimal digits, a
+  `ClientSecret`. Jadpo keeps only its BLAKE3 digest. It is a credential,
+  so it is never stored in an entity or logged.
+- A redirect URI is `https`, or `http` on the person's own machine
+  (`127.0.0.1`, `[::1]` or `localhost`) with any port, for a desktop app.
+  A client with no name, a name over 200 characters, no redirect URI or
+  another kind is the built-in failure `oauth_client_invalid` (422).
+- An action that keeps clients is listed in root `policy { actions: }`, so
+  you decide who may let apps in. A route that runs one unlisted is
+  [`policy.effect_ungranted`](../errors/policy.effect_ungranted.md). A
+  token narrowed to scopes is refused it, as every listed action.
+- A route returns a client through an `Output` type of yours, as here, so
+  only the fields you choose are sent.
+
+### Tokens and scopes
+
+An access token is `jadpo_oauth_` and 64 hexadecimal digits. Jadpo keeps it
+as it keeps an API token, as a digest in `jadpo_sessions` with its client,
+so the rest of this page holds for it unchanged:
+
+- It lasts an hour. [`revocation_delay:`](#fewer-database-reads-revocation_delay)
+  applies to it, and deleting the person, or `OAuthClient.revoke`, ends it.
+- It is narrowed to the scopes the person approved, exactly as a
+  provider's token is ([Scopes](09-policy.md#scopes)): it does what both
+  the person's grants and its scopes allow. A token asked only for `openid`
+  is narrowed to no scope, so policy lets it do nothing.
+- `sessions.tokens` and `sessions.revoke_token` don't reach it: it is the
+  client's, and `OAuthClient.revoke` ends it.
+- Its prefix tells it apart, so an API whose `authentication:` lists only
+  `api_token` refuses it.
+
+### ID tokens
+
+When a client asks for `openid`, the token endpoint also gives an ID token,
+a JWT saying who signed in: `iss`, the issuer; `sub`, the person's `id`;
+`aud`, the client's id; `iat` and `exp`; `nonce`, when the client sent one;
+and `auth_time`, when the person's browser session started. It lasts an
+hour, as the access token does.
+
+- It is signed ES256 with a key Jadpo makes the first time it is needed,
+  keeps sealed with your field encryption key, and publishes at
+  `/oauth/jwks` with a `kid`, so other apps can sign people in with yours.
+- RS256 isn't offered. A client that accepts only RS256 can't use your ID
+  tokens, though its access tokens work.
+
+### What is kept
+
+Jadpo keeps three tables in the store of the principal's user entity,
+beside `jadpo_sessions` ([System tables](05-data.md#system-tables)):
+`jadpo_oauth_clients`, the clients and their secrets' digests;
+`jadpo_oauth_requests`, each request for ten minutes, its code kept only as
+a digest; and `jadpo_oauth_keys`, the ID tokens' key, sealed. Deleting or
+erasing a person takes their requests and tokens with them
+([Deleting someone who signs in](#deleting-someone-who-signs-in)).
+
 ## Deleting someone who signs in
 <!-- topic: deleting-someone-who-signs-in -->
 
@@ -5559,9 +6063,11 @@ them in the usual failure body, with the code and status below.
 | The person has 20 passkeys already | `passkey_limit_reached` | `conflict` | 409 |
 | No passkey of the signed-in person has that `id` | `passkey_not_found` | `not_found` | 404 |
 | A route's `confirm:` isn't met: no answer, one that doesn't check or isn't from one of the person's own passkeys, one for another request, used already or too old, or a person with no passkey | `confirmation_required` | `not_permitted` | 403 |
+| An app's request for access expired, was used, came from another browser, or its client was removed | `oauth_request_expired` | `unauthenticated` | 401 |
+| `OAuthClient.register` given no name, a name over 200 characters, no redirect URI, or one that isn't `https` or `http` on the person's own machine | `oauth_client_invalid` | `invalid_value` | 422 |
 
 `user_disabled` and `service_disabled` are built in and never declared,
-as are the `sign_in_` and `passkey_` failures and
+as are the `sign_in_`, `passkey_` and `oauth_` failures and
 `confirmation_required`. Their wording for people is
 Jadpo's own ([Built-in services](16-built-in-services.md)).
 
@@ -5577,10 +6083,12 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Feature | Status |
 |---|---|
 | Everything else on this page | Built. |
-| `Driver.apple` and `oauth_provider:` | Not built yet. |
+| `Driver.apple` | Not built yet. |
+| [Acting as an OAuth provider](#acting-as-an-oauth-provider) | Partly built: `oauth_provider:`, its endpoints, the consent operations, `OAuthClient`, access tokens narrowed to their scopes, and ID tokens, interpreted and compiled. Not built yet: with the user entity on a D1 store, where it is `toolchain.not_built_yet`. |
+| Refresh tokens, revocation and client credentials for OAuth clients, and clients registering themselves | Not built yet: the `refresh_token` and `client_credentials` grants answer `unsupported_grant_type`, so a client sends the person through the consent page again when its hour is up. |
 | Scope declarations, `external_token: { scopes: }`, with [policy's scopes](09-policy.md#scopes) | Built. |
 | Scopes on issued tokens, `api_token: { scopes: }` and `sessions.issue_token(user_id, scopes:)` | Built. |
-| Scopes on `oauth_token` | Not built yet: they come with `oauth_provider:`, which declares its own. |
+| Scopes on `oauth_token` | Built: `oauth_provider:` declares them, and an access token is narrowed to those the person approved. |
 | OAuth grants: `OAuthGrant` credentials, the connecting and disconnecting routes and `on_behalf_of:` ([OAuth grants](11-integrations.md#oauth-grants)) | Built: `OAuthGrant` credentials, the connecting and disconnecting routes, and calling with a grant, every call naming its owner with `on_behalf_of:`, interpreted and compiled. |
 
 ## Errors

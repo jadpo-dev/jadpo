@@ -101,6 +101,7 @@ pub fn column_type(table: &dyn TypeView, ty: &Ty) -> Result<String, String> {
             prim @ (Builtin::ApiToken
             | Builtin::ServiceKey
             | Builtin::WebhookSecret
+            | Builtin::ClientSecret
             | Builtin::SignInCode
             | Builtin::SignInToken),
         ) => {
@@ -137,6 +138,7 @@ pub fn column_type(table: &dyn TypeView, ty: &Ty) -> Result<String, String> {
             | Builtin::ApiToken
             | Builtin::ServiceKey
             | Builtin::WebhookSecret
+            | Builtin::ClientSecret
             | Builtin::SignInCode
             | Builtin::SignInToken
             | Builtin::PostgresUrl

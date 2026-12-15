@@ -5392,6 +5392,14 @@ route says it:
 |---|---|
 | `confirmation_required` | "Confirm this with your passkey to go on." |
 
+[Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)
+brings two, on once you declare `oauth_provider:`:
+
+| Message | `en_gb` wording |
+|---|---|
+| `oauth_request_expired` | "That request for access has expired. Go back to the app and start again." |
+| `oauth_client_invalid` | "That app can't be registered. Give it a name and https:// addresses to return to." |
+
 ### Level 3: branding
 
 Every email, built in or your app's own, is wrapped in your app's shared

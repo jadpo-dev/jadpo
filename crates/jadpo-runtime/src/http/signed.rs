@@ -91,6 +91,9 @@ pub struct AuthSettings {
     /// Each connection whose credential is an OAuth grant: its client's
     /// id and secret, in the plan's order (chunk K12).
     grants: Vec<Option<GrantSettings>>,
+    /// The issuer `oauth_provider: { issuer: }` reads (area 8, "Acting as
+    /// an OAuth provider"), as configured.
+    oauth_issuer: Option<String>,
 }
 
 /// An OAuth grant's client, bound at startup (chunk K12): the id the
@@ -136,6 +139,7 @@ impl AuthSettings {
         external: None,
         providers: Vec::new(),
         grants: Vec::new(),
+        oauth_issuer: None,
     };
 
     /// What `plan`'s `signing_key:` and `origin:` settings hold in
@@ -195,13 +199,25 @@ impl AuthSettings {
                 })
             })
             .collect();
+        let oauth_issuer = plan
+            .oauth
+            .as_ref()
+            .and_then(|oauth| values.text(&oauth.issuer))
+            .map(|issuer| issuer.trim().to_string())
+            .filter(|issuer| !issuer.is_empty());
         AuthSettings {
             keys,
             origin,
             external,
             providers,
             grants,
+            oauth_issuer,
         }
+    }
+
+    /// The issuer an OAuth provider's ID tokens name, as configured.
+    pub(crate) fn oauth_issuer(&self) -> Option<&str> {
+        self.oauth_issuer.as_deref()
     }
 
     /// The client of the connection at `at` among the plan's grants, when

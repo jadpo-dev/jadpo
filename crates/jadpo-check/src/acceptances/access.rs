@@ -98,8 +98,9 @@ fn entries(db: &dyn Db, project: Project) -> Vec<Entry> {
     }
     // The scopes tokens are narrowed to, each by its name and the
     // scope-token it reads (chunk N2), and the ways in that narrow by them,
-    // external tokens and API tokens issued with scopes (chunk 10.13b):
-    // removing them, or a name reading another token, lets tokens do more.
+    // external tokens, API tokens issued with scopes (chunk 10.13b) and
+    // the tokens the app issues as an OAuth provider: removing them, or a
+    // name reading another token, lets tokens do more.
     if let Some(scopes) = identity.scopes.as_ref().filter(|_| access.narrows) {
         let mut ways = Vec::new();
         if identity.external_narrows() {
@@ -107,6 +108,9 @@ fn entries(db: &dyn Db, project: Project) -> Vec<Entry> {
         }
         if identity.issued_scopes.is_some() {
             ways.push("api_token");
+        }
+        if identity.oauth().is_some() {
+            ways.push("oauth_token");
         }
         let mut entry = Entry::new(format!("scopes {}", ways.join(" ")));
         let mut scopes: Vec<&crate::identity::Scope> = scopes.iter().collect();

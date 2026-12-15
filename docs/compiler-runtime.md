@@ -4086,6 +4086,46 @@ every declared scope. The report, the access record
 `oauth_scope` node per declared scope with a `scopes` edge to each grant
 that needs it.
 
+**Acting as an OAuth provider** (area 8, "Acting as an OAuth
+provider"). The checker reads `oauth_provider:` into
+`identity::OAuthProvider` (issuer setting, consent path, scopes with
+descriptions), `Identity::oauth` filtering it to an app whose sessions have
+a store, and adds `AuthenticationMethod.oauth_token` to the methods, signed
+with the browser session's key; its scopes merge into `Identity::scopes`
+by `merge_scopes`, one scope-token per name, and `Identity::narrows`
+includes it. The schema adds `client_id` to `jadpo_sessions` and the
+`jadpo_oauth_clients`, `jadpo_oauth_requests` and `jadpo_oauth_keys`
+system tables only when it is declared, and `sealed::any_sealed` holds so
+the field key is kept. `oauth.request`, `.approve`, `.deny` and
+`OAuthClient.register`, `.list`, `.revoke` are `SessionOp`s typed by
+`oauth_call` and run by `http::session`, as `magic_links.*` are; the
+client operations are `Act::KeepsClients`, which `policy::reach` refuses
+to a route unless the action has its own root `actions:` line. The plan
+appends a `RoutePlan` with `Run::OAuth(OAuthStep)` for each endpoint in the
+first API that takes browser sessions, and `IdentityPlan::oauth`
+(`jadpo_std::oauth::OAuthProviderPlan`) carries the issuer's setting name,
+which `RuntimePlan::setting_names` keeps in a deployable, the consent path
+and the scopes. `http::oauth_provider` answers the endpoints with no
+idempotency key: `/oauth/authorize` keeps the request, its state, S256
+challenge and nonce in `jadpo_oauth_requests` with the BLAKE3 digest of a
+binding token the `<cookie>_oauth` cookie holds; `oauth.approve` checks the
+caller's own browser session row (`CONSENTING`), the binding cookie
+(`Ctx::oauth_cookie`) and expiry, and stores the code's digest once
+(`APPROVE`); `/oauth/token` reads a form, authenticates the client (Basic
+or form, a secret's digest compared in constant time), takes the code with
+`DELETE … RETURNING` so it works once, checks PKCE, and inserts the access
+token's `jadpo_sessions` row (`ISSUE`) with its client and scopes.
+`identity::authenticate` takes a `jadpo_oauth_` bearer as `oauth_token`,
+through `user_credential` with that prefix, so `revocation_delay:` and
+scope narrowing hold unchanged; `TOKENS_NO_CLIENT` and
+`REVOKE_TOKEN_NO_CLIENT` keep client tokens out of `sessions.tokens`. ID
+tokens are signed by `jadpo_value::jwt::Es256Key` from a 32-byte secret the
+runtime makes once (`PUT_KEY … ON CONFLICT DO NOTHING`), sealed with the
+field ring's `jadpo oauth key v1` key, its `kid` from the public point.
+`crates/jadpo-cli/tests/oauth_provider.rs` signs a test client in through
+a copy of the golden todo with PKCE, on the interpreter and on a native
+deployable `jadpo build` compiles.
+
 **Signed sessions** (area 8). The identity reads
 `revocation_delay:`, each method's `signing_key:` (a `SigningKey`
 setting) and a browser session's `origin:` (a `Url` setting) into the

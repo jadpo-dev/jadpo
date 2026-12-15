@@ -89,6 +89,7 @@ pub mod migration;
 pub mod money;
 pub mod names;
 mod num;
+pub mod oauth;
 mod operations;
 pub mod other_names;
 pub mod outgoing;

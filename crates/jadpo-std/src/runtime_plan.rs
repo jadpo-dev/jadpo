@@ -265,9 +265,10 @@ impl RuntimePlan {
     }
 
     /// The settings the runtime reads by name rather than by number
-    /// (roadmap chunk 8.1o3): each way of signing in's signing key and the
-    /// browser session's origin (area 8), and how many proxies are in
-    /// front when a setting says (area 10, "Client addresses").
+    /// (roadmap chunk 8.1o3): each way of signing in's signing key, the
+    /// browser session's origin, an external token's issuer and audience
+    /// and an OAuth provider's issuer (area 8), and how many proxies are
+    /// in front when a setting says (area 10, "Client addresses").
     pub fn setting_names(&self) -> Vec<&str> {
         let mut out = Vec::new();
         if let Some(identity) = &self.routes.identity {
@@ -281,6 +282,11 @@ impl RuntimePlan {
             if let Some(external) = &identity.external_token {
                 out.push(external.issuer.as_str());
                 out.push(external.audience.as_str());
+            }
+            // The issuer an OAuth provider names (area 8, "Acting as an
+            // OAuth provider").
+            if let Some(oauth) = &identity.oauth {
+                out.push(oauth.issuer.as_str());
             }
         }
         if let Some(crate::http::Hops::Setting(name)) = self

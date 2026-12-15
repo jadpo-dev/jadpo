@@ -232,6 +232,9 @@ pub fn document(
     let signs_in = here;
     let providers: &[crate::sign_in_providers::Provider] =
         if here { &identity.providers } else { &[] };
+    // An OAuth provider's endpoints, at the same origin (area 8, "Acting
+    // as an OAuth provider").
+    let oauth = here && identity.oauth().is_some();
     let webhooks = crate::webhooks::declared_in(db, project, api);
     // A bulk email's unsubscribe (chunk L2e).
     let unsubscribe = super::served::unsubscribe_api(db, project).as_deref() == Some(api);
@@ -249,6 +252,7 @@ pub fn document(
         && passkeys.is_none()
         && magic_links.is_none()
         && providers.is_empty()
+        && !oauth
         && grants.is_empty()
         && webhooks.is_empty()
         && !unsubscribe
@@ -451,6 +455,17 @@ pub fn document(
             entry.set(&step.method().word().to_ascii_lowercase(), operation);
         }
     }
+    if oauth {
+        for step in jadpo_std::oauth::OAuthStep::ALL {
+            let entry = paths.entry(step.path()).or_insert_with(Value::object);
+            let mut operation = oauth_operation(step);
+            operation.set(
+                "x-jadpo-rate-limit",
+                limit_extension(&generated(step.authentication())),
+            );
+            entry.set(&step.method().word().to_ascii_lowercase(), operation);
+        }
+    }
     for grant in grants {
         for step in jadpo_std::http::GrantStep::ALL {
             let path: String = step
@@ -539,6 +554,9 @@ pub fn document(
             ),
             jadpo_std::AuthenticationMethod::ServiceKey => Some(
                 "A service key, `jadpo_key_` and 64 hexadecimal digits, which a route whose action calls `issue_key` gives once.",
+            ),
+            jadpo_std::AuthenticationMethod::OauthToken => Some(
+                "An OAuth access token, `jadpo_oauth_` and 64 hexadecimal digits, which `/oauth/token` gives a client a person allowed, for an hour. It acts for that person, narrowed to the scopes they allowed.",
             ),
             _ => None,
         };
@@ -958,9 +976,12 @@ fn generated_get(
     let mut responses = Value::object();
     responses.set("200", ok);
     if served.authentication.needs_caller() {
-        let users = methods
-            .iter()
-            .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
+        let users = methods.iter().any(|method| {
+            matches!(
+                method,
+                M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+            )
+        });
         let services = methods.contains(&M::ServiceKey);
         let mut by_status: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
         for (status, name, code, description, when) in SIGN_IN {
@@ -1140,9 +1161,12 @@ fn exchange_operation(
     success.set("description", "The token, and when it expires.");
     success.set("content", content);
     responses.set("200", success);
-    let users = methods
-        .iter()
-        .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
+    let users = methods.iter().any(|method| {
+        matches!(
+            method,
+            M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+        )
+    });
     let mut by_status: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
     for (status, name, code, description, when) in SIGN_IN {
         let answers = match when {
@@ -1379,9 +1403,12 @@ fn passkey_operation(
         failures.push(("403", "CsrfRejected", "csrf_rejected", "A write that came with the session's cookie has no `Origin` naming this server, or no `X-Jadpo-CSRF` matching the session."));
     } else {
         use jadpo_std::AuthenticationMethod as M;
-        let users = methods
-            .iter()
-            .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
+        let users = methods.iter().any(|method| {
+            matches!(
+                method,
+                M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+            )
+        });
         for (status, name, code, description, when) in SIGN_IN {
             let answers = match when {
                 When::Always | When::Users => true,
@@ -1551,6 +1578,56 @@ fn provider_operation(
                     None,
                 ),
             );
+        }
+    }
+    out.set("responses", responses);
+    out
+}
+
+/// One of an OAuth provider's endpoints (area 8, "Acting as an OAuth
+/// provider"): the protocol's own, so described rather than modelled.
+fn oauth_operation(step: jadpo_std::oauth::OAuthStep) -> Value {
+    use jadpo_std::oauth::OAuthStep as S;
+    let mut out = Value::object();
+    out.set(
+        "operationId",
+        format!(
+            "{}_{}",
+            step.method().word().to_ascii_lowercase(),
+            step.label().to_ascii_lowercase().replace([' ', '-'], "_")
+        ),
+    );
+    out.set(
+        "description",
+        match step {
+            S::Authorize => "OAuth 2.1 authorization with PKCE (`S256`): checks the client and its redirect URI, keeps the request for 10 minutes, sets the cookie binding it to this browser and sends the browser to the app's consent page with `?request=<id>`. A refused request is sent back to the redirect URI with `?error=`.",
+            S::Token => "Trades an authorization code and its PKCE verifier for an access token, and an ID token when `openid` was asked for. Form-encoded, `grant_type=authorization_code`; a confidential client also sends its secret. Failures are RFC 6749 §5.2's.",
+            S::Jwks => "The public key ID tokens are signed with, as a JSON Web Key Set (`ES256`).",
+            S::OpenIdConfiguration => "The OpenID Connect discovery document: the issuer, the endpoints, the scopes and what is supported.",
+            S::ServerMetadata => "The OAuth authorization server metadata (RFC 8414), the same as the OpenID Connect discovery document.",
+        },
+    );
+    out.set("x-jadpo-generated", true);
+    if step == S::Token {
+        out.set("x-jadpo-changes", true);
+    }
+    out.set("security", Vec::<Value>::new());
+    let mut responses = Value::object();
+    match step {
+        S::Authorize => responses.set(
+            "303",
+            response(
+                "To the consent page, or back to the client's redirect URI with `?error=` and the request's `state`.",
+                None,
+            ),
+        ),
+        S::Token => {
+            responses.set("200", response("The access token, `Bearer`, with `expires_in`, `scope` and, for `openid`, `id_token`.", None));
+            responses.set("400", response("`invalid_request`, `invalid_grant` or `unsupported_grant_type`.", None));
+            responses.set("401", response("`invalid_client`.", None));
+        }
+        S::Jwks | S::OpenIdConfiguration | S::ServerMetadata => {
+            responses.set("200", response("The document.", None));
         }
     }
     out.set("responses", responses);
@@ -2708,9 +2785,12 @@ fn confirmation_operation(
         "The signed-in person has no passkey to confirm the request with.",
     )];
     use jadpo_std::AuthenticationMethod as M;
-    let users = methods
-        .iter()
-        .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
+    let users = methods.iter().any(|method| {
+        matches!(
+            method,
+            M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+        )
+    });
     for (status, name, code, description, when) in SIGN_IN {
         let answers = match when {
             When::Always | When::Users => true,
@@ -2961,9 +3041,12 @@ fn operation(
     // Signing in (area 8).
     if route.authentication.needs_caller() {
         use jadpo_std::AuthenticationMethod as M;
-        let users = methods
-            .iter()
-            .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
+        let users = methods.iter().any(|method| {
+            matches!(
+                method,
+                M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+            )
+        });
         let services = methods.contains(&M::ServiceKey);
         for (status, name, code, description, when) in SIGN_IN {
             let answers = match when {

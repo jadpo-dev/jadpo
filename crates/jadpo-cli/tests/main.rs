@@ -146,6 +146,7 @@ mod marked_logs;
 mod migrate;
 mod new;
 mod oauth_grants;
+mod oauth_provider;
 mod operation_conditions;
 mod outgoing_webhooks;
 mod outside_calls;

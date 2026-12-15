@@ -950,6 +950,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "stamps a passkey's times with the contract's own writer",
     ),
     (
+        "crates/jadpo-runtime/src/http/oauth_provider.rs",
+        "reads an OAuth request's and a client's id from the value code gave, and makes the `IssuedClient` and `OAuthRequest` values an action is given, in memory, written only by the contract's own JSON writer (area 8, \"Acting as an OAuth provider\")",
+    ),
+    (
         "crates/jadpo-cli/src/migrate.rs",
         "shows when a migration was applied, by the contract's own writer",
     ),

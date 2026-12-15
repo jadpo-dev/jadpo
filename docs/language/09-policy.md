@@ -5764,9 +5764,11 @@ carries scopes: what the person let that application do.
 [`external_token:`](08-identity.md#external_token) declares the scopes its
 tokens carry, and every such token is narrowed to them. Your own app can
 issue its API tokens narrowed the same way, from the scopes
-[`api_token:`](08-identity.md#narrowing-an-api-token-to-scopes) declares. A narrowed token may
-do what both the person's grants and its scopes allow, and never more
-than the person could do themselves.
+[`api_token:`](08-identity.md#narrowing-an-api-token-to-scopes) declares.
+When your app is an [OAuth provider](08-identity.md#acting-as-an-oauth-provider),
+each token it gives another app is narrowed to the scopes the person
+approved. A narrowed token may do what both the person's grants and its
+scopes allow, and never more than the person could do themselves.
 
 An entity's `policy:` says, in `scopes:`, which scope a narrowed token
 needs for each effect, as well as a grant. Here a partner's app reads a
@@ -5846,8 +5848,8 @@ entity Note {
 - Browser sessions and service keys carry no scopes, and neither do
   schedules and subscribers, so scopes never touch them. Nor do they touch
   a token from a provider whose `external_token:` declares none, or an API
-  token issued without `scopes:`. An API token issued with them is
-  narrowed exactly as a provider's token is.
+  token issued without `scopes:`. An API token issued with them, and an
+  OAuth access token, are narrowed exactly as a provider's token is.
 
 A narrowed token is refused as any caller policy refuses is ([When policy
 says no](#when-policy-says-no)): a note it may not read is the code's own
@@ -5862,7 +5864,8 @@ Some things no effect's scope covers, so a narrowed token is refused them:
   records are still filtered by their entity's `read:` scope;
 - starting a session or issuing an API token, `sessions.start` and
   `sessions.issue_token` (403 `not_permitted`), since either would carry
-  the person's whole authority;
+  the person's whole authority, and approving another app's request,
+  `oauth.approve`, which needs the person's own browser session;
 - looking a person up by email, `<Entity>.lookup`
   ([Looking up one person by email](15-personal-data.md#looking-up-one-person-by-email)),
   since no scope names a lookup;
@@ -5905,7 +5908,7 @@ Everything on this page is built except the features below. Each is
 | Grants, user fields, membership roles, roles that need a way in (`requires:`), `Access.authenticated`, `Access.public` and `Access.system`, tenancy, `actions:` with listed queries and `policy.call_ungranted`, field restrictions, the permissions report, and the refusals under "When policy says no" | Built. |
 | [Readers chosen per record](#readers-chosen-per-record): a grant's `when:`, another record's grant through a reference or a link, and a membership scoped to a record | Built. |
 | [Scopes](#scopes): `scopes:`, with the tokens `external_token` narrows | Built. |
-| Scopes on `oauth_token` tokens | Not built yet: they come with acting as an OAuth provider ([What is built: Sign-in and identity](08-identity.md#what-is-built)). |
+| Scopes on `oauth_token` tokens | Built: an OAuth access token is narrowed to the scopes its person approved ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)). |
 | An acceptance for a change that widens access, with `access.jadpo_record` ([Acceptances](18-records-and-manifest.md#acceptances)) | Built. |
 | A field copy a person approves, `PolicyChange.field_copied` ([What else shows a field](#what-else-shows-a-field)) | Built. |
 | The approval report that shows the report's changes in plain terms ([Reviewing a change](17-debugging-and-review.md#reviewing-a-change)) | Built. |

@@ -888,6 +888,29 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             );
             continue;
         }
+        // The runtime answers an OAuth provider's endpoints (area 8,
+        // "Acting as an OAuth provider").
+        let oauth = crate::identity::identity(db, project)
+            .oauth()
+            .and_then(|_| {
+                jadpo_std::oauth::OAuthStep::ALL.into_iter().find(|step| {
+                    let segments: Vec<Segment> =
+                        step.segments().into_iter().map(Segment::Fixed).collect();
+                    route.method == step.method() && overlaps(&route.segments, &segments)
+                })
+            });
+        if let Some(step) = oauth {
+            out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_PATH_OVERLAP,
+                    format!("`{}` is the runtime's {}", route.label(), step.label()),
+                )
+                .at(span.clone(), "answered by the runtime")
+                .reason("With `oauth_provider:` declared, the runtime answers `/oauth/authorize`, `/oauth/token`, `/oauth/jwks` and the two documents under `/.well-known/` itself, so this route would never run.")
+                .next(format!("Give `{}` in `{group}` another path", route.label())),
+            );
+            continue;
+        }
         // The runtime answers each grant's routes (area 11, "Connecting";
         // chunk K12).
         let grant = crate::grants::grants(db, project)

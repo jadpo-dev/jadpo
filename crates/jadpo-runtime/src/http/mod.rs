@@ -65,6 +65,7 @@ mod int_forms;
 #[cfg(feature = "testing")]
 pub mod local_issuer;
 pub mod magic_links;
+pub mod oauth_provider;
 pub(crate) mod passkeys;
 pub mod privacy;
 pub mod privacy_steps;
@@ -573,6 +574,17 @@ async fn answer_request(
             .as_ref()
             .filter(|plan| plan.magic_links.as_ref().is_some_and(|m| m.same_browser))
             .and_then(magic_links::binding_cookie)
+            .and_then(|cookie| magic_links::cookie_value(request, &cookie))
+            .map(str::to_string),
+    );
+    // The cookie binding an OAuth client's request to this browser, for
+    // `oauth.request`, `.approve` and `.deny` in the app's consent route
+    // (area 8, "Acting as an OAuth provider").
+    ctx.set_oauth_cookie(
+        app.table
+            .identity
+            .as_ref()
+            .and_then(oauth_provider::binding_cookie)
             .and_then(|cookie| magic_links::cookie_value(request, &cookie))
             .map(str::to_string),
     );
@@ -1453,6 +1465,17 @@ async fn run_route(
                 First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
             }
         }
+        // The runtime answers an OAuth provider's endpoints itself (area
+        // 8, "Acting as an OAuth provider"), with no idempotency key: a code
+        // is used once.
+        (None, Run::OAuth(step)) => {
+            let answered =
+                crate::boxed(|| oauth_provider::answer(app, ctx, request, request_id, *step));
+            match race(answered, &mut deadline).await {
+                First::Left(response) => response,
+                First::Right(()) => runtime_failure(DEADLINE_EXCEEDED, request_id, None),
+            }
+        }
         // The runtime answers each grant connection's routes itself (area
         // 11, "Connecting"; chunk K12), with no idempotency key: a consent
         // is used once, and disconnecting twice leaves none.
@@ -2055,6 +2078,7 @@ async fn run_with_caller(
                     | Run::Unsubscribe { .. }
                     | Run::Provider(..)
                     | Run::Grant(..)
+                    | Run::OAuth(_)
                     | Run::OpenApi(_)
                     | Run::Confirmation(_)
                     | Run::Flags { .. } => Outcome::Fault(ctx.fault(
@@ -2817,7 +2841,16 @@ pub async fn session(
     // A token narrowed to its scopes never starts a session or issues an
     // API token, which would carry the person's whole authority: scopes
     // only ever take away (area 9, "Scopes"; chunk N2).
-    if matches!(op, SessionOp::Start | SessionOp::IssueToken) && ctx.narrowed().is_some() {
+    // Nor does it approve a client's request or register a client, either
+    // of which gives authority (area 8, "Acting as an OAuth provider").
+    if matches!(
+        op,
+        SessionOp::Start
+            | SessionOp::IssueToken
+            | SessionOp::OAuthApprove
+            | SessionOp::RegisterClient
+    ) && ctx.narrowed().is_some()
+    {
         return Stored::Failed(ctx.fail(crate::read::not_permitted(), at));
     }
     let stored = match (op, args) {
@@ -2869,6 +2902,20 @@ pub async fn session(
             ),
             at,
         )),
+        // Acting as an OAuth provider (area 8, "Acting as an OAuth
+        // provider"), boxed so this frame stays small.
+        (SessionOp::OAuthRequest, _) => {
+            Box::pin(oauth_provider::request_op(ctx, plan, args, at)).await
+        }
+        (SessionOp::OAuthApprove, _) => {
+            Box::pin(oauth_provider::approve(ctx, plan, args, at)).await
+        }
+        (SessionOp::OAuthDeny, _) => Box::pin(oauth_provider::deny(ctx, plan, args, at)).await,
+        (SessionOp::RegisterClient, _) => {
+            Box::pin(oauth_provider::register(ctx, plan, args, at)).await
+        }
+        (SessionOp::Clients, []) => Box::pin(oauth_provider::clients(ctx, plan, at)).await,
+        (SessionOp::RevokeClient, _) => Box::pin(oauth_provider::revoke(ctx, plan, args, at)).await,
         (SessionOp::Start, [user]) => identity::start(ctx, plan, user, at).await,
         (SessionOp::End, []) => identity::end(ctx, plan, at).await,
         (SessionOp::IssueToken, [user]) => identity::issue_token(ctx, plan, user, None, at).await,

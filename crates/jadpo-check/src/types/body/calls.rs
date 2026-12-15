@@ -290,6 +290,22 @@ impl Body<'_> {
             {
                 return self.caller_call(kind, call, callee, &written);
             }
+            // The client applications an OAuth provider keeps (area 8,
+            // "Acting as an OAuth provider").
+            if head == jadpo_std::http::OAUTH_CLIENT
+                && let [member] = rest.as_slice()
+                && self.callable_kind(&head).is_none()
+            {
+                if let Ownership::Package(_) = self.ownership {
+                    let span = self.span(callee);
+                    self.package_signs_in(span, &written);
+                    self.args_only(call);
+                    return (Ty::Error, CallKind::Effect(written), Reach::Unknown);
+                }
+                if let Some(op) = jadpo_std::http::SessionOp::client_op(member) {
+                    return self.oauth_call(op, call, callee, &written);
+                }
+            }
             if self.table.field(&head, &rest).is_some() {
                 let target = self.table.field_type(&head, &rest);
                 let ty = self.construct(&written, Some(target.clone()), call);
@@ -574,7 +590,8 @@ impl Body<'_> {
                     || head == jadpo_std::http::MAGIC_LINKS
                     || head == jadpo_std::http::PRIVACY
                     || head == jadpo_std::http::TEST_PASSKEYS
-                    || head == jadpo_std::http::TEST_PROVIDERS)
+                    || head == jadpo_std::http::TEST_PROVIDERS
+                    || head == jadpo_std::http::OAUTH)
             {
                 let span = self.span(callee);
                 self.package_signs_in(span, &written);
@@ -603,6 +620,13 @@ impl Body<'_> {
             }
             if head == jadpo_std::http::TEST_PROVIDERS && member == "sign_in" {
                 return self.test_provider_call(call, callee, &written);
+            }
+            // A consent page's operations (area 8, "Acting as an OAuth
+            // provider").
+            if head == jadpo_std::http::OAUTH
+                && let Some(op) = jadpo_std::http::SessionOp::oauth_op(member)
+            {
+                return self.oauth_call(op, call, callee, &written);
             }
             if head == "batches"
                 && let Some(op) = jadpo_std::batch::BatchOp::from_name(member)

@@ -844,6 +844,7 @@ impl Reader<'_> {
             | Prim::ApiToken
             | Prim::ServiceKey
             | Prim::WebhookSecret
+            | Prim::ClientSecret
             | Prim::SignInCode
             | Prim::SignInToken
             | Prim::PresentationText

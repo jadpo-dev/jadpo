@@ -167,6 +167,37 @@ pub(crate) fn sign_in_object_fields(
             ),
             ("deadline", Ty::Prim(Prim::Instant)),
         ]),
+        // What acting as an OAuth provider gives code (area 8, "Acting as
+        // an OAuth provider").
+        jadpo_std::oauth::OAUTH_REQUEST => Some(vec![
+            ("request_id", Ty::Prim(Prim::Uuid)),
+            ("client_id", Ty::Prim(Prim::Uuid)),
+            ("client_name", Ty::Prim(Prim::Text)),
+            (
+                "scopes",
+                Ty::List(Box::new(Ty::Opaque(
+                    jadpo_std::oauth::OAUTH_REQUESTED_SCOPE.to_string(),
+                    Vec::new(),
+                ))),
+            ),
+            ("openid", Ty::Prim(Prim::Bool)),
+        ]),
+        jadpo_std::oauth::OAUTH_REQUESTED_SCOPE => Some(vec![
+            ("token", Ty::Prim(Prim::Text)),
+            ("description", Ty::Prim(Prim::Text)),
+        ]),
+        jadpo_std::oauth::OAUTH_REDIRECT => Some(vec![("address", Ty::Prim(Prim::Url))]),
+        jadpo_std::oauth::REGISTERED_CLIENT => Some(vec![
+            ("client_id", Ty::Prim(Prim::Uuid)),
+            ("client_secret", Ty::Prim(Prim::ClientSecret).nullable()),
+        ]),
+        jadpo_std::oauth::ISSUED_CLIENT => Some(vec![
+            ("client_id", Ty::Prim(Prim::Uuid)),
+            ("name", Ty::Prim(Prim::Text)),
+            ("redirect_uris", Ty::List(Box::new(Ty::Prim(Prim::Url)))),
+            ("confidential", Ty::Prim(Prim::Bool)),
+            ("registered_at", Ty::Prim(Prim::Instant)),
+        ]),
         jadpo_std::http::MAGIC_LINK_REDEEMED => Some(vec![
             ("user_id", user_id(identity)),
             ("return_to", Ty::Prim(Prim::Text)),
@@ -554,6 +585,14 @@ impl Body<'_> {
             SessionOp::TestProviderSignIn => {
                 return self.test_provider_call(call, callee, written);
             }
+            SessionOp::OAuthRequest
+            | SessionOp::OAuthApprove
+            | SessionOp::OAuthDeny
+            | SessionOp::RegisterClient
+            | SessionOp::Clients
+            | SessionOp::RevokeClient => {
+                return self.oauth_call(op, call, callee, written);
+            }
             // The webhooks entity's, checked by [`Self::webhook_call`].
             SessionOp::RegisterWebhook | SessionOp::Webhooks | SessionOp::RemoveWebhook => {
                 return failed(self);
@@ -616,6 +655,181 @@ impl Body<'_> {
                 }
                 _ => self.check(&value, ty),
             }
+        }
+        (
+            result,
+            CallKind::Effect(written.to_string()),
+            Reach::Session(op),
+        )
+    }
+
+    /// `oauth.request(request_id)`, `oauth.approve(request_id, user)` and
+    /// `oauth.deny(request_id)`, which the app's own consent page calls,
+    /// and `OAuthClient.register(name, redirect_uris, confidential:)`,
+    /// `.list()` and `.revoke(client_id)` (area 8, "Acting as an OAuth
+    /// provider"): only in an action, which keeps what they write in its
+    /// transaction, with `oauth_provider:` declared.
+    pub(super) fn oauth_call(
+        &mut self,
+        op: SessionOp,
+        call: &ast::CallExpr,
+        callee: &ast::Expr,
+        written: &str,
+    ) -> (Ty, CallKind, Reach) {
+        use jadpo_std::oauth::{ISSUED_CLIENT, OAUTH_REDIRECT, OAUTH_REQUEST, REGISTERED_CLIENT};
+        let span = self.span(callee);
+        let mut args: Vec<ast::Arg> = call
+            .arg_list()
+            .iter()
+            .flat_map(|list| list.args())
+            .collect();
+        let failed = |body: &mut Self| {
+            body.args_only(call);
+            (
+                Ty::Error,
+                CallKind::Effect(written.to_string()),
+                Reach::Unknown,
+            )
+        };
+        if self.context != Context::Action {
+            let who = super::capital(self.context.with_a());
+            let does = match op {
+                SessionOp::OAuthRequest => {
+                    "reads a client's request for access as the person's browser made it"
+                }
+                SessionOp::OAuthApprove | SessionOp::OAuthDeny => {
+                    "decides a client's request for access, in the transaction of the action that calls it"
+                }
+                SessionOp::Clients => "reads the client applications the runtime keeps",
+                _ => {
+                    "writes the client applications the runtime keeps, in the transaction of the action that calls it"
+                }
+            };
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_AUTH_SESSIONS_CONTEXT,
+                    format!("{who} can't call `{written}`"),
+                )
+                .at(span, "outside an action")
+                .reason(format!("`{written}` {does}, so only an action calls it."))
+                .next(if op.oauth() {
+                    format!("Call `{written}` in the action the consent page's route runs")
+                } else {
+                    format!("Call `{written}` in an action")
+                }),
+            );
+            return failed(self);
+        }
+        if self.identity().oauth().is_none() {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::SEMANTIC_AUTH_SETTING_REQUIRED,
+                    format!("`{written}` needs `oauth_provider:`"),
+                )
+                .at(span, "no `oauth_provider:` declared")
+                .reason("The `oauth` and `OAuthClient` operations act for the app as an OAuth provider, which `authentication { oauth_provider: }` declares, with a browser session at its origin and a field encryption key.")
+                .next("Declare `oauth_provider: { issuer: config.<name>  consent: \"<path>\"  scopes: { ... } }` in `authentication.jadpo`"),
+            );
+            return failed(self);
+        }
+        // A confidential client is said so by name, so a reader never
+        // guesses what a bare `true` means.
+        let mut confidential: Option<ast::Arg> = None;
+        if op == SessionOp::RegisterClient
+            && let Some(at) = args
+                .iter()
+                .position(|arg| Self::arg_name(arg).as_deref() == Some("confidential"))
+        {
+            confidential = Some(args.remove(at));
+        }
+        type Param<'a> = (&'a str, &'a str, Ty);
+        let redirect = || Ty::Opaque(OAUTH_REDIRECT.to_string(), Vec::new());
+        let request = ("request_id", "the request's", Ty::Prim(Prim::Uuid));
+        let (params, result): (Vec<Param>, Ty) = match op {
+            SessionOp::OAuthRequest => (
+                vec![request],
+                Ty::Opaque(OAUTH_REQUEST.to_string(), Vec::new()),
+            ),
+            SessionOp::OAuthApprove => (
+                vec![
+                    request,
+                    (
+                        "user",
+                        "the signed-in",
+                        Ty::Opaque(PrincipalKind::User.type_name().to_string(), Vec::new()),
+                    ),
+                ],
+                redirect(),
+            ),
+            SessionOp::OAuthDeny => (vec![request], redirect()),
+            SessionOp::RegisterClient => (
+                vec![
+                    ("name", "the client's name, a", Ty::Prim(Prim::Text)),
+                    (
+                        "redirect_uris",
+                        "the addresses it is sent back to, a",
+                        Ty::List(Box::new(Ty::Prim(Prim::Url))),
+                    ),
+                ],
+                Ty::Opaque(REGISTERED_CLIENT.to_string(), Vec::new()),
+            ),
+            SessionOp::Clients => (
+                Vec::new(),
+                Ty::List(Box::new(Ty::Opaque(ISSUED_CLIENT.to_string(), Vec::new()))),
+            ),
+            _ => (
+                vec![("client_id", "the client's", Ty::Prim(Prim::Uuid))],
+                Ty::Prim(Prim::Unit),
+            ),
+        };
+        let needs_confidential = op == SessionOp::RegisterClient;
+        if args.len() != params.len()
+            || args.iter().any(|arg| arg.name().is_some())
+            || (needs_confidential && confidential.is_none())
+        {
+            let at = call
+                .arg_list()
+                .map_or_else(|| self.span(call), |list| self.span(&list));
+            let mut takes: Vec<String> = params
+                .iter()
+                .map(|(_, whose, ty)| format!("{whose} `{ty}`"))
+                .collect();
+            if needs_confidential {
+                takes.push("`confidential:`, a `Bool`".to_string());
+            }
+            let takes = if takes.is_empty() {
+                "nothing".to_string()
+            } else {
+                crate::and_list(&takes)
+            };
+            self.out.push(
+                Diagnostic::new(
+                    &rule::TYPE_ARGUMENT_COUNT,
+                    format!("`{written}` takes {takes}"),
+                )
+                .at(at, format!("{} given", args.len() + usize::from(confidential.is_some())))
+                .reason(if needs_confidential {
+                    format!("`{written}` takes {takes}, in that order: `confidential: true` for a client that keeps a secret on its own server, `confidential: false` for one that runs where anyone can read it, such as an app on a phone.")
+                } else {
+                    format!("`{written}` takes {takes}, in that order.")
+                })
+                .next(format!("Pass {takes}")),
+            );
+            return failed(self);
+        }
+        for (arg, (name, _, ty)) in args.iter().zip(&params) {
+            let Some(value) = arg.expr() else { continue };
+            match ty {
+                // A `Uuid`, or a type built on one.
+                Ty::Prim(Prim::Uuid) => {
+                    let inferred = (!super::is_literal(&value)).then(|| self.infer(&value));
+                    self.built_on_argument(&value, inferred, &[Prim::Uuid], written, name);
+                }
+                _ => self.check(&value, ty),
+            }
+        }
+        if let Some(value) = confidential.as_ref().and_then(ast::Arg::expr) {
+            self.check(&value, &Ty::Prim(Prim::Bool));
         }
         (
             result,

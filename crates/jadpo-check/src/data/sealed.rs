@@ -368,14 +368,18 @@ pub fn key_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
 }
 
 /// Whether the project keeps anything sealed: a sealed field, the
-/// secret of an address registered for outgoing webhooks, or the calls
-/// `ai: { keep_content: }` keeps.
+/// secret of an address registered for outgoing webhooks, the calls
+/// `ai: { keep_content: }` keeps, or the key an OAuth provider signs its
+/// ID tokens with.
 pub fn any_sealed(db: &dyn Db, project: Project) -> bool {
     data_model(db, project)
         .entities
         .iter()
         .any(|entity| entity.webhooks || entity.fields.iter().any(|field| field.sealed.is_some()))
         || crate::ai::settings(db, project).keep.is_some()
+        // The key an OAuth provider signs ID tokens with (area 8, "Acting
+        // as an OAuth provider").
+        || crate::identity::identity(db, project).oauth().is_some()
 }
 
 /// `entity`'s sealed field called `field`, read as a record's field of

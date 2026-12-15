@@ -43,6 +43,11 @@ pub enum Act {
     /// `sessions.start`, `.end` or `.issue_token`: signing a caller in or
     /// out, which the application's own checks decide (area 8).
     SignsIn,
+    /// `OAuthClient.register`, `.list` or `.revoke` (area 8, "Acting as an
+    /// OAuth provider"): keeping the client applications that may ask
+    /// people for access, which only an action root `policy { actions: }`
+    /// lists may do, whatever else it reaches.
+    KeepsClients,
     /// A field its own body always changes, by entity and field name: an
     /// update's `set:`, or a create giving a field that can't be `none`.
     Field(String, String, Effect),
@@ -236,7 +241,18 @@ pub fn session_act(op: SessionOp, user: Option<&str>, service: Option<&str>) -> 
         | SessionOp::TestPasskeyRegister
         | SessionOp::TestPasskeySignIn
         | SessionOp::TestPasskeyConfirm
-        | SessionOp::TestProviderSignIn => Act::SignsIn,
+        | SessionOp::TestProviderSignIn
+        // A consent page's operations decide a client's request, which the
+        // runtime's own checks of the request and the person decide (area
+        // 8, "Acting as an OAuth provider").
+        | SessionOp::OAuthRequest
+        | SessionOp::OAuthApprove
+        | SessionOp::OAuthDeny => Act::SignsIn,
+        // A client is no record's: the action that keeps clients is let in
+        // by its own line under `actions:` alone.
+        SessionOp::RegisterClient | SessionOp::Clients | SessionOp::RevokeClient => {
+            Act::KeepsClients
+        }
         SessionOp::Tokens | SessionOp::BrowserSessions => {
             Act::Entity(user?.to_string(), Effect::Read)
         }
@@ -491,6 +507,7 @@ pub(super) fn reached(
                     }
                 }
                 Act::SignsIn => any = true,
+                Act::KeepsClients => {}
                 Act::Field(entity, field, effect) | Act::MaySet(entity, field, effect) => {
                     let may = matches!(act, Act::MaySet(..));
                     let narrowed = access
@@ -685,6 +702,31 @@ pub fn reach_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnost
                 && line_gate(db, project, &run) == Some(LineGate::Nobody)
             {
                 out.push(nobody_passes(&label, span, &route.run.name, line, access));
+                continue;
+            }
+            // Keeping OAuth clients is let in by the action's own line
+            // alone (area 8, "Acting as an OAuth provider").
+            if !route.run.query
+                && listed.is_none()
+                && calls_from(db, project, &run)
+                    .iter()
+                    .any(|action| acts(db, project, action).contains(&Act::KeepsClients))
+            {
+                out.push(
+                    Diagnostic::new(
+                        &rule::POLICY_EFFECT_UNGRANTED,
+                        format!("`{label}` runs `{}`, which keeps OAuth clients", route.run.name),
+                    )
+                    .at(span, "no line under `actions:`")
+                    .reason(format!(
+                        "A client application may ask anyone for access to their data, so `OAuthClient`'s operations are let in only by the line root `policy {{ }}` gives the action under `actions:`, never by the entities `{}` also reaches.",
+                        route.run.name
+                    ))
+                    .next(format!(
+                        "List `{}: [...]` under `actions:` in `policy.jadpo`",
+                        written_action(&lookup, &route.run.name)
+                    )),
+                );
                 continue;
             }
             if !any {

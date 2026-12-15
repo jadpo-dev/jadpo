@@ -426,7 +426,14 @@ pub fn access_nodes(db: &dyn Db, project: Project) -> Part {
     }
     for method in &identity.methods {
         let word = method.method.name();
-        let Some(at) = written(db, project, "authentication", &[word]) else {
+        // An OAuth access token is declared by `oauth_provider:` (area 8,
+        // "Acting as an OAuth provider").
+        let block = if method.method == jadpo_std::AuthenticationMethod::OauthToken {
+            "oauth_provider"
+        } else {
+            word
+        };
+        let Some(at) = written(db, project, "authentication", &[block]) else {
             continue;
         };
         let key = registry.key(Kind::AuthenticationMethod, word, None);
@@ -515,6 +522,11 @@ pub fn access_nodes(db: &dyn Db, project: Project) -> Part {
                 }
                 crate::routes::generated::Generating::Provider(name) => {
                     registry.key(Kind::SignInProvider, name, None)
+                }
+                // An OAuth provider's endpoints belong to the way in they
+                // give (area 8, "Acting as an OAuth provider").
+                crate::routes::generated::Generating::OAuth => {
+                    registry.key(Kind::AuthenticationMethod, "oauth_token", None)
                 }
                 // A grant's routes belong to its connection (area 11,
                 // "Connecting"; chunk K12).

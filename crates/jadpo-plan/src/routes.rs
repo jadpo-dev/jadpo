@@ -554,6 +554,43 @@ pub(crate) fn table(
             }
         }
     }
+    // An OAuth provider's endpoints the runtime answers (area 8, "Acting
+    // as an OAuth provider"), in the same API, at the origin its consent
+    // page is served from.
+    if identity.oauth().is_some()
+        && let Some(api) = passkey_api
+        && serving(&out.apis[api].name)
+    {
+        for step in jadpo_std::oauth::OAuthStep::ALL {
+            let segments = step.segments();
+            out.routes.push(RoutePlan {
+                key: format!("route {} {}", step.method().word(), step.path()),
+                method: step.method(),
+                segments: segments.into_iter().map(Segment::Fixed).collect(),
+                api: api as u32,
+                input: None,
+                output: None,
+                status: step.status(),
+                deadline_ms: jadpo_std::http::DEFAULT_DEADLINE_MS,
+                run: Run::OAuth(step),
+                settle: None,
+                stream: false,
+                sends: None,
+                links: false,
+                immutable: false,
+                cache: None,
+                keys: None,
+                args: Vec::new(),
+                authentication: step.authentication(),
+                caller: None,
+                confirm: false,
+                bot_check: false,
+                rate_limit: None,
+                file: "generated".to_string(),
+                line: 0,
+            });
+        }
+    }
     // Each grant's three routes the runtime answers (area 11,
     // "Connecting"; chunk K12), in the same API, at the origin the provider
     // sends the person back to.

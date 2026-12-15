@@ -182,6 +182,14 @@ pub(crate) const TOKENS: &str = "SELECT \"id\", \"started_at\", \"ends_at\", \"s
 pub(crate) const REVOKE_TOKEN: &str =
     "DELETE FROM \"jadpo_sessions\" WHERE \"id\" = $1 AND \"csrf_verifier\" IS NULL";
 
+/// [`TOKENS`] where the app acts as an OAuth provider: never a client's
+/// access token (area 8, "Acting as an OAuth provider").
+pub(crate) const TOKENS_NO_CLIENT: &str = "SELECT \"id\", \"started_at\", \"ends_at\", \"scopes\" FROM \"jadpo_sessions\" WHERE \"principal_id\" = $1 AND \"csrf_verifier\" IS NULL AND \"client_id\" IS NULL AND \"ends_at\" > $2 ORDER BY \"started_at\", \"id\"";
+
+/// [`REVOKE_TOKEN`] where the app acts as an OAuth provider: never a
+/// client's access token.
+pub(crate) const REVOKE_TOKEN_NO_CLIENT: &str = "DELETE FROM \"jadpo_sessions\" WHERE \"id\" = $1 AND \"csrf_verifier\" IS NULL AND \"client_id\" IS NULL";
+
 /// A user's browser sessions that haven't ended, oldest first (chunk
 /// 10.13).
 pub(crate) const BROWSER_SESSIONS: &str = "SELECT \"id\", \"started_at\", \"ends_at\", \"scopes\" FROM \"jadpo_sessions\" WHERE \"principal_id\" = $1 AND \"csrf_verifier\" IS NOT NULL AND \"ends_at\" > $2 ORDER BY \"started_at\", \"id\"";
@@ -437,6 +445,23 @@ pub(crate) async fn authenticate(
             ctx,
             request,
             AuthenticationMethod::ApiToken,
+            secret,
+            signed,
+        )
+        .await;
+    }
+    // An OAuth client's access token, which only an API that takes
+    // `oauth_token` accepts (area 8, "Acting as an OAuth provider").
+    if let Some(rest) = credential.strip_prefix(jadpo_std::oauth::ACCESS_TOKEN_PREFIX)
+        && identity.oauth.is_some()
+        && accepts(AuthenticationMethod::OauthToken)
+        && let Some((secret, signed)) = secret_and_signed(rest)
+    {
+        return user_credential(
+            &signing,
+            ctx,
+            request,
+            AuthenticationMethod::OauthToken,
             secret,
             signed,
         )
@@ -710,10 +735,11 @@ async fn user_credential(
     let writes = route.method != jadpo_std::HttpMethod::Get;
     // What is kept of the credential as issued: an API token's verifier
     // is of its whole text, prefix and all.
+    let prefix = bearer_prefix(method);
     let kept = if cookie {
         verifier(secret)
     } else {
-        verifier(&format!("{API_TOKEN_PREFIX}{secret}"))
+        verifier(&format!("{prefix}{secret}"))
     };
     let now = ctx.now();
     let claims = signed
@@ -814,7 +840,7 @@ async fn user_credential(
             // subject kept as JSON, isn't given, so each request reads the
             // record instead (chunk N1b).
             admitted.reissued = if !cookie {
-                Some(Reissued::Token(format!("{API_TOKEN_PREFIX}{value}")))
+                Some(Reissued::Token(format!("{prefix}{value}")))
             } else if value.len() <= LONGEST_COOKIE_VALUE {
                 Some(Reissued::Cookie {
                     value,
@@ -826,6 +852,15 @@ async fn user_credential(
         }
     }
     Ok(admitted)
+}
+
+/// What a user's bearer credential of `method` starts with: an API
+/// token's `jadpo_token_`, or an OAuth access token's `jadpo_oauth_`.
+fn bearer_prefix(method: AuthenticationMethod) -> &'static str {
+    match method {
+        AuthenticationMethod::OauthToken => jadpo_std::oauth::ACCESS_TOKEN_PREFIX,
+        _ => API_TOKEN_PREFIX,
+    }
 }
 
 /// A service signing in with a token `POST /auth/exchange` gave: by its
@@ -1385,7 +1420,14 @@ pub async fn issued(
     let params = vec![holder, SqlValue::Timestamp(ctx.now().saturating_mul(1000))];
     let (statement, gated) = match held {
         Held::Keys => (KEYS, plan.and_then(|plan| plan.gated.keys.as_ref())),
-        Held::Tokens => (TOKENS, plan.and_then(|plan| plan.gated.tokens.as_ref())),
+        Held::Tokens => (
+            if plan.is_some_and(|plan| plan.oauth.is_some()) {
+                TOKENS_NO_CLIENT
+            } else {
+                TOKENS
+            },
+            plan.and_then(|plan| plan.gated.tokens.as_ref()),
+        ),
         Held::Sessions => (
             BROWSER_SESSIONS,
             plan.and_then(|plan| plan.gated.browser_sessions.as_ref()),
@@ -1519,7 +1561,11 @@ pub async fn revoke(
             plan.and_then(|plan| plan.gated.revoke_key.as_ref()),
         ),
         Held::Tokens => (
-            REVOKE_TOKEN,
+            if plan.is_some_and(|plan| plan.oauth.is_some()) {
+                REVOKE_TOKEN_NO_CLIENT
+            } else {
+                REVOKE_TOKEN
+            },
             plan.and_then(|plan| plan.gated.revoke_token.as_ref()),
         ),
         Held::Sessions => (
@@ -2111,6 +2157,7 @@ mod tests {
             privacy: None,
             providers: None,
             grants: None,
+            oauth: None,
         }
     }
 
