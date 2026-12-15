@@ -406,17 +406,18 @@ pub const UPDATE_STATE: &str = "WITH \"c\" AS (UPDATE \"jadpo_flags\" SET \"valu
 pub const DELETE_STATE: &str = "WITH \"c\" AS (DELETE FROM \"jadpo_flags\" WHERE \"flag\" = $1 AND \"set_at\" = $6 RETURNING \"flag\") INSERT INTO \"jadpo_flag_changes\" (\"id\", \"made_at\", \"flag\", \"action\", \"was\", \"now\", \"operator\", \"role\") SELECT $3, $2, \"c\".\"flag\", $4, $7, NULL, $5, session_user FROM \"c\" RETURNING \"role\"";
 
 /// [`INSERT_STATE`], [`UPDATE_STATE`] and [`DELETE_STATE`] on a store
-/// that runs no write inside a `WITH` (D1; chunk Q20d), each with the
-/// same parameters, giving back the flag when it changed, and followed in
-/// the same transaction by its log row, [`LOG_CHANGE`].
-pub const INSERT_ALONE: &str = "INSERT INTO \"jadpo_flags\" (\"flag\", \"value\", \"users\", \"shares\", \"set_at\", \"tenants\") VALUES ($1, $2, $3, $4, $5, $10) ON CONFLICT (\"flag\") DO NOTHING RETURNING \"flag\"";
+/// that runs no write inside a `WITH` (D1; chunk Q20d), each giving back
+/// the flag when it changed, and followed in the same transaction by its
+/// log row, [`LOG_CHANGE`]. Flag `$1` set to value `$2`, users `$3`,
+/// shares `$4` and tenants `$6` at `$5`, unless it is set already.
+pub const INSERT_ALONE: &str = "INSERT INTO \"jadpo_flags\" (\"flag\", \"value\", \"users\", \"shares\", \"set_at\", \"tenants\") VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (\"flag\") DO NOTHING RETURNING \"flag\"";
 
-pub const UPDATE_ALONE: &str = "UPDATE \"jadpo_flags\" SET \"value\" = $2, \"users\" = $3, \"shares\" = $4, \"set_at\" = $5, \"tenants\" = $12 WHERE \"flag\" = $1 AND \"set_at\" = $10 RETURNING \"flag\"";
+/// [`INSERT_ALONE`]'s change to a flag set at `$7`, while it still is.
+pub const UPDATE_ALONE: &str = "UPDATE \"jadpo_flags\" SET \"value\" = $2, \"users\" = $3, \"shares\" = $4, \"set_at\" = $5, \"tenants\" = $6 WHERE \"flag\" = $1 AND \"set_at\" = $7 RETURNING \"flag\"";
 
-/// [`DELETE_STATE`]'s first six parameters alone: D1 takes as many
-/// parameters as a statement names.
+/// Flag `$1` reset, while it is still set at `$2`.
 pub const DELETE_ALONE: &str =
-    "DELETE FROM \"jadpo_flags\" WHERE \"flag\" = $1 AND \"set_at\" = $6 RETURNING \"flag\"";
+    "DELETE FROM \"jadpo_flags\" WHERE \"flag\" = $1 AND \"set_at\" = $2 RETURNING \"flag\"";
 
 /// A change's log row on D1: id `$1`, made at `$2` to flag `$3`, action
 /// `$4`, its state before `$5` and after `$6`, by `$7`. The role it was
@@ -522,62 +523,67 @@ pub async fn change(
     let logged = |kept: &Given| SqlValue::Json(kept.json().to_string());
     let micros = SqlValue::Timestamp(at.saturating_mul(1000));
     let made = micros.clone();
-    let (sql, alone, params, before, after): (_, _, Vec<SqlValue>, _, _) = match (was, now) {
-        (None, None) => return Ok(Changed::Moved),
-        (None, Some(now)) => (
-            INSERT_STATE,
-            INSERT_ALONE,
-            vec![
-                SqlValue::Text(flag.to_string()),
-                text(&now.value),
-                now.users_column(),
-                now.shares_column(),
-                micros,
-                SqlValue::Uuid(id),
-                SqlValue::Text(action.to_string()),
+    // Each statement's parameters, and which of them its D1 form takes.
+    let (sql, alone, taken, params, before, after): (_, _, &[usize], Vec<SqlValue>, _, _) =
+        match (was, now) {
+            (None, None) => return Ok(Changed::Moved),
+            (None, Some(now)) => (
+                INSERT_STATE,
+                INSERT_ALONE,
+                &[0, 1, 2, 3, 4, 9],
+                vec![
+                    SqlValue::Text(flag.to_string()),
+                    text(&now.value),
+                    now.users_column(),
+                    now.shares_column(),
+                    micros,
+                    SqlValue::Uuid(id),
+                    SqlValue::Text(action.to_string()),
+                    logged(now),
+                    SqlValue::Text(operator.to_string()),
+                    now.tenants_column(),
+                ],
+                SqlValue::Null(jadpo_std::SqlType::Json),
                 logged(now),
-                SqlValue::Text(operator.to_string()),
-                now.tenants_column(),
-            ],
-            SqlValue::Null(jadpo_std::SqlType::Json),
-            logged(now),
-        ),
-        (Some(was), Some(now)) => (
-            UPDATE_STATE,
-            UPDATE_ALONE,
-            vec![
-                SqlValue::Text(flag.to_string()),
-                text(&now.value),
-                now.users_column(),
-                now.shares_column(),
-                micros,
-                SqlValue::Uuid(id),
-                SqlValue::Text(action.to_string()),
+            ),
+            (Some(was), Some(now)) => (
+                UPDATE_STATE,
+                UPDATE_ALONE,
+                &[0, 1, 2, 3, 4, 11, 9],
+                vec![
+                    SqlValue::Text(flag.to_string()),
+                    text(&now.value),
+                    now.users_column(),
+                    now.shares_column(),
+                    micros,
+                    SqlValue::Uuid(id),
+                    SqlValue::Text(action.to_string()),
+                    logged(now),
+                    SqlValue::Text(operator.to_string()),
+                    SqlValue::Timestamp(was.set_at),
+                    logged(&was.kept),
+                    now.tenants_column(),
+                ],
+                logged(&was.kept),
                 logged(now),
-                SqlValue::Text(operator.to_string()),
-                SqlValue::Timestamp(was.set_at),
+            ),
+            (Some(was), None) => (
+                DELETE_STATE,
+                DELETE_ALONE,
+                &[0, 5],
+                vec![
+                    SqlValue::Text(flag.to_string()),
+                    micros,
+                    SqlValue::Uuid(id),
+                    SqlValue::Text(action.to_string()),
+                    SqlValue::Text(operator.to_string()),
+                    SqlValue::Timestamp(was.set_at),
+                    logged(&was.kept),
+                ],
                 logged(&was.kept),
-                now.tenants_column(),
-            ],
-            logged(&was.kept),
-            logged(now),
-        ),
-        (Some(was), None) => (
-            DELETE_STATE,
-            DELETE_ALONE,
-            vec![
-                SqlValue::Text(flag.to_string()),
-                micros,
-                SqlValue::Uuid(id),
-                SqlValue::Text(action.to_string()),
-                SqlValue::Text(operator.to_string()),
-                SqlValue::Timestamp(was.set_at),
-                logged(&was.kept),
-            ],
-            logged(&was.kept),
-            SqlValue::Null(jadpo_std::SqlType::Json),
-        ),
-    };
+                SqlValue::Null(jadpo_std::SqlType::Json),
+            ),
+        };
     let rows = if database.speaks_sqlite() {
         let log = vec![
             SqlValue::Uuid(id),
@@ -587,10 +593,7 @@ pub async fn change(
             after,
             SqlValue::Text(operator.to_string()),
         ];
-        let mut params = params;
-        if alone == DELETE_ALONE {
-            params.truncate(6);
-        }
+        let params: Vec<SqlValue> = taken.iter().map(|at| params[*at].clone()).collect();
         crate::apart::in_one(database, move |tx| {
             Box::pin(async move {
                 let Some(changed) = crate::apart::first(tx, alone, &params).await? else {

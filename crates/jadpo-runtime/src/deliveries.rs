@@ -278,11 +278,12 @@ pub const RETRY_WITH_RECORD: &str = "WITH \"d\" AS (UPDATE \"jadpo_deliveries\" 
 pub const ABANDON_WITH_RECORD: &str = "WITH \"d\" AS (UPDATE \"jadpo_deliveries\" SET \"status\" = $6, \"next_attempt_at\" = $8, \"attempts\" = CASE WHEN $9 THEN 0 ELSE \"attempts\" END, \"retried_at\" = CASE WHEN $9 THEN $2 ELSE \"retried_at\" END, \"held_ms\" = CASE WHEN $9 THEN NULL ELSE \"held_ms\" END WHERE \"id\" = $1 AND \"status\" = $5 RETURNING \"id\", \"subscriber\", \"outbox_id\"), \"r\" AS (UPDATE \"jadpo_step_records\" SET \"state\" = 'abandoned', \"taken_at\" = $2 WHERE \"id\" = $10 AND EXISTS (SELECT 1 FROM \"d\") RETURNING \"id\") INSERT INTO \"jadpo_operator_actions\" (\"id\", \"acted_at\", \"action\", \"kind\", \"item\", \"target\", \"event\", \"was\", \"operator\", \"role\") SELECT $3, $2, $7, 'delivery', \"d\".\"id\", \"d\".\"subscriber\", \"o\".\"event\", $5, $4, session_user FROM \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" RETURNING \"role\"";
 
 /// [`ACT_DELIVERY`]'s first half on a store that runs no write inside a
-/// `WITH` (D1; chunk Q20d), with its parameters: the delivery moved,
-/// giving back its subscriber. Its event is read first
+/// `WITH` (D1; chunk Q20d): delivery `$1` moved at `$2` from state `$3`
+/// to `$4`, due at `$5`, with a fresh budget when `$6`, giving back its
+/// subscriber. Its event is read first
 /// ([`DELIVERY_EVENT`]), and its log row written after it ([`LOG_ITEM`]),
 /// in the same transaction.
-pub const MOVE_DELIVERY: &str = "UPDATE \"jadpo_deliveries\" SET \"status\" = $6, \"next_attempt_at\" = $8, \"attempts\" = CASE WHEN $9 THEN 0 ELSE \"attempts\" END, \"retried_at\" = CASE WHEN $9 THEN $2 ELSE \"retried_at\" END, \"held_ms\" = CASE WHEN $9 THEN NULL ELSE \"held_ms\" END WHERE \"id\" = $1 AND \"status\" = $5 RETURNING \"subscriber\"";
+pub const MOVE_DELIVERY: &str = "UPDATE \"jadpo_deliveries\" SET \"status\" = $4, \"next_attempt_at\" = $5, \"attempts\" = CASE WHEN $6 THEN 0 ELSE \"attempts\" END, \"retried_at\" = CASE WHEN $6 THEN $2 ELSE \"retried_at\" END, \"held_ms\" = CASE WHEN $6 THEN NULL ELSE \"held_ms\" END WHERE \"id\" = $1 AND \"status\" = $3 RETURNING \"subscriber\"";
 
 /// The event delivery `$1` delivers, for its log row on D1.
 pub const DELIVERY_EVENT: &str = "SELECT \"o\".\"event\" FROM \"jadpo_deliveries\" AS \"d\" JOIN \"jadpo_outbox\" AS \"o\" ON \"o\".\"id\" = \"d\".\"outbox_id\" WHERE \"d\".\"id\" = $1";
@@ -293,9 +294,9 @@ pub const DELIVERY_EVENT: &str = "SELECT \"o\".\"event\" FROM \"jadpo_deliveries
 /// `$9`. The role it was logged as.
 pub const LOG_ITEM: &str = "INSERT INTO \"jadpo_operator_actions\" (\"id\", \"acted_at\", \"action\", \"kind\", \"item\", \"target\", \"event\", \"was\", \"operator\", \"role\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, session_user) RETURNING \"role\"";
 
-/// [`ACT_MESSAGE`]'s first half on D1 (chunk Q20d), with its parameters:
-/// the message moved, giving back its queue and event.
-pub const MOVE_MESSAGE: &str = "UPDATE \"jadpo_parked_messages\" SET \"status\" = $6, \"retried_at\" = CASE WHEN $6 = 'pending' THEN $2 ELSE \"retried_at\" END WHERE \"id\" = $1 AND \"status\" = $5 RETURNING \"queue\", \"event\"";
+/// [`ACT_MESSAGE`]'s first half on D1 (chunk Q20d): message `$1` moved
+/// at `$2` from state `$3` to `$4`, giving back its queue and event.
+pub const MOVE_MESSAGE: &str = "UPDATE \"jadpo_parked_messages\" SET \"status\" = $4, \"retried_at\" = CASE WHEN $4 = 'pending' THEN $2 ELSE \"retried_at\" END WHERE \"id\" = $1 AND \"status\" = $3 RETURNING \"queue\", \"event\"";
 
 /// [`CANCEL_REQUEST`]'s first half on D1 (chunk Q20d): the run asked for
 /// by hand `$1` withdrawn, giving back its schedule.
@@ -893,7 +894,12 @@ async fn act_apart(
             let Some(event) = first(tx, DELIVERY_EVENT, std::slice::from_ref(&id)).await? else {
                 return Ok(None);
             };
-            let Some(moved) = first(tx, MOVE_DELIVERY, &params).await? else {
+            // ACT_DELIVERY's id, time, states, due time and budget.
+            let moved_by: Vec<SqlValue> = [0, 1, 4, 5, 7, 8]
+                .iter()
+                .filter_map(|at| params.get(*at).cloned())
+                .collect();
+            let Some(moved) = first(tx, MOVE_DELIVERY, &moved_by).await? else {
                 return Ok(None);
             };
             if let Some(change) = record {
@@ -1001,8 +1007,6 @@ pub async fn act_on_message(
         let params = vec![
             SqlValue::Uuid(item.id),
             micros(now),
-            SqlValue::Null(SqlType::Uuid),
-            SqlValue::Null(SqlType::Text),
             SqlValue::Text(action.from_state().to_string()),
             SqlValue::Text(to.to_string()),
         ];

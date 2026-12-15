@@ -332,6 +332,7 @@ topics = [
   "children",
   "lifecycle",
   "stores",
+  "actions-on-d1",
   "structured-values",
   "storage-types",
   "indexes",

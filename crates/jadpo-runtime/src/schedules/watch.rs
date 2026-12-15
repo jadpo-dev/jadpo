@@ -800,11 +800,11 @@ fn metrics_of(rows: &[crate::Row]) -> Metrics {
 fn median_ms(micros: &mut [i64]) -> Option<i64> {
     micros.sort_unstable();
     let n = micros.len();
-    let middle = |i: usize| micros.get(i).map(|m| *m as f64);
+    let at = |i: usize| micros.get(i).map(|m| *m as f64);
     let median = if n % 2 == 1 {
-        middle(n / 2)?
+        at(n / 2)?
     } else {
-        (middle(n.checked_sub(2)? / 2)? + middle(n / 2)?) / 2.0
+        (at(n.checked_sub(2)? / 2)? + at(n / 2)?) / 2.0
     };
     Some(whole_ms(median))
 }

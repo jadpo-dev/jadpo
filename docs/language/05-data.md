@@ -365,7 +365,8 @@ from `JADPO_HYPERDRIVE_<variable>`
 
 Not built yet: checking a configuration's caching on a real deploy.
 
-### Actions on D1
+## Actions on D1
+<!-- topic: actions-on-d1 -->
 
 D1 is Cloudflare's SQLite database. A connection with `driver: Driver.d1`
 keeps a store's records in one, and takes no other key:

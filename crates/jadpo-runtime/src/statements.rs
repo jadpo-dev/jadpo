@@ -1204,6 +1204,12 @@ mod on_d1 {
             assert!(listed(name), "{name} isn't listed");
         }
         for (name, sql) in &all {
+            // D1 takes exactly as many parameters as the highest a statement
+            // names, and PostgreSQL can't type one it never uses.
+            let used = numbered(sql);
+            if let Some(gap) = (1..=used.len()).find(|n| !used.contains(n)) {
+                refused.push(format!("{name} never uses ${gap}"));
+            }
             let postgres_only = POSTGRES_ONLY.iter().any(|(only, _)| only == name);
             match jadpo_std::sqlite::translate(sql, &tables) {
                 Ok(statement) => {
@@ -1221,5 +1227,24 @@ mod on_d1 {
             }
         }
         assert!(refused.is_empty(), "{refused:#?}");
+    }
+
+    /// The parameters `$1`, `$2`, … a statement names.
+    fn numbered(sql: &str) -> std::collections::BTreeSet<usize> {
+        let bytes = sql.as_bytes();
+        let mut found = std::collections::BTreeSet::new();
+        for (at, byte) in bytes.iter().enumerate() {
+            if *byte != b'$' {
+                continue;
+            }
+            let digits: String = sql[at + 1..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            if let Ok(n) = digits.parse() {
+                found.insert(n);
+            }
+        }
+        found
     }
 }
