@@ -63,8 +63,10 @@ pub fn kind_of(kind: &ItemKind) -> Option<Kind> {
         ItemKind::Test => Kind::Test,
         // Packages, resources and provider mappings come with area 11, the
         // setting blocks with areas 10, 11 and 14.
-        // A metric is carried by the plan by name (chunk O1).
+        // A metric is carried by the plan by name (chunk O1), and a tools
+        // declaration by its actions' (chunk V9).
         ItemKind::Package
+        | ItemKind::Tools
         | ItemKind::Resource
         | ItemKind::Provide
         | ItemKind::Metric

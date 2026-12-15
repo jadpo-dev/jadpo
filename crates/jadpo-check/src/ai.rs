@@ -748,6 +748,48 @@ pub fn schema(
     Some((root.to_document(), object))
 }
 
+/// The JSON Schema of an object whose properties are `params`, each by
+/// its name and type, required unless it may be left out: what a tool's
+/// `inputSchema` is (area 7, "Actions as tools for agents"). Each object's
+/// and enum's schema is a definition under `$defs`, as [`schema`] writes
+/// them, and the object takes no other property.
+pub fn object_schema(
+    graph: &Graph,
+    locales: Option<&jadpo_std::LocalePlan>,
+    params: &[(String, TypeRef, bool)],
+) -> Value {
+    let wire = crate::routes::wire::Wire { graph, locales };
+    let mut refs: BTreeSet<Key> = BTreeSet::new();
+    let mut root = Value::object();
+    root.set("type", "object");
+    let mut properties = Value::object();
+    let mut required = Vec::new();
+    for (name, ty, needed) in params {
+        properties.set(name, wire.schema(ty, &mut refs));
+        if *needed {
+            required.push(Value::from(name.as_str()));
+        }
+    }
+    root.set("properties", properties);
+    if !required.is_empty() {
+        root.set("required", Value::Array(required));
+    }
+    root.set("additionalProperties", false);
+    let mut defs = Value::object();
+    let mut done: BTreeSet<Key> = BTreeSet::new();
+    while let Some(key) = refs.iter().find(|key| !done.contains(*key)).cloned() {
+        done.insert(key.clone());
+        let mut schema = crate::routes::openapi::component_schema(&wire, &key, &mut refs);
+        described(graph, &key, &mut schema);
+        defs.set(&wire.name(&key), schema);
+    }
+    if !done.is_empty() {
+        root.set("$defs", defs);
+    }
+    without_openapi_words(&mut root);
+    root
+}
+
 /// Each field's `///` description on its property, where the field's own
 /// schema says nothing of its own.
 fn described(graph: &Graph, key: &Key, schema: &mut Value) {

@@ -41,9 +41,9 @@ use std::rc::Rc;
 
 use jadpo_std::http::IdentityPlan;
 use jadpo_std::oauth::{
-    ACCESS_TOKEN_MS, ACCESS_TOKEN_PREFIX, CLIENT_SECRET_PREFIX, ISSUED_CLIENT, OAUTH_REDIRECT,
-    OAUTH_REQUEST, OAUTH_REQUESTED_SCOPE, OAuthProviderPlan, OAuthStep, OPENID, REFRESH_TOKEN_MS,
-    REFRESH_TOKEN_PREFIX, REGISTERED_CLIENT, REQUEST_MS,
+    ACCESS_TOKEN_MS, ACCESS_TOKEN_PREFIX, CLIENT_SECRET_PREFIX, ISSUED_CLIENT, MCP_TOKEN_PREFIX,
+    OAUTH_REDIRECT, OAUTH_REQUEST, OAUTH_REQUESTED_SCOPE, OAuthProviderPlan, OAuthStep, OPENID,
+    REFRESH_TOKEN_MS, REFRESH_TOKEN_PREFIX, REGISTERED_CLIENT, REQUEST_MS,
 };
 use jadpo_std::read::SqlType;
 use jadpo_value::Value;
@@ -124,7 +124,7 @@ pub(crate) const SWEEP: &str = "DELETE FROM \"jadpo_oauth_requests\" WHERE \"exp
 /// Keeps a request under way: `$1` to `$9` its `id`, client, redirect URI,
 /// scope-tokens, `state`, PKCE challenge, `nonce`, binding cookie's
 /// verifier and when it expires.
-pub(crate) const PUT: &str = "INSERT INTO \"jadpo_oauth_requests\" (\"id\", \"client_id\", \"redirect_uri\", \"scopes\", \"state\", \"code_challenge\", \"nonce\", \"binding\", \"expires_at\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+pub(crate) const PUT: &str = "INSERT INTO \"jadpo_oauth_requests\" (\"id\", \"client_id\", \"redirect_uri\", \"scopes\", \"state\", \"code_challenge\", \"nonce\", \"binding\", \"expires_at\", \"resource\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)";
 
 /// A request not yet decided, by `$1` its `id`: its client, redirect URI,
 /// scope-tokens, `state`, binding cookie's verifier and when it expires.
@@ -140,7 +140,7 @@ pub(crate) const DENY: &str =
     "DELETE FROM \"jadpo_oauth_requests\" WHERE \"id\" = $1 AND \"code\" IS NULL";
 
 /// Takes an approved request once, by `$1` its code's verifier.
-pub(crate) const TAKE: &str = "DELETE FROM \"jadpo_oauth_requests\" WHERE \"code\" = $1 RETURNING \"client_id\", \"redirect_uri\", \"scopes\", \"code_challenge\", \"nonce\", \"user_id\", \"sign_in_method\", \"strength\", \"auth_time\", \"expires_at\"";
+pub(crate) const TAKE: &str = "DELETE FROM \"jadpo_oauth_requests\" WHERE \"code\" = $1 RETURNING \"client_id\", \"redirect_uri\", \"scopes\", \"code_challenge\", \"nonce\", \"user_id\", \"sign_in_method\", \"strength\", \"auth_time\", \"expires_at\", \"resource\"";
 
 /// The person's browser session the consent page came with: `$1` the
 /// session, `$2` the person, `$3` the time now. When it started and how.
@@ -149,19 +149,19 @@ pub(crate) const CONSENTING: &str = "SELECT \"started_at\", \"sign_in_method\", 
 /// Keeps an access token: `$1` to `$9` its `id`, person, verifier, when
 /// it starts and ends, how the person's session started, its
 /// scope-tokens and its client.
-pub(crate) const ISSUE: &str = "INSERT INTO \"jadpo_sessions\" (\"id\", \"principal_id\", \"verifier\", \"csrf_verifier\", \"started_at\", \"ends_at\", \"sign_in_method\", \"strength\", \"scopes\", \"client_id\") VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9)";
+pub(crate) const ISSUE: &str = "INSERT INTO \"jadpo_sessions\" (\"id\", \"principal_id\", \"verifier\", \"csrf_verifier\", \"started_at\", \"ends_at\", \"sign_in_method\", \"strength\", \"scopes\", \"client_id\", \"resource\") VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9, $10)";
 
 /// Keeps a refresh token: `$1` to `$11` its `id`, the approval it
 /// continues, its client, person, verifier and scope-tokens, how the
 /// person's session started, the access token issued with it, and when it
 /// starts and ends.
-pub(crate) const PUT_REFRESH: &str = "INSERT INTO \"jadpo_oauth_refresh_tokens\" (\"id\", \"grant_id\", \"client_id\", \"principal_id\", \"verifier\", \"scopes\", \"sign_in_method\", \"strength\", \"access_id\", \"started_at\", \"ends_at\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)";
+pub(crate) const PUT_REFRESH: &str = "INSERT INTO \"jadpo_oauth_refresh_tokens\" (\"id\", \"grant_id\", \"client_id\", \"principal_id\", \"verifier\", \"scopes\", \"sign_in_method\", \"strength\", \"access_id\", \"started_at\", \"ends_at\", \"resource\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)";
 
 /// Uses a refresh token once, by `$1` its verifier, for `$2` its own
 /// client, at `$3` the time now, when it is neither used nor ended: the
 /// approval it continues, its person, scope-tokens and how their session
 /// started.
-pub(crate) const USE_REFRESH: &str = "UPDATE \"jadpo_oauth_refresh_tokens\" SET \"replaced_at\" = $3 WHERE \"verifier\" = $1 AND \"client_id\" = $2 AND \"replaced_at\" IS NULL AND \"ends_at\" > $3 RETURNING \"grant_id\", \"principal_id\", \"scopes\", \"sign_in_method\", \"strength\"";
+pub(crate) const USE_REFRESH: &str = "UPDATE \"jadpo_oauth_refresh_tokens\" SET \"replaced_at\" = $3 WHERE \"verifier\" = $1 AND \"client_id\" = $2 AND \"replaced_at\" IS NULL AND \"ends_at\" > $3 RETURNING \"grant_id\", \"principal_id\", \"scopes\", \"sign_in_method\", \"strength\", \"resource\"";
 
 /// A refresh token used already, by `$1` its verifier: the approval it
 /// continued.
@@ -229,6 +229,7 @@ pub(crate) async fn answer(
         OAuthStep::Revoke => site.revoke(ctx, request).await,
         OAuthStep::Jwks => site.jwks(ctx, request_id).await,
         OAuthStep::OpenIdConfiguration | OAuthStep::ServerMetadata => site.metadata(),
+        OAuthStep::Register => site.register(ctx, request).await,
     };
     if !response
         .headers
@@ -252,6 +253,10 @@ struct Site<'a> {
     /// The browser session's origin, where the consent page is.
     origin: String,
     cookie: String,
+    /// Each MCP endpoint's address, which a token may be asked for with
+    /// `resource` (RFC 8707): none when the app serves no tools, which
+    /// leaves registration out too.
+    resources: Vec<String>,
 }
 
 impl<'a> Site<'a> {
@@ -259,13 +264,31 @@ impl<'a> Site<'a> {
         let plan = app.table.identity.as_ref()?;
         let oauth = plan.oauth.as_ref()?;
         let started = ctx.started();
+        let issuer = started.auth().oauth_issuer()?.to_string();
+        let resources = app
+            .table
+            .mcp
+            .iter()
+            .map(|mcp| super::mcp::resource(&issuer, mcp))
+            .collect();
         Some(Site {
             plan,
             oauth,
-            issuer: started.auth().oauth_issuer()?.to_string(),
+            issuer,
             origin: started.auth().origin()?.to_string(),
             cookie: binding_cookie(plan)?,
+            resources,
         })
+    }
+
+    /// The MCP endpoint `resource` names, when it names one; `Err` when
+    /// it names something else.
+    fn resource(&self, resource: Option<String>) -> Result<Option<String>, ()> {
+        match resource {
+            None => Ok(None),
+            Some(given) if self.resources.contains(&given) => Ok(Some(given)),
+            Some(_) => Err(()),
+        }
     }
 
     /// Where the endpoints are served: the issuer's origin.
@@ -341,6 +364,11 @@ impl<'a> Site<'a> {
         else {
             return back("invalid_scope");
         };
+        // A token for an MCP endpoint is asked for by its address (RFC
+        // 8707), and serves nowhere else.
+        let Ok(resource) = self.resource(one("resource")) else {
+            return back("invalid_target");
+        };
         let (Some(binding), Some(id)) = (new_token(ctx), ctx.new_id()) else {
             return back("server_error");
         };
@@ -368,6 +396,7 @@ impl<'a> Site<'a> {
                             text(nonce),
                             SqlValue::Text(verifier(&binding)),
                             micros(now.saturating_add(REQUEST_MS)),
+                            text(resource),
                         ],
                     )
                     .await
@@ -556,11 +585,18 @@ impl<'a> Site<'a> {
                 strength,
                 SqlValue::Timestamp(auth_time),
                 SqlValue::Timestamp(expires),
+                resource,
             ],
         ) = rows.first().map(Vec::as_slice)
         else {
             return Err(TokenRefusal::Grant);
         };
+        let resource = kept_resource(resource);
+        // The token is for the endpoint the request named, if any; a
+        // token request naming another is refused (RFC 8707 §2.2).
+        if one("resource").is_some_and(|given| Some(&given) != resource.as_ref()) {
+            return Err(TokenRefusal::Target);
+        }
         let now = ctx.now();
         let proved = jadpo_value::encoding::to_base64url(&jadpo_value::hash::sha256(
             code_verifier.as_bytes(),
@@ -584,6 +620,7 @@ impl<'a> Site<'a> {
             method: method.clone(),
             strength: strength.clone(),
             granted: asked.clone(),
+            resource,
         };
         let database = ctx
             .host()
@@ -672,6 +709,7 @@ impl<'a> Site<'a> {
                 SqlValue::Text(scopes),
                 method,
                 strength,
+                resource,
             ],
         ) = row.as_deref()
         else {
@@ -679,6 +717,12 @@ impl<'a> Site<'a> {
             self.replayed(ctx, &kept).await?;
             return Err(TokenRefusal::Grant);
         };
+        // A refresh gives the next token for the same endpoint.
+        let resource = kept_resource(resource);
+        if one("resource").is_some_and(|given| Some(&given) != resource.as_ref()) {
+            let _ = transaction.rollback().await;
+            return Err(TokenRefusal::Target);
+        }
         let granted = super::identity::scope_tokens(scopes);
         // Fewer scopes may be asked for, never another (RFC 6749 §6).
         let asked = match one("scope") {
@@ -703,6 +747,7 @@ impl<'a> Site<'a> {
             method: method.clone(),
             strength: strength.clone(),
             granted,
+            resource,
         };
         let issued = issuing.issue(ctx, transaction.as_mut(), &asked).await;
         let (access, refresh) = finish(ctx, &self.plan.store, transaction, issued).await?;
@@ -758,7 +803,7 @@ impl<'a> Site<'a> {
             .database(&self.plan.store)
             .ok_or(TokenRefusal::Unavailable)?;
         let another = || Err(TokenRefusal::OtherClient);
-        if token.starts_with(ACCESS_TOKEN_PREFIX) {
+        if token.starts_with(ACCESS_TOKEN_PREFIX) || token.starts_with(MCP_TOKEN_PREFIX) {
             let whole = token.split('.').next().unwrap_or_default();
             let kept = SqlValue::Text(verifier(whole));
             let rows = database
@@ -897,6 +942,57 @@ impl<'a> Site<'a> {
         json(body, "public, max-age=300")
     }
 
+    /// `POST /oauth/register` (RFC 7591), served while the app serves
+    /// tools (area 8, "Clients that register themselves"): a public
+    /// client, with no secret, since one a client gave itself would prove
+    /// nothing. Its redirect URIs are held to what `OAuthClient.register`
+    /// allows; it is named by `client_name`, else its first redirect
+    /// URI's host.
+    async fn register(&self, ctx: &mut Ctx<'_>, request: &Request) -> Response {
+        if self.resources.is_empty() {
+            return registration_refused("invalid_client_metadata", "Registration isn't served.");
+        }
+        let metadata = match registration(request) {
+            Ok(metadata) => metadata,
+            Err((error, why)) => return registration_refused(error, why),
+        };
+        let Some(id) = ctx.new_id() else {
+            return TokenRefusal::Server.response();
+        };
+        let now = ctx.now();
+        let params = [
+            SqlValue::Uuid(id),
+            SqlValue::Text(metadata.name.clone()),
+            SqlValue::Text(metadata.redirect_uris.join(" ")),
+            SqlValue::Null(SqlType::Text),
+            micros(now),
+        ];
+        let Some(database) = ctx.host().database(&self.plan.store) else {
+            return TokenRefusal::Unavailable.response();
+        };
+        if database.query_once(REGISTER, &params).await.is_err() {
+            return TokenRefusal::Unavailable.response();
+        }
+        let body = serde_json::json!({
+            "client_id": format_uuid(&id),
+            "client_id_issued_at": now / 1000,
+            "client_name": metadata.name,
+            "redirect_uris": metadata.redirect_uris,
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        });
+        Response {
+            status: OAuthStep::Register.code(),
+            headers: vec![
+                ("content-type".to_string(), "application/json".to_string()),
+                ("cache-control".to_string(), "no-store".to_string()),
+            ],
+            body: body.to_string().into_bytes(),
+            ..Response::default()
+        }
+    }
+
     /// The OpenID Connect discovery document, which is also the OAuth
     /// authorization server's metadata.
     fn metadata(&self) -> Response {
@@ -919,6 +1015,14 @@ impl<'a> Site<'a> {
             ("jwks_uri", OAuthStep::Jwks),
         ] {
             put(name, format!("{base}{}", step.path()).into());
+        }
+        // A client registers itself while the app serves tools (area 8,
+        // "Clients that register themselves").
+        if !self.resources.is_empty() {
+            put(
+                "registration_endpoint",
+                format!("{base}{}", OAuthStep::Register.path()).into(),
+            );
         }
         let mut scopes = vec![OPENID];
         scopes.extend(self.oauth.scopes.iter().map(|scope| scope.token.as_str()));
@@ -950,6 +1054,113 @@ impl<'a> Site<'a> {
             serde_json::Value::Object(document).to_string(),
             "public, max-age=300",
         )
+    }
+}
+
+/// What a client registering itself is kept with.
+struct Registration {
+    name: String,
+    redirect_uris: Vec<String>,
+}
+
+/// A registration request's metadata (RFC 7591 §2), or the error and why:
+/// its redirect URIs, each allowed and kept once; its name; and nothing
+/// a public client of the code grant can't be. Other metadata is ignored.
+fn registration(request: &Request) -> Result<Registration, (&'static str, &'static str)> {
+    let invalid = |why| ("invalid_client_metadata", why);
+    if request.body.len() > TOKEN_BODY_BYTES {
+        return Err(invalid("The request is too large."));
+    }
+    let Ok(serde_json::Value::Object(metadata)) =
+        serde_json::from_slice::<serde_json::Value>(&request.body)
+    else {
+        return Err(invalid("The metadata must be a JSON object."));
+    };
+    let words = |name: &str, allowed: &[&str]| -> Result<(), (&'static str, &'static str)> {
+        match metadata.get(name) {
+            None => Ok(()),
+            Some(serde_json::Value::Array(given))
+                if given
+                    .iter()
+                    .all(|word| word.as_str().is_some_and(|word| allowed.contains(&word))) =>
+            {
+                Ok(())
+            }
+            Some(_) => Err(invalid(
+                "Only the authorization_code and refresh_token grants and the code response type are taken.",
+            )),
+        }
+    };
+    words("grant_types", &["authorization_code", "refresh_token"])?;
+    words("response_types", &["code"])?;
+    match metadata.get("token_endpoint_auth_method") {
+        None => {}
+        Some(serde_json::Value::String(method)) if method == "none" => {}
+        Some(_) => {
+            return Err(invalid(
+                "A client registering itself is public: its token_endpoint_auth_method is none.",
+            ));
+        }
+    }
+    let bad_uri = (
+        "invalid_redirect_uri",
+        "Each redirect URI must be https, or http on a loopback address, with no fragment.",
+    );
+    let Some(serde_json::Value::Array(given)) = metadata.get("redirect_uris") else {
+        return Err(bad_uri);
+    };
+    let mut redirect_uris: Vec<String> = Vec::new();
+    for uri in given {
+        let Some(uri) = uri.as_str() else {
+            return Err(bad_uri);
+        };
+        if uri.len() > LONGEST_VALUE || !jadpo_std::oauth::redirect_allowed(uri) {
+            return Err(bad_uri);
+        }
+        if !redirect_uris.iter().any(|held| held == uri) {
+            redirect_uris.push(uri.to_string());
+        }
+    }
+    let Some(first) = redirect_uris.first() else {
+        return Err(bad_uri);
+    };
+    let name = match metadata.get("client_name") {
+        None => host_of(first),
+        Some(serde_json::Value::String(name)) => name.trim().to_string(),
+        Some(_) => return Err(invalid("client_name must be text.")),
+    };
+    if name.is_empty() || name.chars().any(char::is_control) || name.chars().count() > 200 {
+        return Err(invalid(
+            "client_name must be 1 to 200 characters, with no control characters.",
+        ));
+    }
+    Ok(Registration {
+        name,
+        redirect_uris,
+    })
+}
+
+/// A redirect URI's host, which names a client that gave no name.
+fn host_of(uri: &str) -> String {
+    let rest = uri.split_once("://").map_or(uri, |(_, rest)| rest);
+    let authority = rest.split(['/', '?']).next().unwrap_or_default();
+    match authority.strip_prefix('[') {
+        Some(inner) => inner.split(']').next().unwrap_or_default().to_string(),
+        None => authority.split(':').next().unwrap_or_default().to_string(),
+    }
+}
+
+/// A registration refused, as RFC 7591 §3.2.2 says it.
+fn registration_refused(error: &str, why: &str) -> Response {
+    let body = serde_json::json!({ "error": error, "error_description": why });
+    Response {
+        status: 400,
+        headers: vec![
+            ("content-type".to_string(), "application/json".to_string()),
+            ("cache-control".to_string(), "no-store".to_string()),
+        ],
+        body: body.to_string().into_bytes(),
+        ..Response::default()
     }
 }
 
@@ -986,6 +1197,10 @@ struct Issuing {
     /// Every scope-token the person approved, `openid` among them when
     /// asked for: what each refresh token keeps.
     granted: Vec<String>,
+    /// The MCP endpoint the tokens are for, when they were asked for one
+    /// (area 7, "Actions as tools for agents"): its access token is then
+    /// `jadpo_mcp_`, which only the endpoint accepts.
+    resource: Option<String>,
 }
 
 impl Issuing {
@@ -1003,7 +1218,14 @@ impl Issuing {
         else {
             return Err(TokenRefusal::Server);
         };
-        let access = format!("{ACCESS_TOKEN_PREFIX}{access}");
+        let access = match self.resource {
+            Some(_) => format!("{MCP_TOKEN_PREFIX}{access}"),
+            None => format!("{ACCESS_TOKEN_PREFIX}{access}"),
+        };
+        let resource = self
+            .resource
+            .clone()
+            .map_or(SqlValue::Null(SqlType::Text), SqlValue::Text);
         let refresh = format!("{REFRESH_TOKEN_PREFIX}{refresh}");
         let now = ctx.now();
         let narrowed: Vec<&str> = asked
@@ -1024,6 +1246,7 @@ impl Issuing {
                     self.strength.clone(),
                     SqlValue::Text(narrowed.join(" ")),
                     SqlValue::Uuid(self.client),
+                    resource.clone(),
                 ],
             ),
             (
@@ -1040,6 +1263,7 @@ impl Issuing {
                     SqlValue::Uuid(access_id),
                     micros(now),
                     micros(now.saturating_add(REFRESH_TOKEN_MS)),
+                    resource,
                 ],
             ),
         ];
@@ -1102,6 +1326,14 @@ async fn end_grant(database: &dyn crate::Database, grant: [u8; 16]) -> Result<()
         .commit()
         .await
         .map_err(|_| TokenRefusal::Unavailable)
+}
+
+/// The endpoint a request or refresh token's row keeps.
+fn kept_resource(value: &SqlValue) -> Option<String> {
+    match value {
+        SqlValue::Text(resource) => Some(resource.clone()),
+        _ => None,
+    }
 }
 
 /// A token response's members up to the ID token, left open for it.
@@ -1215,6 +1447,9 @@ enum TokenRefusal {
     /// `unsupported_grant_type`: only `authorization_code` and
     /// `refresh_token` are taken.
     UnsupportedGrant,
+    /// `invalid_target`: a `resource` other than the one the token was
+    /// asked for (RFC 8707 §2.2).
+    Target,
     /// `temporarily_unavailable`, 503.
     Unavailable,
     /// `server_error`, 500.
@@ -1249,6 +1484,11 @@ impl TokenRefusal {
                 400,
                 "unsupported_grant_type",
                 "Only the authorization_code and refresh_token grants are taken.",
+            ),
+            TokenRefusal::Target => (
+                400,
+                "invalid_target",
+                "That resource isn't the one the person allowed.",
             ),
             TokenRefusal::Unavailable => (
                 503,

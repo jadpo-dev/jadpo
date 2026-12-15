@@ -641,6 +641,21 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     let documents = served::served(db, project);
     let flag_routes = served::flags_served(db, project);
     let reader_path = crate::privacy::privacy(db, project).reader_path();
+    let serves_tools = crate::tools::serves_tools(db, project);
+    let apis = api_table(db, project);
+    let mcp_paths: Vec<(String, Vec<Segment>, Vec<Segment>)> =
+        crate::tools::serving_apis(db, project)
+            .into_iter()
+            .filter_map(|api| {
+                let prefix = apis.get(&api)?.prefix.clone();
+                let endpoint = mcp_endpoint(&prefix);
+                let metadata = mcp_metadata(&prefix);
+                let fixed = |segments: Vec<String>| -> Vec<Segment> {
+                    segments.into_iter().map(Segment::Fixed).collect()
+                };
+                Some((api, fixed(endpoint), fixed(metadata)))
+            })
+            .collect();
     for (i, (group, route, span)) in routes.iter().enumerate() {
         let document = documents.iter().find(|served| {
             let segments: Vec<Segment> = served
@@ -893,11 +908,13 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         let oauth = crate::identity::identity(db, project)
             .oauth()
             .and_then(|_| {
-                jadpo_std::oauth::OAuthStep::ALL.into_iter().find(|step| {
-                    let segments: Vec<Segment> =
-                        step.segments().into_iter().map(Segment::Fixed).collect();
-                    route.method == step.method() && overlaps(&route.segments, &segments)
-                })
+                jadpo_std::oauth::OAuthStep::served(serves_tools)
+                    .into_iter()
+                    .find(|step| {
+                        let segments: Vec<Segment> =
+                            step.segments().into_iter().map(Segment::Fixed).collect();
+                        route.method == step.method() && overlaps(&route.segments, &segments)
+                    })
             });
         if let Some(step) = oauth {
             out.push(
@@ -906,7 +923,33 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     format!("`{}` is the runtime's {}", route.label(), step.label()),
                 )
                 .at(span.clone(), "answered by the runtime")
-                .reason("With `oauth_provider:` declared, the runtime answers `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/oauth/jwks` and the two documents under `/.well-known/` itself, so this route would never run.")
+                .reason("With `oauth_provider:` declared, the runtime answers `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/oauth/jwks` and the two documents under `/.well-known/` itself, and `/oauth/register` while the app serves tools, so this route would never run.")
+                .next(format!("Give `{}` in `{group}` another path", route.label())),
+            );
+            continue;
+        }
+        // The runtime answers each API's MCP endpoint and its metadata
+        // while the API serves tools (area 7, "Actions as tools for
+        // agents").
+        let mcp = mcp_paths.iter().find(|(_, endpoint, metadata)| {
+            overlaps(&route.segments, endpoint)
+                || (route.method == HttpMethod::Get && overlaps(&route.segments, metadata))
+        });
+        if let Some((api, endpoint, _)) = mcp {
+            let what = if overlaps(&route.segments, endpoint) {
+                "MCP endpoint"
+            } else {
+                "MCP endpoint's metadata"
+            };
+            out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_PATH_OVERLAP,
+                    format!("`{}` is API `{api}`'s {what}", route.label()),
+                )
+                .at(span.clone(), "answered by the runtime")
+                .reason(format!(
+                    "API `{api}` serves tools, so the runtime answers `<prefix>/mcp` and `/.well-known/oauth-protected-resource<prefix>/mcp` itself, and this route would never run."
+                ))
                 .next(format!("Give `{}` in `{group}` another path", route.label())),
             );
             continue;
@@ -1205,6 +1248,26 @@ pub fn signin_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
 
 /// Whether one request could match both paths, a fixed segment beating a
 /// placeholder.
+/// An API's MCP endpoint's segments: its prefix's, then `mcp` (area 7,
+/// "Actions as tools for agents").
+pub fn mcp_endpoint(prefix: &[String]) -> Vec<String> {
+    let mut out = prefix.to_vec();
+    out.push(jadpo_std::http::MCP_PATH.to_string());
+    out
+}
+
+/// Where an MCP endpoint's protected-resource metadata is (RFC 9728
+/// §3.1): `/.well-known/oauth-protected-resource`, then the endpoint's
+/// path.
+pub fn mcp_metadata(prefix: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = jadpo_std::http::PROTECTED_RESOURCE_PATH
+        .iter()
+        .map(|text| text.to_string())
+        .collect();
+    out.extend(mcp_endpoint(prefix));
+    out
+}
+
 fn overlaps(a: &[Segment], b: &[Segment]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|pair| match pair {

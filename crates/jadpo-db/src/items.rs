@@ -29,6 +29,9 @@ pub enum ItemKind {
     Package,
     Resource,
     Provide,
+    /// `tools Name { actions: [...] }`: the actions an API serves as MCP
+    /// tools (area 7, "Actions as tools for agents").
+    Tools,
     /// `metric name = Counter { }` in a domain's `monitoring.jadpo` (area
     /// 16, "Custom metrics").
     Metric,
@@ -64,6 +67,7 @@ impl ItemKind {
             ItemKind::Package => "package",
             ItemKind::Resource => "resource",
             ItemKind::Provide => "provider mapping",
+            ItemKind::Tools => "tools declaration",
             ItemKind::Metric => "metric",
             ItemKind::Singleton => "setting block",
         }
@@ -83,7 +87,11 @@ impl ItemKind {
     pub fn upper_camel(&self) -> bool {
         matches!(
             self,
-            ItemKind::Type(_) | ItemKind::Entity | ItemKind::Routes | ItemKind::Package
+            ItemKind::Type(_)
+                | ItemKind::Entity
+                | ItemKind::Routes
+                | ItemKind::Tools
+                | ItemKind::Package
         )
     }
 
@@ -463,6 +471,7 @@ fn lower(decl: &Decl, index: u32) -> Option<Item> {
             index,
         ),
         Decl::ProvideDecl(decl) => item(ItemKind::Provide, name_of(decl.name())?, false, index),
+        Decl::ToolsDecl(decl) => item(ItemKind::Tools, name_of(decl.name())?, false, index),
         Decl::MetricDecl(decl) => item(ItemKind::Metric, name_of(decl.name())?, false, index),
         Decl::SingletonDecl(decl) => {
             let keyword = decl.keyword()?.text().to_string();

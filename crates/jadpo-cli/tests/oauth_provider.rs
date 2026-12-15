@@ -33,14 +33,14 @@ use jadpo_runtime::http::{Request, Worker, serve_request};
 use jadpo_value::encoding::to_base64url;
 use serde_json::Value;
 
-const ANN: &str = "00000000-0000-4000-8000-0000000000a1";
-const SITE: &str = "https://item.example.test";
-const CALLBACK: &str = "http://127.0.0.1:8765/callback";
-const SESSION_KEY: &str = "a-session-signing-key-of-forty-characters";
-const FIELD_KEY: &str = "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8";
+pub(super) const ANN: &str = "00000000-0000-4000-8000-0000000000a1";
+pub(super) const SITE: &str = "https://item.example.test";
+pub(super) const CALLBACK: &str = "http://127.0.0.1:8765/callback";
+pub(super) const SESSION_KEY: &str = "a-session-signing-key-of-forty-characters";
+pub(super) const FIELD_KEY: &str = "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8";
 /// Ann's browser session's token and CSRF token, as her cookies hold them.
-const SESSION: &str = "5e55105e55105e55105e55105e55105e55105e55105e55105e55105e55105e55";
-const CSRF: &str = "c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0";
+pub(super) const SESSION: &str = "5e55105e55105e55105e55105e55105e55105e55105e55105e55105e55105e55";
+pub(super) const CSRF: &str = "c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0c5f0";
 
 /// What the copy adds to the golden todo, beside its own files.
 const ADDED: [(&str, &str); 11] = [
@@ -93,6 +93,12 @@ const ADDED: [(&str, &str); 11] = [
 /// The golden todo, copied whole into `name`'s folder with the provider
 /// added, migrated and checked.
 fn project(name: &str) -> PathBuf {
+    project_with(name, &[])
+}
+
+/// The golden todo with the provider, as [`project`] makes it, and
+/// `extra`'s files added too.
+pub(super) fn project_with(name: &str, extra: &[(&str, &str)]) -> PathBuf {
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/golden-todo");
     let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let root = target
@@ -134,7 +140,7 @@ fn project(name: &str) -> PathBuf {
         "        delete: [owner_id]\n",
         "        delete: [owner_id]\n        scopes: {\n            create: OAuthScope.todos_write\n            read: OAuthScope.todos_read\n            update: OAuthScope.todos_write\n            delete: OAuthScope.todos_write\n        }\n",
     );
-    for (path, text) in ADDED {
+    for (path, text) in ADDED.iter().chain(extra) {
         let path = root.join(path);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("folders");
         std::fs::write(path, text).expect("written");
@@ -160,7 +166,7 @@ fn project(name: &str) -> PathBuf {
 
 /// Copies the folder `from` into `to`, but for its TypeScript twin and
 /// what a run or an install keeps beside it.
-fn copied(from: &Path, to: &Path) {
+pub(super) fn copied(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("folders");
     for entry in std::fs::read_dir(from).expect("a folder") {
         let entry = entry.expect("an entry");
@@ -180,7 +186,7 @@ fn copied(from: &Path, to: &Path) {
 }
 
 /// The settings a deployment gives, but its database's address.
-fn settings() -> Vec<(&'static str, &'static str)> {
+pub(super) fn settings() -> Vec<(&'static str, &'static str)> {
     vec![
         ("BROWSER_ORIGIN", SITE),
         ("FIELD_ENCRYPTION_KEY", FIELD_KEY),
@@ -193,7 +199,7 @@ fn settings() -> Vec<(&'static str, &'static str)> {
 }
 
 /// Ann, and her browser session, started an hour ago.
-fn seed(url: &str) {
+pub(super) fn seed(url: &str) {
     super::deployable::rows(
         url,
         &format!(
@@ -205,14 +211,14 @@ fn seed(url: &str) {
 }
 
 /// An answer: its status, its headers named in lower case, and its body.
-struct Got {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
+pub(super) struct Got {
+    pub(super) status: u16,
+    pub(super) headers: Vec<(String, String)>,
+    pub(super) body: Vec<u8>,
 }
 
 impl Got {
-    fn header(&self, name: &str) -> Vec<&str> {
+    pub(super) fn header(&self, name: &str) -> Vec<&str> {
         self.headers
             .iter()
             .filter(|(header, _)| header == name)
@@ -220,22 +226,22 @@ impl Got {
             .collect()
     }
 
-    fn json(&self) -> Value {
+    pub(super) fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
     }
 
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
     }
 }
 
 /// One request: its method, its path with any query, its headers and its
 /// body.
-type Send<'a> = &'a dyn Fn(&str, &str, &[(&str, &str)], &str) -> Got;
+pub(super) type Send<'a> = &'a dyn Fn(&str, &str, &[(&str, &str)], &str) -> Got;
 
 /// One HTTP/1.1 exchange with the deployable at `address`, sending only
 /// `headers`.
-fn over_http(
+pub(super) fn over_http(
     address: &str,
     method: &str,
     target: &str,
@@ -282,7 +288,7 @@ fn over_http(
 }
 
 /// `text` with every byte but RFC 3986's unreserved ones percent-encoded.
-fn encoded(text: &str) -> String {
+pub(super) fn encoded(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
@@ -294,7 +300,7 @@ fn encoded(text: &str) -> String {
 }
 
 /// `pairs` as a query string or a form body.
-fn form(pairs: &[(&str, &str)]) -> String {
+pub(super) fn form(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
         .map(|(name, value)| format!("{name}={}", encoded(value)))
@@ -303,7 +309,7 @@ fn form(pairs: &[(&str, &str)]) -> String {
 }
 
 /// The query of `address`, its values decoded.
-fn query_of(address: &str) -> BTreeMap<String, String> {
+pub(super) fn query_of(address: &str) -> BTreeMap<String, String> {
     let query = address.split_once('?').map_or("", |(_, query)| query);
     query
         .split('&')
@@ -312,7 +318,7 @@ fn query_of(address: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn decoded(text: &str) -> String {
+pub(super) fn decoded(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut at = 0;
@@ -340,7 +346,7 @@ struct Signed {
 
 /// Ann's browser's cookies and CSRF headers, from `SITE`, with the
 /// request's binding cookie when there is one.
-fn browser(binding: Option<&str>) -> Vec<(String, String)> {
+pub(super) fn browser(binding: Option<&str>) -> Vec<(String, String)> {
     let mut cookie = format!("todo_session={SESSION}; todo_session_csrf={CSRF}");
     if let Some(binding) = binding {
         cookie.push_str(&format!("; {binding}"));
@@ -353,7 +359,7 @@ fn browser(binding: Option<&str>) -> Vec<(String, String)> {
     ]
 }
 
-fn borrowed(headers: &[(String, String)]) -> Vec<(&str, &str)> {
+pub(super) fn borrowed(headers: &[(String, String)]) -> Vec<(&str, &str)> {
     headers
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
@@ -552,6 +558,18 @@ fn authorize(
     scope: &str,
     nonce: Option<&str>,
 ) -> (String, String, String) {
+    authorize_for(send, client_id, scope, nonce, None)
+}
+
+/// The authorize step, asking for a token for `resource` when given (RFC
+/// 8707).
+pub(super) fn authorize_for(
+    send: Send<'_>,
+    client_id: &str,
+    scope: &str,
+    nonce: Option<&str>,
+    resource: Option<&str>,
+) -> (String, String, String) {
     let verifier = to_base64url(&jadpo_value::hash::sha256(
         format!("{client_id} {scope} {nonce:?} verifier").as_bytes(),
     ));
@@ -568,6 +586,9 @@ fn authorize(
     ];
     if let Some(nonce) = nonce {
         asked.push(("nonce", nonce));
+    }
+    if let Some(resource) = resource {
+        asked.push(("resource", resource));
     }
     let started = send(
         "GET",
@@ -597,7 +618,18 @@ fn authorize(
 
 /// A request authorized and approved: its code and the verifier.
 fn approved(send: Send<'_>, client_id: &str, scope: &str, nonce: Option<&str>) -> (String, String) {
-    let (request_id, binding, verifier) = authorize(send, client_id, scope, nonce);
+    approved_for(send, client_id, scope, nonce, None)
+}
+
+/// A request for `resource`, when given, authorized and approved.
+pub(super) fn approved_for(
+    send: Send<'_>,
+    client_id: &str,
+    scope: &str,
+    nonce: Option<&str>,
+    resource: Option<&str>,
+) -> (String, String) {
+    let (request_id, binding, verifier) = authorize_for(send, client_id, scope, nonce, resource);
     let ann = browser(Some(&binding));
     let shown = send(
         "POST",
@@ -626,7 +658,7 @@ fn approved(send: Send<'_>, client_id: &str, scope: &str, nonce: Option<&str>) -
 }
 
 /// The client's token request for `code`, as a public client sends it.
-fn exchange(send: Send<'_>, client_id: &str, code: &str, verifier: &str) -> Got {
+pub(super) fn exchange(send: Send<'_>, client_id: &str, code: &str, verifier: &str) -> Got {
     send(
         "POST",
         "/oauth/token",
@@ -676,7 +708,7 @@ fn signed(token: &Value) -> Signed {
 
 /// The client's refresh request, as a public client sends it, asking for
 /// `scope` when given.
-fn refresh(send: Send<'_>, client_id: &str, token: &str, scope: Option<&str>) -> Got {
+pub(super) fn refresh(send: Send<'_>, client_id: &str, token: &str, scope: Option<&str>) -> Got {
     let mut pairs = vec![
         ("grant_type", "refresh_token"),
         ("refresh_token", token),
@@ -708,7 +740,7 @@ fn refreshed(send: Send<'_>, client_id: &str, token: &str, scope: Option<&str>) 
 }
 
 /// The client's revocation request for `token` (RFC 7009).
-fn revoke(send: Send<'_>, client_id: &str, token: &str) -> Got {
+pub(super) fn revoke(send: Send<'_>, client_id: &str, token: &str) -> Got {
     send(
         "POST",
         "/oauth/revoke",

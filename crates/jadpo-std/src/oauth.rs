@@ -10,6 +10,11 @@ use crate::http::Authentication;
 /// What an access token starts with, before its 64 hexadecimal digits.
 pub const ACCESS_TOKEN_PREFIX: &str = "jadpo_oauth_";
 
+/// What an access token for an MCP endpoint starts with, before its 64
+/// hexadecimal digits (area 7, "Actions as tools for agents"): only the
+/// endpoint it was issued for accepts it, and no route does.
+pub const MCP_TOKEN_PREFIX: &str = "jadpo_mcp_";
+
 /// What a refresh token starts with, before its 64 hexadecimal digits.
 pub const REFRESH_TOKEN_PREFIX: &str = "jadpo_refresh_";
 
@@ -23,6 +28,13 @@ pub const ACCESS_TOKEN_MS: i64 = 3_600_000;
 /// How long a refresh token lasts: 30 days, in milliseconds. Each use
 /// replaces it with a new one that lasts as long.
 pub const REFRESH_TOKEN_MS: i64 = 30 * 24 * 3_600_000;
+
+/// How many clients one address may register a minute (area 8, "Clients
+/// that register themselves").
+pub const REGISTER_LIMIT: crate::http::RateLimit = crate::http::RateLimit {
+    requests: 10,
+    window_ms: 60_000,
+};
 
 /// How long an authorization request lasts, its code with it: ten
 /// minutes, in milliseconds.
@@ -86,6 +98,10 @@ pub enum OAuthStep {
     /// `GET /.well-known/oauth-authorization-server` (RFC 8414), which MCP
     /// clients read.
     ServerMetadata,
+    /// `POST /oauth/register`: a public client registering itself (RFC
+    /// 7591), answered only while the app serves tools (area 8, "Clients
+    /// that register themselves").
+    Register,
 }
 
 impl OAuthStep {
@@ -98,9 +114,19 @@ impl OAuthStep {
         OAuthStep::ServerMetadata,
     ];
 
+    /// The steps an app answers: [`OAuthStep::ALL`], and the registration
+    /// endpoint while it serves tools.
+    pub fn served(register: bool) -> Vec<OAuthStep> {
+        let mut out = OAuthStep::ALL.to_vec();
+        if register {
+            out.push(OAuthStep::Register);
+        }
+        out
+    }
+
     pub fn method(self) -> crate::HttpMethod {
         match self {
-            OAuthStep::Token | OAuthStep::Revoke => crate::HttpMethod::Post,
+            OAuthStep::Token | OAuthStep::Revoke | OAuthStep::Register => crate::HttpMethod::Post,
             _ => crate::HttpMethod::Get,
         }
     }
@@ -114,6 +140,7 @@ impl OAuthStep {
             OAuthStep::Jwks => ("oauth", "jwks"),
             OAuthStep::OpenIdConfiguration => (".well-known", "openid-configuration"),
             OAuthStep::ServerMetadata => (".well-known", "oauth-authorization-server"),
+            OAuthStep::Register => ("oauth", "register"),
         };
         vec![first.to_string(), second.to_string()]
     }
@@ -142,6 +169,7 @@ impl OAuthStep {
     pub fn code(self) -> u16 {
         match self {
             OAuthStep::Authorize => 303,
+            OAuthStep::Register => 201,
             _ => 200,
         }
     }
@@ -155,6 +183,7 @@ impl OAuthStep {
             OAuthStep::Jwks => "OAuth key set",
             OAuthStep::OpenIdConfiguration => "OpenID Connect discovery document",
             OAuthStep::ServerMetadata => "OAuth server metadata",
+            OAuthStep::Register => "OAuth client registration",
         }
     }
 }
@@ -239,10 +268,13 @@ mod tests {
 
     #[test]
     fn each_step_has_its_own_path() {
-        let mut paths: Vec<String> = OAuthStep::ALL.iter().map(|step| step.path()).collect();
+        let served = OAuthStep::served(true);
+        let mut paths: Vec<String> = served.iter().map(|step| step.path()).collect();
         paths.sort();
         paths.dedup();
-        assert_eq!(paths.len(), OAuthStep::ALL.len());
+        assert_eq!(paths.len(), served.len());
+        assert_eq!(OAuthStep::Register.path(), "/oauth/register");
+        assert!(!OAuthStep::served(false).contains(&OAuthStep::Register));
         assert_eq!(OAuthStep::Token.path(), "/oauth/token");
         assert_eq!(OAuthStep::Revoke.path(), "/oauth/revoke");
         assert_eq!(OAuthStep::Revoke.method(), crate::HttpMethod::Post);

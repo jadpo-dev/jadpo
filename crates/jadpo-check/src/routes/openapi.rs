@@ -456,7 +456,7 @@ pub fn document(
         }
     }
     if oauth {
-        for step in jadpo_std::oauth::OAuthStep::ALL {
+        for step in jadpo_std::oauth::OAuthStep::served(crate::tools::serves_tools(db, project)) {
             let entry = paths.entry(step.path()).or_insert_with(Value::object);
             let mut operation = oauth_operation(step);
             operation.set(
@@ -1606,10 +1606,11 @@ fn oauth_operation(step: jadpo_std::oauth::OAuthStep) -> Value {
             S::Jwks => "The public key ID tokens are signed with, as a JSON Web Key Set (`ES256`).",
             S::OpenIdConfiguration => "The OpenID Connect discovery document: the issuer, the endpoints, the scopes and what is supported.",
             S::ServerMetadata => "The OAuth authorization server metadata (RFC 8414), the same as the OpenID Connect discovery document.",
+            S::Register => "A public client registering itself (RFC 7591), as an agent does before signing in to an MCP endpoint: its `redirect_uris`, and optionally `client_name`, as JSON. It is given a `client_id` and no secret. At most 10 registrations a minute from one address.",
         },
     );
     out.set("x-jadpo-generated", true);
-    if matches!(step, S::Token | S::Revoke) {
+    if matches!(step, S::Token | S::Revoke | S::Register) {
         out.set("x-jadpo-changes", true);
     }
     out.set("security", Vec::<Value>::new());
@@ -1631,6 +1632,10 @@ fn oauth_operation(step: jadpo_std::oauth::OAuthStep) -> Value {
             responses.set("200", response("The token is revoked, or wasn't one.", None));
             responses.set("400", response("`invalid_request`, or `unauthorized_client` for a token given to another client.", None));
             responses.set("401", response("`invalid_client`.", None));
+        }
+        S::Register => {
+            responses.set("201", response("The client's metadata as registered, with its `client_id` and `client_id_issued_at`.", None));
+            responses.set("400", response("`invalid_redirect_uri` or `invalid_client_metadata`.", None));
         }
         S::Jwks | S::OpenIdConfiguration | S::ServerMetadata => {
             responses.set("200", response("The document.", None));

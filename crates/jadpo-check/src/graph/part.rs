@@ -225,8 +225,9 @@ impl Part<'_> {
             Decl::ResourceDecl(d) => self.resource(d),
             Decl::ProvideDecl(d) => self.mapping(d),
             // A metric isn't a node of the graph yet (chunk O1): the
-            // plan carries it by name.
-            Decl::MetricDecl(_) | Decl::SingletonDecl(_) => {}
+            // plan carries it by name. Nor is a tools declaration (chunk
+            // V9): its tools are its actions', which the plan reads.
+            Decl::MetricDecl(_) | Decl::ToolsDecl(_) | Decl::SingletonDecl(_) => {}
         }
     }
 

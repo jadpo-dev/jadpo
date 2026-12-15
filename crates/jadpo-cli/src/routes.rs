@@ -197,14 +197,66 @@ pub fn routes(call: &Call) -> Reply {
         .is_some()
         && let Some(api) = jadpo_check::routes::served::sign_in_api(db, project)
     {
-        for step in jadpo_std::oauth::OAuthStep::ALL {
+        let register = jadpo_check::tools::serves_tools(db, project);
+        for step in jadpo_std::oauth::OAuthStep::served(register) {
+            let shown = if step == jadpo_std::oauth::OAuthStep::Register {
+                limit::Limit {
+                    limit: jadpo_std::oauth::REGISTER_LIMIT,
+                    by: jadpo_std::RateLimitKey::Ip,
+                }
+                .into()
+            } else {
+                limit::generated(step.authentication(), Vec::new())
+            };
             lines.push(Line {
                 api: api.clone(),
                 method: step.method().word().to_string(),
                 path: step.path(),
                 runs: format!("generated {}", step.label()),
                 authentication: "none",
-                limit: limit::generated(step.authentication(), Vec::new()),
+                limit: shown,
+                file: String::new(),
+                line: 0,
+                place: "generated".to_string(),
+            });
+        }
+        lines.sort_by(|a, b| (&a.api, &a.path, &a.method).cmp(&(&b.api, &b.path, &b.method)));
+    }
+    // Each API's MCP endpoint and its metadata while it serves tools
+    // (area 7, "Actions as tools for agents").
+    let apis_declared = jadpo_check::routes::apis::api_table(db, project);
+    for api in jadpo_check::tools::serving_apis(db, project) {
+        let Some(declared) = apis_declared.get(&api) else {
+            continue;
+        };
+        let joined = |segments: Vec<String>| -> String {
+            segments.iter().map(|text| format!("/{text}")).collect()
+        };
+        for (method, path, runs, authentication) in [
+            (
+                "POST",
+                joined(jadpo_check::routes::mcp_endpoint(&declared.prefix)),
+                "generated MCP endpoint",
+                jadpo_std::http::Authentication::Required,
+            ),
+            (
+                "GET",
+                joined(jadpo_check::routes::mcp_metadata(&declared.prefix)),
+                "generated MCP metadata",
+                jadpo_std::http::Authentication::Public,
+            ),
+        ] {
+            lines.push(Line {
+                api: api.clone(),
+                method: method.to_string(),
+                path,
+                runs: runs.to_string(),
+                authentication: if authentication.needs_caller() {
+                    "required"
+                } else {
+                    "none"
+                },
+                limit: limit::generated(authentication, Vec::new()),
                 file: String::new(),
                 line: 0,
                 place: "generated".to_string(),

@@ -170,6 +170,10 @@ impl Routes {
             }
         }
         for (number, route) in (0u32..).zip(&table.routes) {
+            // A tool's route is called by its MCP endpoint alone.
+            if table.is_tool(number) {
+                continue;
+            }
             let mut at = 0;
             for segment in &route.segments {
                 at = match segment {
@@ -541,7 +545,7 @@ mod tests {
         };
         let matching: Vec<(u32, &RoutePlan)> = (0u32..)
             .zip(&table.routes)
-            .filter(|(_, route)| matches(route))
+            .filter(|(number, route)| !table.is_tool(*number) && matches(route))
             .collect();
         if matching.is_empty() {
             return Found::NotFound;

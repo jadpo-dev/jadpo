@@ -100,6 +100,7 @@ pub mod suggest;
 pub mod surface;
 pub mod telemetry;
 pub mod thresholds;
+pub mod tools;
 pub mod translations;
 mod tree;
 pub mod types;
@@ -390,6 +391,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .cloned(),
             );
             out.extend(routes::route_problems(db, project, file).iter().cloned());
+            out.extend(tools::tools_problems(db, project, file).iter().cloned());
             out.extend(
                 events::subscriber_problems(db, project, file)
                     .iter()
@@ -500,6 +502,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(privacy::privacy(db, project).problems.iter().cloned());
         out.extend(privacy::request_problems(db, project).iter().cloned());
         out.extend(routes::table_problems(db, project).iter().cloned());
+        out.extend(tools::table_problems(db, project).iter().cloned());
         out.extend(routes::signin_problems(db, project).iter().cloned());
         out.extend(records::record_problems(db, project).iter().cloned());
         out.extend(acceptances::problems(db, project).iter().cloned());

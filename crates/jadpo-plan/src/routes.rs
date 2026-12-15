@@ -18,6 +18,177 @@ use jadpo_std::http::{
 use crate::queries::QueryPlan;
 use crate::types::{Types, last};
 
+/// A callable's number in the plan, by its key, when the plan keeps it.
+type Numbered<'a> = &'a dyn Fn(&Key) -> Option<u32>;
+
+/// Each API's MCP server while it serves tools (area 7, "Actions as tools
+/// for agents"; chunk V9): its endpoint and its metadata, which the
+/// runtime answers, and for each tool a route no request's path finds,
+/// which runs its action as a route would, its arguments the route's
+/// input.
+fn mcp(
+    db: &dyn Db,
+    project: Project,
+    codecs: &mut Codecs<'_>,
+    out: &mut RouteTable,
+    (callable, queries): (Numbered<'_>, &[QueryPlan]),
+    serving: &dyn Fn(&str) -> bool,
+) {
+    let lookup = jadpo_check::lookups::Lookup::new(db, project);
+    let name = jadpo_check::routes::openapi::title(db, project);
+    for api_name in jadpo_check::tools::serving_apis(db, project) {
+        if !serving(&api_name) {
+            continue;
+        }
+        let Some(api) = out.apis.iter().position(|api| api.name == api_name) else {
+            continue;
+        };
+        let prefix = out.apis[api].prefix.clone();
+        let sets = jadpo_check::tools::served_by(db, project, &api_name);
+        let docs: Vec<String> = sets.iter().filter_map(|set| set.doc.clone()).collect();
+        let at = u32::try_from(out.mcp.len()).unwrap_or(u32::MAX);
+        let mut plan = jadpo_std::http::McpPlan {
+            api: api as u32,
+            endpoint: jadpo_check::routes::mcp_endpoint(&prefix),
+            name: name.clone(),
+            instructions: (!docs.is_empty()).then(|| docs.join("\n\n")),
+            tools: Vec::new(),
+            listed: jadpo_check::tools::listing(db, project, &api_name),
+        };
+        let generated =
+            |method: jadpo_std::HttpMethod, segments: Vec<String>, run: Run| RoutePlan {
+                key: format!("route {} /{}", method.word(), segments.join("/")),
+                method,
+                segments: segments.into_iter().map(Segment::Fixed).collect(),
+                api: api as u32,
+                input: None,
+                output: None,
+                status: jadpo_std::SuccessStatus::Ok,
+                deadline_ms: jadpo_std::http::DEFAULT_DEADLINE_MS,
+                run,
+                settle: None,
+                stream: false,
+                sends: None,
+                links: false,
+                immutable: false,
+                cache: None,
+                keys: None,
+                args: Vec::new(),
+                authentication: jadpo_std::http::Authentication::Public,
+                caller: None,
+                confirm: false,
+                bot_check: false,
+                // Counted by address unless it signs in, when the endpoint
+                // counts it for the pair of client and person.
+                rate_limit: None,
+                file: "generated".to_string(),
+                line: 0,
+            };
+        out.routes.push(generated(
+            jadpo_std::HttpMethod::Post,
+            plan.endpoint.clone(),
+            Run::Mcp(at),
+        ));
+        out.routes.push(generated(
+            jadpo_std::HttpMethod::Get,
+            jadpo_check::routes::mcp_metadata(&prefix),
+            Run::McpMetadata(at),
+        ));
+        for set in &sets {
+            for tool in &set.tools {
+                let run = if tool.query {
+                    let Some(query) = queries
+                        .iter()
+                        .find(|query| query.name == tool.written || query.name == tool.name)
+                    else {
+                        continue;
+                    };
+                    Run::Query(Box::new(query.read.clone()))
+                } else {
+                    let Some(key) = jadpo_check::graph::declaration_key(&lookup, &tool.written)
+                    else {
+                        continue;
+                    };
+                    let Some(id) = callable(&key) else {
+                        continue;
+                    };
+                    Run::Action(id)
+                };
+                let fields: Vec<(String, TypeRef, bool)> = jadpo_check::tools::arguments(tool)
+                    .into_iter()
+                    .map(|(name, ty, optional)| {
+                        (
+                            name.to_string(),
+                            jadpo_check::graph::type_ref(&lookup, ty),
+                            optional,
+                        )
+                    })
+                    .collect();
+                let input = codecs.arguments(&format!("{} arguments", tool.name), &fields);
+                let output = tool
+                    .result
+                    .as_ref()
+                    .map(|ty| codecs.codec(&jadpo_check::graph::type_ref(&lookup, ty)));
+                let args = tool
+                    .params
+                    .iter()
+                    .map(|param| match param.caller {
+                        Some(_) => Arg {
+                            root: jadpo_std::http::ArgRoot::Caller,
+                            path: Vec::new(),
+                        },
+                        None => Arg {
+                            root: jadpo_std::http::ArgRoot::Input,
+                            path: vec![param.name.clone()],
+                        },
+                    })
+                    .collect();
+                let mut segments = plan.endpoint.clone();
+                segments.push(tool.name.clone());
+                let route = u32::try_from(out.routes.len()).unwrap_or(u32::MAX);
+                out.routes.push(RoutePlan {
+                    key: format!("tool {api_name} {}", tool.name),
+                    method: jadpo_std::HttpMethod::Post,
+                    segments: segments.into_iter().map(Segment::Fixed).collect(),
+                    api: api as u32,
+                    input: Some(InputPlan {
+                        codec: input,
+                        query: false,
+                        headers: Vec::new(),
+                    }),
+                    output,
+                    status: jadpo_std::SuccessStatus::Ok,
+                    deadline_ms: jadpo_std::http::DEFAULT_DEADLINE_MS,
+                    run,
+                    settle: None,
+                    stream: false,
+                    sends: None,
+                    links: tool
+                        .result
+                        .as_ref()
+                        .is_some_and(|ty| jadpo_check::types::holds_file(&lookup, ty)),
+                    immutable: false,
+                    cache: None,
+                    keys: None,
+                    args,
+                    authentication: jadpo_std::http::Authentication::Required,
+                    caller: Some(jadpo_std::http::PrincipalKind::User),
+                    confirm: false,
+                    bot_check: false,
+                    rate_limit: jadpo_check::tools::tool_limit(db, project, set, tool),
+                    file: set.path.clone(),
+                    line: 0,
+                });
+                plan.tools.push(jadpo_std::http::ToolPlan {
+                    name: tool.name.clone(),
+                    route,
+                });
+            }
+        }
+        out.mcp.push(plan);
+    }
+}
+
 /// How far a type's chain is followed; only a defect gets this far.
 const DEPTH: usize = 256;
 
@@ -561,8 +732,19 @@ pub(crate) fn table(
         && let Some(api) = passkey_api
         && serving(&out.apis[api].name)
     {
-        for step in jadpo_std::oauth::OAuthStep::ALL {
+        for step in
+            jadpo_std::oauth::OAuthStep::served(jadpo_check::tools::serves_tools(db, project))
+        {
             let segments = step.segments();
+            // A client registering itself is counted against its address,
+            // ten a minute (area 8, "Clients that register themselves").
+            let rate_limit = (step == jadpo_std::oauth::OAuthStep::Register).then(|| {
+                jadpo_std::http::RouteLimit::Own(jadpo_std::http::RouteRateLimit {
+                    limit: jadpo_std::oauth::REGISTER_LIMIT,
+                    by: jadpo_std::RateLimitKey::Ip,
+                    counted: format!("route POST {}", step.path()),
+                })
+            });
             out.routes.push(RoutePlan {
                 key: format!("route {} {}", step.method().word(), step.path()),
                 method: step.method(),
@@ -585,7 +767,7 @@ pub(crate) fn table(
                 caller: None,
                 confirm: false,
                 bot_check: false,
-                rate_limit: None,
+                rate_limit,
                 file: "generated".to_string(),
                 line: 0,
             });
@@ -857,6 +1039,14 @@ pub(crate) fn table(
             line: 0,
         });
     }
+    mcp(
+        db,
+        project,
+        &mut codecs,
+        &mut out,
+        (callable, queries),
+        &serving,
+    );
     out.codecs = codecs.codecs;
     // A deployable's routes in the APIs it serves, numbered among those.
     if pruning.is_some() {
@@ -1027,6 +1217,22 @@ impl<'t> Codecs<'t> {
             int_as_number: true,
         });
         number
+    }
+
+    /// The codec of a tool's arguments (area 7, "Actions as tools for
+    /// agents"): an object called `name` with a field for each of
+    /// `fields`, by its name and type, `none` when one that may be left out
+    /// is.
+    pub(crate) fn arguments(&mut self, name: &str, fields: &[(String, TypeRef, bool)]) -> CodecId {
+        let shape = self.types.arguments_shape(name, fields);
+        let fields = fields.iter().map(|(_, ty, _)| self.codec(ty)).collect();
+        let id = CodecId(self.codecs.len() as u32);
+        self.codecs.push(Codec::Object {
+            shape,
+            fields,
+            validator: None,
+        });
+        id
     }
 
     /// Every codec numbered, by number.

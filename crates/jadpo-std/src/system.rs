@@ -418,8 +418,13 @@ pub const SESSIONS: SystemTable = SystemTable {
         // The OAuth client an access token was issued to (area 8, "Acting
         // as an OAuth provider"): `NULL` for every other session or token.
         // Only a project with `oauth_provider:` has it
-        // ([`SESSIONS_CLIENT`]), so no other needs a migration for it.
+        // ([`SESSIONS_OAUTH`]), so no other needs a migration for it.
         column("client_id", SqlType::Uuid, true),
+        // The MCP endpoint an access token was issued for, as its
+        // resource's address (area 7, "Actions as tools for agents"):
+        // `NULL` for every other session or token. Only a project with
+        // `oauth_provider:` has it, as `client_id`.
+        column("resource", SqlType::Text, true),
     ],
     primary_key: &["id"],
     unique: &[SystemUnique {
@@ -709,9 +714,10 @@ pub const PROVIDER_SIGN_INS: SystemTable = SystemTable {
     }],
 };
 
-/// The column of [`SESSIONS`] only a project with `oauth_provider:`
-/// keeps: the client an access token was issued to.
-pub const SESSIONS_CLIENT: &str = "client_id";
+/// The columns of [`SESSIONS`] only a project with `oauth_provider:`
+/// keeps: the client an access token was issued to, and the MCP endpoint
+/// it was issued for.
+pub const SESSIONS_OAUTH: [&str; 2] = ["client_id", "resource"];
 
 /// The client applications that may ask people for access (area 8,
 /// "Acting as an OAuth provider"), in the user store: each by its
@@ -756,6 +762,9 @@ pub const OAUTH_REQUESTS: SystemTable = SystemTable {
         column("strength", SqlType::Text, true),
         column("auth_time", SqlType::Timestamp, true),
         column("expires_at", SqlType::Timestamp, false),
+        // The MCP endpoint the client asked for a token for (RFC 8707's
+        // `resource`), when it did.
+        column("resource", SqlType::Text, true),
     ],
     primary_key: &["id"],
     unique: &[SystemUnique {
@@ -791,6 +800,9 @@ pub const OAUTH_REFRESH_TOKENS: SystemTable = SystemTable {
         column("started_at", SqlType::Timestamp, false),
         column("ends_at", SqlType::Timestamp, false),
         column("replaced_at", SqlType::Timestamp, true),
+        // The MCP endpoint its access tokens are for, when the approval
+        // was for one.
+        column("resource", SqlType::Text, true),
     ],
     primary_key: &["id"],
     unique: &[SystemUnique {

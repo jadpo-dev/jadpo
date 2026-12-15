@@ -243,6 +243,9 @@ pub enum Folder {
     Queries,
     Libraries,
     Routes,
+    /// One `tools` declaration per file: what an API serves as MCP tools
+    /// (area 7, "Actions as tools for agents").
+    Tools,
     Schedules,
     Events,
     Subscribers,
@@ -266,7 +269,7 @@ pub enum Folder {
 }
 
 impl Folder {
-    pub const ALL: [Folder; 17] = [
+    pub const ALL: [Folder; 18] = [
         Folder::Entities,
         Folder::Types,
         Folder::Failures,
@@ -274,6 +277,7 @@ impl Folder {
         Folder::Queries,
         Folder::Libraries,
         Folder::Routes,
+        Folder::Tools,
         Folder::Schedules,
         Folder::Events,
         Folder::Subscribers,
@@ -287,7 +291,7 @@ impl Folder {
     ];
 
     /// The folders a domain may hold.
-    pub const DOMAIN: [Folder; 15] = [
+    pub const DOMAIN: [Folder; 16] = [
         Folder::Entities,
         Folder::Types,
         Folder::Failures,
@@ -295,6 +299,7 @@ impl Folder {
         Folder::Queries,
         Folder::Libraries,
         Folder::Routes,
+        Folder::Tools,
         Folder::Schedules,
         Folder::Events,
         Folder::Subscribers,
@@ -343,6 +348,7 @@ impl Folder {
             Folder::Queries => "queries",
             Folder::Libraries => "libraries",
             Folder::Routes => "routes",
+            Folder::Tools => "tools",
             Folder::Schedules => "schedules",
             Folder::Events => "events",
             Folder::Subscribers => "subscribers",
@@ -374,6 +380,7 @@ impl Folder {
             Folder::Queries => *kind == ItemKind::Query,
             Folder::Libraries => *kind == ItemKind::Library,
             Folder::Routes => *kind == ItemKind::Routes,
+            Folder::Tools => *kind == ItemKind::Tools,
             Folder::Schedules => *kind == ItemKind::Schedule,
             Folder::Events => *kind == ItemKind::Type(Base::Event),
             Folder::Subscribers => *kind == ItemKind::Subscriber,

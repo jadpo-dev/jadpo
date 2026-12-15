@@ -406,6 +406,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::http::oauth_provider::SWEEP_REFRESH.to_string(),
         ),
         (
+            "http::identity::MCP_TOKEN",
+            crate::http::identity::MCP_TOKEN.to_string(),
+        ),
+        (
             "http::oauth_provider::ACCESS_OF",
             crate::http::oauth_provider::ACCESS_OF.to_string(),
         ),

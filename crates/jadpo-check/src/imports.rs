@@ -236,6 +236,9 @@ fn name_ref_use(node: &SyntaxNode) -> Option<(String, Role, u32, u32)> {
             if upper { Role::Type } else { Role::Qualifier }
         }
         CALL_EXPR if !upper => Role::Call,
+        // An action a `tools` declaration lists is named as a call names
+        // it (area 7, "Actions as tools for agents").
+        LIST_EXPR if !upper && tools_listed(&parent) => Role::Call,
         MEMBER if !upper && threshold_subject(&parent) => Role::Subject,
         // A file helper's write names the store of files it writes to,
         // a connection, as its first argument (chunk 6.4b2).
@@ -366,6 +369,22 @@ fn threshold_subject(member: &SyntaxNode) -> bool {
                         .find(|token| !token.kind().is_trivia())
                         .is_some_and(|token| token.text() == crate::thresholds::THRESHOLDS)
             })
+}
+
+/// Whether `list` is a `tools` declaration's `actions:`.
+fn tools_listed(list: &SyntaxNode) -> bool {
+    list.parent()
+        .filter(|member| {
+            member.kind() == MEMBER
+                && member
+                    .children()
+                    .find(|child| child.kind() == MEMBER_KEY)
+                    .is_some_and(|key| key.text() == "actions")
+        })
+        .and_then(|member| member.parent())
+        .filter(|members| members.kind() == MEMBER_LIST)
+        .and_then(|members| members.parent())
+        .is_some_and(|decl| decl.kind() == TOOLS_DECL)
 }
 
 /// Whether `key` is a line's key under `policy { actions: { } }`.

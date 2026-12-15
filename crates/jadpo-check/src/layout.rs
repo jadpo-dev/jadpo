@@ -27,6 +27,7 @@ fn holding(folder: Folder) -> &'static str {
         Folder::Queries => "one query per file",
         Folder::Libraries => "libraries of helper functions",
         Folder::Routes => "one route group per file",
+        Folder::Tools => "one tools declaration per file",
         Folder::Schedules => "one schedule per file",
         Folder::Events => "one event per file",
         Folder::Subscribers => "one subscriber per file",
