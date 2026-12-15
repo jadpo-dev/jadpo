@@ -1,0 +1,6 @@
+use market/entities { Stall }
+
+/// Where a trader sends their price sheet.
+action sheet_slot() -> UploadSlot {
+    return Stall.sheet_upload()
+}

@@ -567,11 +567,14 @@ pub fn document(
             scheme.set("name", cookie);
             scheme.set(
                 "description",
-                if configured {
-                    "A browser session, which a route whose action calls `sessions.start` begins. A write also sends `X-Jadpo-CSRF` with the token from the `_csrf` cookie, and an `Origin` that is the application's configured origin."
-                } else {
-                    "A browser session, which a route whose action calls `sessions.start` begins. A write also sends `X-Jadpo-CSRF` with the token from the `_csrf` cookie, and an `Origin` naming this server."
-                },
+                format!(
+                    "A browser session, which a route whose action calls `sessions.start` begins. A write also sends `X-Jadpo-CSRF` with the token from the `{cookie}_csrf` cookie, and an `Origin` {}.",
+                    if configured {
+                        "that is the application's configured origin"
+                    } else {
+                        "naming this server"
+                    }
+                ),
             );
             schemes.set(method.name(), scheme);
             let mut requirement = Value::object();
@@ -2567,6 +2570,11 @@ fn inputs(
             parameter.set("in", place);
             parameter.set_some("required", !optional && default.is_none());
             parameter.set("schema", constrained(wire, &field_type(field), refs));
+            // A header is named by the header, so the field it fills is
+            // named beside it: a client names it as a route test does.
+            if header.is_some() {
+                parameter.set("x-jadpo-field", name);
+            }
             parameters.push(parameter);
         }
         if !route.method.reads_query() {
@@ -2926,7 +2934,7 @@ fn operation(
             } = &field.detail
             {
                 let field_name = field.name.rsplit('.').next().unwrap_or(&field.name);
-                properties.set(field_name, wire.schema(&field_type(field), refs));
+                properties.set(field_name, constrained(wire, &field_type(field), refs));
                 required.push(Value::from(field_name));
             }
         }

@@ -1,0 +1,5 @@
+/// The hall's assistant can't answer now.
+type HallUnavailable = Failure {
+    kind: FailureKind.unavailable
+    message: "The assistant can't answer now."
+}

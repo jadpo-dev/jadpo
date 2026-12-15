@@ -91,6 +91,7 @@ Look things up
 
 Change safely
   api           Rewrite the API records       update
+  client        Write a client for an API     ts
   records       List and update the records   update
   acceptance    Draft a person's acceptance   new
   approval      Explain a change, decisions first
@@ -194,6 +195,7 @@ Look things up
 
 Change safely
   api           Rewrite the API records       update
+  client        Write a client for an API     ts
   records       List and update the records   update
   acceptance    Draft a person's acceptance   new
   approval      Explain a change, decisions first
@@ -396,6 +398,7 @@ fn help_json_is_the_whole_command_reference() {
             "email",
             "why",
             "api",
+            "client",
             "records",
             "acceptance",
             "approval",
@@ -898,6 +901,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "email\tRead the dev inbox and check mail",
             "why\tExplain a decision the language made",
             "api\tRewrite the API records",
+            "client\tWrite a client for an API",
             "records\tList and update the records",
             "acceptance\tDraft a person's acceptance",
             "approval\tExplain a change, decisions first",
@@ -978,6 +982,7 @@ fn tab_completes_argument_values() {
             "ci\tRun what a change must pass",
             "call\tRun one query or action on your machine",
             "calls\tShow provider calls in dev",
+            "client\tWrite a client for an API",
             "config\tCheck and set local settings",
             "completions\tTurn on Tab completion"
         ]

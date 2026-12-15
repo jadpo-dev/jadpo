@@ -1,0 +1,15 @@
+use market/types { Question }
+use market/actions { ask_the_hall }
+
+/// Visitors' questions.
+routes Questions {
+    prefix: /questions
+
+    /// Streams the assistant's answer as it is written.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: Question
+        output: AiStream
+        run: ask_the_hall(input)
+    }
+}

@@ -1,0 +1,5 @@
+translations {
+    hall_unavailable: "The assistant can't answer now. Ask at the office."
+    price_too_low: "Pitches cost at least £{floor} a day."
+    stall_not_found: "There's no such stall."
+}

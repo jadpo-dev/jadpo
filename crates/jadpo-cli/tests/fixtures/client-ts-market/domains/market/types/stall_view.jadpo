@@ -1,0 +1,6 @@
+use market/entities { Stall }
+
+/// A stall as clients see it.
+type StallView = Output {
+    pick: [Stall.id, Stall.name, Stall.price, Stall.stock, Stall.kind]
+}

@@ -384,6 +384,9 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
              show=('first examples:', '  first example fails:')),
         Step('first examples tests', 'docs', [python, 'tools/docs/first_examples_test.py'], jadpo=True),
         Step('focused TypeScript baseline types and Unicode contracts', 'lint', [python, 'benchmarks/harness/check_typescript.py']),
+        # The golden todo's web client (area 7, "A TypeScript client"): its
+        # types and build, and the generated clients' types.
+        Step('golden todo web client and generated client types', 'lint', [python, 'benchmarks/harness/check_web_client.py']),
         Step('benchmark verifier contracts', 'lint', [python, '-m', 'unittest', 'discover', '-s', 'benchmarks/harness', '-p', 'test_*.py']),
         Step('agent-changes harness controls', 'lint', [python, '-m', 'unittest', 'discover', '-s', 'benchmarks/agent-changes', '-p', 'test_*.py']),
         Step('benchmark trusted proxy controls', 'lint', ['node', '--test', 'benchmarks/harness/golden_proxy.test.mjs']),
