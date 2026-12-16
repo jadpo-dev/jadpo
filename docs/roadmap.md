@@ -525,6 +525,15 @@ work below (Richard, 2026-11-08).
    - [x] **Q20c Events and schedules on D1**: area 5, "Actions on D1"; area 12, "When a provider keeps failing"; docs/compiler-runtime.md, "D1".
    - [x] **Q20d Table rebuilds and the rest of the runtime on D1**: area 5, "Actions on D1" ("Its migrations", "The rest of the runtime"); area 12, "What an operator sees"; area 16, "The log"; docs/compiler-runtime.md, "D1".
    - [x] **Q20e Refits and operator commands on Cloudflare's D1**: area 5, "Actions on D1" ("Its migrations", "On Cloudflare", "The rest of the runtime"); area 8, "What is built"; area 14, "Commands for background work"; docs/compiler-runtime.md, "D1".
+   - [ ] **N3c Client credentials for a service in another database**
+     `opus · high`, when an app needs it: area 8, "Client credentials".
+     A service whose records are kept in another database than the
+     person's record, with a client tied to it getting tokens by the
+     `client_credentials` grant: the client and its tokens kept beside the
+     service, the service's deletion ending them. Done when a client tied
+     to a service in a second store files and lists its reports on both
+     executors.
+     Rows: area 8, "Acting as an OAuth provider".
 7. Client consumption declarations: a frontend saying which routes and
    fields it uses, so a change to the API knows which clients it breaks.
    The contract and the generated TypeScript client are built
