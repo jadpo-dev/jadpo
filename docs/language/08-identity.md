@@ -5689,7 +5689,7 @@ open to anyone, since a client isn't a caller your app signs in:
 | Route | Does |
 |---|---|
 | `GET /oauth/authorize` | Where a client sends the person's browser to ask for access |
-| `POST /oauth/token` | Where the client exchanges the code it got back for tokens, or a refresh token for the next ones, or its own secret for a token that acts as a service ([Client credentials](#client-credentials)), sent as a form |
+| `POST /oauth/token` | Where the client exchanges the code it got back, a refresh token, or its [secret alone](#client-credentials) for tokens, sent as a form |
 | `POST /oauth/revoke` | Where the client ends one of its tokens, sent as a form |
 | `GET /oauth/jwks` | The public keys that ID tokens are signed with |
 | `GET /.well-known/openid-configuration` | The discovery document: the endpoints, scopes and methods a client reads to set itself up |
@@ -5877,7 +5877,7 @@ register, list and remove them, as they do service keys:
 | Operation | Does |
 |---|---|
 | `OAuthClient.register(name: Text, redirect_uris: List<Url>, confidential: Bool)` | Registers a client, and gives a `RegisteredClient`: its `client_id`, a `Uuid`, and for a confidential client its `client_secret`, shown only this once |
-| `OAuthClient.register(name, redirect_uris, confidential: true, service: <Service>.id)` | Registers a confidential client tied to one of your service records, which it acts as ([Client credentials](#client-credentials)) |
+| `OAuthClient.register(name, redirect_uris, confidential: true, service: <Service>.id)` | Registers a client that [acts as one of your services](#client-credentials) |
 | `OAuthClient.list()` | Gives every client as an `IssuedClient`: its `client_id`, `name`, `redirect_uris`, `confidential`, `registered_at` and `service_id`, the service it acts as or none, never a secret |
 | `OAuthClient.revoke(client_id: Uuid)` | Removes the client, and ends its tokens and its requests under way |
 
@@ -6080,16 +6080,12 @@ hour, as the access token does.
 
 Jadpo keeps four tables in the store of the principal's user entity,
 beside `jadpo_sessions` ([System tables](05-data.md#system-tables)):
-`jadpo_oauth_clients`, the clients, their secrets' digests and the
-service each acts as;
+`jadpo_oauth_clients`, the clients and their secrets' digests;
 `jadpo_oauth_requests`, each request for ten minutes, its code kept only as
 a digest; `jadpo_oauth_refresh_tokens`, each refresh token's digest with
 the approval it continues, kept until it ends so a second use is seen;
-and `jadpo_oauth_keys`, the ID tokens' key, sealed. With a service in
-`principal`, a fifth, `jadpo_oauth_service_tokens`, keeps each
-[client credentials](#client-credentials) token's digest beside its
-service. Deleting or erasing a person or a service takes their requests
-and tokens with them
+and `jadpo_oauth_keys`, the ID tokens' key, sealed. Deleting or erasing a
+person or a service takes their requests and tokens with them
 ([Deleting someone who signs in](#deleting-someone-who-signs-in)).
 
 ## Client credentials
@@ -6109,7 +6105,7 @@ You tie a confidential client to the service when you
 `app.jadpo`:
 
 ```jadpo check project=oauth-service-client file=app.jadpo
-use journal/entities { Member, Robot }
+use journal/entities { Drone, Member }
 
 application {
     field_encryption_key: config.field_encryption_key
@@ -6120,19 +6116,19 @@ principal {
         subject: Member.handle
     }
     service: {
-        subject: Robot.name
+        subject: Drone.name
     }
 }
 ```
 
-`domains/journal/entities/robot.jadpo`:
+`domains/journal/entities/drone.jadpo`:
 
-```jadpo check project=oauth-service-client file=domains/journal/entities/robot.jadpo
+```jadpo check project=oauth-service-client file=domains/journal/entities/drone.jadpo
 use journal/entities { Member }
 use journal/types { Handle }
 
-/// A member's server, which writes the journal's logs as itself.
-entity Robot {
+/// A member's server, which records sightings as itself.
+entity Drone {
     id: Uuid
     owner_id: Member.id {
         on_delete: OnDelete.cascade
@@ -6148,46 +6144,46 @@ entity Robot {
 }
 ```
 
-`domains/journal/actions/add_robot_client.jadpo`:
+`domains/journal/actions/add_drone_client.jadpo`:
 
-```jadpo check project=oauth-service-client file=domains/journal/actions/add_robot_client.jadpo
-use journal/types { NewRobotClient, RobotClient }
+```jadpo check project=oauth-service-client file=domains/journal/actions/add_drone_client.jadpo
+use journal/types { DroneClient, NewDroneClient }
 
-/// Lets one of the member's robots sign in as itself.
-action add_robot_client(input: NewRobotClient) -> RobotClient {
+/// Lets one of the member's drones sign in as itself.
+action add_drone_client(input: NewDroneClient) -> DroneClient {
     var made: RegisteredClient = OAuthClient.register(
         input.name,
         [],
         confidential: true,
-        service: input.robot_id
+        service: input.drone_id
     )
-    return RobotClient {
+    return DroneClient {
         client_id: made.client_id
         client_secret: made.client_secret
     }
 }
 ```
 
-A log's policy lets in the robot that wrote it, narrowed to the scopes
+A sighting's policy lets in the drone that made it, narrowed to the scopes
 its token asked for:
 
-`domains/journal/entities/log.jadpo`:
+`domains/journal/entities/sighting.jadpo`:
 
-```jadpo check project=oauth-service-client file=domains/journal/entities/log.jadpo
-use journal/entities { Robot }
+```jadpo check project=oauth-service-client file=domains/journal/entities/sighting.jadpo
+use journal/entities { Drone }
 use journal/types { NoteText }
 
-/// A line a robot writes.
-entity Log {
+/// A bird a drone sighted.
+entity Sighting {
     id: Uuid
-    robot_id: Robot.id {
+    drone_id: Drone.id {
         on_delete: OnDelete.cascade
     }
     text: NoteText
 
     policy: {
-        create: [robot_id]
-        read: [robot_id]
+        create: [drone_id]
+        read: [drone_id]
         scopes: {
             create: OAuthScope.notes_write
             read: OAuthScope.notes_read
@@ -6236,7 +6232,7 @@ use journal
 
 policy {
     actions: {
-        journal.add_robot_client: [Access.authenticated]
+        journal.add_drone_client: [Access.authenticated]
     }
 }
 ```
@@ -6271,40 +6267,40 @@ type NoteText = Text {
 }
 ```
 
-```jadpo check project=oauth-service-client file=domains/journal/types/new_robot_client.jadpo hidden
-use journal/entities { Robot }
+```jadpo check project=oauth-service-client file=domains/journal/types/new_drone_client.jadpo hidden
+use journal/entities { Drone }
 
-/// A robot's server to let sign in.
-type NewRobotClient = Input {
+/// A drone's server to let sign in.
+type NewDroneClient = Input {
     name: Text
-    robot_id: Robot.id
+    drone_id: Drone.id
 }
 ```
 
-```jadpo check project=oauth-service-client file=domains/journal/types/robot_client.jadpo hidden
+```jadpo check project=oauth-service-client file=domains/journal/types/drone_client.jadpo hidden
 /// A registered server, and its secret, shown this once.
-type RobotClient = Output {
+type DroneClient = Output {
     client_id: Uuid
     client_secret: ClientSecret?
 }
 ```
 
-```jadpo check project=oauth-service-client file=domains/journal/routes/robot_clients.jadpo hidden migrate=initial
-use journal/types { NewRobotClient, RobotClient }
-use journal/actions { add_robot_client }
+```jadpo check project=oauth-service-client file=domains/journal/routes/drone_clients.jadpo hidden migrate=initial
+use journal/types { DroneClient, NewDroneClient }
+use journal/actions { add_drone_client }
 
-routes RobotClients {
-    prefix: /robot-clients
+routes DroneClients {
+    prefix: /drone-clients
     POST / {
-        input: NewRobotClient
-        output: RobotClient
+        input: NewDroneClient
+        output: DroneClient
         status: SuccessStatus.created
-        run: add_robot_client(input)
+        run: add_drone_client(input)
     }
 }
 ```
 
-The robot's server asks for a token with its id and secret, by HTTP Basic
+The drone's server asks for a token with its id and secret, by HTTP Basic
 or as `client_id` and `client_secret` in the form, naming the scopes it
 needs:
 

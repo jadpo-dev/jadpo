@@ -143,7 +143,8 @@ pub(crate) const SERVICE_ACCESS_OF: &str =
     "SELECT \"client_id\" FROM \"jadpo_oauth_service_tokens\" WHERE \"verifier\" = $1";
 
 /// Ends a `client_credentials` token, by `$1` its verifier, given to `$2`.
-pub(crate) const REVOKE_SERVICE_ACCESS: &str = "DELETE FROM \"jadpo_oauth_service_tokens\" WHERE \"verifier\" = $1 AND \"client_id\" = $2";
+pub(crate) const REVOKE_SERVICE_ACCESS: &str =
+    "DELETE FROM \"jadpo_oauth_service_tokens\" WHERE \"verifier\" = $1 AND \"client_id\" = $2";
 
 /// Drops every request a client, `$1`, has under way.
 pub(crate) const REVOKE_REQUESTS: &str =
@@ -607,7 +608,11 @@ impl<'a> Site<'a> {
         form: &Form,
         client: &Client,
     ) -> Result<Response, TokenRefusal> {
-        let plan = self.oauth.service.as_ref().ok_or(TokenRefusal::UnsupportedGrant)?;
+        let plan = self
+            .oauth
+            .service
+            .as_ref()
+            .ok_or(TokenRefusal::UnsupportedGrant)?;
         let one = |name: &str| form.get(name).and_then(|values| values.first()).cloned();
         let service = match (client.confidential, client.service) {
             (true, Some(service)) => service,
@@ -2004,9 +2009,11 @@ pub async fn register(
         );
     };
     let (name, uris, confidential, service) = match args {
-        [Value::Text(name), Value::List(uris), Value::Bool(confidential)] => {
-            (name, uris, confidential, None)
-        }
+        [
+            Value::Text(name),
+            Value::List(uris),
+            Value::Bool(confidential),
+        ] => (name, uris, confidential, None),
         // Tied to a service, which its `client_credentials` tokens act as
         // (area 8, "Client credentials").
         [
@@ -2212,9 +2219,10 @@ pub async fn revoke(
         .as_ref()
         .is_some_and(|oauth| oauth.service.is_some())
         .then_some(REVOKE_SERVICE_TOKENS);
-    let statements = service
-        .into_iter()
-        .chain([REVOKE_TOKENS, REVOKE_REFRESH, REVOKE_REQUESTS, REVOKE]);
+    let statements =
+        service
+            .into_iter()
+            .chain([REVOKE_TOKENS, REVOKE_REFRESH, REVOKE_REQUESTS, REVOKE]);
     for statement in statements {
         if let Err(error) = execute(ctx, &plan.store, statement, &[SqlValue::Uuid(id)]).await {
             return stopped(ctx, error, site);

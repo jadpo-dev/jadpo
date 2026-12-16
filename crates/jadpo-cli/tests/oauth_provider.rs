@@ -673,7 +673,10 @@ fn tied_client(send: Send<'_>, service: &str) -> (String, String) {
     );
     assert_eq!(registered.status, 201, "{}", registered.text());
     let body = registered.json();
-    let secret = body["client_secret"].as_str().expect("a secret").to_string();
+    let secret = body["client_secret"]
+        .as_str()
+        .expect("a secret")
+        .to_string();
     assert!(secret.starts_with("jadpo_client_secret_"), "{secret}");
     (
         body["client_id"].as_str().expect("a client id").to_string(),
@@ -706,7 +709,12 @@ fn acts_as_a_service(send: Send<'_>, public: &str) {
     assert_eq!(listed.status, 200, "{}", listed.text());
     assert!(listed.text().contains("All quiet"), "{}", listed.text());
     // It is the robot, never Ann: her todos' routes take a person.
-    let todos = send("POST", "/todos", &borrowed(&bearer(&whole)), r#"{"title":"x"}"#);
+    let todos = send(
+        "POST",
+        "/todos",
+        &borrowed(&bearer(&whole)),
+        r#"{"title":"x"}"#,
+    );
     assert_eq!(todos.status, 403, "{}", todos.text());
     // With `todos:read` alone it lists them, and can't file one.
     let reading = service_token(send, &client_id, &secret, "todos:read");

@@ -822,9 +822,8 @@ impl Body<'_> {
             if needs_confidential {
                 takes.push("`confidential:`, a `Bool`".to_string());
             }
-            let given = args.len()
-                + usize::from(confidential.is_some())
-                + usize::from(service.is_some());
+            let given =
+                args.len() + usize::from(confidential.is_some()) + usize::from(service.is_some());
             let takes = if takes.is_empty() {
                 "nothing".to_string()
             } else {

@@ -924,7 +924,15 @@ async fn service_token(
         scopes: Some(scope_tokens(scopes)),
         ..SignedInBy::default()
     };
-    let caller = caller_of(signing, service, PrincipalKind::Service, id, subject, None, by)?;
+    let caller = caller_of(
+        signing,
+        service,
+        PrincipalKind::Service,
+        id,
+        subject,
+        None,
+        by,
+    )?;
     Ok(Some(Admitted::new(caller)))
 }
 
