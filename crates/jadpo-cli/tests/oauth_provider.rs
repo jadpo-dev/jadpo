@@ -881,6 +881,18 @@ pub(super) fn approved_for(
     nonce: Option<&str>,
     resource: Option<&str>,
 ) -> (String, String) {
+    approved_as(send, client_id, scope, nonce, resource, "Todo desktop")
+}
+
+/// A request approved on a consent page that names the client `name`.
+pub(super) fn approved_as(
+    send: Send<'_>,
+    client_id: &str,
+    scope: &str,
+    nonce: Option<&str>,
+    resource: Option<&str>,
+    name: &str,
+) -> (String, String) {
     let (request_id, binding, verifier) = authorize_for(send, client_id, scope, nonce, resource);
     let ann = browser(Some(&binding));
     let shown = send(
@@ -890,7 +902,7 @@ pub(super) fn approved_for(
         &format!(r#"{{"request_id":"{request_id}"}}"#),
     );
     assert_eq!(shown.status, 200, "{}", shown.text());
-    assert_eq!(shown.json()["client_name"], "Todo desktop");
+    assert_eq!(shown.json()["client_name"], name);
     let allowed = send(
         "POST",
         "/consents/allow",

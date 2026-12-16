@@ -216,8 +216,9 @@ pub struct Wrangler<'a> {
     /// Whether its tick has a store to keep or sweep.
     pub ticks: bool,
     /// What the runtime fetches on its own account must use the public
-    /// Internet on Workers: external identity discovery, and the addresses
-    /// customers register for outgoing webhooks (chunk C1b).
+    /// Internet on Workers: external identity discovery, the addresses
+    /// customers register for outgoing webhooks (chunk C1b), and the
+    /// metadata documents clients name themselves by (chunk V9b).
     pub public_identity: bool,
     /// The rate-limiting bindings its rate limits are counted in.
     pub rate_limits: &'a [jadpo_std::http::RateLimitBinding],

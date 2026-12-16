@@ -4217,6 +4217,37 @@ todo's `add_todo`, `edit_todo` and `todos_page` on both eras, under policy
 and a narrower token's scopes, on the interpreter and on a native
 deployable, whose log records each call.
 
+**Clients named by a metadata document** (area 8, "Clients named by a
+metadata document"). While the app serves tools, `Site::asking` takes a
+`client_id` that `http::client_metadata::is_address` accepts (`https`, a
+path, no userinfo, query, fragment or dot segment, not the issuer's
+origin) as a document's address. `Site::document` finds its row by
+`metadata_address` (`CLIENT_AT`) and uses it while `fresh_until` is
+ahead; otherwise it counts the read under the registration route's own
+key (`route POST /oauth/register address <ip>`, `REGISTER_LIMIT`), and
+reads it through `Outbound::get_document`: natively `fetch::Outward`'s
+guarded client (HTTPS, public addresses only, checked per connection on
+the resolved address, no redirect), on Workers `WorkersOutbound`, with
+`global_fetch_strictly_public` in the Wrangler file while the plan has an
+MCP endpoint; `client_metadata::FETCH_MS` and `MOST_BYTES` bound it.
+`client_metadata::described` checks the document, `fresh_for` reads
+`Cache-Control` and `Age` into a duration held between five minutes and a
+day, and `KEEP_DOCUMENT` (`INSERT … ON CONFLICT ("metadata_address") DO
+UPDATE … RETURNING "id"`) keeps it as a public client whose `name` carries
+the host. A document read that no longer checks, or `404`/`410`, ends the
+client through `forget`, the statements `OAuthClient.revoke` runs; a read
+that fails otherwise keeps the row. `Site::client` finds such a client at
+the token and revocation endpoints by its address, never reading it, and
+`Client::named` is what an ID token's `aud` says. `jadpo_oauth_clients`
+gains `metadata_address` (unique) and `fresh_until`.
+`crates/jadpo-cli/tests/client_metadata.rs` has an agent named by its
+document sign in, call the golden todo's tools, refresh and sign in again
+on one read, on the interpreter through `Outward::reaching` (the native
+guard with one stand-in host), with each refusal and a document that
+changes ending its client; and on a native deployable for a document it
+holds, refusing loopback addresses without connecting and counting reads
+against the address.
+
 **Signed sessions** (area 8). The identity reads
 `revocation_delay:`, each method's `signing_key:` (a `SigningKey`
 setting) and a browser session's `origin:` (a `Url` setting) into the
