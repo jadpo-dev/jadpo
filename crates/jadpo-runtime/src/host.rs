@@ -392,6 +392,10 @@ pub trait TestAuthenticators {
     fn get(&self, device: u32, options: &str) -> Result<String, String>;
 }
 
+/// A document [`Outbound::get_document`] read: its status, its headers,
+/// each named in lower case, and its body.
+pub type Document = (u16, Vec<(String, String)>, Vec<u8>);
+
 /// What the runtime fetches from outside on its own account (area 11,
 /// "Receiving from outside"; chunk 7.7b): AWS SNS's signing certificate
 /// and its subscription confirmation. The runtime decides which addresses
@@ -421,7 +425,7 @@ pub trait Outbound {
         url: &'a str,
         limit: usize,
         timeout_ms: u64,
-    ) -> LocalFuture<'a, Result<(u16, Vec<(String, String)>, Vec<u8>), String>> {
+    ) -> LocalFuture<'a, Result<Document, String>> {
         Box::pin(async move {
             let (status, body) = self.get(url, limit, timeout_ms).await?;
             Ok((status, Vec::new(), body))

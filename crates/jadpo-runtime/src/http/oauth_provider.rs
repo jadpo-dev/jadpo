@@ -376,7 +376,7 @@ impl<'a> Site<'a> {
         };
         let (client_id, registered) = match self.asking(ctx, &client_text, request_id).await {
             Ok(found) => found,
-            Err(refusal) => return refusal,
+            Err(refusal) => return *refusal,
         };
         let registered: Vec<&str> = registered
             .split(' ')
@@ -493,9 +493,15 @@ impl<'a> Site<'a> {
         ctx: &mut Ctx<'_>,
         client_text: &str,
         request_id: &str,
-    ) -> Result<([u8; 16], String), Response> {
-        let refused = || runtime_failure(AUTHORIZE_INVALID, request_id, None);
-        let unavailable = || runtime_failure(AUTHENTICATION_UNAVAILABLE, request_id, None);
+    ) -> Result<([u8; 16], String), Box<Response>> {
+        let refused = || Box::new(runtime_failure(AUTHORIZE_INVALID, request_id, None));
+        let unavailable = || {
+            Box::new(runtime_failure(
+                AUTHENTICATION_UNAVAILABLE,
+                request_id,
+                None,
+            ))
+        };
         if let Some(client_id) = parse_uuid(client_text) {
             let database = ctx
                 .host()
@@ -535,9 +541,15 @@ impl<'a> Site<'a> {
         ctx: &mut Ctx<'_>,
         address: &str,
         request_id: &str,
-    ) -> Result<([u8; 16], String), Response> {
-        let refused = || runtime_failure(AUTHORIZE_INVALID, request_id, None);
-        let unavailable = || runtime_failure(AUTHENTICATION_UNAVAILABLE, request_id, None);
+    ) -> Result<([u8; 16], String), Box<Response>> {
+        let refused = || Box::new(runtime_failure(AUTHORIZE_INVALID, request_id, None));
+        let unavailable = || {
+            Box::new(runtime_failure(
+                AUTHENTICATION_UNAVAILABLE,
+                request_id,
+                None,
+            ))
+        };
         let now = ctx.now();
         let database = ctx
             .host()
@@ -566,7 +578,7 @@ impl<'a> Site<'a> {
         if let Some(limited) =
             super::counted(ctx, &key, jadpo_std::oauth::REGISTER_LIMIT, request_id).await
         {
-            return Err(limited);
+            return Err(Box::new(limited));
         }
         let Some(new_id) = ctx.new_id() else {
             return Err(unavailable());

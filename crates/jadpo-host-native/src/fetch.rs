@@ -397,7 +397,7 @@ impl jadpo_runtime::Outbound for Outward {
         url: &'a str,
         limit: usize,
         timeout_ms: u64,
-    ) -> LocalFuture<'a, Result<(u16, Vec<(String, String)>, Vec<u8>), String>> {
+    ) -> LocalFuture<'a, Result<jadpo_runtime::Document, String>> {
         Box::pin(async move {
             let deadline = Instant::now() + wait(timeout_ms);
             let target = target(url)

@@ -447,7 +447,7 @@ impl Outbound for WorkersOutbound {
         url: &'a str,
         limit: usize,
         timeout_ms: u64,
-    ) -> LocalFuture<'a, Result<(u16, Vec<(String, String)>, Vec<u8>), String>> {
+    ) -> LocalFuture<'a, Result<jadpo_runtime::Document, String>> {
         Box::pin(async move {
             let accept = [("accept", "application/json".to_string())];
             self.exchange(url, None, &accept, limit, timeout_ms).await
@@ -546,7 +546,7 @@ impl WorkersOutbound {
         headers: &'a [(&'a str, String)],
         limit: usize,
         timeout_ms: u64,
-    ) -> LocalFuture<'a, Result<(u16, Vec<(String, String)>, Vec<u8>), String>> {
+    ) -> LocalFuture<'a, Result<jadpo_runtime::Document, String>> {
         Box::pin(async move {
             let parsed =
                 web_sys::Url::new(url).map_err(|_| format!("`{url}` is not an address"))?;
