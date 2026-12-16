@@ -3608,7 +3608,8 @@ See [Built-in emails](16-built-in-services.md) for both settings.
 | `oauth_token:` written in `authentication { }` | `semantic.auth_method_unknown` |
 | `oauth.request`, `.approve` or `.deny`, or an `OAuthClient` operation, with no `oauth_provider:` | `semantic.auth_setting_required` |
 | One of them called outside an action | `type.auth_sessions_context` |
-| `OAuthClient.register` without `confidential:` written by name | `type.argument_count` |
+| `OAuthClient.register` without `confidential:` written by name, or with `service:` before it | `type.argument_count` |
+| `OAuthClient.register` with `service:`, and no `service:` in `principal` | `semantic.auth_principal_required` |
 | A route running an action that keeps clients, not listed in root `policy { actions: }` | `policy.effect_ungranted` |
 | A route your app writes at one of the endpoints | `route.path_overlap` |
 
@@ -5688,7 +5689,7 @@ open to anyone, since a client isn't a caller your app signs in:
 | Route | Does |
 |---|---|
 | `GET /oauth/authorize` | Where a client sends the person's browser to ask for access |
-| `POST /oauth/token` | Where the client exchanges the code it got back for tokens, or a refresh token for the next ones, sent as a form |
+| `POST /oauth/token` | Where the client exchanges the code it got back for tokens, or a refresh token for the next ones, or its own secret for a token that acts as a service ([Client credentials](#client-credentials)), sent as a form |
 | `POST /oauth/revoke` | Where the client ends one of its tokens, sent as a form |
 | `GET /oauth/jwks` | The public keys that ID tokens are signed with |
 | `GET /.well-known/openid-configuration` | The discovery document: the endpoints, scopes and methods a client reads to set itself up |
@@ -5876,7 +5877,8 @@ register, list and remove them, as they do service keys:
 | Operation | Does |
 |---|---|
 | `OAuthClient.register(name: Text, redirect_uris: List<Url>, confidential: Bool)` | Registers a client, and gives a `RegisteredClient`: its `client_id`, a `Uuid`, and for a confidential client its `client_secret`, shown only this once |
-| `OAuthClient.list()` | Gives every client as an `IssuedClient`: its `client_id`, `name`, `redirect_uris`, `confidential` and `registered_at`, never a secret |
+| `OAuthClient.register(name, redirect_uris, confidential: true, service: <Service>.id)` | Registers a confidential client tied to one of your service records, which it acts as ([Client credentials](#client-credentials)) |
+| `OAuthClient.list()` | Gives every client as an `IssuedClient`: its `client_id`, `name`, `redirect_uris`, `confidential`, `registered_at` and `service_id`, the service it acts as or none, never a secret |
 | `OAuthClient.revoke(client_id: Uuid)` | Removes the client, and ends its tokens and its requests under way |
 
 Here a signed-in member registers a partner's server:
@@ -5953,7 +5955,8 @@ routes Clients {
 - A redirect URI is `https`, or `http` on the person's own machine
   (`127.0.0.1`, `[::1]` or `localhost`) with any port, for a desktop app.
   A client with no name, a name over 200 characters, no redirect URI or
-  another kind is the built-in failure `oauth_client_invalid` (422).
+  another kind is the built-in failure `oauth_client_invalid` (422). A
+  client tied to a service may have none.
 - An action that keeps clients is listed in root `policy { actions: }`, so
   you decide who may let apps in. A route that runs one unlisted is
   [`policy.effect_ungranted`](../errors/policy.effect_ungranted.md). A
@@ -6077,13 +6080,271 @@ hour, as the access token does.
 
 Jadpo keeps four tables in the store of the principal's user entity,
 beside `jadpo_sessions` ([System tables](05-data.md#system-tables)):
-`jadpo_oauth_clients`, the clients and their secrets' digests;
+`jadpo_oauth_clients`, the clients, their secrets' digests and the
+service each acts as;
 `jadpo_oauth_requests`, each request for ten minutes, its code kept only as
 a digest; `jadpo_oauth_refresh_tokens`, each refresh token's digest with
 the approval it continues, kept until it ends so a second use is seen;
-and `jadpo_oauth_keys`, the ID tokens' key, sealed. Deleting or erasing a
-person takes their requests and tokens with them
+and `jadpo_oauth_keys`, the ID tokens' key, sealed. With a service in
+`principal`, a fifth, `jadpo_oauth_service_tokens`, keeps each
+[client credentials](#client-credentials) token's digest beside its
+service. Deleting or erasing a person or a service takes their requests
+and tokens with them
 ([Deleting someone who signs in](#deleting-someone-who-signs-in)).
+
+## Client credentials
+<!-- topic: oauth-client-credentials -->
+
+A partner's server, or a job of your own elsewhere, sometimes acts for no
+person: it files reports, or syncs records, as itself. When your app is
+an [OAuth provider](#acting-as-an-oauth-provider), such a server can sign
+in as one of your [service records](#services) with OAuth's client
+credentials grant, rather than with a service key, since it already
+speaks OAuth.
+
+You tie a confidential client to the service when you
+[register it](#registering-clients).
+`app.jadpo` declares the service beside the person:
+
+`app.jadpo`:
+
+```jadpo check project=oauth-service-client file=app.jadpo
+use journal/entities { Member, Robot }
+
+application {
+    field_encryption_key: config.field_encryption_key
+}
+
+principal {
+    user: {
+        subject: Member.handle
+    }
+    service: {
+        subject: Robot.name
+    }
+}
+```
+
+`domains/journal/entities/robot.jadpo`:
+
+```jadpo check project=oauth-service-client file=domains/journal/entities/robot.jadpo
+use journal/entities { Member }
+use journal/types { Handle }
+
+/// A member's server, which writes the journal's logs as itself.
+entity Robot {
+    id: Uuid
+    owner_id: Member.id {
+        on_delete: OnDelete.cascade
+    }
+    name: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [owner_id]
+        update: [owner_id]
+    }
+}
+```
+
+`domains/journal/actions/add_robot_client.jadpo`:
+
+```jadpo check project=oauth-service-client file=domains/journal/actions/add_robot_client.jadpo
+use journal/types { NewRobotClient, RobotClient }
+
+/// Lets one of the member's robots sign in as itself.
+action add_robot_client(input: NewRobotClient) -> RobotClient {
+    var made: RegisteredClient = OAuthClient.register(
+        input.name,
+        [],
+        confidential: true,
+        service: input.robot_id
+    )
+    return RobotClient {
+        client_id: made.client_id
+        client_secret: made.client_secret
+    }
+}
+```
+
+A log's policy lets in the robot that wrote it, narrowed to the scopes
+its token asked for:
+
+`domains/journal/entities/log.jadpo`:
+
+```jadpo check project=oauth-service-client file=domains/journal/entities/log.jadpo
+use journal/entities { Robot }
+use journal/types { NoteText }
+
+/// A line a robot writes.
+entity Log {
+    id: Uuid
+    robot_id: Robot.id {
+        on_delete: OnDelete.cascade
+    }
+    text: NoteText
+
+    policy: {
+        create: [robot_id]
+        read: [robot_id]
+        scopes: {
+            create: OAuthScope.notes_write
+            read: OAuthScope.notes_read
+        }
+    }
+}
+```
+
+```jadpo check project=oauth-service-client file=config.jadpo hidden
+config {
+    browser_origin: Url {
+        test: "https://notes.example"
+    }
+    field_encryption_key: EncryptionKey
+    oauth_issuer: Url {
+        test: "https://notes.example"
+    }
+}
+```
+
+```jadpo check project=oauth-service-client file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "notes_session"
+        origin: config.browser_origin
+    }
+    oauth_provider: {
+        issuer: config.oauth_issuer
+        consent: "/oauth/consent"
+        scopes: {
+            notes_read: {
+                token: "notes:read"
+                description: "See your notes"
+            }
+            notes_write: {
+                token: "notes:write"
+                description: "Write notes for you"
+            }
+        }
+    }
+}
+```
+
+```jadpo check project=oauth-service-client file=policy.jadpo hidden
+use journal
+
+policy {
+    actions: {
+        journal.add_robot_client: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=oauth-service-client file=domains/journal/entities/member.jadpo hidden
+use journal/types { Handle }
+
+/// Someone who keeps notes.
+entity Member {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+
+    policy: {
+        read: [id]
+    }
+}
+```
+
+```jadpo check project=oauth-service-client file=domains/journal/types/handle.jadpo hidden
+/// A member's name.
+type Handle = Text {
+    max_length: 40
+}
+```
+
+```jadpo check project=oauth-service-client file=domains/journal/types/note_text.jadpo hidden
+/// A note's text.
+type NoteText = Text {
+    max_length: 2000
+}
+```
+
+```jadpo check project=oauth-service-client file=domains/journal/types/new_robot_client.jadpo hidden
+use journal/entities { Robot }
+
+/// A robot's server to let sign in.
+type NewRobotClient = Input {
+    name: Text
+    robot_id: Robot.id
+}
+```
+
+```jadpo check project=oauth-service-client file=domains/journal/types/robot_client.jadpo hidden
+/// A registered server, and its secret, shown this once.
+type RobotClient = Output {
+    client_id: Uuid
+    client_secret: ClientSecret?
+}
+```
+
+```jadpo check project=oauth-service-client file=domains/journal/routes/robot_clients.jadpo hidden migrate=initial
+use journal/types { NewRobotClient, RobotClient }
+use journal/actions { add_robot_client }
+
+routes RobotClients {
+    prefix: /robot-clients
+    POST / {
+        input: NewRobotClient
+        output: RobotClient
+        status: SuccessStatus.created
+        run: add_robot_client(input)
+    }
+}
+```
+
+The robot's server asks for a token with its id and secret, by HTTP Basic
+or as `client_id` and `client_secret` in the form, naming the scopes it
+needs:
+
+```text
+POST /oauth/token
+Authorization: Basic …
+grant_type=client_credentials&scope=notes:read notes:write
+```
+
+- `service:` is written by name, after `confidential:`, and is the `id` of
+  the principal's [service record](#services). Without `service:` in
+  `principal`, it is
+  [`semantic.auth_principal_required`](../errors/semantic.auth_principal_required.md).
+  A service kept in another database than the person's record is
+  `toolchain.not_built_yet`.
+- Only a confidential client is tied, since only a secret proves which
+  server is asking; tying a public one is `oauth_client_invalid` (422).
+  Tying needs your `update` grant on the service, as issuing it a
+  [service key](#service-credentials) does: refused, or a record that doesn't
+  exist, is `not_permitted` (403).
+- The token is an access token, `jadpo_oauth_` and 64 hexadecimal digits,
+  lasting an hour. It acts as the service, as `current_principal.service`,
+  under the service's own grants and narrowed to the scopes asked for
+  ([Scopes](09-policy.md#scopes)). It carries no refresh token: the server
+  asks again with its secret.
+- `scope` is required, each a scope `oauth_provider:` declares. `openid`
+  names a person, so it, or none, is `invalid_scope`; `resource` is
+  `invalid_target`, since tools take only tokens people approved.
+- A public client, one tied to no service, or one whose service is gone
+  or not active, is refused with `unauthorized_client`.
+- Jadpo keeps the token's digest with its service and client in
+  `jadpo_oauth_service_tokens`, and reads it on every request, so
+  `revocation_delay:` doesn't apply: the
+  [revocation endpoint](#revoking-a-token), `OAuthClient.revoke`, and
+  deleting the service each end it at once. A service that isn't active
+  is `service_disabled`.
+- [Clients that register themselves](#clients-that-register-themselves)
+  are public, so they never get this grant.
+- The discovery document lists `client_credentials` among its grants only
+  while the principal has a service.
 
 ## Deleting someone who signs in
 <!-- topic: deleting-someone-who-signs-in -->
@@ -6154,7 +6415,7 @@ them in the usual failure body, with the code and status below.
 | No passkey of the signed-in person has that `id` | `passkey_not_found` | `not_found` | 404 |
 | A route's `confirm:` isn't met: no answer, one that doesn't check or isn't from one of the person's own passkeys, one for another request, used already or too old, or a person with no passkey | `confirmation_required` | `not_permitted` | 403 |
 | An app's request for access expired, was used, came from another browser, or its client was removed | `oauth_request_expired` | `unauthenticated` | 401 |
-| `OAuthClient.register` given no name, a name over 200 characters, no redirect URI, or one that isn't `https` or `http` on the person's own machine | `oauth_client_invalid` | `invalid_value` | 422 |
+| `OAuthClient.register` given no name, a name over 200 characters, no redirect URI and no service, one that isn't `https` or `http` on the person's own machine, or a service for a public client | `oauth_client_invalid` | `invalid_value` | 422 |
 
 `user_disabled` and `service_disabled` are built in and never declared,
 as are the `sign_in_`, `passkey_` and `oauth_` failures and
@@ -6174,8 +6435,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 |---|---|
 | Everything else on this page | Built. |
 | `Driver.apple` | Not built yet. |
-| [Acting as an OAuth provider](#acting-as-an-oauth-provider) | Partly built: `oauth_provider:`, its endpoints, the consent operations, `OAuthClient`, access tokens narrowed to their scopes, refresh tokens that rotate, the revocation endpoint, and ID tokens, interpreted and compiled. Not built yet: with the user entity on a D1 store, where it is `toolchain.not_built_yet`. |
-| Client credentials for OAuth clients | Not built yet: the `client_credentials` grant answers `unsupported_grant_type`. |
+| [Acting as an OAuth provider](#acting-as-an-oauth-provider) | Partly built: `oauth_provider:`, its endpoints, the consent operations, `OAuthClient`, access tokens narrowed to their scopes, refresh tokens that rotate, the revocation endpoint, ID tokens, and [client credentials](#client-credentials) for a client tied to a service, interpreted and compiled. Not built yet: with the user entity on a D1 store, where it is `toolchain.not_built_yet`, and client credentials for a service kept in another database than the person's record, which is `toolchain.not_built_yet` too. |
 | [Clients registering themselves](#clients-that-register-themselves) and tokens for one MCP endpoint | Built: `POST /oauth/register` while the app serves tools, public clients only, ten a minute from one address; `resource` on the authorization and token requests, and `jadpo_mcp_` tokens for that endpoint alone. |
 | Client ID metadata documents | Not built yet: a client can't name itself by the address of a document describing it, as MCP's 2026-07-28 revision prefers. |
 | Scope declarations, `external_token: { scopes: }`, with [policy's scopes](09-policy.md#scopes) | Built. |

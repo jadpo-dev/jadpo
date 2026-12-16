@@ -69,7 +69,7 @@ impl Bind for Purging {
 /// in, each with the column holding their `id` (area 5, "Tables for
 /// sign-in"), and what was kept for them: what retention, erasure and a
 /// delete remove beside their record.
-pub(crate) const SIGN_IN_STATE: [(&str, &str); 8] = [
+pub(crate) const SIGN_IN_STATE: [(&str, &str); 9] = [
     (jadpo_std::system::SESSIONS.table, "principal_id"),
     // The calls `ai: { keep_content: }` kept for them (area 21; chunk K6).
     (jadpo_std::system::AI_CONTENT.table, "principal_id"),
@@ -83,6 +83,12 @@ pub(crate) const SIGN_IN_STATE: [(&str, &str); 8] = [
     // The refresh tokens a client holds for them.
     (
         jadpo_std::system::OAUTH_REFRESH_TOKENS.table,
+        "principal_id",
+    ),
+    // The tokens a client tied to a service holds as it (area 8, "Client
+    // credentials").
+    (
+        jadpo_std::system::OAUTH_SERVICE_TOKENS.table,
         "principal_id",
     ),
 ];

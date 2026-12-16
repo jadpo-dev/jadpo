@@ -721,8 +721,10 @@ pub const SESSIONS_OAUTH: [&str; 2] = ["client_id", "resource"];
 
 /// The client applications that may ask people for access (area 8,
 /// "Acting as an OAuth provider"), in the user store: each by its
-/// `client_id`, its redirect URIs separated by spaces, and for a
-/// confidential client its secret's verifier, never the secret.
+/// `client_id`, its redirect URIs separated by spaces, for a
+/// confidential client its secret's verifier, never the secret, and the
+/// service record a confidential client acts as with the
+/// `client_credentials` grant, when it was registered tied to one.
 pub const OAUTH_CLIENTS: SystemTable = SystemTable {
     table: "jadpo_oauth_clients",
     columns: &[
@@ -731,6 +733,7 @@ pub const OAUTH_CLIENTS: SystemTable = SystemTable {
         column("redirect_uris", SqlType::Text, false),
         column("secret_verifier", SqlType::Text, true),
         column("registered_at", SqlType::Timestamp, false),
+        column("service_id", SqlType::Uuid, true),
     ],
     primary_key: &["id"],
     unique: &[],
@@ -826,6 +829,45 @@ pub const OAUTH_REFRESH_TOKENS: SystemTable = SystemTable {
         SystemIndex {
             columns: &["ends_at"],
             reason: "system OAuth refresh tokens",
+        },
+    ],
+};
+
+/// The access tokens the `client_credentials` grant gives (area 8,
+/// "Client credentials"), each kept as its verifier, never the token: the
+/// service it acts as, the client it was given to, and the scope-tokens
+/// it was asked for. Kept beside the service's record, in the user store
+/// with the clients, only where the app acts as an OAuth provider and
+/// declares a service; deleting the service takes them with it.
+pub const OAUTH_SERVICE_TOKENS: SystemTable = SystemTable {
+    table: "jadpo_oauth_service_tokens",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("principal_id", SqlType::Uuid, false),
+        column("client_id", SqlType::Uuid, false),
+        column("verifier", SqlType::Text, false),
+        column("scopes", SqlType::Text, false),
+        column("started_at", SqlType::Timestamp, false),
+        column("ends_at", SqlType::Timestamp, false),
+    ],
+    primary_key: &["id"],
+    unique: &[SystemUnique {
+        columns: &["verifier"],
+        rule: "system OAuth service tokens",
+    }],
+    foreign_keys: &[],
+    indexes: &[
+        SystemIndex {
+            columns: &["principal_id"],
+            reason: "system OAuth service tokens",
+        },
+        SystemIndex {
+            columns: &["client_id"],
+            reason: "system OAuth service tokens",
+        },
+        SystemIndex {
+            columns: &["ends_at"],
+            reason: "system OAuth service tokens",
         },
     ],
 };
@@ -1503,7 +1545,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 44] = [
+pub const ALL: [&SystemTable; 45] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1522,6 +1564,7 @@ pub const ALL: [&SystemTable; 44] = [
     &OAUTH_CLIENTS,
     &OAUTH_REQUESTS,
     &OAUTH_REFRESH_TOKENS,
+    &OAUTH_SERVICE_TOKENS,
     &OAUTH_KEYS,
     &GRANTS,
     &GRANT_STARTS,

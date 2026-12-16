@@ -2870,6 +2870,7 @@ pub async fn session(
             | SessionOp::IssueToken
             | SessionOp::OAuthApprove
             | SessionOp::RegisterClient
+            | SessionOp::RegisterServiceClient
     ) && ctx.narrowed().is_some()
     {
         return Stored::Failed(ctx.fail(crate::read::not_permitted(), at));
@@ -2932,7 +2933,7 @@ pub async fn session(
             Box::pin(oauth_provider::approve(ctx, plan, args, at)).await
         }
         (SessionOp::OAuthDeny, _) => Box::pin(oauth_provider::deny(ctx, plan, args, at)).await,
-        (SessionOp::RegisterClient, _) => {
+        (SessionOp::RegisterClient | SessionOp::RegisterServiceClient, _) => {
             Box::pin(oauth_provider::register(ctx, plan, args, at)).await
         }
         (SessionOp::Clients, []) => Box::pin(oauth_provider::clients(ctx, plan, at)).await,

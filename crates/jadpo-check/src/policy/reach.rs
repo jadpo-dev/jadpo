@@ -184,6 +184,15 @@ pub fn acts_of<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> BTree
                     let service = identity
                         .variant(PrincipalKind::Service)
                         .map(|v| v.entity.clone());
+                    // A client tied to a service gets that service's
+                    // tokens, so registering one also changes the service,
+                    // as issuing it a key does (area 8, "Client
+                    // credentials").
+                    if *op == SessionOp::RegisterServiceClient
+                        && let Some(service) = &service
+                    {
+                        found.insert(Act::Entity(service.clone(), Effect::Update));
+                    }
                     match session_act(*op, user.as_deref(), service.as_deref()) {
                         Some(act) => act,
                         None => continue,
@@ -250,9 +259,10 @@ pub fn session_act(op: SessionOp, user: Option<&str>, service: Option<&str>) -> 
         | SessionOp::OAuthDeny => Act::SignsIn,
         // A client is no record's: the action that keeps clients is let in
         // by its own line under `actions:` alone.
-        SessionOp::RegisterClient | SessionOp::Clients | SessionOp::RevokeClient => {
-            Act::KeepsClients
-        }
+        SessionOp::RegisterClient
+        | SessionOp::Clients
+        | SessionOp::RevokeClient
+        | SessionOp::RegisterServiceClient => Act::KeepsClients,
         SessionOp::Tokens | SessionOp::BrowserSessions => {
             Act::Entity(user?.to_string(), Effect::Read)
         }

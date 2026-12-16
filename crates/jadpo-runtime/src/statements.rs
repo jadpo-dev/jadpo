@@ -418,6 +418,30 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::http::oauth_provider::REVOKE_ACCESS.to_string(),
         ),
         (
+            "http::oauth_provider::REGISTER_SERVICE",
+            crate::http::oauth_provider::REGISTER_SERVICE.to_string(),
+        ),
+        (
+            "http::oauth_provider::REVOKE_SERVICE_TOKENS",
+            crate::http::oauth_provider::REVOKE_SERVICE_TOKENS.to_string(),
+        ),
+        (
+            "http::oauth_provider::PUT_SERVICE_TOKEN",
+            crate::http::oauth_provider::PUT_SERVICE_TOKEN.to_string(),
+        ),
+        (
+            "http::oauth_provider::SWEEP_SERVICE_TOKENS",
+            crate::http::oauth_provider::SWEEP_SERVICE_TOKENS.to_string(),
+        ),
+        (
+            "http::oauth_provider::SERVICE_ACCESS_OF",
+            crate::http::oauth_provider::SERVICE_ACCESS_OF.to_string(),
+        ),
+        (
+            "http::oauth_provider::REVOKE_SERVICE_ACCESS",
+            crate::http::oauth_provider::REVOKE_SERVICE_ACCESS.to_string(),
+        ),
+        (
             "http::magic_links::ASKED",
             crate::http::magic_links::ASKED.to_string(),
         ),

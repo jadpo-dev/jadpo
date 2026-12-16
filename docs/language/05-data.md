@@ -4582,6 +4582,9 @@ can't turn back into the secret.
   verifier, with the approval it continues; and the key ID tokens are
   signed with, sealed
   ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)).
+  With a service in `principal`, `jadpo_oauth_service_tokens` too: each
+  [client credentials](08-identity.md#client-credentials) token's
+  verifier, with the service it acts as and its client.
   Beside the sessions they start.
 - `jadpo_ai_content`: each model call `ai: { keep_content: }` keeps, by
   the caller it was made for, with its messages and answer sealed and
