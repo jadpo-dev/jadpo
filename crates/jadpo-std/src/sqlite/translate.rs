@@ -1836,14 +1836,16 @@ fn words_of(arguments: Vec<Node>, pre: String) -> Result<Node, Untranslatable> {
         .iter()
         .rposition(|n| n.is_op(","))
         .ok_or_else(|| refused("`string_to_array` without a separator"))?;
-    let separator: Vec<&Node> = arguments[comma + 1..]
+    let separator: Vec<&Node> = arguments
+        .get(comma + 1..)
+        .unwrap_or_default()
         .iter()
         .filter(|n| !matches!(n, Node::Tok { tok: Tok::Op(op), .. } if op.is_empty()))
         .collect();
     if !matches!(separator.as_slice(), [Node::Tok { tok: Tok::Str(s), .. }] if s == "' '") {
         return Err(refused("`string_to_array` on anything but a space"));
     }
-    let mut text: Vec<Node> = arguments[..comma].to_vec();
+    let mut text: Vec<Node> = arguments.get(..comma).unwrap_or_default().to_vec();
     if let Some(first) = text.first_mut() {
         first.set_pre("");
     }
@@ -1897,17 +1899,26 @@ fn words_of(arguments: Vec<Node>, pre: String) -> Result<Node, Untranslatable> {
 /// other statement.
 fn apart(sql: &str, tables: &Tables) -> Option<Result<Statement, Untranslatable>> {
     let (ctes, last) = ctes(sql)?;
-    let (name, _, expired) = ctes.first()?;
-    if name != "expired" || !expired.trim_start().starts_with("DELETE") {
+    let (expired, rest) = ctes.split_first()?;
+    if expired.name != "expired" || !expired.body.trim_start().starts_with("DELETE") {
         return None;
     }
-    Some(taken_apart(sql, tables, &ctes, last))
+    Some(taken_apart(sql, tables, expired, rest, last))
+}
+
+/// One common table expression: its name, what comes between the name
+/// and `AS`, and its body.
+struct Cte {
+    name: String,
+    header: String,
+    body: String,
 }
 
 fn taken_apart(
     sql: &str,
     tables: &Tables,
-    ctes: &[(String, String, String)],
+    expired: &Cte,
+    rest: &[Cte],
     last: &str,
 ) -> Result<Statement, Untranslatable> {
     let whole = || refused("a common table expression that writes");
@@ -1942,7 +1953,7 @@ fn taken_apart(
     };
     let mut reached = None;
     let mut then: Vec<(String, String)> = Vec::new();
-    for (name, header, body) in &ctes[1..] {
+    for Cte { name, header, body } in rest {
         if name == "reached" {
             let anchor = "SELECT 0, \"expired\".\"id\" FROM \"expired\"";
             if !body.contains(anchor) {
@@ -1971,9 +1982,9 @@ fn taken_apart(
             let Some(at) = then.iter().position(|(name, _)| *name == ended) else {
                 return Err(whole());
             };
-            let condition = then[at]
-                .1
-                .split_once("WHERE")
+            let condition = then
+                .get(at)
+                .and_then(|(_, ended)| ended.split_once("WHERE"))
                 .map(|(_, condition)| condition.trim().to_string())
                 .ok_or_else(whole)?;
             let from = format!("FROM \"{ended}\"");
@@ -2000,7 +2011,7 @@ fn taken_apart(
     if then.iter().any(|(_, text)| read_again(text)) {
         return Err(whole());
     }
-    let mut statement = translate(ctes[0].2.trim(), tables)?;
+    let mut statement = translate(expired.body.trim(), tables)?;
     let reached = match reached {
         Some(read) => Some(translate(&read, tables)?.sql),
         None => None,
@@ -2045,7 +2056,7 @@ fn params_in(sql: &str) -> usize {
 /// A statement's common table expressions, each its name, what comes
 /// between the name and `AS`, and its body, with what follows them; `None`
 /// for a statement that doesn't start with `WITH`.
-fn ctes(sql: &str) -> Option<(Vec<(String, String, String)>, &str)> {
+fn ctes(sql: &str) -> Option<(Vec<Cte>, &str)> {
     let mut rest = sql.trim_start().strip_prefix("WITH")?;
     rest = rest.trim_start();
     rest = rest.strip_prefix("RECURSIVE").unwrap_or(rest);
@@ -2058,7 +2069,11 @@ fn ctes(sql: &str) -> Option<(Vec<(String, String, String)>, &str)> {
         let body_from = as_at + " AS (".len();
         let close = closing(&after[body_from..])?;
         let body = after[body_from..body_from + close].to_string();
-        found.push((name.to_string(), header, body));
+        found.push(Cte {
+            name: name.to_string(),
+            header,
+            body,
+        });
         rest = after[body_from + close + 1..].trim_start();
         match rest.strip_prefix(',') {
             Some(more) => rest = more,

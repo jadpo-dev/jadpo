@@ -642,8 +642,14 @@ async fn fill_sqlite(
     if chosen.is_empty() {
         return Ok((guards, Vec::new()));
     }
-    let worked: Vec<&[SqlValue]> = chosen.iter().map(|at| reads[*at]).collect();
-    let keys: Vec<&String> = chosen.iter().map(|at| &held[*at].0).collect();
+    let worked: Vec<&[SqlValue]> = chosen
+        .iter()
+        .filter_map(|at| reads.get(*at).copied())
+        .collect();
+    let keys: Vec<&String> = chosen
+        .iter()
+        .filter_map(|at| held.get(*at).map(|(key, ..)| key))
+        .collect();
     let values =
         backfills
             .work_out(migration, field, &worked)
