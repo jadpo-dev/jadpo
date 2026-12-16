@@ -28,7 +28,7 @@ use super::oauth_provider::{
 
 /// The tools, and the client route of `oauth_provider.rs` the endpoint's
 /// token is refused on.
-const TOOLS: [(&str, &str); 1] = [(
+pub(super) const TOOLS: [(&str, &str); 1] = [(
     "domains/todo/tools/todo_tools.jadpo",
     "use todo/actions { add_todo, edit_todo }\nuse todo/queries { todos_page }\n\n/// Todos an agent can manage for the person who signed it in.\ntools TodoTools {\n    actions: [add_todo, edit_todo, todos_page]\n}\n",
 )];
@@ -36,13 +36,13 @@ const TOOLS: [(&str, &str); 1] = [(
 const MODERN: &str = "2026-07-28";
 
 /// The endpoint's address, which a token is asked for with.
-fn endpoint() -> String {
+pub(super) fn endpoint() -> String {
     format!("{SITE}/mcp")
 }
 
 /// A 2026-07-28 request for `method`, its headers saying what its body
 /// does.
-fn modern(send: Send<'_>, token: &str, id: u32, method: &str, params: Value) -> Got {
+pub(super) fn modern(send: Send<'_>, token: &str, id: u32, method: &str, params: Value) -> Got {
     let mut params = params;
     params["_meta"] = json!({ "io.modelcontextprotocol/protocolVersion": MODERN });
     let name = params["name"].as_str().map(str::to_string);
@@ -76,7 +76,7 @@ fn legacy(send: Send<'_>, token: &str, version: Option<&str>, body: &Value) -> G
 }
 
 /// A 2026-07-28 tool call's result.
-fn called(send: Send<'_>, token: &str, tool: &str, arguments: Value) -> Value {
+pub(super) fn called(send: Send<'_>, token: &str, tool: &str, arguments: Value) -> Value {
     let got = modern(
         send,
         token,

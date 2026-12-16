@@ -430,6 +430,16 @@ impl NativeHost {
         self
     }
 
+    /// Fetches what the runtime asks for on its own account through
+    /// `outbound`: a test's [`fetch::Outward::reaching`], under the same
+    /// guard but for the one host it stands in for. Never built outside a
+    /// test.
+    #[cfg(any(test, feature = "test-outbound"))]
+    pub fn with_outbound(mut self, outbound: fetch::Outward) -> NativeHost {
+        self.outbound = outbound;
+        self
+    }
+
     /// Adds store `name`, a PostgreSQL database, in place of the one the
     /// factory built for it: `jadpo dev`'s, which it chooses itself, and a
     /// test's.

@@ -381,7 +381,11 @@ pub fn build(call: &Call) -> Reply {
                                 // And the addresses customers register for
                                 // outgoing webhooks, which only public
                                 // addresses may answer (chunk C1b).
-                                || !plan.events().webhooks.is_empty(),
+                                || !plan.events().webhooks.is_empty()
+                                // And the metadata documents clients name
+                                // themselves by while the app serves tools
+                                // (chunk V9b).
+                                || !plan.routes().mcp.is_empty(),
                             required: &required,
                             hyperdrive: &hyperdrive,
                             d1: &d1,

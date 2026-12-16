@@ -410,6 +410,24 @@ pub trait Outbound {
         timeout_ms: u64,
     ) -> LocalFuture<'a, Result<(u16, Vec<u8>), String>>;
 
+    /// `GET`s `url` as [`Outbound::get`] does, asking for JSON, and gives
+    /// the answer's headers too, each named in lower case: what a client's
+    /// metadata document is read with, whose `Cache-Control` says how long
+    /// it is kept (area 8, "Clients named by a metadata document"; chunk
+    /// V9b). A host that doesn't say gives none, and the document is kept
+    /// the least time.
+    fn get_document<'a>(
+        &'a self,
+        url: &'a str,
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<(u16, Vec<(String, String)>, Vec<u8>), String>> {
+        Box::pin(async move {
+            let (status, body) = self.get(url, limit, timeout_ms).await?;
+            Ok((status, Vec::new(), body))
+        })
+    }
+
     /// `POST`s `form`, `application/x-www-form-urlencoded`, to `url`, an
     /// HTTPS address the runtime has checked, under the same guards as
     /// [`Outbound::get`], never repeated: what a sign-in provider's token

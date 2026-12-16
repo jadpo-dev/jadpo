@@ -2896,7 +2896,10 @@ since MCP's authorization uses OAuth, so an app that serves tools declares
 2. The metadata (RFC 9728) at
    `/.well-known/oauth-protected-resource<prefix>/mcp` names the endpoint
    as `resource`, the issuer as its authorization server, and the scopes.
-3. The agent registers itself at `POST /oauth/register`
+3. The agent names itself by the address of a metadata document it
+   publishes
+   ([Clients named by a metadata document](08-identity.md#clients-named-by-a-metadata-document)),
+   or registers itself at `POST /oauth/register`
    ([Clients that register themselves](08-identity.md#clients-that-register-themselves)).
 4. It asks the person for a token with RFC 8707's `resource`, the issuer's
    origin with the endpoint's path: `https://notes.example/mcp`. An
@@ -2961,7 +2964,7 @@ where an app uses it.
 | The `Jadpo-Revision` header | Built: each successful write of an app with a cache answers with its revision as a header and a cookie, which a later read sends back to skip what a cache kept before it ([Write revisions](#write-revisions)). |
 | Calls from another origin | Built: an API's `allowed_origins:` lists `Url` settings and fixed origins of other schemes; the runtime answers a listed origin's requests and preflights with CORS headers, never `*`, sends `Vary: Origin` on every response of such an API, accepts a listed origin's cookie writes and sends it the session's CSRF token, natively and on Workers ([Calls from another origin](#calls-from-another-origin)). |
 | A TypeScript client | Built: `jadpo client ts` writes a client from an API's document, and `jadpo check` finds one in the same repository out of date or edited ([A TypeScript client](#a-typescript-client)). Ids aren't typed per entity: every id is a `string`. |
-| Actions as tools for agents | Built: a `tools` declaration serves actions and queries as MCP tools at `<prefix>/mcp`, signed in by OAuth tokens issued for the endpoint, with protected-resource metadata, self-registering clients, per-client limits and the `mcp.tool_called` log, interpreted and compiled ([Actions as tools for agents](#actions-as-tools-for-agents)). |
+| Actions as tools for agents | Built: a `tools` declaration serves actions and queries as MCP tools at `<prefix>/mcp`, signed in by OAuth tokens issued for the endpoint, with protected-resource metadata, self-registering clients and clients named by a metadata document, per-client limits and the `mcp.tool_called` log, interpreted and compiled ([Actions as tools for agents](#actions-as-tools-for-agents)). |
 
 ## Errors
 

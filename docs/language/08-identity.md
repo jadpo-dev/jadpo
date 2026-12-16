@@ -5986,7 +5986,10 @@ limited to ten registrations a minute from one address:
   `response_types` other than `code`, is `invalid_client_metadata`; a
   redirect URI the rules refuse is `invalid_redirect_uri`. Other metadata
   is ignored.
-- The discovery documents name it as `registration_endpoint`.
+- The discovery documents name it as `registration_endpoint`. MCP's
+  2026-07-28 revision prefers a client that
+  [names itself by a metadata document](#clients-named-by-a-metadata-document),
+  and keeps registration for older clients.
 
 A token for the tools is asked for with RFC 8707's `resource`, naming the
 MCP endpoint, and is `jadpo_mcp_` and 64 hexadecimal digits. Jadpo keeps
@@ -5994,6 +5997,72 @@ the resource with the token, its refresh tokens and the request that led
 to it, and such a token is accepted at that endpoint and nowhere else, so
 an agent's token can't call your routes. A `resource` that names no
 endpoint of the app is `invalid_target`.
+
+### Clients named by a metadata document
+
+An agent can also name itself without registering, as MCP's 2026-07-28
+revision prefers: its `client_id` is the `https` address of a JSON
+document it publishes, which says its name and its redirect URIs
+([OAuth Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)).
+While your app serves tools, the discovery documents say
+`client_id_metadata_document_supported`, and an agent asks like this:
+
+```text
+GET /oauth/authorize?client_id=https%3A%2F%2Fagent.example%2Fclient.json&redirect_uri=…
+```
+
+Jadpo reads the document the first time the agent asks:
+
+```json
+{
+  "client_id": "https://agent.example/client.json",
+  "client_name": "Todo desktop",
+  "redirect_uris": ["http://127.0.0.1:8765/callback"],
+  "token_endpoint_auth_method": "none"
+}
+```
+
+- The document's `client_id` must be its own address exactly, and the
+  redirect URI asked for must be one it lists, held to the rules
+  `OAuthClient.register` holds them to.
+- The client is public, as one that registers itself is: a document with
+  a `client_secret`, or whose token endpoint methods don't include
+  `none`, is refused. `grant_types` and `response_types`, when given,
+  must include `authorization_code` and `code`. Other metadata is
+  ignored.
+- Your consent page shows the document's `client_name` with its
+  address's host after it, `Todo desktop (agent.example)`, since the
+  host is the part Jadpo has checked. A document with no name shows the
+  host alone.
+- The address is `https`, with a path other than `/`, and no user,
+  query, fragment or `.` and `..` segments. It is compared exactly as
+  written, and an address at your app's own origin is refused.
+- Anything that doesn't check answers `400` and sends the browser
+  nowhere, as for a client Jadpo doesn't know.
+
+The address is the agent's to choose, so the request Jadpo sends to it
+is held tight, against an agent using your server to reach what it
+can't:
+
+- It goes over `https` only, and only to a public address. A native
+  build checks each address DNS gives as the connection opens, and
+  refuses loopback, private, link-local and metadata ranges, so a name
+  that resolves somewhere private is refused. On Cloudflare Workers the
+  request is sent with `global_fetch_strictly_public`, which keeps it to
+  the public internet.
+- It follows no redirect, waits at most three seconds, and reads at most
+  5 KB. It asks for JSON and sends nothing of the person.
+- Each read counts against the asking address's ten registrations a
+  minute.
+
+The document is kept as the client, listed by `OAuthClient.list` and
+removed by `OAuthClient.revoke`. It is read again when the agent next
+asks after what its `Cache-Control` allows, at least five minutes and
+at most a day. A document that can't be read then refuses the request
+and leaves the client as it was; one that no longer describes the
+client, or answers `404` or `410`, ends the client and its tokens. The
+token and revocation endpoints find the client by its address and never
+read it.
 
 ### Tokens and scopes
 
@@ -6080,7 +6149,8 @@ hour, as the access token does.
 
 Jadpo keeps four tables in the store of the principal's user entity,
 beside `jadpo_sessions` ([System tables](05-data.md#system-tables)):
-`jadpo_oauth_clients`, the clients and their secrets' digests;
+`jadpo_oauth_clients`, the clients and their secrets' digests, and a
+client named by a metadata document by its address;
 `jadpo_oauth_requests`, each request for ten minutes, its code kept only as
 a digest; `jadpo_oauth_refresh_tokens`, each refresh token's digest with
 the approval it continues, kept until it ends so a second use is seen;
@@ -6433,7 +6503,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `Driver.apple` | Not built yet. |
 | [Acting as an OAuth provider](#acting-as-an-oauth-provider) | Partly built: `oauth_provider:`, its endpoints, the consent operations, `OAuthClient`, access tokens narrowed to their scopes, refresh tokens that rotate, the revocation endpoint, ID tokens, and [client credentials](#client-credentials) for a client tied to a service, interpreted and compiled. Not built yet: with the user entity on a D1 store, where it is `toolchain.not_built_yet`, and client credentials for a service kept in another database than the person's record, which is `toolchain.not_built_yet` too. |
 | [Clients registering themselves](#clients-that-register-themselves) and tokens for one MCP endpoint | Built: `POST /oauth/register` while the app serves tools, public clients only, ten a minute from one address; `resource` on the authorization and token requests, and `jadpo_mcp_` tokens for that endpoint alone. |
-| Client ID metadata documents | Not built yet: a client can't name itself by the address of a document describing it, as MCP's 2026-07-28 revision prefers. |
+| [Client ID metadata documents](#clients-named-by-a-metadata-document) | Built: a `client_id` that is a document's `https` address while the app serves tools, read through the guarded outbound request and kept under its cache headers, interpreted and compiled. |
 | Scope declarations, `external_token: { scopes: }`, with [policy's scopes](09-policy.md#scopes) | Built. |
 | Scopes on issued tokens, `api_token: { scopes: }` and `sessions.issue_token(user_id, scopes:)` | Built. |
 | Scopes on `oauth_token` | Built: `oauth_provider:` declares them, and an access token is narrowed to those the person approved. |
