@@ -314,6 +314,18 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             crate::http::oauth_provider::CLIENT.to_string(),
         ),
         (
+            "http::oauth_provider::REGISTERED",
+            crate::http::oauth_provider::REGISTERED.to_string(),
+        ),
+        (
+            "http::oauth_provider::CLIENT_AT",
+            crate::http::oauth_provider::CLIENT_AT.to_string(),
+        ),
+        (
+            "http::oauth_provider::KEEP_DOCUMENT",
+            crate::http::oauth_provider::KEEP_DOCUMENT.to_string(),
+        ),
+        (
             "http::oauth_provider::REGISTER",
             crate::http::oauth_provider::REGISTER.to_string(),
         ),

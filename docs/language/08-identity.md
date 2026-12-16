@@ -6088,6 +6088,75 @@ and `jadpo_oauth_keys`, the ID tokens' key, sealed. Deleting or erasing a
 person or a service takes their requests and tokens with them
 ([Deleting someone who signs in](#deleting-someone-who-signs-in)).
 
+## Clients named by a metadata document
+<!-- topic: oauth-client-id-metadata-documents -->
+
+An agent that calls your app's [tools](07-http.md#actions-as-tools-for-agents)
+can name itself without [registering](#clients-that-register-themselves),
+as MCP's 2026-07-28 revision prefers: its `client_id` is the `https` address of a JSON
+document it publishes, which says its name and its redirect URIs
+([OAuth Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)).
+While your app serves tools, the discovery documents say
+`client_id_metadata_document_supported`, and an agent asks like this:
+
+```text
+GET /oauth/authorize?client_id=https%3A%2F%2Fagent.example%2Fclient.json&redirect_uri=…
+```
+
+Jadpo reads the document the first time the agent asks:
+
+```json
+{
+  "client_id": "https://agent.example/client.json",
+  "client_name": "Todo desktop",
+  "redirect_uris": ["http://127.0.0.1:8765/callback"],
+  "token_endpoint_auth_method": "none"
+}
+```
+
+- The document's `client_id` must be its own address exactly, and the
+  redirect URI asked for must be one it lists, held to the rules
+  `OAuthClient.register` holds them to.
+- The client is public, as one that registers itself is: a document with
+  a `client_secret`, or whose token endpoint methods don't include
+  `none`, is refused. `grant_types` and `response_types`, when given,
+  must include `authorization_code` and `code`. Other metadata is
+  ignored.
+- Your consent page shows the document's `client_name` with its
+  address's host after it, `Todo desktop (agent.example)`, since the
+  host is the part Jadpo has checked. A document with no name shows the
+  host alone.
+- The address is `https`, with a path other than `/`, and no user,
+  query, fragment or `.` and `..` segments. It is compared exactly as
+  written, and an address at your app's own origin is refused.
+- Anything that doesn't check answers `400` and sends the browser
+  nowhere, as for a client Jadpo doesn't know.
+
+The address is the agent's to choose, so the request Jadpo sends to it
+is held tight, against an agent using your server to reach what it
+can't:
+
+- It goes over `https` only, and only to a public address. A native
+  build checks each address DNS gives as the connection opens, and
+  refuses loopback, private, link-local and metadata ranges, so a name
+  that resolves somewhere private is refused. On Cloudflare Workers the
+  request is sent with `global_fetch_strictly_public`, which keeps it to
+  the public internet.
+- It follows no redirect, waits at most three seconds, and reads at most
+  5 KB. It asks for JSON and sends nothing of the person.
+- Each read counts against the asking address's ten registrations a
+  minute.
+
+The document is kept as the client in `jadpo_oauth_clients`, by its
+address, listed by `OAuthClient.list` and removed by
+`OAuthClient.revoke`. It is read again when the agent next
+asks after what its `Cache-Control` allows, at least five minutes and
+at most a day. A document that can't be read then refuses the request
+and leaves the client as it was; one that no longer describes the
+client, or answers `404` or `410`, ends the client and its tokens. The
+token and revocation endpoints find the client by its address and never
+read it.
+
 ## Client credentials
 <!-- topic: oauth-client-credentials -->
 
@@ -6433,7 +6502,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `Driver.apple` | Not built yet. |
 | [Acting as an OAuth provider](#acting-as-an-oauth-provider) | Partly built: `oauth_provider:`, its endpoints, the consent operations, `OAuthClient`, access tokens narrowed to their scopes, refresh tokens that rotate, the revocation endpoint, ID tokens, and [client credentials](#client-credentials) for a client tied to a service, interpreted and compiled. With the user entity on a PostgreSQL store or on D1 ([Actions on D1](05-data.md#actions-on-d1)). Not built yet: client credentials for a service kept in another database than the person's record, which is `toolchain.not_built_yet`. |
 | [Clients registering themselves](#clients-that-register-themselves) and tokens for one MCP endpoint | Built: `POST /oauth/register` while the app serves tools, public clients only, ten a minute from one address; `resource` on the authorization and token requests, and `jadpo_mcp_` tokens for that endpoint alone. |
-| Client ID metadata documents | Not built yet: a client can't name itself by the address of a document describing it, as MCP's 2026-07-28 revision prefers. |
+| [Client ID metadata documents](#clients-named-by-a-metadata-document) | Built: a `client_id` that is a document's `https` address while the app serves tools, read through the guarded outbound request and kept under its cache headers, interpreted and compiled. |
 | Scope declarations, `external_token: { scopes: }`, with [policy's scopes](09-policy.md#scopes) | Built. |
 | Scopes on issued tokens, `api_token: { scopes: }` and `sessions.issue_token(user_id, scopes:)` | Built. |
 | Scopes on `oauth_token` | Built: `oauth_provider:` declares them, and an access token is narrowed to those the person approved. |

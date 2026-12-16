@@ -36,6 +36,14 @@
 //!   narrowed to the scopes asked for, with no refresh token.
 //! - **`POST /oauth/revoke`** ends a client's own access token, or its
 //!   refresh token with every token of that approval (RFC 7009).
+//! - **A client named by a metadata document** (area 8, "Clients named by
+//!   a metadata document"), while the app serves tools, gives the
+//!   document's `https` address as its `client_id`. `/oauth/authorize`
+//!   reads it through the host's guarded [`crate::Outbound`]
+//!   ([`super::client_metadata`]), counted as a registration from the
+//!   asking address, and keeps it as a public client by that address,
+//!   fresh for what its headers say; the token and revocation endpoints
+//!   find it by the address and never read it.
 //! - **`GET /oauth/jwks`** and the two discovery documents describe the
 //!   rest. The ID tokens' key is 32 random bytes made once and kept sealed
 //!   in `jadpo_oauth_keys` with `field_encryption_key:`.
@@ -52,6 +60,7 @@ use jadpo_std::oauth::{
 use jadpo_std::read::SqlType;
 use jadpo_value::Value;
 
+use super::client_metadata;
 use super::identity::{
     AUTHENTICATION_MISCONFIGURED, AUTHENTICATION_UNAVAILABLE, NOT_PERMITTED, constant_eq, execute,
     new_token, stopped, verifier,
@@ -101,6 +110,25 @@ const TOKEN_BODY_BYTES: usize = 8_192;
 /// spaces, its secret's verifier for a confidential client, and the
 /// service it acts as when it is tied to one.
 pub(crate) const CLIENT: &str = "SELECT \"name\", \"redirect_uris\", \"secret_verifier\", \"service_id\" FROM \"jadpo_oauth_clients\" WHERE \"id\" = $1";
+
+/// A client registered, not named by a metadata document, by `$1` its
+/// `id`, as [`CLIENT`] gives it: what a client asking by its `Uuid` is, so
+/// one named by a document is found only by its address and read again
+/// when that is due.
+pub(crate) const REGISTERED: &str = "SELECT \"name\", \"redirect_uris\", \"secret_verifier\", \"service_id\" FROM \"jadpo_oauth_clients\" WHERE \"id\" = $1 AND \"metadata_address\" IS NULL";
+
+/// A client named by a metadata document, by `$1` its address: its `id`,
+/// name, redirect URIs separated by spaces, and until when what was read
+/// of its document is kept (area 8, "Clients named by a metadata
+/// document").
+pub(crate) const CLIENT_AT: &str = "SELECT \"id\", \"name\", \"redirect_uris\", \"fresh_until\" FROM \"jadpo_oauth_clients\" WHERE \"metadata_address\" = $1";
+
+/// Keeps what a client's metadata document says, the first time as a new
+/// public client and after that over what was kept, whichever instance
+/// reads it first: `$1` a new `id`, `$2` its name, `$3` its redirect URIs,
+/// `$4` the time now, `$5` the document's address and `$6` until when it
+/// is kept. The client's `id`.
+pub(crate) const KEEP_DOCUMENT: &str = "INSERT INTO \"jadpo_oauth_clients\" (\"id\", \"name\", \"redirect_uris\", \"secret_verifier\", \"registered_at\", \"metadata_address\", \"fresh_until\") VALUES ($1, $2, $3, NULL, $4, $5, $6) ON CONFLICT (\"metadata_address\") DO UPDATE SET \"name\" = EXCLUDED.\"name\", \"redirect_uris\" = EXCLUDED.\"redirect_uris\", \"fresh_until\" = EXCLUDED.\"fresh_until\" RETURNING \"id\"";
 
 /// Keeps a new client: `$1` to `$5` its `id`, name, redirect URIs,
 /// secret's verifier and when it was registered.
@@ -343,21 +371,12 @@ impl<'a> Site<'a> {
             return refused();
         }
         let one = |name: &str| query.get(name).and_then(|values| values.first()).cloned();
-        let Some(client_id) = one("client_id").as_deref().and_then(parse_uuid) else {
+        let Some(client_text) = one("client_id") else {
             return refused();
         };
-        let Some(database) = ctx.host().database(&self.plan.store) else {
-            return runtime_failure(AUTHENTICATION_UNAVAILABLE, request_id, None);
-        };
-        let rows = match database
-            .query_once(CLIENT, &[SqlValue::Uuid(client_id)])
-            .await
-        {
-            Ok(rows) => rows,
-            Err(_) => return runtime_failure(AUTHENTICATION_UNAVAILABLE, request_id, None),
-        };
-        let Some([_, SqlValue::Text(registered), _, _]) = rows.first().map(Vec::as_slice) else {
-            return refused();
+        let (client_id, registered) = match self.asking(ctx, &client_text, request_id).await {
+            Ok(found) => found,
+            Err(refusal) => return *refusal,
         };
         let registered: Vec<&str> = registered
             .split(' ')
@@ -465,6 +484,145 @@ impl<'a> Site<'a> {
         }
     }
 
+    /// The client an authorization request names, and its redirect URIs
+    /// separated by spaces: one registered, by its `Uuid`, or while the
+    /// app serves tools one named by its metadata document's address. The
+    /// answer to give otherwise, which sends the browser nowhere.
+    async fn asking(
+        &self,
+        ctx: &mut Ctx<'_>,
+        client_text: &str,
+        request_id: &str,
+    ) -> Result<([u8; 16], String), Box<Response>> {
+        let refused = || Box::new(runtime_failure(AUTHORIZE_INVALID, request_id, None));
+        let unavailable = || {
+            Box::new(runtime_failure(
+                AUTHENTICATION_UNAVAILABLE,
+                request_id,
+                None,
+            ))
+        };
+        if let Some(client_id) = parse_uuid(client_text) {
+            let database = ctx
+                .host()
+                .database(&self.plan.store)
+                .ok_or_else(unavailable)?;
+            let rows = database
+                .query_once(REGISTERED, &[SqlValue::Uuid(client_id)])
+                .await
+                .map_err(|_| unavailable())?;
+            return match rows.first().map(Vec::as_slice) {
+                Some([_, SqlValue::Text(registered), _, _]) => Ok((client_id, registered.clone())),
+                _ => Err(refused()),
+            };
+        }
+        if !self.documents(client_text) {
+            return Err(refused());
+        }
+        self.document(ctx, client_text, request_id).await
+    }
+
+    /// Whether `client_text` names a client by a metadata document this
+    /// app reads: only while it serves tools, never one at its own origin
+    /// (the draft's §3).
+    fn documents(&self, client_text: &str) -> bool {
+        !self.resources.is_empty()
+            && client_metadata::is_address(client_text)
+            && client_metadata::origin_of(client_text) != self.base().to_ascii_lowercase()
+    }
+
+    /// The client named by the metadata document at `address`: as kept
+    /// while it is fresh, else read again, each read counted against the
+    /// asking address as a registration is. A document that can't be
+    /// read leaves what was kept; one read that no longer describes the
+    /// client, or is gone, ends it and its tokens (the draft's §6.1).
+    async fn document(
+        &self,
+        ctx: &mut Ctx<'_>,
+        address: &str,
+        request_id: &str,
+    ) -> Result<([u8; 16], String), Box<Response>> {
+        let refused = || Box::new(runtime_failure(AUTHORIZE_INVALID, request_id, None));
+        let unavailable = || {
+            Box::new(runtime_failure(
+                AUTHENTICATION_UNAVAILABLE,
+                request_id,
+                None,
+            ))
+        };
+        let now = ctx.now();
+        let database = ctx
+            .host()
+            .database(&self.plan.store)
+            .ok_or_else(unavailable)?;
+        let rows = database
+            .query_once(CLIENT_AT, &[SqlValue::Text(address.to_string())])
+            .await
+            .map_err(|_| unavailable())?;
+        let kept = match rows.first().map(Vec::as_slice) {
+            Some([SqlValue::Uuid(id), _, SqlValue::Text(uris), fresh]) => {
+                if matches!(fresh, SqlValue::Timestamp(until) if *until > now.saturating_mul(1000))
+                {
+                    return Ok((*id, uris.clone()));
+                }
+                Some(*id)
+            }
+            _ => None,
+        };
+        let key = format!(
+            "route POST {} address {}",
+            OAuthStep::Register.path(),
+            ctx.client()
+                .map_or_else(|| "unknown".to_string(), super::address::counted_as)
+        );
+        if let Some(limited) =
+            super::counted(ctx, &key, jadpo_std::oauth::REGISTER_LIMIT, request_id).await
+        {
+            return Err(Box::new(limited));
+        }
+        let Some(new_id) = ctx.new_id() else {
+            return Err(unavailable());
+        };
+        let outbound = ctx.host().outbound().ok_or_else(refused)?;
+        let read = client_metadata::fetch(outbound, address).await;
+        let database = ctx
+            .host()
+            .database(&self.plan.store)
+            .ok_or_else(unavailable)?;
+        match read {
+            Ok((described, fresh_ms)) => {
+                let uris = described.redirect_uris.join(" ");
+                let rows = database
+                    .query_once(
+                        KEEP_DOCUMENT,
+                        &[
+                            SqlValue::Uuid(new_id),
+                            SqlValue::Text(described.name),
+                            SqlValue::Text(uris.clone()),
+                            micros(now),
+                            SqlValue::Text(address.to_string()),
+                            micros(now.saturating_add(fresh_ms)),
+                        ],
+                    )
+                    .await
+                    .map_err(|_| unavailable())?;
+                match rows.first().map(Vec::as_slice) {
+                    Some([SqlValue::Uuid(id)]) => Ok((*id, uris)),
+                    _ => Err(unavailable()),
+                }
+            }
+            Err(client_metadata::Refused::Invalid) => {
+                if let Some(id) = kept {
+                    forget(database, id, self.oauth.service.is_some())
+                        .await
+                        .map_err(|_| unavailable())?;
+                }
+                Err(refused())
+            }
+            Err(client_metadata::Refused::Unread) => Err(refused()),
+        }
+    }
+
     /// The scope-tokens `scope` asks for, each once and in the order
     /// asked, when each is declared or `openid` and there is one.
     fn requested(&self, scope: &str) -> Option<Vec<String>> {
@@ -529,7 +687,7 @@ impl<'a> Site<'a> {
         };
         let client = self.client(ctx, request, &form).await?;
         match grant {
-            Grant::Code => self.code(ctx, &form, client.id).await,
+            Grant::Code => self.code(ctx, &form, &client).await,
             Grant::Refresh => self.refresh(ctx, &form, client.id).await,
             Grant::Service => self.client_credentials(ctx, &form, &client).await,
         }
@@ -562,18 +720,43 @@ impl<'a> Site<'a> {
             (None, secret) => (one("client_id"), secret),
         };
         let used_basic = request.header("authorization").is_some();
-        let client_id = client_text
-            .as_deref()
-            .and_then(parse_uuid)
-            .ok_or(TokenRefusal::Client(used_basic))?;
+        let client_text = client_text.ok_or(TokenRefusal::Client(used_basic))?;
         let database = ctx
             .host()
             .database(&self.plan.store)
             .ok_or(TokenRefusal::Unavailable)?;
-        let rows = database
-            .query_once(CLIENT, &[SqlValue::Uuid(client_id)])
-            .await
-            .map_err(|_| TokenRefusal::Unavailable)?;
+        // By its `Uuid`, or by the address of the metadata document it is
+        // named by, as its authorization request was: a public client,
+        // never read again here.
+        let (client_id, named, rows) = match parse_uuid(&client_text) {
+            Some(client_id) => (
+                client_id,
+                format_uuid(&client_id),
+                database
+                    .query_once(REGISTERED, &[SqlValue::Uuid(client_id)])
+                    .await
+                    .map_err(|_| TokenRefusal::Unavailable)?,
+            ),
+            None if self.documents(&client_text) => {
+                let rows = database
+                    .query_once(CLIENT_AT, &[SqlValue::Text(client_text.clone())])
+                    .await
+                    .map_err(|_| TokenRefusal::Unavailable)?;
+                let Some([SqlValue::Uuid(client_id), name, uris, _]) =
+                    rows.first().map(Vec::as_slice)
+                else {
+                    return Err(TokenRefusal::Client(used_basic));
+                };
+                let row = vec![
+                    name.clone(),
+                    uris.clone(),
+                    SqlValue::Null(SqlType::Text),
+                    SqlValue::Null(SqlType::Uuid),
+                ];
+                (*client_id, client_text, vec![row])
+            }
+            None => return Err(TokenRefusal::Client(used_basic)),
+        };
         let Some([_, _, kept_secret, service]) = rows.first().map(Vec::as_slice) else {
             return Err(TokenRefusal::Client(used_basic));
         };
@@ -588,6 +771,7 @@ impl<'a> Site<'a> {
         };
         Ok(Client {
             id: client_id,
+            named,
             confidential,
             service: match service {
                 SqlValue::Uuid(service) => Some(*service),
@@ -686,8 +870,9 @@ impl<'a> Site<'a> {
         &self,
         ctx: &mut Ctx<'_>,
         form: &Form,
-        client_id: [u8; 16],
+        client: &Client,
     ) -> Result<Response, TokenRefusal> {
+        let client_id = client.id;
         let one = |name: &str| form.get(name).and_then(|values| values.first()).cloned();
         let code = one("code").ok_or(TokenRefusal::Request("`code` is required."))?;
         let code_verifier =
@@ -763,13 +948,12 @@ impl<'a> Site<'a> {
         let mut body = token_body(&access, &refresh, &asked);
         if asked.iter().any(|token| token == OPENID) {
             let (kid, key) = self.key(ctx).await.map_err(|_| TokenRefusal::Server)?;
-            let client = format_uuid(&client_id);
             let mut claims = String::from("{\"iss\":");
             jadpo_value::json::write_string(&self.issuer, &mut claims);
             claims.push_str(",\"sub\":");
             jadpo_value::json::write_string(&format_uuid(user), &mut claims);
             claims.push_str(",\"aud\":");
-            jadpo_value::json::write_string(&client, &mut claims);
+            jadpo_value::json::write_string(&client.named, &mut claims);
             let seconds = now / 1000;
             claims.push_str(&format!(
                 ",\"iat\":{seconds},\"exp\":{},\"auth_time\":{}",
@@ -1164,6 +1348,10 @@ impl<'a> Site<'a> {
                 "registration_endpoint",
                 format!("{base}{}", OAuthStep::Register.path()).into(),
             );
+            // Or names itself by a metadata document, which MCP's
+            // 2026-07-28 revision prefers (area 8, "Clients named by a
+            // metadata document").
+            put("client_id_metadata_document_supported", true.into());
         }
         let mut scopes = vec![OPENID];
         scopes.extend(self.oauth.scopes.iter().map(|scope| scope.token.as_str()));
@@ -1323,6 +1511,9 @@ enum Grant {
 /// A client that proved itself at the token or revocation endpoint.
 struct Client {
     id: [u8; 16],
+    /// Its `client_id` as OAuth names it: its `Uuid`, or the address of
+    /// the metadata document it is named by. What an ID token's `aud` is.
+    named: String,
     /// It proved itself with its secret.
     confidential: bool,
     /// The service its `client_credentials` tokens act as, when it is
@@ -1489,6 +1680,30 @@ async fn end_grant(database: &dyn crate::Database, grant: [u8; 16]) -> Result<()
         .commit()
         .await
         .map_err(|_| TokenRefusal::Unavailable)
+}
+
+/// Ends the client `id` as `OAuthClient.revoke` does: its tokens, its
+/// requests under way and its row, and with `service` the tokens it holds
+/// as a service.
+async fn forget(database: &dyn crate::Database, id: [u8; 16], service: bool) -> Result<(), ()> {
+    let mut transaction = database.begin().await.map_err(|_| ())?;
+    let statements = service.then_some(REVOKE_SERVICE_TOKENS).into_iter().chain([
+        REVOKE_TOKENS,
+        REVOKE_REFRESH,
+        REVOKE_REQUESTS,
+        REVOKE,
+    ]);
+    for statement in statements {
+        if transaction
+            .execute(statement, &[SqlValue::Uuid(id)])
+            .await
+            .is_err()
+        {
+            let _ = transaction.rollback().await;
+            return Err(());
+        }
+    }
+    transaction.commit().await.map_err(|_| ())
 }
 
 /// The endpoint a request or refresh token's row keeps.

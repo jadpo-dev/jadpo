@@ -724,7 +724,9 @@ pub const SESSIONS_OAUTH: [&str; 2] = ["client_id", "resource"];
 /// `client_id`, its redirect URIs separated by spaces, for a
 /// confidential client its secret's verifier, never the secret, and the
 /// service record a confidential client acts as with the
-/// `client_credentials` grant, when it was registered tied to one.
+/// `client_credentials` grant, when it was registered tied to one. A
+/// client named by a metadata document is kept by that document's
+/// address, with when what was read of it is to be read again.
 pub const OAUTH_CLIENTS: SystemTable = SystemTable {
     table: "jadpo_oauth_clients",
     columns: &[
@@ -734,9 +736,17 @@ pub const OAUTH_CLIENTS: SystemTable = SystemTable {
         column("secret_verifier", SqlType::Text, true),
         column("registered_at", SqlType::Timestamp, false),
         column("service_id", SqlType::Uuid, true),
+        // The address of the metadata document a client is named by (area
+        // 8, "Clients named by a metadata document"), its `client_id` as
+        // the client sends it, and until when the document read is kept.
+        column("metadata_address", SqlType::Text, true),
+        column("fresh_until", SqlType::Timestamp, true),
     ],
     primary_key: &["id"],
-    unique: &[],
+    unique: &[SystemUnique {
+        columns: &["metadata_address"],
+        rule: "system OAuth clients by metadata document",
+    }],
     foreign_keys: &[],
     indexes: &[SystemIndex {
         columns: &["registered_at"],

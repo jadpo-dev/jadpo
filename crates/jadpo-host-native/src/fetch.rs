@@ -389,6 +389,40 @@ impl jadpo_runtime::Outbound for Outward {
         })
     }
 
+    /// A client's metadata document (area 8, "Clients named by a metadata
+    /// document"; chunk V9b): a `GET` under the same guards, asking for
+    /// JSON and sending nothing else, with the answer's headers.
+    fn get_document<'a>(
+        &'a self,
+        url: &'a str,
+        limit: usize,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<jadpo_runtime::Document, String>> {
+        Box::pin(async move {
+            let deadline = Instant::now() + wait(timeout_ms);
+            let target = target(url)
+                .filter(|target| target.secure)
+                .ok_or("not HTTPS")?;
+            let request = hyper::Request::get(target.path.as_str())
+                .header(header::HOST, target.authority())
+                .header(header::ACCEPT, "application/json")
+                .body(Full::default())
+                .map_err(|_| "a request it can't send".to_string())?;
+            let (answer, lease) = self
+                .client
+                .send(&target, request, true, deadline)
+                .await
+                .map_err(said)?;
+            let (head, body) = answer.into_parts();
+            let body = tokio::time::timeout_at(deadline, whole(body, limit.min(MOST_ANSWER)))
+                .await
+                .map_err(|_| said(FetchError::TimedOut))?
+                .map_err(said)?;
+            lease.give_back(keeps(&head.headers));
+            Ok((head.status.as_u16(), headers(&head.headers), body))
+        })
+    }
+
     /// A sign-in provider's token endpoint (area 8, "Providers"; chunk
     /// A7b): the same guards as a `GET`, sent once, since a code works
     /// once.
