@@ -432,6 +432,7 @@ fn databases(
         .filter(|(_, keeps)| keeps.steps || keeps.batches)
         .collect();
     let stores: Vec<String> = kept.keys().cloned().collect();
+    crate::migrate::url_alone(call)?;
     if let Some(url) = call.value("--url") {
         let chosen = match (call.value("--store"), stores.as_slice()) {
             (Some(store), _) if stores.iter().any(|name| name == store) => store.to_string(),

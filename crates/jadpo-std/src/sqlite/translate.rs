@@ -38,7 +38,7 @@
 #[cfg(test)]
 use super::Source;
 use super::lex::{self, Node, Tok};
-use super::{Statement, Tables, Untranslatable, VERSION};
+use super::{Apart, Statement, Tables, Untranslatable, VERSION};
 
 /// Functions SQLite has, which mean what they mean in PostgreSQL for the
 /// values Jadpo gives them.
@@ -127,6 +127,9 @@ const BEFORE_A_BRACKET: [&str; 40] = [
 /// `sql`, PostgreSQL's text as Jadpo writes it, for SQLite, reading
 /// `tables` for the columns it gives back and names.
 pub fn translate(sql: &str, tables: &Tables) -> Result<Statement, Untranslatable> {
+    if let Some(apart) = apart(sql, tables) {
+        return apart;
+    }
     let mut nodes = lex::parse(sql)?;
     // A table lock, or a session setting, has nothing to do on D1.
     let first = nodes
@@ -138,6 +141,7 @@ pub fn translate(sql: &str, tables: &Tables) -> Result<Statement, Untranslatable
             columns: Vec::new(),
             writes: None,
             preview: None,
+            apart: None,
         });
     }
     if first.is_some_and(|node| node.is("SET")) {
@@ -168,6 +172,7 @@ pub fn translate(sql: &str, tables: &Tables) -> Result<Statement, Untranslatable
         columns,
         writes,
         preview,
+        apart: None,
     })
 }
 
@@ -344,6 +349,19 @@ fn rewrite(
                     if let Some(Node::Tok { tok, .. }) = nodes.get_mut(at) {
                         *tok = Tok::Word(to.into());
                     }
+                }
+                // The words of a text split on spaces, as a narrowed
+                // token's scopes are (area 9, "Scopes"; chunk Q20e): a
+                // JSON array, which `json_each` reads.
+                "string_to_array" => {
+                    let Some(Node::Group { inner, .. }) = nodes.get(at + 1).cloned() else {
+                        return Err(refused("`string_to_array` without its arguments"));
+                    };
+                    let pre = nodes
+                        .get(at)
+                        .map(|n| n.pre().to_string())
+                        .unwrap_or_default();
+                    nodes.splice(at..at + 2, [words_of(inner, pre)?]);
                 }
                 known if FUNCTIONS.contains(&known) => {}
                 other => return Err(refused(&format!("the function `{other}`"))),
@@ -1811,6 +1829,265 @@ pub(crate) fn sources(statement: &Statement) -> Vec<Source> {
     statement.columns.clone()
 }
 
+/// `string_to_array(text, ' ')` as the JSON array of `text`'s words:
+/// `'["' || <text, its `\\` and `"` escaped and each space `","`> || '"]'`.
+fn words_of(arguments: Vec<Node>, pre: String) -> Result<Node, Untranslatable> {
+    let comma = arguments
+        .iter()
+        .rposition(|n| n.is_op(","))
+        .ok_or_else(|| refused("`string_to_array` without a separator"))?;
+    let separator: Vec<&Node> = arguments[comma + 1..]
+        .iter()
+        .filter(|n| !matches!(n, Node::Tok { tok: Tok::Op(op), .. } if op.is_empty()))
+        .collect();
+    if !matches!(separator.as_slice(), [Node::Tok { tok: Tok::Str(s), .. }] if s == "' '") {
+        return Err(refused("`string_to_array` on anything but a space"));
+    }
+    let mut text: Vec<Node> = arguments[..comma].to_vec();
+    if let Some(first) = text.first_mut() {
+        first.set_pre("");
+    }
+    let replaced = |inner: Vec<Node>, from: &str, to: &str| {
+        let mut args = inner;
+        args.extend([
+            Node::bare(Tok::Op(",".into())),
+            Node::tok(Tok::Str(format!("'{from}'"))),
+            Node::bare(Tok::Op(",".into())),
+            Node::tok(Tok::Str(format!("'{to}'"))),
+        ]);
+        vec![
+            Node::bare(Tok::Word("replace".into())),
+            Node::Group {
+                pre: String::new(),
+                inner: args,
+                close: String::new(),
+            },
+        ]
+    };
+    let mut escaped = replaced(
+        replaced(replaced(text, "\\", "\\\\"), "\"", "\\\""),
+        " ",
+        "\",\"",
+    );
+    let mut inner = vec![
+        Node::bare(Tok::Str("'[\"'".into())),
+        Node::tok(Tok::Op("||".into())),
+    ];
+    if let Some(first) = escaped.first_mut() {
+        first.set_pre(" ");
+    }
+    inner.extend(escaped);
+    inner.extend([
+        Node::tok(Tok::Op("||".into())),
+        Node::tok(Tok::Str("'\"]'".into())),
+    ]);
+    Ok(Node::Group {
+        pre,
+        inner,
+        close: String::new(),
+    })
+}
+
+/// A delete that removes what goes with the records it deletes, which
+/// PostgreSQL runs as one statement writing inside a `WITH` (the `WITH
+/// "expired" AS (DELETE …)` `jadpo_sql::statement::with_removed_granted`
+/// writes), taken apart for SQLite ([`Apart`]; chunk Q20e): the delete
+/// itself, and each step after it reading the deleted `id`s, and those of
+/// the records it reaches, from JSON array parameters. `None` for any
+/// other statement.
+fn apart(sql: &str, tables: &Tables) -> Option<Result<Statement, Untranslatable>> {
+    let (ctes, last) = ctes(sql)?;
+    let (name, _, expired) = ctes.first()?;
+    if name != "expired" || !expired.trim_start().starts_with("DELETE") {
+        return None;
+    }
+    Some(taken_apart(sql, tables, &ctes, last))
+}
+
+fn taken_apart(
+    sql: &str,
+    tables: &Tables,
+    ctes: &[(String, String, String)],
+    last: &str,
+) -> Result<Statement, Untranslatable> {
+    let whole = || refused("a common table expression that writes");
+    if !last.trim_end().ends_with("FROM \"expired\"") {
+        return Err(whole());
+    }
+    let first = params_in(sql) + 1;
+    let mut entities = 1;
+    // `IN (<the records' ids>)` as `= ANY(<their parameter>)`.
+    let whose = |text: &str, entities: &mut usize| -> String {
+        let mut out = text.replace(
+            "IN (SELECT \"id\" FROM \"expired\")",
+            &format!("= ANY(${first})"),
+        );
+        let reached = "IN (SELECT \"id\" FROM \"reached\" WHERE \"entity\" = ";
+        while let Some(at) = out.find(reached) {
+            let rest = &out[at + reached.len()..];
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            let Ok(entity) = digits.parse::<usize>() else {
+                break;
+            };
+            if !rest[digits.len()..].starts_with(')') {
+                break;
+            }
+            *entities = (*entities).max(entity + 1);
+            out.replace_range(
+                at..at + reached.len() + digits.len() + 1,
+                &format!("= ANY(${})", first + entity),
+            );
+        }
+        out
+    };
+    let mut reached = None;
+    let mut then: Vec<(String, String)> = Vec::new();
+    for (name, header, body) in &ctes[1..] {
+        if name == "reached" {
+            let anchor = "SELECT 0, \"expired\".\"id\" FROM \"expired\"";
+            if !body.contains(anchor) {
+                return Err(whole());
+            }
+            let body = body.replace(
+                anchor,
+                &format!("SELECT 0, \"value\" FROM json_each(${first})"),
+            );
+            reached = Some(format!(
+                "WITH RECURSIVE \"reached\"{header} AS ({body}) SELECT \"entity\", \"id\" FROM \"reached\""
+            ));
+        } else if name.starts_with("removed") {
+            then.push((name.clone(), whose(body.trim(), &mut entities)));
+        } else if name.starts_with("grants_ended") {
+            // Its `RETURNING` fed the revocations, which read the grants
+            // themselves before it, below.
+            let body = whose(body.trim(), &mut entities);
+            let body = match body.rfind("RETURNING") {
+                Some(at) => body[..at].trim_end().to_string(),
+                None => return Err(whole()),
+            };
+            then.push((name.clone(), body));
+        } else if let Some(n) = name.strip_prefix("grants_revoking") {
+            let ended = format!("grants_ended{n}");
+            let Some(at) = then.iter().position(|(name, _)| *name == ended) else {
+                return Err(whole());
+            };
+            let condition = then[at]
+                .1
+                .split_once("WHERE")
+                .map(|(_, condition)| condition.trim().to_string())
+                .ok_or_else(whole)?;
+            let from = format!("FROM \"{ended}\"");
+            let Some((select, rest)) = body.trim().split_once(&from) else {
+                return Err(whole());
+            };
+            let Some((_, kept)) = rest.split_once("WHERE") else {
+                return Err(whole());
+            };
+            let revoking = format!(
+                "{select}FROM \"{}\"\n  WHERE {condition} AND{kept}",
+                crate::system::GRANTS.table
+            );
+            then.insert(at, (name.clone(), revoking));
+        } else {
+            return Err(whole());
+        }
+    }
+    let read_again = |text: &str| {
+        text.contains("\"expired\"")
+            || text.contains("\"reached\"")
+            || text.contains("\"grants_ended")
+    };
+    if then.iter().any(|(_, text)| read_again(text)) {
+        return Err(whole());
+    }
+    let mut statement = translate(ctes[0].2.trim(), tables)?;
+    let reached = match reached {
+        Some(read) => Some(translate(&read, tables)?.sql),
+        None => None,
+    };
+    let then = then
+        .iter()
+        .map(|(_, text)| translate(text, tables).map(|step| step.sql))
+        .collect::<Result<Vec<_>, _>>()?;
+    statement.apart = Some(Apart {
+        first,
+        entities,
+        reached,
+        then,
+    });
+    Ok(statement)
+}
+
+/// The highest parameter `sql` names, `$n`, outside its quotes.
+fn params_in(sql: &str) -> usize {
+    let mut highest = 0;
+    let mut quote: Option<char> = None;
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some(_) => {}
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None if c == '$' => {
+                let mut digits = String::new();
+                while let Some(d) = chars.peek().filter(|d| d.is_ascii_digit()) {
+                    digits.push(*d);
+                    chars.next();
+                }
+                highest = highest.max(digits.parse().unwrap_or(0));
+            }
+            None => {}
+        }
+    }
+    highest
+}
+
+/// A statement's common table expressions, each its name, what comes
+/// between the name and `AS`, and its body, with what follows them; `None`
+/// for a statement that doesn't start with `WITH`.
+fn ctes(sql: &str) -> Option<(Vec<(String, String, String)>, &str)> {
+    let mut rest = sql.trim_start().strip_prefix("WITH")?;
+    rest = rest.trim_start();
+    rest = rest.strip_prefix("RECURSIVE").unwrap_or(rest);
+    let mut found = Vec::new();
+    loop {
+        rest = rest.trim_start().strip_prefix('"')?;
+        let (name, after) = rest.split_once('"')?;
+        let as_at = after.find(" AS (")?;
+        let header = after[..as_at].to_string();
+        let body_from = as_at + " AS (".len();
+        let close = closing(&after[body_from..])?;
+        let body = after[body_from..body_from + close].to_string();
+        found.push((name.to_string(), header, body));
+        rest = after[body_from + close + 1..].trim_start();
+        match rest.strip_prefix(',') {
+            Some(more) => rest = more,
+            None => return Some((found, rest)),
+        }
+    }
+}
+
+/// Where the bracket closing the one just before `text` is, outside
+/// quotes.
+fn closing(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    for (at, c) in text.char_indices() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some(_) => {}
+            None => match c {
+                '\'' | '"' => quote = Some(c),
+                '(' => depth += 1,
+                ')' if depth == 0 => return Some(at),
+                ')' => depth -= 1,
+                _ => {}
+            },
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2147,6 +2424,94 @@ mod tests {
             .unwrap_err()
             .0,
             "`extract` of anything but `epoch` has no SQLite form yet"
+        );
+    }
+
+    /// A narrowed token's scopes, a text of words split on spaces (area 9,
+    /// "Scopes"; chunk Q20e), as a JSON array `json_each` reads, a word
+    /// holding `"` or `\\` escaped.
+    #[test]
+    fn a_text_s_words_are_a_json_array() {
+        assert_eq!(
+            sql(
+                "SELECT \"id\" FROM \"todo\" WHERE ($3::text IS NULL OR 'todos:read'::text = ANY(string_to_array($3::text, ' ')))"
+            ),
+            "SELECT \"id\" FROM \"todo\" WHERE (CAST(?3 AS TEXT) IS NULL OR CAST('todos:read' AS TEXT) IN (SELECT \"value\" FROM json_each(('[\"' || replace(replace(replace(CAST(?3 AS TEXT), '\\', '\\\\'), '\"', '\\\"'), ' ', '\",\"') || '\"]'))))"
+        );
+        assert_eq!(
+            translate(
+                "SELECT string_to_array(\"title\", ',') FROM \"todo\"",
+                &tables()
+            )
+            .unwrap_err()
+            .0,
+            "`string_to_array` on anything but a space has no SQLite form yet"
+        );
+    }
+
+    /// A delete that removes a person's sign-in state with them, which
+    /// PostgreSQL runs as one statement writing inside a `WITH` (chunk
+    /// Q20e): the delete alone, and each removal after it reading the
+    /// deleted `id`s from the parameter after the statement's own.
+    #[test]
+    fn a_delete_and_what_goes_with_it_are_taken_apart() {
+        let deleted = translate(
+            "WITH \"expired\" AS (\n  DELETE FROM \"user\"\n  WHERE \"id\" = $1\n    AND ($2::text IS NULL OR \"xmin\"::text = $2)\n  RETURNING \"id\"\n), \"removed1\" AS (\n  DELETE FROM \"jadpo_sessions\"\n  WHERE \"principal_id\" IN (SELECT \"id\" FROM \"expired\")\n), \"grants_ended1\" AS (\n  DELETE FROM \"jadpo_grants\"\n  WHERE \"owner\" IN (SELECT \"id\" FROM \"expired\") AND \"connection\" IN ('drive')\n  RETURNING \"id\", \"connection\", \"owner\", \"access_token\", \"refresh_token\"\n), \"grants_revoking1\" AS (\n  INSERT INTO \"jadpo_grant_revocations\" (\"id\", \"connection\") SELECT \"id\", \"connection\" FROM \"grants_ended1\"\n  WHERE \"connection\" IN ('drive')\n)\nSELECT \"id\" FROM \"expired\"",
+            &tables(),
+        )
+        .unwrap();
+        assert_eq!(
+            deleted.sql,
+            "DELETE FROM \"user\"\n  WHERE \"id\" = ?1\n    AND (CAST(?2 AS TEXT) IS NULL OR CAST(\"jadpo_version\" AS TEXT) = ?2)\n  RETURNING \"id\""
+        );
+        assert_eq!(deleted.writes.as_deref(), Some("user"));
+        assert_eq!(
+            deleted.apart,
+            Some(Apart {
+                first: 3,
+                entities: 1,
+                reached: None,
+                then: vec![
+                    "DELETE FROM \"jadpo_sessions\"\n  WHERE \"principal_id\" IN (SELECT \"value\" FROM json_each(?3))".into(),
+                    "INSERT INTO \"jadpo_grant_revocations\" (\"id\", \"connection\") SELECT \"id\", \"connection\" FROM \"jadpo_grants\"\n  WHERE \"owner\" IN (SELECT \"value\" FROM json_each(?3)) AND \"connection\" IN ('drive') AND \"connection\" IN ('drive')".into(),
+                    "DELETE FROM \"jadpo_grants\"\n  WHERE \"owner\" IN (SELECT \"value\" FROM json_each(?3)) AND \"connection\" IN ('drive')".into(),
+                ],
+            })
+        );
+        // Any other write inside a `WITH` is still refused.
+        assert_eq!(
+            translate(
+                "WITH \"gone\" AS (DELETE FROM \"todo\" RETURNING \"id\") SELECT \"id\" FROM \"gone\"",
+                &tables()
+            )
+            .unwrap_err()
+            .0,
+            "a common table expression that writes has no SQLite form yet"
+        );
+    }
+
+    /// One that reaches other records through their references first
+    /// finds them, from the deleted `id`s, by a recursive read.
+    #[test]
+    fn a_delete_s_reached_records_are_found_by_a_recursive_read() {
+        let deleted = translate(
+            "WITH RECURSIVE \"expired\" AS (\n  DELETE FROM \"user\"\n  WHERE \"id\" = $1\n  RETURNING \"id\"\n), \"reached\" (\"entity\", \"id\") AS (\n  SELECT 0, \"expired\".\"id\" FROM \"expired\"\n  UNION\n  SELECT \"edge\".\"entity\", \"edge\".\"id\"\n  FROM \"reached\"\n  JOIN (\n    SELECT 0 AS \"parent\", \"edge1\".\"owner_id\" AS \"parent_id\", 1 AS \"entity\", \"edge1\".\"id\" AS \"id\" FROM \"todo\" AS \"edge1\"\n  ) AS \"edge\" ON \"edge\".\"parent\" = \"reached\".\"entity\" AND \"edge\".\"parent_id\" = \"reached\".\"id\"\n), \"removed1\" AS (\n  DELETE FROM \"jadpo_sessions\"\n  WHERE \"principal_id\" IN (SELECT \"id\" FROM \"reached\" WHERE \"entity\" = 1)\n)\nSELECT \"id\" FROM \"expired\"",
+            &tables(),
+        )
+        .unwrap();
+        let apart = deleted.apart.expect("taken apart");
+        assert_eq!((apart.first, apart.entities), (2, 2));
+        assert_eq!(
+            apart.reached.as_deref(),
+            Some(
+                "WITH RECURSIVE \"reached\" (\"entity\", \"id\") AS (\n  SELECT 0, \"value\" FROM json_each(?2)\n  UNION\n  SELECT \"edge\".\"entity\", \"edge\".\"id\"\n  FROM \"reached\"\n  JOIN (\n    SELECT 0 AS \"parent\", \"edge1\".\"owner_id\" AS \"parent_id\", 1 AS \"entity\", \"edge1\".\"id\" AS \"id\" FROM \"todo\" AS \"edge1\"\n  ) AS \"edge\" ON \"edge\".\"parent\" = \"reached\".\"entity\" AND \"edge\".\"parent_id\" = \"reached\".\"id\"\n) SELECT \"entity\", \"id\" FROM \"reached\""
+            )
+        );
+        assert_eq!(
+            apart.then,
+            [
+                "DELETE FROM \"jadpo_sessions\"\n  WHERE \"principal_id\" IN (SELECT \"value\" FROM json_each(?3))"
+            ]
         );
     }
 

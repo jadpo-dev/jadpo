@@ -348,17 +348,16 @@ fn qualified(schedule: &ScheduleModel) -> String {
 /// setting, each secured as its connection says, else the one a running
 /// `jadpo dev` started for it.
 /// [`url_of`], but with no `--url` a D1 store's database is its local D1
-/// (chunk Q20d).
+/// (chunk Q20d), or with `--remote` its database on Cloudflare (chunk
+/// Q20e).
 pub(crate) fn where_of(
     call: &Call,
     root: &Path,
     loaded: &jadpo_db::Loaded,
     store: &str,
 ) -> Result<Option<Where>, Reply> {
-    if call.value("--url").is_none()
-        && let Some(local) = crate::migrate::local_d1(loaded, store)
-    {
-        return Ok(Some(local));
+    if let Some(d1) = crate::migrate::operated_d1(call, loaded, store)? {
+        return Ok(Some(d1));
     }
     Ok(url_of(call, root, loaded, store)?.map(Where::Postgres))
 }

@@ -2315,23 +2315,6 @@ impl Reader<'_> {
             );
             return;
         }
-        // The authorization's requests and clients are kept with a write
-        // inside a `WITH` a D1 store can't run yet.
-        let store = self
-            .out
-            .variant(PrincipalKind::User)
-            .map(|variant| variant.store.clone());
-        if let Some(store) = store
-            && crate::data::connections(self.db, self.project).kind(&store)
-                == Some(crate::data::ConnectionKind::D1)
-        {
-            self.later(
-                span,
-                "`oauth_provider:` on a D1 store",
-                "Acting as an OAuth provider keeps its clients, requests and keys in PostgreSQL; on D1 it comes later (Data and persistence)",
-            );
-            return;
-        }
         self.out.methods.push(Method {
             method: AuthenticationMethod::OauthToken,
             built: true,
@@ -3500,18 +3483,6 @@ impl Reader<'_> {
             return None;
         }
         Some(field_name)
-    }
-
-    fn later(&mut self, span: Span, what: &str, why: &str) {
-        self.out.problems.push(
-            Diagnostic::new(
-                &rule::TOOLCHAIN_NOT_BUILT_YET,
-                format!("{what} isn't built yet"),
-            )
-            .at(span, "decided, not built")
-            .reason(format!("{why}."))
-            .next(format!("Leave {what} out for now")),
-        );
     }
 }
 

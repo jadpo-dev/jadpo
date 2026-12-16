@@ -6268,7 +6268,31 @@ plan. Off Cloudflare D1 runs on workerd's local D1
 SQLite-backed Durable Object answering D1's HTTP protocol, kept under
 `.jadpo/d1/` for `jadpo dev` and `jadpo migrate`, and for a run of tests
 in a folder of its own, removed when it ends, each test's database made
-and migrated for it (a Durable Object keeps SQLite only on disk). *Rejected:* SQLite linked
+and migrated for it (a Durable Object keeps SQLite only on disk). On
+D1 every refit is worked out in Jadpo (`Needed::in_jadpo`, chunk Q20e),
+since SQLite keeps a decimal as text and holds no pattern: its `-- fill`
+part is `rewritten in Jadpo` (`Work::Rewrite`), each stored value read
+with its version, checked with the rules now through
+`Backfills::unreadable`, and only those refused worked out and written; a
+structured field that may not read with no decision is `checked in Jadpo`
+(`Work::Check`), a read alone that refuses the migration while a value
+doesn't read (`MigrateError::Unreadable`). A delete that goes with a
+principal's sign-in state and grants, one statement writing inside a
+`WITH` on PostgreSQL (`with_removed_granted`), is taken apart by
+`translate` (`sqlite::Apart`): the delete, then each removal reading the
+deleted `id`s, and those a recursive read finds it reaches, from JSON
+array parameters after the statement's own, a grant's revocation before
+the grant's delete; the D1 transaction sends them after the delete in
+the action's batch, behind its guard. `string_to_array(x, ' ')`, a
+narrowed token's scopes, is the JSON array of `x`'s words. A keyed batch
+start in an action that already holds a write to `jadpo_batch_runs` finds
+a run the action started itself in the boundary (`KeyedRun`, undone with
+a failed call's savepoint), and otherwise reads committed runs through
+`Transaction::query_beside_held`, a read the D1 transaction lets past its
+reads-first check. The operator's commands resolve a D1 store's database
+through `migrate::operated_d1`: the local D1, or with `--remote` the
+database on Cloudflare, where a batch goes as one `sql` text with each
+parameter written in as a SQLite literal. *Rejected:* SQLite linked
 into Jadpo for the local form, which would be a second engine beside the
 one D1 runs; and a second set of SQL written for SQLite by `jadpo-sql`,
 which every query and write would have to keep in step with PostgreSQL's.

@@ -1236,7 +1236,9 @@ pub static COMMANDS: &[Command] = &[
                       this month (UTC) and their estimated cost, by prompt and model, against the \
                       daily limit, from the counts `ai: { limits: }` keeps; never a prompt or an \
                       answer. Its database is the one its store's connection's setting gives, or a \
-                      running jadpo dev's, or the one --url names.",
+                      running jadpo dev's, or the one --url names. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[
             Argument {
                 name: "action",
@@ -1268,6 +1270,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "For usage: the database it reads",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "For usage: a D1 store's database on Cloudflare",
                 values: &[],
             },
         ],
@@ -1858,7 +1866,9 @@ pub static COMMANDS: &[Command] = &[
                       database a running jadpo dev started, and otherwise by asking the app's own \
                       next tick, waiting for that run's record. The database \
                       is the one --url names, or the one its connection's setting gives, or the one \
-                      a running jadpo dev started. Times are in UTC.",
+                      a running jadpo dev started. Times are in UTC. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[
             Argument {
                 name: "action",
@@ -1878,6 +1888,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "The database the schedules' state is in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
             Flag {
@@ -2002,7 +2018,9 @@ pub static COMMANDS: &[Command] = &[
                       those users. Each change is logged with the operator's name and database role. \
                       `remove` rewrites the source as if the flag had always held --keep's value, \
                       and checks the result. The database is the one --url names, or the one its \
-                      connection's setting gives, or the one a running jadpo dev started.",
+                      connection's setting gives, or the one a running jadpo dev started. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[
             Argument {
                 name: "action",
@@ -2028,6 +2046,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "The database the flags' state is in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
             Flag {
@@ -2180,7 +2204,9 @@ pub static COMMANDS: &[Command] = &[
                       who did it, and runs none of the app's code. An id is the last 8 hex digits \
                       the list shows, or more. The databases are the ones the stores' connections' \
                       settings give, or a running jadpo dev's, or the one --url names (with --store \
-                      when there are several). Times are in UTC.",
+                      when there are several). Times are in UTC. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[
             Argument {
                 name: "action",
@@ -2224,6 +2250,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "The database the deliveries are in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
             Flag {
@@ -2288,7 +2320,9 @@ pub static COMMANDS: &[Command] = &[
                       that has ended is left as it is. It runs none of the app's code. An id is the \
                       last 8 hex digits the list shows, or more. The databases are the ones the \
                       stores' connections' settings give, or a running jadpo dev's, or the one \
-                      --url names (with --store when there are several). Times are in UTC.",
+                      --url names (with --store when there are several). Times are in UTC. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[
             Argument {
                 name: "action",
@@ -2320,6 +2354,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "The database the batch runs are in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
             Flag {
@@ -2361,7 +2401,9 @@ pub static COMMANDS: &[Command] = &[
                       --all every request, newest first. An alert says how many are past their \
                       deadline or within a week of it. It shows no address, only each request's id. \
                       The database is the one the store's connection's setting gives, or a running \
-                      jadpo dev's, or the one --url names. Times are in UTC.",
+                      jadpo dev's, or the one --url names. Times are in UTC. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[Argument {
             name: "action",
             description: "What to do: requests",
@@ -2391,6 +2433,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "The database the requests are in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
         ],
@@ -2520,7 +2568,9 @@ pub static COMMANDS: &[Command] = &[
                       reads no request, answer or key, and none of the app's settings beyond its \
                       connections' addresses. The databases are the ones the stores' connections' \
                       settings give, or a running jadpo dev's, or the one --url names (with --store \
-                      when there are several). Times are in UTC.",
+                      when there are several). Times are in UTC. \
+                      A D1 store's database is the local D1 under .jadpo/d1/, or with --remote its \
+                      database on Cloudflare.",
         arguments: &[Argument {
             name: "action",
             description: "What to list: unfinished",
@@ -2538,6 +2588,12 @@ pub static COMMANDS: &[Command] = &[
                 name: "--url",
                 value: Some("url"),
                 description: "The database the runs are in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
             Flag {

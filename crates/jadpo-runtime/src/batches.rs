@@ -53,6 +53,7 @@ use jadpo_std::read::Size;
 use jadpo_std::types::FailurePlan;
 use jadpo_value::Value;
 
+use crate::boundary::KeyedRun;
 use crate::budget::{Budget, Invocation};
 use crate::read::{JsonCodecs, uuid_text};
 use crate::runner::{Batch, Deferred};
@@ -379,6 +380,23 @@ pub async fn start(
         .host()
         .database(&plan.store)
         .is_some_and(|database| database.speaks_sqlite());
+    // On D1 a run this action started with the same key is found first:
+    // its insert is held for the action's commit, so no read finds it.
+    let keyed = match (&params[1], &params[3]) {
+        (SqlValue::Text(batch), SqlValue::Text(key)) if sqlite => Some(KeyedRun {
+            store: plan.store.clone(),
+            batch: batch.clone(),
+            tenant,
+            key: key.clone(),
+        }),
+        _ => None,
+    };
+    if let Some(run) = keyed
+        .as_ref()
+        .and_then(|keyed| ctx.boundary()?.started_run(keyed))
+    {
+        return Stored::Value(run_value(&run));
+    }
     let transaction = match ctx.transaction(&plan.store).await {
         Ok(transaction) => transaction,
         Err(error) => return refused(ctx, error, site),
@@ -399,6 +417,9 @@ pub async fn start(
         Some(SqlValue::Uuid(found)) => *found,
         _ => return refused(ctx, StoreError::ConcurrentChange, site),
     };
+    if let (Some(keyed), Some(boundary)) = (keyed, ctx.boundary_mut()) {
+        boundary.note_started(keyed, found);
+    }
     ctx.defer(Deferred::Batch(BatchStart {
         store: plan.store.clone(),
         run: found,
@@ -408,7 +429,9 @@ pub async fn start(
 
 /// [`START`]'s rows on D1 (chunk Q20d): the run already started with
 /// the same key, else the one inserted. A run with no key is never one
-/// already started.
+/// already started. The run is read beside the action's held writes,
+/// which a second start's are, since a run the action itself started is
+/// found before (chunk Q20e).
 async fn start_apart(
     transaction: &mut dyn crate::Transaction,
     params: &[SqlValue],
@@ -417,7 +440,7 @@ async fn start_apart(
         && !matches!(key, SqlValue::Null(_))
     {
         let found = transaction
-            .query(STARTED, &[batch.clone(), tenant.clone(), key.clone()])
+            .query_beside_held(STARTED, &[batch.clone(), tenant.clone(), key.clone()])
             .await?;
         if !found.is_empty() {
             return Ok(found);

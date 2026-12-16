@@ -40,6 +40,16 @@ use crate::{
 /// A row by its entity's table and its `id`.
 type RowKey = (String, SqlValue);
 
+/// A keyed batch run's identity: its store, its batch, its tenant and its
+/// `key:` as kept (area 12, "Starting a run, and `key:`"; chunk Q20e).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KeyedRun {
+    pub(crate) store: String,
+    pub(crate) batch: String,
+    pub(crate) tenant: [u8; 16],
+    pub(crate) key: String,
+}
+
 /// An action's boundary while its body runs: opened when the outermost
 /// action starts, joined by every action it calls (area 6). Only this
 /// module reads and writes what it holds; the context keeps it
@@ -68,6 +78,11 @@ pub(crate) struct Boundary {
     /// several stores: kept as its events are, in the store its
     /// transaction is in as it commits (area 12, "Cancelling"; chunk J2).
     cancels: Vec<[u8; 16]>,
+    /// The keyed batch runs it started in a store that holds its writes
+    /// for its commit (D1), each by its store, batch, tenant and key: what
+    /// a later start with the same key finds, its insert not yet sent
+    /// (area 5, "Actions on D1"; chunk Q20e).
+    started: Vec<(KeyedRun, [u8; 16])>,
     /// Where in `outbox` the running action's own events begin, which its
     /// allowance of [`crate::outbox::MAX_EVENTS`] counts from: 0, but for
     /// each item of a batch, an action of its own whose events join its
@@ -396,6 +411,21 @@ impl Boundary {
     /// Keeps a cancel of run `id` for its commit ([`seal`]).
     pub(crate) fn cancel(&mut self, id: [u8; 16]) {
         self.cancels.push(id);
+    }
+
+    /// The run it started with `keyed`'s key, its insert held for its
+    /// commit (chunk Q20e).
+    pub(crate) fn started_run(&self, keyed: &KeyedRun) -> Option<[u8; 16]> {
+        self.started
+            .iter()
+            .find(|(started, _)| started == keyed)
+            .map(|(_, run)| *run)
+    }
+
+    /// Keeps run `run`, started with `keyed`'s key, its insert held for
+    /// its commit (chunk Q20e).
+    pub(crate) fn note_started(&mut self, keyed: KeyedRun, run: [u8; 16]) {
+        self.started.push((keyed, run));
     }
 
     /// Whether it has begun its transaction.
@@ -1246,6 +1276,7 @@ pub(crate) struct Undo {
     generation: u32,
     emitted: usize,
     cancelled: usize,
+    started: usize,
     session: Option<SessionEffect>,
     issued: bool,
     binding: Option<Binding>,
@@ -1264,6 +1295,7 @@ impl Undo {
                 generation: boundary.generation,
                 emitted: boundary.outbox.len(),
                 cancelled: boundary.cancels.len(),
+                started: boundary.started.len(),
                 session: boundary.session.clone(),
                 issued: boundary.issued,
                 binding: boundary.binding.clone(),
@@ -1275,6 +1307,7 @@ impl Undo {
                 generation: 0,
                 emitted: 0,
                 cancelled: 0,
+                started: 0,
                 session: None,
                 issued: false,
                 binding: None,
@@ -1325,6 +1358,7 @@ impl Undo {
             };
             boundary.outbox.truncate(self.emitted);
             boundary.cancels.truncate(self.cancelled);
+            boundary.started.truncate(self.started);
             boundary.session = self.session;
             boundary.issued = self.issued;
             boundary.binding = self.binding;

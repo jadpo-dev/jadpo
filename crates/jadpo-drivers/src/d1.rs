@@ -205,9 +205,10 @@ struct Queued {
     /// The table it changes, if it changes a row.
     table: Option<String>,
     /// Its guard, the preview read again, and the write itself, if it
-    /// changes a row.
+    /// changes a row, with the steps taken apart from it after it
+    /// ([`jadpo_std::sqlite::Apart`]).
     guard: Query,
-    write: Option<Query>,
+    write: Vec<Query>,
     /// Its preview with its fingerprint, to read again when its guard
     /// fails, and the fingerprint it gave.
     preview: Query,
@@ -386,6 +387,18 @@ impl D1Transaction {
             )?);
         }
         let changes = u64::try_from(rows.len()).unwrap_or(u64::MAX);
+        let mut steps = Vec::new();
+        if changes > 0 {
+            steps.push(Query {
+                sql: statement.sql.clone(),
+                params: bound.clone(),
+                rows: false,
+            });
+            if let Some(apart) = &statement.apart {
+                let ids: Vec<String> = written.iter().map(|(_, id)| id.clone()).collect();
+                steps.extend(self.apart(apart, &bound, ids).await?);
+            }
+        }
         let marker = self.marker;
         self.marker += 1;
         let mut guarded = previewed;
@@ -405,17 +418,70 @@ impl D1Transaction {
                 params: guarded,
                 rows: false,
             },
-            write: (changes > 0).then(|| Query {
-                sql: statement.sql.clone(),
-                params: bound,
-                rows: false,
-            }),
+            write: steps,
             preview: read,
             fingerprint,
             inserted,
         });
         self.written.extend(written);
         Ok((rows, changes))
+    }
+
+    /// The steps after a delete that goes with what it removes, each
+    /// reading the `id`s of the records it deletes, `deleted`, and of
+    /// those it reaches through their references, found now from them
+    /// (chunk Q20e).
+    async fn apart(
+        &self,
+        apart: &jadpo_std::sqlite::Apart,
+        bound: &[Stored],
+        deleted: Vec<String>,
+    ) -> Result<Vec<Query>, StoreError> {
+        let mut params: Vec<Stored> = bound.to_vec();
+        params.resize(apart.first - 1, Stored::Null);
+        let mut sets = vec![Vec::new(); apart.entities];
+        if let Some(first) = sets.first_mut() {
+            *first = deleted.clone();
+        }
+        if let Some(reached) = &apart.reached {
+            let mut read = params.clone();
+            read.push(Stored::Text(serde_json::json!(deleted).to_string()));
+            let ran = self
+                .inner
+                .client
+                .run(&Query {
+                    sql: reached.clone(),
+                    params: read,
+                    rows: true,
+                })
+                .await
+                .map_err(|error| match error {
+                    D1Error::Unavailable(_) => StoreError::Unavailable,
+                    D1Error::Refused(why) => StoreError::Fault(why),
+                })?;
+            for row in ran.rows {
+                if let [Stored::Integer(entity), Stored::Text(id)] = row.as_slice()
+                    && let Some(set) = usize::try_from(*entity).ok().and_then(|e| sets.get_mut(e))
+                    && *entity > 0
+                    && !set.contains(id)
+                {
+                    set.push(id.clone());
+                }
+            }
+        }
+        params.extend(
+            sets.iter()
+                .map(|ids| Stored::Text(serde_json::json!(ids).to_string())),
+        );
+        Ok(apart
+            .then
+            .iter()
+            .map(|sql| Query {
+                sql: sql.clone(),
+                params: params.clone(),
+                rows: false,
+            })
+            .collect())
     }
 
     /// A read that loads rows of `table`, their `id` its column `id`, each
@@ -458,6 +524,7 @@ impl D1Transaction {
             },
             writes: None,
             preview: None,
+            apart: None,
         };
         let bound = bind(params)?;
         let (mut rows, _) = self.inner.send(&loading, &bound, params).await?;
@@ -543,6 +610,11 @@ impl Inner {
         bound: &[Stored],
         params: &[SqlValue],
     ) -> Result<(Vec<Row>, u64), StoreError> {
+        if statement.apart.is_some() {
+            return Err(StoreError::Fault(
+                "D1 deletes a record that signs in, with what goes with it, only in an action's batch".into(),
+            ));
+        }
         let query = Query {
             sql: statement.sql.clone(),
             params: bound.to_vec(),
@@ -594,6 +666,28 @@ impl Transaction for D1Transaction {
         id: u32,
     ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
         Box::pin(async move { self.load(sql, params, table, id).await })
+    }
+
+    /// A read of what is committed, sent now even of a table a held
+    /// write changes: its caller accounts for its own held writes.
+    fn query_beside_held<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        Box::pin(async move {
+            let statement = self.inner.statement(sql)?;
+            if statement.writes.is_some() {
+                return Err(StoreError::Fault(
+                    "a write sent as a read beside an action's held writes".into(),
+                ));
+            }
+            if statement.sql.is_empty() {
+                return Ok(Vec::new());
+            }
+            let bound = bind(params)?;
+            Ok(self.inner.send(&statement, &bound, params).await?.0)
+        })
     }
 
     fn version_read(&self, table: &str, id: &SqlValue) -> Option<String> {
@@ -1135,22 +1229,70 @@ impl Client for Cloudflare {
         })
     }
 
+    /// The batch as one `sql` text, which D1 runs as one transaction, each
+    /// statement's parameters written into it as SQLite literals, since
+    /// the text takes none of its own (chunk Q20e): what an operator's
+    /// command on a D1 store on Cloudflare commits.
     fn batch<'a>(&'a self, queries: &'a [Query]) -> LocalFuture<'a, Result<(), D1Error>> {
         Box::pin(async move {
-            if queries.iter().any(|query| !query.params.is_empty()) {
-                return Err(D1Error::Refused(
-                    "a batch with parameters goes through a Worker's D1 binding".into(),
-                ));
-            }
-            let sql: Vec<&str> = queries
+            let sql: Vec<String> = queries
                 .iter()
-                .map(|query| query.sql.trim().trim_end_matches(';'))
+                .map(|query| inlined(query.sql.trim().trim_end_matches(';'), &query.params))
                 .collect();
             self.post(serde_json::json!({ "sql": format!("{};", sql.join(";\n")) }))
                 .await
                 .map(|_| ())
         })
     }
+}
+
+/// `sql` with each parameter `?n` outside a quoted text or name written as
+/// `params[n - 1]`'s SQLite literal; one with no such parameter is left
+/// as it is.
+fn inlined(sql: &str, params: &[Stored]) -> String {
+    if params.is_empty() {
+        return sql.to_string();
+    }
+    let mut out = String::with_capacity(sql.len());
+    let mut quote: Option<char> = None;
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        match quote {
+            // A doubled quote inside a quoted text is the quote itself,
+            // and closes and opens it again as it is copied.
+            Some(open) => {
+                if c == open {
+                    quote = None;
+                }
+                out.push(c);
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                out.push(c);
+            }
+            None if c == '?' => {
+                let mut digits = String::new();
+                while let Some(d) = chars.peek().filter(|d| d.is_ascii_digit()) {
+                    digits.push(*d);
+                    chars.next();
+                }
+                match digits
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|at| params.get(at))
+                {
+                    Some(param) => out.push_str(&value::literal(param)),
+                    None => {
+                        out.push('?');
+                        out.push_str(&digits);
+                    }
+                }
+            }
+            None => out.push(c),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1417,6 +1559,31 @@ mod tests {
         assert!(
             matches!(read, Err(StoreError::Fault(why)) if why.contains("read `todo` after writing it"))
         );
+    }
+
+    #[test]
+    fn a_batch_s_parameters_are_written_into_its_text_outside_quotes() {
+        assert_eq!(
+            inlined(
+                "UPDATE \"t?1\" SET \"a\" = ?2, \"b\" = '?1 it''s' WHERE \"id\" = ?1 AND ?12 IS NULL",
+                &[
+                    Stored::Text("o'k".into()),
+                    Stored::Integer(3),
+                    Stored::Null,
+                    Stored::Null,
+                    Stored::Null,
+                    Stored::Null,
+                    Stored::Null,
+                    Stored::Null,
+                    Stored::Null,
+                    Stored::Null,
+                    Stored::Null,
+                    Stored::Blob(vec![1, 255]),
+                ],
+            ),
+            "UPDATE \"t?1\" SET \"a\" = 3, \"b\" = '?1 it''s' WHERE \"id\" = 'o''k' AND X'01ff' IS NULL"
+        );
+        assert_eq!(inlined("SELECT ?1", &[]), "SELECT ?1");
     }
 
     #[test]

@@ -461,15 +461,8 @@ fn fill(
             return Ok(Vec::new());
         }
         NeededKind::DropField => return Ok(Vec::new()),
-        NeededKind::Refit => {
-            return Err(not_yet(
-                "Its type allows less than it did, so the stored values it no longer allows need a new one",
-            ));
-        }
-        NeededKind::Unreadable => {
-            return Err(not_yet(
-                "Its type may no longer read every value stored, so each is checked",
-            ));
+        NeededKind::Refit | NeededKind::Unreadable => {
+            return rewrite(need, def, decided).map_err(|what| not_yet(&what));
         }
     }
     // The field's columns, from its first.
@@ -558,6 +551,105 @@ fn fill(
         )),
         Some(Decided::Retired | Decided::Dropped) => Ok(Vec::new()),
     }
+}
+
+/// A field's stored values on D1 that its type may no longer read, or its
+/// rules no longer allow (chunk Q20e): each read with its row version and
+/// checked in Jadpo with the field's type and rules now. A refit, or a
+/// structured field's rewrite, works out in Jadpo the backfill's value
+/// of each that is refused and writes it in the migration's batch, held to
+/// the version it was read at; a structured field with no backfill is
+/// only checked, the migration refused while one doesn't read. Nothing
+/// while a refit's decision is still to make; why it can't be done, else.
+fn rewrite(
+    need: &Needed,
+    def: &Table,
+    decided: &dyn Fn(&Needed) -> Option<Decided>,
+) -> Result<Vec<Statement>, String> {
+    let made = decided(need);
+    let checks = need.kind == NeededKind::Unreadable && made.is_none();
+    let (reads, code) = match made {
+        Some(Decided::InJadpo { reads, code, .. }) => (reads, code),
+        None if checks => (Vec::new(), String::new()),
+        None => return Ok(Vec::new()),
+        Some(Decided::Computed(_) | Decided::Backfill(_)) => {
+            return Err(
+                "Its backfill would be given by SQL, which is PostgreSQL's: on D1 it is worked out in Jadpo".into(),
+            );
+        }
+        Some(Decided::Retired | Decided::Dropped) => return Ok(Vec::new()),
+    };
+    if def.primary_key.columns != ["id"] {
+        return Err("Its records are keyed by more than an `id`".into());
+    }
+    let table = sqlite::quoted(&need.table);
+    let value = sqlite::quoted(&need.column);
+    let mut read = vec![
+        sqlite::quoted("id"),
+        sqlite::quoted(sqlite::VERSION),
+        value.clone(),
+    ];
+    read.extend(reads.iter().map(|column| sqlite::quoted(column)));
+    let read = format!(
+        "SELECT {} FROM {table} WHERE {value} IS NOT NULL ORDER BY \"id\"",
+        read.join(", ")
+    );
+    let field = need.key();
+    let what = if need.kind == NeededKind::Refit {
+        "rules"
+    } else {
+        "type"
+    };
+    if checks {
+        return Ok(vec![Statement {
+            sql: format!(
+                "{marker}{field} {how}: each stored value read with its row version and checked with the field's type now, the migration refused while one doesn't read\n{read}",
+                marker = jadpo_std::FILL_MARKER,
+                how = jadpo_std::CHECKED_IN_JADPO,
+            ),
+            does: "check stored values in Jadpo",
+        }]);
+    }
+    // The field's columns, from its first, each given a value.
+    let columns: Vec<&String> = def
+        .ordered()
+        .into_iter()
+        .filter(|(_, column)| {
+            !column.retired && column.field.as_deref() == Some(need.field.as_str())
+        })
+        .map(|(name, _)| name)
+        .collect();
+    let mut set: Vec<String> = columns
+        .iter()
+        .enumerate()
+        .map(|(at, column)| format!("{} = ?{}", sqlite::quoted(column), at + 2))
+        .collect();
+    set.push(format!(
+        "{v} = {v} + 1",
+        v = sqlite::quoted(sqlite::VERSION)
+    ));
+    if let Some((version, _)) = def
+        .columns
+        .iter()
+        .find(|(_, column)| column.version && !column.retired)
+    {
+        set.push(format!("{v} = {v} + 1", v = sqlite::quoted(version)));
+    }
+    Ok(vec![Statement {
+        sql: format!(
+            "{marker}{field} {how}: each stored value read with its row version and checked with the field's {what} now, those they refuse worked out in Jadpo and written in this batch, held to the version it was read at; its code's digest {code}\n\
+             {read};\n\
+             UPDATE {table} SET {set} WHERE \"id\" = ?1",
+            marker = jadpo_std::FILL_MARKER,
+            how = jadpo_std::REWRITTEN_IN_JADPO,
+            set = set.join(", "),
+        ),
+        does: if need.kind == NeededKind::Refit {
+            "replace values no longer allowed in Jadpo"
+        } else {
+            "rewrite values no longer read in Jadpo"
+        },
+    }])
 }
 
 /// A change as a person reads it.
@@ -1233,6 +1325,76 @@ mod tests {
             matches!(&steps[..], [jadpo_std::migration::Step::Mixed(parts)] if parts.len() == 3),
             "{steps:#?}"
         );
+    }
+
+    /// A refit on D1 (chunk Q20e): every stored value read with its row
+    /// version, those the field's rules now refuse worked out in Jadpo and
+    /// written in the migration's batch, even for a value written out, as
+    /// SQLite keeps a decimal as text; nothing until it is decided.
+    #[test]
+    fn a_refit_reads_every_stored_value_and_rewrites_those_refused_in_jadpo() {
+        let mut before = todo();
+        let mut rank = column(4, "bigint", false);
+        rank.allows = Some(crate::schema::Allows {
+            max: Some("10".into()),
+            ..Default::default()
+        });
+        table_of(&mut before, "todo")
+            .columns
+            .insert("rank".into(), rank.clone());
+        let mut after = before.clone();
+        rank.allows = Some(crate::schema::Allows {
+            max: Some("5".into()),
+            ..Default::default()
+        });
+        table_of(&mut after, "todo")
+            .columns
+            .insert("rank".into(), rank);
+        let needed = decisions_needed(&before, &after);
+        assert_eq!(needed.len(), 1, "{needed:#?}");
+        assert_eq!(needed[0].kind, NeededKind::Refit);
+        assert!(
+            needed[0].in_jadpo,
+            "a D1 store's refit is worked out in Jadpo"
+        );
+        assert_eq!(
+            migration_sql(&before, &after, &|_| None).unwrap().count(),
+            0
+        );
+        let sql = migration_sql(&before, &after, &|_| {
+            Some(Decided::InJadpo {
+                reads: Vec::new(),
+                code: "digest".into(),
+                held: Vec::new(),
+            })
+        })
+        .unwrap();
+        let made = statements(&sql);
+        assert_eq!(
+            made,
+            [
+                "-- fill Todo.f4 rewritten in Jadpo: each stored value read with its row version and checked with the field's rules now, those they refuse worked out in Jadpo and written in this batch, held to the version it was read at; its code's digest digest\n\
+              SELECT \"id\", \"jadpo_version\", \"rank\" FROM \"todo\" WHERE \"rank\" IS NOT NULL ORDER BY \"id\";\n\
+              UPDATE \"todo\" SET \"rank\" = ?2, \"jadpo_version\" = \"jadpo_version\" + 1 WHERE \"id\" = ?1"
+            ]
+        );
+        let steps = jadpo_std::migration::Migration {
+            name: "m".into(),
+            digest: String::new(),
+            sql: crate::migration::sections(&sql.to_document("m"))
+                .remove(0)
+                .sql,
+        }
+        .steps();
+        let [jadpo_std::migration::Step::Mixed(parts)] = &steps[..] else {
+            panic!("{steps:#?}");
+        };
+        let [jadpo_std::migration::Part::Fill(fill)] = &parts[..] else {
+            panic!("{parts:#?}");
+        };
+        assert_eq!(fill.work, jadpo_std::Work::Rewrite);
+        assert_eq!(fill.field, "Todo.f4");
+        assert!(fill.write.starts_with("UPDATE"), "{}", fill.write);
     }
 
     #[test]

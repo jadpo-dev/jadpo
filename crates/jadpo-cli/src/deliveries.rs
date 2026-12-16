@@ -372,6 +372,7 @@ impl Project {
     /// Each store with its database's address: all of them, or with
     /// `--url`, the one it names.
     fn databases(&self, call: &Call) -> Result<Vec<(String, Holds, Where)>, Reply> {
+        crate::migrate::url_alone(call)?;
         if call.value("--url").is_some() {
             let chosen = match call.value("--store") {
                 Some(store) => match self.stores.iter().find(|(name, _)| name == store) {
@@ -419,8 +420,9 @@ impl Project {
         let mut out = Vec::new();
         for (store, holds) in &self.stores {
             // A D1 store's database is its local D1, under `.jadpo/d1/`
-            // (chunk Q20d).
-            if let Some(local) = crate::migrate::local_d1(&self.loaded, store) {
+            // (chunk Q20d), or with `--remote` its database on Cloudflare
+            // (chunk Q20e).
+            if let Some(local) = crate::migrate::operated_d1(call, &self.loaded, store)? {
                 out.push((store.clone(), *holds, local));
                 continue;
             }

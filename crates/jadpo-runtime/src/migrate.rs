@@ -546,6 +546,12 @@ async fn apply_sqlite(
 /// it runs; and the write of each row's values, `fill.write` taking the
 /// key as `?1` and the values from `?2`. A row whose values are all
 /// `none` is left as it is (chunk Q3b).
+///
+/// A field's stored values checked or rewritten (chunk Q20e) are read
+/// with the value after the version: a check refuses the migration while
+/// one doesn't read with the field's type now, writing nothing, and a
+/// rewrite, a refit's among them, works out and writes only the rows whose
+/// value the field's type or rules now refuse.
 async fn fill_sqlite(
     database: &dyn Database,
     backfills: &dyn Backfills,
@@ -560,6 +566,7 @@ async fn fill_sqlite(
     let rows = rows?;
     let mut held: Vec<(String, i64)> = Vec::with_capacity(rows.len());
     let mut reads: Vec<&[SqlValue]> = Vec::with_capacity(rows.len());
+    let mut values: Vec<&SqlValue> = Vec::new();
     for row in &rows {
         let [SqlValue::Uuid(key), SqlValue::Int8(version), rest @ ..] = row.as_slice() else {
             return Err(fault(format!(
@@ -567,7 +574,18 @@ async fn fill_sqlite(
             )));
         };
         held.push((jadpo_std::sqlite::value::uuid_text(key), *version));
-        reads.push(rest);
+        match fill.work {
+            Work::Fill => reads.push(rest),
+            Work::Check | Work::Rewrite => {
+                let [value, rest @ ..] = rest else {
+                    return Err(fault(format!(
+                        "a check of `{field}` gave a row without its value"
+                    )));
+                };
+                values.push(value);
+                reads.push(rest);
+            }
+        }
     }
     let read = fill.read.trim();
     let guard = |condition: String| {
@@ -595,9 +613,40 @@ async fn fill_sqlite(
     if rows.is_empty() {
         return Ok((guards, Vec::new()));
     }
+    // The rows to work out: every one a fill reads, and those whose value
+    // the field's type or rules now refuse for a rewrite.
+    let chosen: Vec<usize> = match fill.work {
+        Work::Fill => (0..rows.len()).collect(),
+        Work::Check | Work::Rewrite => {
+            let refused = unread(backfills, migration, field, &values)?;
+            if fill.work == Work::Check {
+                let mut problems = refused.into_iter().flatten();
+                if let Some(first) = problems.next() {
+                    return Err(MigrateError::Unreadable {
+                        name: migration.to_string(),
+                        field: field.to_string(),
+                        rows: 1 + problems.count() as u64,
+                        first,
+                    });
+                }
+                return Ok((guards, Vec::new()));
+            }
+            refused
+                .iter()
+                .enumerate()
+                .filter(|(_, problem)| problem.is_some())
+                .map(|(at, _)| at)
+                .collect()
+        }
+    };
+    if chosen.is_empty() {
+        return Ok((guards, Vec::new()));
+    }
+    let worked: Vec<&[SqlValue]> = chosen.iter().map(|at| reads[*at]).collect();
+    let keys: Vec<&String> = chosen.iter().map(|at| &held[*at].0).collect();
     let values =
         backfills
-            .work_out(migration, field, &reads)
+            .work_out(migration, field, &worked)
             .map_err(|unworked| match unworked {
                 Unworked::Unavailable => MigrateError::Unworked {
                     name: migration.to_string(),
@@ -606,24 +655,24 @@ async fn fill_sqlite(
                 Unworked::Stopped { at, reason } => MigrateError::BackfillStopped {
                     name: migration.to_string(),
                     field: field.to_string(),
-                    record: held.get(at).map(|(key, _)| key.clone()).unwrap_or_default(),
+                    record: keys.get(at).map(|key| (*key).clone()).unwrap_or_default(),
                     reason,
                 },
             })?;
-    if values.len() != held.len() {
+    if values.len() != keys.len() {
         return Err(fault(format!(
             "`{field}`'s backfill gave {} values for {} rows",
             values.len(),
-            held.len()
+            keys.len()
         )));
     }
     let mut writes = Vec::with_capacity(values.len());
-    for ((key, _), row) in held.iter().zip(&values) {
+    for (key, row) in keys.iter().zip(&values) {
         if row.iter().all(|value| matches!(value, SqlValue::Null(_))) {
             continue;
         }
         let mut literals = vec![jadpo_std::sqlite::value::literal(
-            &jadpo_std::sqlite::value::Stored::Text(key.clone()),
+            &jadpo_std::sqlite::value::Stored::Text((*key).clone()),
         )];
         for value in row {
             let stored = jadpo_std::sqlite::value::bind(value)

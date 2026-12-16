@@ -437,9 +437,21 @@ a column that may be empty or has a default as PostgreSQL would.
   that reads no decimal. A decimal is text on SQLite, which would compare
   it as text, so its bounds, and a rule that reads one, are the
   application's alone, as a pattern is.
-- **Not built yet.** A type that allows less than it did, whose stored
-  values it no longer allows need new ones, and one that may no longer
-  read every value stored, are refused when the migration is written.
+- **A type that allows less, in Jadpo.** When a field's type allows
+  less than it did, such as an `Int` whose `max:` is lowered, each
+  stored value is read with its row version and checked in Jadpo with
+  the field's rules now, since SQLite keeps a decimal as text and holds
+  no pattern. Those it refuses get the decision's value
+  ([Changing what a field allows](#changing-what-a-field-allows)),
+  written in the migration's batch and held to the version each was read
+  at; a row the field still allows is never touched.
+- **A structured value that may not read.** When a structured field's
+  type may no longer read every value stored, each one is read and
+  checked with the type now. With no decision the migration is refused
+  while one doesn't read, naming how many and the first rule broken but
+  never a value, and nothing of it is applied; with a `backfill:`, those
+  that don't read are rewritten with it and the rest left as they are
+  ([Migrating structured values](#migrating-structured-values)).
 
 **How an action runs on D1.** D1 has no interactive transaction: it
 refuses `BEGIN TRANSACTION`. The one way to commit several statements
@@ -507,7 +519,9 @@ create records that refer to one another.
 
 **On Cloudflare.** `jadpo migrate apply --remote` applies a D1 store's
 migrations to its database on Cloudflare
-([`jadpo migrate`](14-tooling.md#jadpo-migrate)).
+([`jadpo migrate`](14-tooling.md#jadpo-migrate)), and the operator's
+commands take `--remote` to read and change it there
+([Commands for background work](14-tooling.md#commands-for-background-work)).
 
 **Events and schedules.** A D1 store delivers its events and runs its
 schedules as a PostgreSQL store does
@@ -522,13 +536,22 @@ as the one.
 
 **The rest of the runtime.** Everything else the runtime keeps in a
 store runs on D1 too: a batch's run, a feature flag's change, AI
-budgets, passkeys, a grant's revocation and privacy requests, and the
-operator's commands on deliveries, runs and batches
-([`jadpo deliveries`](14-tooling.md#jadpo-deliveries)), which read a D1
-store on the local D1. Where PostgreSQL
+budgets, passkeys, a grant's revocation and privacy requests,
+[acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)
+with its clients, requests, refresh tokens and a service's tokens, and
+the operator's commands on deliveries, runs and batches
+([`jadpo deliveries`](14-tooling.md#jadpo-deliveries)), on the local D1
+or with `--remote` on Cloudflare. Where PostgreSQL
 writes inside a `WITH`, D1 takes the steps apart in one batch, each as
 conditional as the one statement, so a change and its log row commit
-together. Where PostgreSQL calls a function SQLite lacks, such as a
+together. Deleting a record that signs in removes its sessions, keys,
+OAuth requests and tokens and its grants after it, in the action's
+batch, reading the `id`s of the records it deletes and of those it
+reaches through their references
+([Retention](15-personal-data.md#retention)). An action may start
+several keyed batch runs: a start finds a run its key already started,
+in this action or committed before it, and starts one otherwise
+([Starting a run, and `key:`](12-jobs-and-events.md#starting-a-run-and-key)). Where PostgreSQL calls a function SQLite lacks, such as a
 schedule's median duration, the runtime works it out from the rows. An
 operator's log row holds the database role that made the change, which
 D1 doesn't have, so on D1 it holds `d1`.
@@ -4746,7 +4769,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Ids the client makes (`supplied: true`) | Built: a create's `id`, held to version 7 and to a day ahead of the clock, a taken one refused in any tenant, on PostgreSQL and D1 ([Ids the client makes](#ids-the-client-makes)). |
 | Migrations, computed backfills and the test database | Built. |
 | PostgreSQL over TLS and through Hyperdrive | Partly built: both connect. Not built yet: checking a Hyperdrive configuration's caching on a real deploy. |
-| D1, and actions on it as reads first and one checked batch of writes | Partly built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare, a table made again and a backfill worked out in Jadpo ([Actions on D1](#actions-on-d1), "Its migrations"). Delivering events and running schedules on D1, the tick's sweep and a connection's circuit breaker among them, and the rest of the runtime: a batch's run, a feature flag's change, AI budgets, passkeys, privacy requests and the operator's commands ([Actions on D1](#actions-on-d1), "Events and schedules", "The rest of the runtime"). Not built yet: a migration on D1 whose type allows less than it did, or may no longer read every value stored; the operator's commands against a D1 store on Cloudflare, which read only the local D1; an action that starts more than one keyed batch run, which fails on the second; and [acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider) with the user entity on D1. |
+| D1, and actions on it as reads first and one checked batch of writes | Built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare, a table made again, a backfill worked out in Jadpo, and a type that allows less or may no longer read every value stored, each value checked in Jadpo and those it refuses replaced ([Actions on D1](#actions-on-d1), "Its migrations"). Delivering events and running schedules on D1, the tick's sweep and a connection's circuit breaker among them, and the rest of the runtime: a batch's run, several keyed in one action, a feature flag's change, AI budgets, passkeys, privacy requests, a deleted record's sign-in state, acting as an OAuth provider, and the operator's commands, on the local D1 or with `--remote` on Cloudflare ([Actions on D1](#actions-on-d1), "Events and schedules", "The rest of the runtime"). |
 | Lifecycles | Built. |
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |

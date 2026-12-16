@@ -121,6 +121,21 @@ pub trait Transaction {
         self.query(sql, params)
     }
 
+    /// Runs a read as [`Transaction::query`] does, but on a store that
+    /// holds an action's writes for its commit (D1) it reads what is
+    /// committed even of a table the action holds a write to: for a caller
+    /// that accounts for its own held writes there itself, as a batch's
+    /// start knows the runs its action started (area 5, "Actions on D1";
+    /// chunk Q20e). A store that writes as it goes runs it as
+    /// [`Transaction::query`].
+    fn query_beside_held<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        self.query(sql, params)
+    }
+
     /// The version the row of `table` whose `id` this is was first loaded
     /// at by [`Transaction::query_loading`], as text, when the store keeps
     /// it; a store with a snapshot keeps none.

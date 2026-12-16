@@ -30,7 +30,8 @@ pub struct Needed {
     pub kind: NeededKind,
     /// A refit only Jadpo can carry out: one for a new `pattern:`, whose
     /// stored values SQL can't find, since PostgreSQL's regular
-    /// expressions aren't Jadpo's (chunk Q3). `jadpo migrate apply` reads
+    /// expressions aren't Jadpo's (chunk Q3), and any on D1 (chunk Q20e).
+    /// `jadpo migrate apply` reads
     /// every stored value in batches, checks it with the field's rules and
     /// replaces those they refuse with the backfill, worked out in Jadpo.
     pub in_jadpo: bool,
@@ -652,7 +653,15 @@ pub fn decisions_needed(before: &Schema, after: &Schema) -> Vec<Needed> {
             entity: entity.clone(),
             field,
             kind,
-            in_jadpo: kind == NeededKind::Refit && was.is_some_and(|was| adds_pattern(was, now)),
+            // On D1 every refit is worked out in Jadpo: SQLite keeps a
+            // decimal as text, which no SQL compares as a number, and a
+            // backfill there is worked out in Jadpo anyway (chunk Q20e).
+            in_jadpo: kind == NeededKind::Refit
+                && (was.is_some_and(|was| adds_pattern(was, now))
+                    || after
+                        .stores
+                        .get(store)
+                        .is_some_and(crate::sqlite::is_sqlite)),
             converts,
         };
         // A field stored in two columns (an amount of money, area 19) is
@@ -3140,6 +3149,7 @@ mod tests {
                 jadpo_std::migration::Part::Sql("LOCK TABLE \"todo\" IN SHARE ROW EXCLUSIVE MODE;".into()),
                 jadpo_std::migration::Part::Fill(jadpo_std::migration::Fill {
                     field: "Todo.rank".into(),
+                    work: jadpo_std::Work::Fill,
                     read: "SELECT \"id\", \"flag\" FROM \"todo\" WHERE \"rank\" IS NULL ORDER BY \"id\"".into(),
                     write: write.into(),
                 }),

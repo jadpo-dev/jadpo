@@ -63,6 +63,33 @@ pub struct Statement {
     /// For a write, what it would do, read before it is sent in an
     /// action's batch ([`preview`]), or why that can't be read yet.
     pub preview: Option<Result<Preview, Untranslatable>>,
+    /// For a delete PostgreSQL runs as one statement that writes inside a
+    /// `WITH`, removing what goes with the records it deletes, the steps
+    /// after the delete itself, which `sql` is.
+    pub apart: Option<Apart>,
+}
+
+/// What goes with the records a delete removes, taken apart from it
+/// (chunk Q20e): a person's sign-in state, their grants, and those of the
+/// records the delete reaches through its references (area 15,
+/// "Retention"). PostgreSQL removes them in the delete's own statement,
+/// inside a `WITH`, which SQLite can't run, so on D1 each is a statement
+/// of its own, sent after the delete in the same batch and reading the
+/// records' `id`s from a JSON array parameter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Apart {
+    /// The parameter the deleted records' `id`s are bound to, after the
+    /// statement's own: those of the records reached as entity `n` are
+    /// bound to `first + n`.
+    pub first: usize,
+    /// How many entities' `id`s are bound: the deleted one's and each
+    /// reached.
+    pub entities: usize,
+    /// The read that finds the records the delete reaches, from the
+    /// deleted `id`s bound to `first`: rows of entity number and `id`.
+    pub reached: Option<String>,
+    /// Each step after the delete, in the order it runs.
+    pub then: Vec<String>,
 }
 
 /// Where a column's type comes from.
