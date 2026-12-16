@@ -1791,6 +1791,49 @@ pub(crate) fn local_d1(loaded: &Loaded, store: &str) -> Option<Where> {
     })
 }
 
+/// The database of store `store` an operator's command reads and changes
+/// when it is kept in D1 (area 5, "Actions on D1"; chunk Q20e): its local
+/// D1, or with `--remote` its database on Cloudflare, reached as `jadpo
+/// migrate apply --remote` reaches it. `None` for a store not on D1, or
+/// when `--url` names the database.
+pub(crate) fn operated_d1(
+    call: &Call,
+    loaded: &Loaded,
+    store: &str,
+) -> Result<Option<Where>, Reply> {
+    let remote = call.flag("--remote");
+    if call.value("--url").is_some() {
+        url_alone(call)?;
+        return Ok(None);
+    }
+    match local_d1(loaded, store) {
+        Some(Where::LocalD1 { tables, .. }) if remote => {
+            cloudflare(call, loaded, store, tables).map(Some)
+        }
+        Some(local) => Ok(Some(local)),
+        None if remote => Err(Reply::failed(arguments(
+            format!("`{store}` isn't a D1 store, and `--remote` reaches D1 on Cloudflare"),
+            format!(
+                "`--remote` reads a D1 store's database on Cloudflare; `{store}` is a PostgreSQL store, whose database `--url` or its connection's setting names."
+            ),
+            "Leave out `--remote`".to_string(),
+        ))),
+        None => Ok(None),
+    }
+}
+
+/// Refuses `--url` beside `--remote`, which each name a database.
+pub(crate) fn url_alone(call: &Call) -> Result<(), Reply> {
+    if call.flag("--remote") && call.value("--url").is_some() {
+        return Err(Reply::failed(arguments(
+            "`--remote` and `--url` each name a database".to_string(),
+            "`--remote` reaches a D1 store's database on Cloudflare, and `--url` names a PostgreSQL database.".to_string(),
+            "Leave out one of them".to_string(),
+        )));
+    }
+    Ok(())
+}
+
 /// The store `apply` and `status` run against, with its URL: `--url` if
 /// given, otherwise the address the store's connection reads from its
 /// setting (area 10), from the environment over `.env.local`, secured as

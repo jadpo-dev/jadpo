@@ -506,26 +506,16 @@ work below (Richard, 2026-11-08).
    - [x] **Q20b Actions on D1**: area 5, "Actions on D1"; area 14, "`jadpo migrate`"; docs/errors/data.batch_write_order.md and data.sqlite_unsupported.md; docs/compiler-runtime.md, "D1".
    - [x] **Q20c Events and schedules on D1**: area 5, "Actions on D1"; area 12, "When a provider keeps failing"; docs/compiler-runtime.md, "D1".
    - [x] **Q20d Table rebuilds and the rest of the runtime on D1**: area 5, "Actions on D1" ("Its migrations", "The rest of the runtime"); area 12, "What an operator sees"; area 16, "The log"; docs/compiler-runtime.md, "D1".
-   - [ ] **Q20e Refits and operator commands on Cloudflare's D1** `opus · high`
-     Area 5, "Actions on D1". What Q20d left: a migration on D1 whose
-     field's type allows less than it did, giving the stored values it no
-     longer allows new ones, and one whose type may no longer read every
-     value stored, each value checked, both refused when the migration is
-     written; and the operator's commands (`jadpo deliveries`, `jadpo
-     schedules`, `jadpo flags`, `jadpo batches`, `jadpo runs`, `jadpo
-     privacy`, `jadpo ai usage`) against a D1 store on Cloudflare, as
-     `jadpo migrate apply --remote` reaches it, where today they read only
-     the local D1; and an action on D1 that starts two keyed batch runs,
-     which today fails on the second because it reads a table it already
-     holds a write to; and `oauth_provider:` with the user entity on D1,
-     which `jadpo check` refuses with `toolchain.not_built_yet`. Done when
-     a migration that lowers an `Int` field's `max:` and refits the rows
-     above it applies to a D1 store on workerd's local D1, and `jadpo
-     deliveries --remote` lists a D1 store's deliveries through
-     Cloudflare's API, and an action on D1 starts two keyed batch runs,
-     and a client signs in through an app acting as an OAuth provider
-     whose users are on D1.
-     Rows: area 5, "D1"; area 8, "Acting as an OAuth provider".
+   - [x] **Q20e Refits and operator commands on Cloudflare's D1**: area 5, "Actions on D1" ("Its migrations", "On Cloudflare", "The rest of the runtime"); area 8, "What is built"; area 14, "Commands for background work"; docs/compiler-runtime.md, "D1".
+   - [ ] **N3c Client credentials for a service in another database**
+     `opus · high`, when an app needs it: area 8, "Client credentials".
+     A service whose records are kept in another database than the
+     person's record, with a client tied to it getting tokens by the
+     `client_credentials` grant: the client and its tokens kept beside the
+     service, the service's deletion ending them. Done when a client tied
+     to a service in a second store files and lists its reports on both
+     executors.
+     Rows: area 8, "Acting as an OAuth provider".
 7. Client consumption declarations: a frontend saying which routes and
    fields it uses, so a change to the API knows which clients it breaks.
    The contract and the generated TypeScript client are built

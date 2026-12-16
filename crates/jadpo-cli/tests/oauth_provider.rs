@@ -25,7 +25,8 @@
 //! both scopes, only lists them with `todos:read`, and is refused once its
 //! client is revoked or its service deleted. A public client is refused
 //! the grant. All of it runs on the interpreter, and on a native
-//! deployable `jadpo build` compiles, over HTTP.
+//! deployable `jadpo build` compiles, over HTTP, and on the interpreter
+//! again with the user and the provider's tables on workerd's local D1.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -167,6 +168,17 @@ fn project(name: &str) -> PathBuf {
 /// The golden todo with the provider, as [`project`] makes it, and
 /// `extra`'s files added too.
 pub(super) fn project_with(name: &str, extra: &[(&str, &str)]) -> PathBuf {
+    provider_project(name, extra, false)
+}
+
+/// The golden todo with the provider, as [`project`] makes it, but its
+/// `main` store, and with it the user and the provider's own tables, on
+/// D1.
+fn project_on_d1(name: &str) -> PathBuf {
+    provider_project(name, &[], true)
+}
+
+fn provider_project(name: &str, extra: &[(&str, &str)], on_d1: bool) -> PathBuf {
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/golden-todo");
     let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let root = target
@@ -176,7 +188,7 @@ pub(super) fn project_with(name: &str, extra: &[(&str, &str)]) -> PathBuf {
         .join(name);
     // What an earlier run added goes; its build stays, so this one
     // compiles only what changed.
-    for written in ["database", "domains", "api", "policy.jadpo"] {
+    for written in ["database", "domains", "api", "policy.jadpo", ".jadpo/d1"] {
         let path = root.join(written);
         let _ = std::fs::remove_dir_all(&path);
         let _ = std::fs::remove_file(&path);
@@ -201,8 +213,22 @@ pub(super) fn project_with(name: &str, extra: &[(&str, &str)]) -> PathBuf {
     edit(
         "config.jadpo",
         "    database_url: PostgresUrl\n",
-        "    database_url: PostgresUrl\n    field_encryption_key: EncryptionKey\n    oauth_issuer: Url {\n        test: \"https://item.example.test\"\n    }\n",
+        if on_d1 {
+            "    field_encryption_key: EncryptionKey\n    oauth_issuer: Url {\n        test: \"https://item.example.test\"\n    }\n"
+        } else {
+            "    database_url: PostgresUrl\n    field_encryption_key: EncryptionKey\n    oauth_issuer: Url {\n        test: \"https://item.example.test\"\n    }\n"
+        },
     );
+    if on_d1 {
+        // The golden todo's migrations are PostgreSQL's; a D1 store's
+        // start again from its first.
+        std::fs::remove_dir_all(root.join("database/migrations")).expect("its migrations");
+        edit(
+            "app.jadpo",
+            "            driver: Driver.postgres\n            url: config.database_url\n",
+            "            driver: Driver.d1\n",
+        );
+    }
     // Ann may change and delete her services, so tie a client to one.
     edit(
         "domains/todo/entities/service.jadpo",
@@ -1236,4 +1262,108 @@ fn a_client_signs_in_through_the_golden_todo_built_as_a_deployable() {
             assert!(!line.contains(secret), "{line}");
         }
     }
+}
+
+/// Runs `sql` on the local D1's database `url`, refusing an error.
+fn on_d1(url: &str, sql: &str) {
+    let body = serde_json::json!({ "sql": sql, "params": [] }).to_string();
+    let answer: Value = serde_json::from_str(&super::d1::local_d1(url, &body)).expect("an answer");
+    assert_eq!(answer[0]["success"], true, "{answer}");
+}
+
+/// The whole flow with the user and the provider's own tables on D1 (area
+/// 5, "Actions on D1"; area 8, "Acting as an OAuth provider"; chunk
+/// Q20e), run by the interpreter against workerd's local D1, where `jadpo
+/// migrate apply` made them: each authorization, token and refresh is an
+/// action's reads then one batch of writes.
+#[test]
+fn a_client_signs_in_through_the_golden_todo_with_its_users_on_d1() {
+    let root = project_on_d1("on-d1");
+    let applied = jadpo_cli::run(
+        &["migrate".to_string(), "apply".to_string()],
+        &super::deployable::at(&root, &super::deployable::shared_cache()),
+    );
+    assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
+    let local = jadpo_test::local_d1::LocalD1::start(Some(&root.join(".jadpo/d1")))
+        .unwrap_or_else(|why| panic!("{why}"));
+    let main = local.url("main");
+    on_d1(
+        &main,
+        &format!(
+            "INSERT INTO \"user\" (\"id\", \"authentication_subject\", \"status\", \"email\") VALUES ('{ANN}', 'ann', 'active', 'ann@example.test')"
+        ),
+    );
+    on_d1(
+        &main,
+        &format!(
+            "INSERT INTO \"jadpo_sessions\" (\"id\", \"principal_id\", \"verifier\", \"csrf_verifier\", \"started_at\", \"ends_at\") VALUES ('00000000-0000-4000-8000-00000000c0a1', '{ANN}', '{}', '{}', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 day'))",
+            jadpo_runtime::http::identity::verifier(SESSION),
+            jadpo_runtime::http::identity::verifier(CSRF),
+        ),
+    );
+    on_d1(
+        &main,
+        &format!(
+            "INSERT INTO \"service\" (\"id\", \"owner_id\", \"name\", \"status\") VALUES ('{ROBOT}', '{ANN}', 'robot', 'active'), ('{SPARE}', '{ANN}', 'spare', 'active')"
+        ),
+    );
+    let loaded = jadpo_db::load(&root);
+    let prepared = Prepared::load(&loaded.db, loaded.project).expect("checks");
+    let variables: BTreeMap<String, String> = settings()
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+    let config = prepared
+        .config(
+            &variables,
+            jadpo_runtime::config::Mode::Environment,
+            &|bytes| NativeHost::new().random(bytes),
+        )
+        .expect("config");
+    let program = Program::new(prepared).with_config(&config);
+    let drivers = jadpo_host_native::Drivers::build(
+        program.runtime_plan().connections,
+        program.started(),
+        &jadpo_host_native::supplies().with_d1(std::rc::Rc::new(local.databases())),
+    );
+    assert!(drivers.unbuilt().is_empty(), "{:?}", drivers.unbuilt());
+    let host = NativeHost::new().with_drivers(drivers);
+    let app = program.app();
+    let runtime = Runtime::new().expect("a runtime");
+    let worker = Worker::default();
+    let send = |method: &str, target: &str, headers: &[(&str, &str)], body: &str| -> Got {
+        let (path, query) = match target.split_once('?') {
+            Some((path, query)) => (path, Some(query.to_string())),
+            None => (target, None),
+        };
+        let mut sent: Vec<(String, String)> = headers
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        sent.push(("host".to_string(), "item.example.test".to_string()));
+        let response = runtime.block_on(serve_request(
+            &app,
+            &program,
+            &host,
+            &worker,
+            &Request {
+                method: method.into(),
+                path: path.into(),
+                query,
+                headers: sent,
+                body: body.as_bytes().to_vec(),
+                ..Request::default()
+            },
+        ));
+        Got {
+            status: response.status,
+            headers: response
+                .headers
+                .into_iter()
+                .map(|(name, value)| (name.to_ascii_lowercase(), value))
+                .collect(),
+            body: response.body,
+        }
+    };
+    signs_in_and_calls(&send);
 }

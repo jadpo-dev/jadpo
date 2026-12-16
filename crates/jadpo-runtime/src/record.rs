@@ -788,6 +788,18 @@ impl Transaction for RecordedTransaction {
         })
     }
 
+    fn query_beside_held<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        Box::pin(async move {
+            let rows = self.inner.query_beside_held(sql, params).await;
+            self.record.statement(sql, params, read(&rows));
+            rows
+        })
+    }
+
     fn version_read(&self, table: &str, id: &SqlValue) -> Option<String> {
         self.inner.version_read(table, id)
     }

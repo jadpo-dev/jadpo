@@ -1675,6 +1675,20 @@ sees](12-jobs-and-events.md#what-an-operator-sees)).
 | `jadpo schedules` | Lists schedules; `run`, `pause`, `resume`, `history` |
 | `jadpo privacy` | Lists a person's data requests |
 
+**A D1 store's database.** For a store on D1, these commands, and
+`jadpo flags`, `jadpo batches`, `jadpo runs` and `jadpo ai usage`, read
+and change its database on this machine, workerd's local D1 under
+`.jadpo/d1/`. With `--remote` they use its database on Cloudflare
+instead, reached as [`jadpo migrate apply --remote`](#jadpo-migrate)
+reaches it, with the same settings, and each change and its log row go
+as one request, which D1 runs as one batch
+([Actions on D1](05-data.md#actions-on-d1)). `--remote` is refused beside
+`--url`, which names a database too, and for a store that isn't on D1.
+
+```sh
+CLOUDFLARE_API_TOKEN=… JADPO_D1_MAIN=… jadpo deliveries --remote
+```
+
 ### `jadpo deliveries`
 
 `delivery` is a synonym, and it takes `--json`.

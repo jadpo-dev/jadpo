@@ -1177,7 +1177,8 @@ fn on_sqlite_select(
 }
 
 /// A write's statements, as the D1 driver translates them: the write's,
-/// and what it asks when no row changed or policy may have refused.
+/// with any it takes apart from it, and what it asks when no row changed
+/// or policy may have refused.
 fn on_sqlite_write(
     write: &mut jadpo_std::write::WritePlan,
     tables: &jadpo_std::sqlite::Tables,
@@ -1186,7 +1187,19 @@ fn on_sqlite_write(
         *sql = jadpo_std::sqlite::translate(sql, tables)?.sql;
         Ok(())
     };
-    translate(&mut write.sql)?;
+    // A delete taken apart from what goes with it shows each step it
+    // sends after it, and the read that finds the records it reaches
+    // (chunk Q20e).
+    let statement = jadpo_std::sqlite::translate(&write.sql, tables)?;
+    write.sql = match &statement.apart {
+        Some(apart) => std::iter::once(&statement.sql)
+            .chain(apart.reached.iter())
+            .chain(apart.then.iter())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(";\n"),
+        None => statement.sql,
+    };
     if let Some(guard) = write.guard.as_mut() {
         translate(&mut guard.sql)?;
     }

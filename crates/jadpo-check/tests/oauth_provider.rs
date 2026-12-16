@@ -475,8 +475,9 @@ fn a_route_at_the_revocation_endpoint_is_the_runtimes() {
     );
 }
 
+/// The user's store on D1 (chunk Q20e): the provider's tables go with it.
 #[test]
-fn a_d1_user_store_is_refused_for_now() {
+fn a_d1_user_store_is_accepted() {
     let found = support::problems(
         Layout::Loose,
         &[
@@ -488,8 +489,7 @@ fn a_d1_user_store_is_refused_for_now() {
         ],
     );
     assert!(
-        found.iter().any(|line| line
-            .contains("toolchain.not_built_yet: `oauth_provider:` on a D1 store isn't built yet")),
+        !found.iter().any(|line| line.contains("oauth_provider")),
         "{found:#?}"
     );
 }

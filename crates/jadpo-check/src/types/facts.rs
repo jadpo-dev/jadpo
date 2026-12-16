@@ -282,6 +282,24 @@ fn batch_of(body: &Body, args: &[Option<SiteId>], op: BatchOp) -> (BatchFact, Ve
     (fact, skip)
 }
 
+/// The sites inside `body`'s calls starting a run that are the run's,
+/// not the action's: `from:`'s query or list call, and the actions `each:`
+/// and `finished:` call, each made after the action commits.
+pub(super) fn runs_own(body: &Body) -> BTreeSet<SiteId> {
+    body.sites
+        .iter()
+        .filter_map(|site| match &site.node {
+            Node::Expr(Expr::Call {
+                callee: Callee::Batch(op),
+                args,
+                ..
+            }) if op.starts() => Some(batch_of(body, args, *op).1),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 /// Each of `body`'s facts with the site it is at, in source order: a
 /// `batches.each` call's own fact in place of the run's calls inside it.
 pub(super) fn facts_of(body: &Body) -> Vec<(Fact, SiteId)> {
