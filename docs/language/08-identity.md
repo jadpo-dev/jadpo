@@ -5756,7 +5756,7 @@ actions calling three operations:
 
 | Operation | Does |
 |---|---|
-| `oauth.request(request_id: Uuid)` | Gives the `OAuthRequest`: `request_id`, `client_id`, `client_name`, `scopes`, each an `OAuthRequestedScope` with its `token` and `description`, and `openid`, whether the client asked who the person is |
+| `oauth.request(request_id: Uuid)` | Gives the `OAuthRequest`: `request_id`, `client_id`, `client_name`, `redirect_host`, `scopes`, each an `OAuthRequestedScope` with its `token` and `description`, and `openid`, whether the client asked who the person is |
 | `oauth.approve(request_id: Uuid, user: Principal.user)` | Approves the request for the signed-in person, and gives an `OAuthRedirect`, whose `address` is the client's redirect URI with the code, `state` and `iss` |
 | `oauth.deny(request_id: Uuid)` | Refuses it, and gives an `OAuthRedirect` whose `address` carries `error=access_denied` |
 
@@ -5773,6 +5773,7 @@ action show_consent(input: AccessRequest) -> ConsentView {
     var asked: OAuthRequest = oauth.request(input.request_id)
     return ConsentView {
         client_name: asked.client_name
+        returns_to: asked.redirect_host
         asking_for: list.map(asked.scopes, scope -> scope.description)
     }
 }
@@ -5846,6 +5847,7 @@ type AccessRequest = Input {
 /// Which app is asking, and what for.
 type ConsentView = Output {
     client_name: Text
+    returns_to: Text
     asking_for: List<Text>
 }
 ```
@@ -5867,6 +5869,9 @@ type BackToClient = Output {
   was removed meanwhile.
 - Approval is all or nothing: the client gets every scope it asked for, or
   none.
+- Show `redirect_host`, the host the browser goes back to, beside the
+  client's name, as MCP asks: a client chooses its name, not where the
+  person lands.
 - `OAuthRequest`, `OAuthRequestedScope` and `OAuthRedirect` are built in.
 
 ### Registering clients
@@ -6009,7 +6014,7 @@ so the rest of this page holds for it unchanged:
   the person's grants and its scopes allow. A token asked only for `openid`
   is narrowed to no scope, so policy lets it do nothing.
 - `sessions.tokens` and `sessions.revoke_token` don't reach it: it is the
-  client's, and `OAuthClient.revoke` ends it.
+  client's.
 - Its prefix tells it apart, so an API whose `authentication:` lists only
   `api_token` refuses it.
 
@@ -6038,11 +6043,7 @@ grant_type=refresh_token&refresh_token=jadpo_refresh_…&client_id=…
 - A refresh token sent a second time has been stolen or replayed. Jadpo
   refuses it with `invalid_grant` and ends every token of that approval:
   the refresh token that replaced it, and the access tokens given with
-  each. The person approves the client again. OAuth 2.1 asks this of a
-  provider whose refresh tokens rotate.
-- Jadpo keeps only each refresh token's digest. Deleting the person, or
-  `OAuthClient.revoke`, ends their refresh tokens with their access
-  tokens.
+  each. OAuth 2.1 asks this of a provider whose refresh tokens rotate.
 
 ### Revoking a token
 
@@ -6056,9 +6057,9 @@ itself as it does at the token endpoint
   carries a signed part works until its delay ends, as any token's does.
 - A refresh token ends with every token of its approval, its access
   tokens among them.
-- A token that isn't one, or has ended already, is answered `200` as if
-  revoked, since the client has nothing more to do. A token given to
-  another client is refused with `unauthorized_client`.
+- A token that isn't one, or has ended already, is answered `200`, since
+  the client has nothing more to do. A token given to another client is
+  refused with `unauthorized_client`.
 - `token_type_hint` may be sent and is ignored: a token's prefix says
   which kind it is.
 

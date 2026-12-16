@@ -2004,7 +2004,7 @@ pub async fn request_op(
         Ok(id) => id,
         Err(stored) => return stored,
     };
-    let (client, _, scopes, _) = match pending(ctx, plan, id, site).await {
+    let (client, redirect_uri, scopes, _) = match pending(ctx, plan, id, site).await {
         Ok(found) => found,
         Err(stored) => return stored,
     };
@@ -2041,6 +2041,10 @@ pub async fn request_op(
             (Rc::from("request_id"), uuid_value(&id)),
             (Rc::from("client_id"), uuid_value(&client)),
             (Rc::from("client_name"), Value::text(&name)),
+            (
+                Rc::from("redirect_host"),
+                Value::text(&jadpo_std::oauth::redirect_host(&redirect_uri)),
+            ),
             (Rc::from("scopes"), Value::list(listed)),
             (
                 Rc::from("openid"),
