@@ -4059,6 +4059,18 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
                 .tables
                 .insert(table.table.to_string(), columns::system_table(table));
         }
+        // The tokens a client tied to a service gets with the
+        // `client_credentials` grant, beside that service's records (area
+        // 8, "Client credentials").
+        if crate::identity::identity(db, project)
+            .oauth_service()
+            .is_some()
+        {
+            found.tables.insert(
+                system::OAUTH_SERVICE_TOKENS.table.to_string(),
+                columns::system_table(&system::OAUTH_SERVICE_TOKENS),
+            );
+        }
     }
     if let Some(store) = crate::identity::identity(db, project).sessions_store()
         && crate::identity::identity(db, project).passkeys().is_some()

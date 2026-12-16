@@ -4135,9 +4135,30 @@ scope narrowing hold unchanged; `TOKENS_NO_CLIENT` and
 tokens are signed by `jadpo_value::jwt::Es256Key` from a 32-byte secret the
 runtime makes once (`PUT_KEY … ON CONFLICT DO NOTHING`), sealed with the
 field ring's `jadpo oauth key v1` key, its `kid` from the public point.
+Client credentials need `Identity::oauth_service`, the principal's service
+kept in the user entity's store: only then does the schema add
+`jadpo_oauth_service_tokens` (and `jadpo_oauth_clients.service_id`
+always), and `IdentityPlan::oauth.service` (`OAuthServicePlan`) carry the
+token `lookup`, which joins the token's row to the service's record under
+its `active:` and read access, the service `check`, and `register`, the
+gated `INSERT` (`Planner::gated` with `Effect::Update`) that
+`OAuthClient.register(…, service:)`, `SessionOp::RegisterServiceClient`,
+runs through `identity::policed`, as `issue_key` does; `policy::reach`
+adds the service's `update` act to `Act::KeepsClients`. The
+`client_credentials` grant checks the client is confidential and tied to
+an active service, inserts the token (`PUT_SERVICE_TOKEN`) and sweeps
+ended ones. `identity::authenticate` falls back to `service_token` when a
+`jadpo_oauth_` bearer with no signed part matches no session row, making a
+`PrincipalKind::Service` caller whose `SignedInBy::scopes` are the ones
+asked for, so policy narrows it as any token. Service tokens go with their
+service through `purge::SIGN_IN_STATE`, with their client in
+`OAuthClient.revoke` (`REVOKE_SERVICE_TOKENS`), and one at a time at
+`/oauth/revoke` (`SERVICE_ACCESS_OF`, `REVOKE_SERVICE_ACCESS`).
 `crates/jadpo-cli/tests/oauth_provider.rs` signs a test client in through
-a copy of the golden todo with PKCE, refreshes and revokes its tokens, on
-the interpreter and on a native deployable `jadpo build` compiles.
+a copy of the golden todo with PKCE, refreshes and revokes its tokens, and
+has a client tied to a service file and list that service's reports,
+refused beyond its scopes and once revoked, on the interpreter and on a
+native deployable `jadpo build` compiles.
 
 **Actions as tools for agents** (area 7, "Actions as tools for agents").
 `tools <Name> { actions: [...], api: <name> }` is a `ToolsDecl`, the

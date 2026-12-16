@@ -1379,10 +1379,15 @@ pub enum SessionOp {
     /// `OAuthClient.revoke(client_id)`: removes a client and ends its
     /// tokens.
     RevokeClient,
+    /// `OAuthClient.register(name, redirect_uris, confidential, service:)`:
+    /// keeps a confidential client tied to a service record, which its
+    /// `client_credentials` tokens act as (area 8, "Client credentials"),
+    /// for a service the caller may update.
+    RegisterServiceClient,
 }
 
 impl SessionOp {
-    pub const ALL: [SessionOp; 31] = [
+    pub const ALL: [SessionOp; 32] = [
         SessionOp::Start,
         SessionOp::End,
         SessionOp::IssueToken,
@@ -1414,6 +1419,7 @@ impl SessionOp {
         SessionOp::RegisterClient,
         SessionOp::Clients,
         SessionOp::RevokeClient,
+        SessionOp::RegisterServiceClient,
     ];
 
     pub fn name(self) -> &'static str {
@@ -1445,7 +1451,7 @@ impl SessionOp {
             SessionOp::OAuthRequest => "request",
             SessionOp::OAuthApprove => "approve",
             SessionOp::OAuthDeny => "deny",
-            SessionOp::RegisterClient => "register",
+            SessionOp::RegisterClient | SessionOp::RegisterServiceClient => "register",
             SessionOp::Clients => "list",
             SessionOp::RevokeClient => "revoke",
         }
@@ -1561,7 +1567,10 @@ impl SessionOp {
     pub fn on_clients(self) -> bool {
         matches!(
             self,
-            SessionOp::RegisterClient | SessionOp::Clients | SessionOp::RevokeClient
+            SessionOp::RegisterClient
+                | SessionOp::Clients
+                | SessionOp::RevokeClient
+                | SessionOp::RegisterServiceClient
         )
     }
 
@@ -1648,7 +1657,8 @@ impl SessionOp {
             | SessionOp::OAuthDeny
             | SessionOp::RegisterClient
             | SessionOp::Clients
-            | SessionOp::RevokeClient => crate::AuthenticationMethod::OauthToken,
+            | SessionOp::RevokeClient
+            | SessionOp::RegisterServiceClient => crate::AuthenticationMethod::OauthToken,
         }
     }
 }

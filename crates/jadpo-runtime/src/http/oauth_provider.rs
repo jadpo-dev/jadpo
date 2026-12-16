@@ -30,6 +30,10 @@
 //!   scopes approved, or fewer asked for; a token used already ends
 //!   every token of its approval (RFC 9700 §4.14.2). Its refusals are RFC
 //!   6749 §5.2's.
+//!   A `client_credentials` grant (RFC 6749 §4.4) from a confidential
+//!   client tied to a service record gives an access token that acts as
+//!   that service for an hour, kept in `jadpo_oauth_service_tokens`,
+//!   narrowed to the scopes asked for, with no refresh token.
 //! - **`POST /oauth/revoke`** ends a client's own access token, or its
 //!   refresh token with every token of that approval (RFC 7009).
 //! - **`GET /oauth/jwks`** and the two discovery documents describe the
@@ -41,9 +45,9 @@ use std::rc::Rc;
 
 use jadpo_std::http::IdentityPlan;
 use jadpo_std::oauth::{
-    ACCESS_TOKEN_MS, ACCESS_TOKEN_PREFIX, CLIENT_SECRET_PREFIX, ISSUED_CLIENT, MCP_TOKEN_PREFIX,
-    OAUTH_REDIRECT, OAUTH_REQUEST, OAUTH_REQUESTED_SCOPE, OAuthProviderPlan, OAuthStep, OPENID,
-    REFRESH_TOKEN_MS, REFRESH_TOKEN_PREFIX, REGISTERED_CLIENT, REQUEST_MS,
+    ACCESS_TOKEN_MS, ACCESS_TOKEN_PREFIX, CLIENT_CREDENTIALS, CLIENT_SECRET_PREFIX, ISSUED_CLIENT,
+    MCP_TOKEN_PREFIX, OAUTH_REDIRECT, OAUTH_REQUEST, OAUTH_REQUESTED_SCOPE, OAuthProviderPlan,
+    OAuthStep, OPENID, REFRESH_TOKEN_MS, REFRESH_TOKEN_PREFIX, REGISTERED_CLIENT, REQUEST_MS,
 };
 use jadpo_std::read::SqlType;
 use jadpo_value::Value;
@@ -94,15 +98,21 @@ const LONGEST_VALUE: usize = 512;
 const TOKEN_BODY_BYTES: usize = 8_192;
 
 /// A client, by `$1` its `id`: its name, its redirect URIs separated by
-/// spaces, and its secret's verifier for a confidential client.
-pub(crate) const CLIENT: &str = "SELECT \"name\", \"redirect_uris\", \"secret_verifier\" FROM \"jadpo_oauth_clients\" WHERE \"id\" = $1";
+/// spaces, its secret's verifier for a confidential client, and the
+/// service it acts as when it is tied to one.
+pub(crate) const CLIENT: &str = "SELECT \"name\", \"redirect_uris\", \"secret_verifier\", \"service_id\" FROM \"jadpo_oauth_clients\" WHERE \"id\" = $1";
 
 /// Keeps a new client: `$1` to `$5` its `id`, name, redirect URIs,
 /// secret's verifier and when it was registered.
 pub(crate) const REGISTER: &str = "INSERT INTO \"jadpo_oauth_clients\" (\"id\", \"name\", \"redirect_uris\", \"secret_verifier\", \"registered_at\") VALUES ($1, $2, $3, $4, $5)";
 
+/// Keeps a new client tied to a service, `$6`, for a call a test makes
+/// without a caller: [`jadpo_std::oauth::OAuthServicePlan::register`]
+/// otherwise, which asks that the caller may update the service.
+pub(crate) const REGISTER_SERVICE: &str = "INSERT INTO \"jadpo_oauth_clients\" (\"id\", \"name\", \"redirect_uris\", \"secret_verifier\", \"registered_at\", \"service_id\") VALUES ($1, $2, $3, $4, $5, $6)";
+
 /// Every client, oldest first.
-pub(crate) const CLIENTS: &str = "SELECT \"id\", \"name\", \"redirect_uris\", \"secret_verifier\", \"registered_at\" FROM \"jadpo_oauth_clients\" ORDER BY \"registered_at\", \"id\"";
+pub(crate) const CLIENTS: &str = "SELECT \"id\", \"name\", \"redirect_uris\", \"secret_verifier\", \"registered_at\", \"service_id\" FROM \"jadpo_oauth_clients\" ORDER BY \"registered_at\", \"id\"";
 
 /// Removes a client, `$1`.
 pub(crate) const REVOKE: &str = "DELETE FROM \"jadpo_oauth_clients\" WHERE \"id\" = $1";
@@ -113,6 +123,28 @@ pub(crate) const REVOKE_TOKENS: &str = "DELETE FROM \"jadpo_sessions\" WHERE \"c
 /// Ends every refresh token given to a client, `$1`.
 pub(crate) const REVOKE_REFRESH: &str =
     "DELETE FROM \"jadpo_oauth_refresh_tokens\" WHERE \"client_id\" = $1";
+
+/// Ends every token a client, `$1`, holds as its service.
+pub(crate) const REVOKE_SERVICE_TOKENS: &str =
+    "DELETE FROM \"jadpo_oauth_service_tokens\" WHERE \"client_id\" = $1";
+
+/// Keeps a `client_credentials` token: `$1` to `$7` its `id`, the service
+/// it acts as, its client, verifier and scope-tokens, and when it starts
+/// and ends.
+pub(crate) const PUT_SERVICE_TOKEN: &str = "INSERT INTO \"jadpo_oauth_service_tokens\" (\"id\", \"principal_id\", \"client_id\", \"verifier\", \"scopes\", \"started_at\", \"ends_at\") VALUES ($1, $2, $3, $4, $5, $6, $7)";
+
+/// Drops the `client_credentials` tokens that ended before `$1`.
+pub(crate) const SWEEP_SERVICE_TOKENS: &str =
+    "DELETE FROM \"jadpo_oauth_service_tokens\" WHERE \"ends_at\" <= $1";
+
+/// The client a `client_credentials` token was given to, by `$1` its
+/// verifier.
+pub(crate) const SERVICE_ACCESS_OF: &str =
+    "SELECT \"client_id\" FROM \"jadpo_oauth_service_tokens\" WHERE \"verifier\" = $1";
+
+/// Ends a `client_credentials` token, by `$1` its verifier, given to `$2`.
+pub(crate) const REVOKE_SERVICE_ACCESS: &str =
+    "DELETE FROM \"jadpo_oauth_service_tokens\" WHERE \"verifier\" = $1 AND \"client_id\" = $2";
 
 /// Drops every request a client, `$1`, has under way.
 pub(crate) const REVOKE_REQUESTS: &str =
@@ -324,7 +356,7 @@ impl<'a> Site<'a> {
             Ok(rows) => rows,
             Err(_) => return runtime_failure(AUTHENTICATION_UNAVAILABLE, request_id, None),
         };
-        let Some([_, SqlValue::Text(registered), _]) = rows.first().map(Vec::as_slice) else {
+        let Some([_, SqlValue::Text(registered), _, _]) = rows.first().map(Vec::as_slice) else {
             return refused();
         };
         let registered: Vec<&str> = registered
@@ -487,17 +519,19 @@ impl<'a> Site<'a> {
     ) -> Result<Response, TokenRefusal> {
         let form = form_of(request)?;
         let one = |name: &str| form.get(name).and_then(|values| values.first()).cloned();
-        let refreshing = match one("grant_type").as_deref() {
-            Some("authorization_code") => false,
-            Some("refresh_token") => true,
+        let grant = match one("grant_type").as_deref() {
+            Some("authorization_code") => Grant::Code,
+            Some("refresh_token") => Grant::Refresh,
+            // Offered only where a client may be tied to a service.
+            Some(CLIENT_CREDENTIALS) if self.oauth.service.is_some() => Grant::Service,
             Some(_) => return Err(TokenRefusal::UnsupportedGrant),
             None => return Err(TokenRefusal::Request("`grant_type` is required.")),
         };
-        let client_id = self.client(ctx, request, &form).await?;
-        if refreshing {
-            self.refresh(ctx, &form, client_id).await
-        } else {
-            self.code(ctx, &form, client_id).await
+        let client = self.client(ctx, request, &form).await?;
+        match grant {
+            Grant::Code => self.code(ctx, &form, client.id).await,
+            Grant::Refresh => self.refresh(ctx, &form, client.id).await,
+            Grant::Service => self.client_credentials(ctx, &form, &client).await,
         }
     }
 
@@ -509,7 +543,7 @@ impl<'a> Site<'a> {
         ctx: &mut Ctx<'_>,
         request: &Request,
         form: &Form,
-    ) -> Result<[u8; 16], TokenRefusal> {
+    ) -> Result<Client, TokenRefusal> {
         let one = |name: &str| form.get(name).and_then(|values| values.first()).cloned();
         let basic = match request.header("authorization") {
             Some(header) => Some(basic_credentials(header).ok_or(TokenRefusal::Client(true))?),
@@ -540,16 +574,110 @@ impl<'a> Site<'a> {
             .query_once(CLIENT, &[SqlValue::Uuid(client_id)])
             .await
             .map_err(|_| TokenRefusal::Unavailable)?;
-        let Some([_, _, kept_secret]) = rows.first().map(Vec::as_slice) else {
+        let Some([_, _, kept_secret, service]) = rows.first().map(Vec::as_slice) else {
             return Err(TokenRefusal::Client(used_basic));
         };
-        match (kept_secret, secret.as_deref()) {
+        let confidential = match (kept_secret, secret.as_deref()) {
             (SqlValue::Text(kept), Some(given))
-                if constant_eq(verifier(given).as_bytes(), kept.as_bytes()) => {}
-            (SqlValue::Null(_), None) => {}
+                if constant_eq(verifier(given).as_bytes(), kept.as_bytes()) =>
+            {
+                true
+            }
+            (SqlValue::Null(_), None) => false,
             _ => return Err(TokenRefusal::Client(used_basic)),
+        };
+        Ok(Client {
+            id: client_id,
+            confidential,
+            service: match service {
+                SqlValue::Uuid(service) => Some(*service),
+                _ => None,
+            },
+        })
+    }
+
+    /// The `client_credentials` grant (RFC 6749 §4.4; area 8, "Client
+    /// credentials"): a confidential client tied to a service gets an
+    /// access token that acts as that service for an hour, narrowed to
+    /// the declared scopes `scope` asks for, and no refresh token (§4.4.3).
+    /// A public client, or one tied to no service, or to one gone or not
+    /// active, is refused with `unauthorized_client`.
+    async fn client_credentials(
+        &self,
+        ctx: &mut Ctx<'_>,
+        form: &Form,
+        client: &Client,
+    ) -> Result<Response, TokenRefusal> {
+        let plan = self
+            .oauth
+            .service
+            .as_ref()
+            .ok_or(TokenRefusal::UnsupportedGrant)?;
+        let one = |name: &str| form.get(name).and_then(|values| values.first()).cloned();
+        let service = match (client.confidential, client.service) {
+            (true, Some(service)) => service,
+            _ => return Err(TokenRefusal::Unauthorized),
+        };
+        // The tools' endpoint takes tokens people approved, never these.
+        if one("resource").is_some() {
+            return Err(TokenRefusal::Target);
         }
-        Ok(client_id)
+        // Each a declared scope, once; `openid` names a person, and there
+        // is none (RFC 6749 §3.3: no default is assumed).
+        let asked = one("scope")
+            .as_deref()
+            .and_then(|scope| self.requested(scope))
+            .filter(|asked| asked.iter().all(|token| token != OPENID))
+            .ok_or(TokenRefusal::Scope)?;
+        let now = ctx.now();
+        let database = ctx
+            .host()
+            .database(&self.plan.store)
+            .ok_or(TokenRefusal::Unavailable)?;
+        let rows = database
+            .query_once(&plan.check, &[SqlValue::Uuid(service), micros(now)])
+            .await
+            .map_err(|_| TokenRefusal::Unavailable)?;
+        match rows.first().map(Vec::as_slice) {
+            Some([SqlValue::Uuid(_), SqlValue::Bool(true)]) => {}
+            _ => return Err(TokenRefusal::Unauthorized),
+        }
+        let (Some(token), Some(id)) = (new_token(ctx), ctx.new_id()) else {
+            return Err(TokenRefusal::Server);
+        };
+        let access = format!("{ACCESS_TOKEN_PREFIX}{token}");
+        let database = ctx
+            .host()
+            .database(&self.plan.store)
+            .ok_or(TokenRefusal::Unavailable)?;
+        database
+            .query_once(
+                PUT_SERVICE_TOKEN,
+                &[
+                    SqlValue::Uuid(id),
+                    SqlValue::Uuid(service),
+                    SqlValue::Uuid(client.id),
+                    SqlValue::Text(verifier(&access)),
+                    SqlValue::Text(asked.join(" ")),
+                    micros(now),
+                    micros(now.saturating_add(ACCESS_TOKEN_MS)),
+                ],
+            )
+            .await
+            .map_err(|_| TokenRefusal::Unavailable)?;
+        // Those ended drop on their own, so two requests sweeping at once
+        // never refuse a token.
+        let _ = database
+            .query_once(SWEEP_SERVICE_TOKENS, &[micros(now)])
+            .await;
+        let mut body = String::from("{\"access_token\":");
+        jadpo_value::json::write_string(&access, &mut body);
+        body.push_str(",\"token_type\":\"Bearer\",\"expires_in\":");
+        body.push_str(&(ACCESS_TOKEN_MS / 1000).to_string());
+        body.push_str(",\"scope\":");
+        jadpo_value::json::write_string(&asked.join(" "), &mut body);
+        body.push('}');
+        Ok(token_response(body))
     }
 
     /// The `authorization_code` grant: the code taken once, then checked
@@ -790,7 +918,7 @@ impl<'a> Site<'a> {
 
     async fn revoking(&self, ctx: &mut Ctx<'_>, request: &Request) -> Result<(), TokenRefusal> {
         let form = form_of(request)?;
-        let client_id = self.client(ctx, request, &form).await?;
+        let client_id = self.client(ctx, request, &form).await?.id;
         let token = form
             .get("token")
             .and_then(|values| values.first())
@@ -810,11 +938,24 @@ impl<'a> Site<'a> {
                 .query_once(ACCESS_OF, std::slice::from_ref(&kept))
                 .await
                 .map_err(|_| TokenRefusal::Unavailable)?;
+            // A `client_credentials` token is kept apart, beside its
+            // service.
+            let (rows, revoking) = if rows.is_empty() && self.oauth.service.is_some() {
+                (
+                    database
+                        .query_once(SERVICE_ACCESS_OF, std::slice::from_ref(&kept))
+                        .await
+                        .map_err(|_| TokenRefusal::Unavailable)?,
+                    REVOKE_SERVICE_ACCESS,
+                )
+            } else {
+                (rows, REVOKE_ACCESS)
+            };
             match rows.first().map(Vec::as_slice) {
                 None => Ok(()),
                 Some([SqlValue::Uuid(given_to)]) if *given_to == client_id => {
                     database
-                        .query_once(REVOKE_ACCESS, &[kept, SqlValue::Uuid(client_id)])
+                        .query_once(revoking, &[kept, SqlValue::Uuid(client_id)])
                         .await
                         .map_err(|_| TokenRefusal::Unavailable)?;
                     Ok(())
@@ -1029,10 +1170,13 @@ impl<'a> Site<'a> {
         put("scopes_supported", words(&scopes));
         put("response_types_supported", words(&["code"]));
         put("response_modes_supported", words(&["query"]));
-        put(
-            "grant_types_supported",
-            words(&["authorization_code", "refresh_token"]),
-        );
+        // `client_credentials` where a client may be tied to a service
+        // (area 8, "Client credentials").
+        let mut grants = vec!["authorization_code", "refresh_token"];
+        if self.oauth.service.is_some() {
+            grants.push(CLIENT_CREDENTIALS);
+        }
+        put("grant_types_supported", words(&grants));
         put("code_challenge_methods_supported", words(&["S256"]));
         let methods = ["none", "client_secret_basic", "client_secret_post"];
         put("token_endpoint_auth_methods_supported", words(&methods));
@@ -1166,6 +1310,25 @@ fn registration_refused(error: &str, why: &str) -> Response {
 
 /// A token or revocation request's form.
 type Form = BTreeMap<String, Vec<String>>;
+
+/// The grant a token request asks with.
+#[derive(Clone, Copy)]
+enum Grant {
+    Code,
+    Refresh,
+    /// `client_credentials`, as the service a client is tied to.
+    Service,
+}
+
+/// A client that proved itself at the token or revocation endpoint.
+struct Client {
+    id: [u8; 16],
+    /// It proved itself with its secret.
+    confidential: bool,
+    /// The service its `client_credentials` tokens act as, when it is
+    /// tied to one.
+    service: Option<[u8; 16]>,
+}
 
 /// A token or revocation request's form-encoded body, each parameter at
 /// most once.
@@ -1444,8 +1607,13 @@ enum TokenRefusal {
     /// `unauthorized_client`: a token revoked by a client it wasn't given
     /// to (RFC 7009 §2.1).
     OtherClient,
+    /// `unauthorized_client`: the `client_credentials` grant asked for by
+    /// a public client, or by one tied to no service, or to one gone or
+    /// not active (RFC 6749 §5.2).
+    Unauthorized,
     /// `unsupported_grant_type`: only `authorization_code` and
-    /// `refresh_token` are taken.
+    /// `refresh_token` are taken, and `client_credentials` where a client
+    /// may be tied to a service.
     UnsupportedGrant,
     /// `invalid_target`: a `resource` other than the one the token was
     /// asked for (RFC 8707 §2.2).
@@ -1473,17 +1641,22 @@ impl TokenRefusal {
             TokenRefusal::Scope => (
                 400,
                 "invalid_scope",
-                "A refresh can ask only for scopes the person allowed.",
+                "A refresh can ask only for scopes the person allowed, and client credentials only for declared scopes.",
             ),
             TokenRefusal::OtherClient => (
                 400,
                 "unauthorized_client",
                 "That token was given to another client.",
             ),
+            TokenRefusal::Unauthorized => (
+                400,
+                "unauthorized_client",
+                "Only a confidential client tied to an active service may use the client_credentials grant.",
+            ),
             TokenRefusal::UnsupportedGrant => (
                 400,
                 "unsupported_grant_type",
-                "Only the authorization_code and refresh_token grants are taken.",
+                "That grant isn't taken here.",
             ),
             TokenRefusal::Target => (
                 400,
@@ -1835,17 +2008,36 @@ pub async fn register(
             site,
         );
     };
-    let [
-        Value::Text(name),
-        Value::List(uris),
-        Value::Bool(confidential),
-    ] = args
-    else {
-        return defect(
-            ctx,
-            "`OAuthClient.register` called with the wrong arguments",
-            site,
-        );
+    let (name, uris, confidential, service) = match args {
+        [
+            Value::Text(name),
+            Value::List(uris),
+            Value::Bool(confidential),
+        ] => (name, uris, confidential, None),
+        // Tied to a service, which its `client_credentials` tokens act as
+        // (area 8, "Client credentials").
+        [
+            Value::Text(name),
+            Value::List(uris),
+            Value::Bool(confidential),
+            service,
+        ] => match crate::to_sql(service, SqlType::Uuid) {
+            Ok(service) => (name, uris, confidential, Some(service)),
+            Err(_) => {
+                return defect(
+                    ctx,
+                    "`OAuthClient.register` for a service that isn't an id",
+                    site,
+                );
+            }
+        },
+        _ => {
+            return defect(
+                ctx,
+                "`OAuthClient.register` called with the wrong arguments",
+                site,
+            );
+        }
     };
     let name = name.trim();
     let mut kept: Vec<String> = Vec::new();
@@ -1860,10 +2052,14 @@ pub async fn register(
             kept.push(uri.to_string());
         }
     }
+    // A client tied to a service may have no redirect URI: it may use
+    // only the `client_credentials` grant, which redirects nowhere. Only a
+    // confidential one may be tied, since it alone proves who it is.
     if name.is_empty()
         || name.chars().any(char::is_control)
         || name.chars().count() > 200
-        || kept.is_empty()
+        || (kept.is_empty() && service.is_none())
+        || (service.is_some() && !*confidential)
     {
         return failed(ctx, CLIENT_INVALID, site);
     }
@@ -1878,7 +2074,7 @@ pub async fn register(
     } else {
         None
     };
-    let params = [
+    let mut params = vec![
         SqlValue::Uuid(id),
         SqlValue::Text(name.to_string()),
         SqlValue::Text(kept.join(" ")),
@@ -1889,8 +2085,33 @@ pub async fn register(
             }),
         micros(ctx.now()),
     ];
-    if let Err(error) = execute(ctx, &plan.store, REGISTER, &params).await {
-        return stopped(ctx, error, site);
+    match service {
+        None => {
+            if let Err(error) = execute(ctx, &plan.store, REGISTER, &params).await {
+                return stopped(ctx, error, site);
+            }
+        }
+        // For a service the caller may update, as issuing it a key is.
+        Some(service) => {
+            params.push(service);
+            let gated = plan
+                .oauth
+                .as_ref()
+                .and_then(|oauth| oauth.service.as_ref())
+                .and_then(|service| service.register.as_ref());
+            let Some((statement, params)) =
+                super::identity::policed(ctx, REGISTER_SERVICE, gated, params)
+            else {
+                return Stored::Fault(super::identity::unpoliced(ctx, site));
+            };
+            match execute(ctx, &plan.store, &statement, &params).await {
+                Ok(0) if !ctx.unpoliced() => {
+                    return Stored::Failed(ctx.fail(crate::read::not_permitted(), site));
+                }
+                Ok(_) => {}
+                Err(error) => return stopped(ctx, error, site),
+            }
+        }
     }
     if secret.is_some() {
         ctx.issued();
@@ -1929,6 +2150,7 @@ pub async fn clients(ctx: &mut Ctx<'_>, plan: Option<&IdentityPlan>, site: u32) 
             SqlValue::Text(uris),
             secret,
             SqlValue::Timestamp(registered),
+            service,
         ] = row.as_slice()
         else {
             return defect(ctx, "a client's row that isn't one", site);
@@ -1952,6 +2174,13 @@ pub async fn clients(ctx: &mut Ctx<'_>, plan: Option<&IdentityPlan>, site: u32) 
                     Value::Bool(matches!(secret, SqlValue::Text(_))),
                 ),
                 (Rc::from("registered_at"), Value::Instant(registered / 1000)),
+                (
+                    Rc::from("service_id"),
+                    match service {
+                        SqlValue::Uuid(service) => uuid_value(service),
+                        _ => Value::None,
+                    },
+                ),
             ],
         ));
     }
@@ -1984,7 +2213,17 @@ pub async fn revoke(
             site,
         );
     };
-    for statement in [REVOKE_TOKENS, REVOKE_REFRESH, REVOKE_REQUESTS, REVOKE] {
+    // The tokens it holds as a service, where a client may be tied to one.
+    let service = plan
+        .oauth
+        .as_ref()
+        .is_some_and(|oauth| oauth.service.is_some())
+        .then_some(REVOKE_SERVICE_TOKENS);
+    let statements =
+        service
+            .into_iter()
+            .chain([REVOKE_TOKENS, REVOKE_REFRESH, REVOKE_REQUESTS, REVOKE]);
+    for statement in statements {
         if let Err(error) = execute(ctx, &plan.store, statement, &[SqlValue::Uuid(id)]).await {
             return stopped(ctx, error, site);
         }

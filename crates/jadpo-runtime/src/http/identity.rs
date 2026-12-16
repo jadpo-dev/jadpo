@@ -457,7 +457,7 @@ pub(crate) async fn authenticate(
         && accepts(AuthenticationMethod::OauthToken)
         && let Some((secret, signed)) = secret_and_signed(rest)
     {
-        return user_credential(
+        let person = user_credential(
             &signing,
             ctx,
             request,
@@ -466,6 +466,18 @@ pub(crate) async fn authenticate(
             signed,
         )
         .await;
+        // A token no person's session holds may be one a client tied to a
+        // service got with `client_credentials`, which carries no signed
+        // part (area 8, "Client credentials").
+        return match person {
+            Err(refused) if refused.failure == INVALID_CREDENTIALS && signed.is_none() => {
+                match service_token(&signing, ctx, credential).await? {
+                    Some(admitted) => Ok(admitted),
+                    None => Err(refused),
+                }
+            }
+            answered => answered,
+        };
     }
     if let Some(signed) = credential.strip_prefix(SERVICE_TOKEN_PREFIX)
         && accepts(AuthenticationMethod::ServiceKey)
@@ -852,6 +864,76 @@ async fn user_credential(
         }
     }
     Ok(admitted)
+}
+
+/// The service a `client_credentials` token acts as (area 8, "Client
+/// credentials"), read with its record on every request, since the token
+/// carries no signed part: none when no live token has it, or the app
+/// ties no client to a service.
+async fn service_token(
+    signing: &Signing<'_>,
+    ctx: &mut Ctx<'_>,
+    token: &str,
+) -> Result<Option<Admitted>, Refused> {
+    let identity = signing.identity;
+    let (Some(plan), Some(service)) = (
+        identity
+            .oauth
+            .as_ref()
+            .and_then(|oauth| oauth.service.as_ref()),
+        identity.service.as_ref(),
+    ) else {
+        return Ok(None);
+    };
+    let database = ctx
+        .host()
+        .database(&identity.store)
+        .ok_or_else(|| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
+    let rows = database
+        .query_once(
+            &plan.lookup,
+            &[
+                SqlValue::Text(verifier(token)),
+                SqlValue::Timestamp(ctx.now().saturating_mul(1000)),
+            ],
+        )
+        .await
+        .map_err(|_| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let Some((
+        [
+            SqlValue::Uuid(_),
+            id,
+            SqlValue::Bool(active),
+            SqlValue::Timestamp(_),
+            SqlValue::Text(scopes),
+        ],
+        subject,
+    )) = split_row::<5>(row, service)
+    else {
+        return Err(Refused::new(AUTHENTICATION_UNAVAILABLE));
+    };
+    if !*active {
+        return Err(Refused::new(SERVICE_DISABLED));
+    }
+    // Narrowed to the scopes it asked for, as a person's token is to
+    // those they approved.
+    let by = SignedInBy {
+        scopes: Some(scope_tokens(scopes)),
+        ..SignedInBy::default()
+    };
+    let caller = caller_of(
+        signing,
+        service,
+        PrincipalKind::Service,
+        id,
+        subject,
+        None,
+        by,
+    )?;
+    Ok(Some(Admitted::new(caller)))
 }
 
 /// Which client and endpoint a live MCP access token was issued to (area

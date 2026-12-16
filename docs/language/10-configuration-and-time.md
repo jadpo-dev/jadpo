@@ -3886,7 +3886,7 @@ is in [Personal data](15-personal-data.md#retention).
 | Unaccepted wording in the approval report | Built: [`jadpo approval`](17-debugging-and-review.md#wording-not-yet-accepted) lists it, as `jadpo translations missing` does. |
 | Moving a message to `shared/translations/` | Built: `layout.promotion_required` for a public message a second domain calls, whose edit moves its type, its wording, its record lines and its calls ([Where translations live](#where-translations-live)). |
 | `oauth.request`, `oauth.approve` and `oauth.deny` | Built: [Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider). |
-| Other members of `clock`, `translations`, `sessions` and `oauth` | Not built yet: a member these pages don't describe is `toolchain.not_built_yet` until its area is built. |
+| Other members of `clock`, `translations`, `sessions` and `oauth` | Built: every member the area pages describe, the `client_credentials` grant's among them. A name they don't describe is no member, and is `toolchain.not_built_yet` where it is written. |
 
 ## Errors
 

@@ -481,6 +481,7 @@ topics = [
   "starting-and-ending-a-session",
   "narrowing-an-api-token-to-scopes",
   "acting-as-an-oauth-provider",
+  "oauth-client-credentials",
   "deleting-someone-who-signs-in",
   "service-credentials",
   "the-application-and-revocation",

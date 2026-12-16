@@ -5849,7 +5849,10 @@ entity Note {
   schedules and subscribers, so scopes never touch them. Nor do they touch
   a token from a provider whose `external_token:` declares none, or an API
   token issued without `scopes:`. An API token issued with them, and an
-  OAuth access token, are narrowed exactly as a provider's token is.
+  OAuth access token, are narrowed exactly as a provider's token is: a
+  person's to the scopes they approved, and a service's
+  [client credentials](08-identity.md#client-credentials) token to those
+  its client asked for, under the service's own grants.
 
 A narrowed token is refused as any caller policy refuses is ([When policy
 says no](#when-policy-says-no)): a note it may not read is the code's own
@@ -5908,7 +5911,7 @@ Everything on this page is built except the features below. Each is
 | Grants, user fields, membership roles, roles that need a way in (`requires:`), `Access.authenticated`, `Access.public` and `Access.system`, tenancy, `actions:` with listed queries and `policy.call_ungranted`, field restrictions, the permissions report, and the refusals under "When policy says no" | Built. |
 | [Readers chosen per record](#readers-chosen-per-record): a grant's `when:`, another record's grant through a reference or a link, and a membership scoped to a record | Built. |
 | [Scopes](#scopes): `scopes:`, with the tokens `external_token` narrows | Built. |
-| Scopes on `oauth_token` tokens | Built: an OAuth access token is narrowed to the scopes its person approved ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)). |
+| Scopes on `oauth_token` tokens | Built: an OAuth access token is narrowed to the scopes its person approved, or a client credentials token to those its client asked for ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)). |
 | An acceptance for a change that widens access, with `access.jadpo_record` ([Acceptances](18-records-and-manifest.md#acceptances)) | Built. |
 | A field copy a person approves, `PolicyChange.field_copied` ([What else shows a field](#what-else-shows-a-field)) | Built. |
 | The approval report that shows the report's changes in plain terms ([Reviewing a change](17-debugging-and-review.md#reviewing-a-change)) | Built. |

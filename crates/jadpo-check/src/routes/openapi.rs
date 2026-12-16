@@ -2366,6 +2366,9 @@ struct Facts {
     store: bool,
     /// What a write keeps for an `Idempotency-Key`.
     keys: Keys,
+    /// An OAuth access token may sign a service in: a client tied to one
+    /// acts as it (area 8, "Client credentials").
+    oauth_services: bool,
 }
 
 /// What a write keeps for an `Idempotency-Key` (area 7, "Idempotency
@@ -2386,6 +2389,9 @@ enum Keys {
 }
 
 fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel) -> Facts {
+    let oauth_services = crate::identity::identity(db, project)
+        .oauth_service()
+        .is_some();
     if route.run.query || route.run.generated.is_some() {
         // A listed query refuses a caller its line doesn't let in (area
         // 9, "Listing a query").
@@ -2398,6 +2404,7 @@ fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel)
             refuses: listed,
             store: true,
             keys: Keys::Nothing,
+            oauth_services,
         };
     }
     let Some(key) = crate::graph::declaration_key(lookup, &route.run.name) else {
@@ -2405,6 +2412,7 @@ fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel)
             refuses: false,
             store: false,
             keys: Keys::Nothing,
+            oauth_services,
         };
     };
     let name = key.name();
@@ -2432,6 +2440,7 @@ fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel)
             .get(name)
             .is_some_and(|stores| !stores.is_empty()),
         keys,
+        oauth_services,
     }
 }
 
@@ -3058,7 +3067,8 @@ fn operation(
                 M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
             )
         });
-        let services = methods.contains(&M::ServiceKey);
+        let services = methods.contains(&M::ServiceKey)
+            || (facts.oauth_services && methods.contains(&M::OauthToken));
         for (status, name, code, description, when) in SIGN_IN {
             let answers = match when {
                 When::Always => true,

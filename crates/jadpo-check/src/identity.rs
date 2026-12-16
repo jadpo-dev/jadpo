@@ -419,6 +419,18 @@ impl Identity {
             .filter(|_| self.sessions_store().is_some())
     }
 
+    /// The service a confidential client may be tied to, which its
+    /// `client_credentials` tokens act as (area 8, "Client credentials"):
+    /// the principal's `service:`, when the runtime answers for
+    /// `oauth_provider:` and the service's entity is kept in the user
+    /// entity's store, beside the clients and their tokens.
+    pub fn oauth_service(&self) -> Option<&Variant> {
+        self.oauth()?;
+        let user = self.variant(PrincipalKind::User)?;
+        self.variant(PrincipalKind::Service)
+            .filter(|service| service.store == user.store)
+    }
+
     /// The magic links the runtime answers for (area 8, "Magic links"),
     /// kept beside the sessions they start.
     pub fn magic_links(&self) -> Option<&MagicLink> {

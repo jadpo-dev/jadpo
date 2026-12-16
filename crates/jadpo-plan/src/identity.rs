@@ -195,7 +195,47 @@ impl Planner<'_> {
                             description: description.clone(),
                         })
                         .collect(),
+                    service: self.oauth_service_plan(identity),
                 }),
+        })
+    }
+
+    /// What the `client_credentials` grant reads and writes (area 8,
+    /// "Client credentials"), from the principal's service entity, when a
+    /// client may be tied to one: how its token finds it with its record,
+    /// how the grant checks the record, and registering a client tied to
+    /// a service the caller may update, as issuing it a key is.
+    fn oauth_service_plan(
+        &self,
+        identity: &jadpo_check::identity::Identity,
+    ) -> Option<jadpo_std::oauth::OAuthServicePlan> {
+        let variant = identity.oauth_service()?;
+        let entity = self.model.entity(&variant.entity)?;
+        let subject = entity.fields.iter().find(|f| f.name == variant.subject)?;
+        let mut bind = Lookup;
+        let active = match &variant.active {
+            Some(condition) => Some(jadpo_sql::condition(&mut bind, entity, condition, false)?),
+            None => None,
+        };
+        let mut wheres = vec![statements::held_by_credential()];
+        wheres.extend(self.access(&mut bind, entity, Reach::Read)?);
+        // A new client's service is its sixth parameter.
+        let new_holder = jadpo_sql::placeholder(5);
+        Some(jadpo_std::oauth::OAuthServicePlan {
+            lookup: statements::service_token_lookup(
+                &entity.table,
+                &subject_columns(subject),
+                &statements::active(active.as_deref()),
+                &wheres,
+            ),
+            check: self.user_lookup(variant, None)?,
+            register: self.gated(
+                entity,
+                Effect::Update,
+                6,
+                &new_holder,
+                statements::register_service_client,
+            ),
         })
     }
 
