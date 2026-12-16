@@ -1275,7 +1275,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--remote",
                 value: None,
-                description: "For usage: a D1 store's database on Cloudflare",
+                description: "A D1 store's database on Cloudflare",
                 values: &[],
             },
         ],
