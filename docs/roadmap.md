@@ -603,6 +603,7 @@ work below (Richard, 2026-11-08).
     - [x] **N2 Scopes**: area 9, "Scopes" and its notes; area 8, "`external_token`" and its notes; area 13, "Signing in for a route test"; compiler-runtime, "Scopes".
     - [x] **N3 Acting as an OAuth provider**: area 8, "Acting as an OAuth provider" and its notes; area 9, "Scopes"; compiler-runtime, "Acting as an OAuth provider".
     - [x] **N3b Refresh, revocation and client credentials for OAuth clients**: area 8, "Refresh tokens", "Revoking a token" and "Client credentials", and their notes; area 9, "Scopes"; compiler-runtime, "Acting as an OAuth provider".
+    - [x] **N3d The return address on a consent request**: area 8, "The consent page", and its notes, "The return address's host on a consent request".
 13. Telemetry other services can read (areas 16, 17 and 18), added
     2026-11-14. Apps chained across Jadpo and other services, traced end to
     end, with what a monitoring, analytics or backup service needs to read

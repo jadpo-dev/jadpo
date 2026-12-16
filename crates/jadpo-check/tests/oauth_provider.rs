@@ -137,6 +137,7 @@ const CONSENT: &str = r#"type Consent = Input {
 
 type ConsentView = Output {
     client_name: Text
+    redirect_host: Text
     scopes: List<Text>
 }
 
@@ -148,6 +149,7 @@ action describe(input: Consent) -> ConsentView {
     var asked: OAuthRequest = oauth.request(input.request_id)
     return ConsentView {
         client_name: asked.client_name
+        redirect_host: asked.redirect_host
         scopes: list.map(asked.scopes, scope -> scope.description)
     }
 }

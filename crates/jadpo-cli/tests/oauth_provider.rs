@@ -123,7 +123,7 @@ const ADDED: [(&str, &str); 25] = [
     ),
     (
         "domains/todo/types/consent_view.jadpo",
-        "/// Who is asking, and what for.\ntype ConsentView = Output {\n    client_name: Text\n    scopes: List<Text>\n}\n",
+        "/// Who is asking, and what for.\ntype ConsentView = Output {\n    client_name: Text\n    redirect_host: Text\n    scopes: List<Text>\n}\n",
     ),
     (
         "domains/todo/types/consent_redirect.jadpo",
@@ -139,7 +139,7 @@ const ADDED: [(&str, &str); 25] = [
     ),
     (
         "domains/todo/actions/describe_consent.jadpo",
-        "use todo/types { Consent, ConsentView }\n\n/// What the consent page shows.\naction describe_consent(input: Consent) -> ConsentView {\n    var asked: OAuthRequest = oauth.request(input.request_id)\n    return ConsentView {\n        client_name: asked.client_name\n        scopes: list.map(asked.scopes, scope -> scope.description)\n    }\n}\n",
+        "use todo/types { Consent, ConsentView }\n\n/// What the consent page shows.\naction describe_consent(input: Consent) -> ConsentView {\n    var asked: OAuthRequest = oauth.request(input.request_id)\n    return ConsentView {\n        client_name: asked.client_name\n        redirect_host: asked.redirect_host\n        scopes: list.map(asked.scopes, scope -> scope.description)\n    }\n}\n",
     ),
     (
         "domains/todo/actions/allow_consent.jadpo",
@@ -519,6 +519,62 @@ fn signs_in_and_calls(send: Send<'_>) {
         .as_str()
         .expect("a client id")
         .to_string();
+
+    // The consent page shows the host of the redirect URI the request
+    // goes back to, not the client's first: a client with two asks for
+    // its second, and the page shows that one's host, in lower case and
+    // without its port.
+    let two = send(
+        "POST",
+        "/clients",
+        &borrowed(&ann),
+        &format!(
+            r#"{{"name":"Todo desktop","redirect_uris":["{CALLBACK}","https://Desktop.Todo.Example:8443/back"]}}"#
+        ),
+    );
+    assert_eq!(two.status, 201, "{}", two.text());
+    let two = two.json()["client_id"]
+        .as_str()
+        .expect("a client id")
+        .to_string();
+    let started = send(
+        "GET",
+        &format!(
+            "/oauth/authorize?{}",
+            form(&[
+                ("response_type", "code"),
+                ("client_id", &two),
+                ("redirect_uri", "https://Desktop.Todo.Example:8443/back"),
+                ("scope", "todos:read"),
+                ("state", "af0ifjsldkj"),
+                (
+                    "code_challenge",
+                    "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+                ),
+                ("code_challenge_method", "S256"),
+            ])
+        ),
+        &[("cookie", &format!("todo_session={SESSION}"))],
+        "",
+    );
+    assert_eq!(started.status, 303, "{}", started.text());
+    let request_id = query_of(&started.header("location").join(","))["request"].clone();
+    let binding = started
+        .header("set-cookie")
+        .into_iter()
+        .find(|cookie| cookie.starts_with("todo_session_oauth="))
+        .and_then(|cookie| cookie.split(';').next())
+        .expect("a binding cookie")
+        .to_string();
+    let shown = send(
+        "POST",
+        "/consents/describe",
+        &borrowed(&browser(Some(&binding))),
+        &format!(r#"{{"request_id":"{request_id}"}}"#),
+    );
+    assert_eq!(shown.status, 200, "{}", shown.text());
+    assert_eq!(shown.json()["client_name"], "Todo desktop");
+    assert_eq!(shown.json()["redirect_host"], "desktop.todo.example");
 
     // A whole sign-in, and its tokens.
     let full = sign_in(
@@ -929,6 +985,8 @@ pub(super) fn approved_as(
     );
     assert_eq!(shown.status, 200, "{}", shown.text());
     assert_eq!(shown.json()["client_name"], name);
+    // The host the browser will go back to, beside the name.
+    assert_eq!(shown.json()["redirect_host"], "127.0.0.1");
     let allowed = send(
         "POST",
         "/consents/allow",

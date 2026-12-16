@@ -173,6 +173,7 @@ pub(crate) fn sign_in_object_fields(
             ("request_id", Ty::Prim(Prim::Uuid)),
             ("client_id", Ty::Prim(Prim::Uuid)),
             ("client_name", Ty::Prim(Prim::Text)),
+            ("redirect_host", Ty::Prim(Prim::Text)),
             (
                 "scopes",
                 Ty::List(Box::new(Ty::Opaque(

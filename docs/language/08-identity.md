@@ -5756,7 +5756,7 @@ actions calling three operations:
 
 | Operation | Does |
 |---|---|
-| `oauth.request(request_id: Uuid)` | Gives the `OAuthRequest`: `request_id`, `client_id`, `client_name`, `scopes`, each an `OAuthRequestedScope` with its `token` and `description`, and `openid`, whether the client asked who the person is |
+| `oauth.request(request_id: Uuid)` | Gives the `OAuthRequest`: `request_id`, `client_id`, `client_name`, `redirect_host`, the host the browser will go back to, `scopes`, each an `OAuthRequestedScope` with its `token` and `description`, and `openid`, whether the client asked who the person is |
 | `oauth.approve(request_id: Uuid, user: Principal.user)` | Approves the request for the signed-in person, and gives an `OAuthRedirect`, whose `address` is the client's redirect URI with the code, `state` and `iss` |
 | `oauth.deny(request_id: Uuid)` | Refuses it, and gives an `OAuthRedirect` whose `address` carries `error=access_denied` |
 
@@ -5773,6 +5773,7 @@ action show_consent(input: AccessRequest) -> ConsentView {
     var asked: OAuthRequest = oauth.request(input.request_id)
     return ConsentView {
         client_name: asked.client_name
+        returns_to: asked.redirect_host
         asking_for: list.map(asked.scopes, scope -> scope.description)
     }
 }
@@ -5843,9 +5844,10 @@ type AccessRequest = Input {
 ```
 
 ```jadpo check project=oauth-provider file=domains/journal/types/consent_view.jadpo
-/// Which app is asking, and what for.
+/// Which app is asking, where it sends the person back to, and what for.
 type ConsentView = Output {
     client_name: Text
+    returns_to: Text
     asking_for: List<Text>
 }
 ```
@@ -5867,6 +5869,12 @@ type BackToClient = Output {
   was removed meanwhile.
 - Approval is all or nothing: the client gets every scope it asked for, or
   none.
+- `redirect_host` is the host of the redirect URI this request goes back
+  to, as the browser will reach it: without its port, in lower case, and
+  a name beyond ASCII as its A-label (`xn--ggle-55da.example`). Show it
+  beside the client's name, as MCP's 2026-07-28 revision asks: a client
+  names itself, so a lookalike shows up as a host the person doesn't
+  expect.
 - `OAuthRequest`, `OAuthRequestedScope` and `OAuthRedirect` are built in.
 
 ### Registering clients
