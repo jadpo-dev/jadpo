@@ -135,8 +135,8 @@ pub use enums::{
     MoneyPrecision, MoneySign, Month, NormalForm, OnDelete, PrivacyRequestKind,
     PrivacyRequestSource, ProviderEnvironment, RateLimitKey, Rounding, RouteAuthentication,
     ScheduleTrigger, SearchLanguage, SignInMethod, SignInRefusal, SuccessStatus, Tenancy,
-    TextDirection, TextEncoding, TextFormat, TranslationReview, Trigger, UuidVersion,
-    VectorDistance, Weekday, ZONE, enums, variant_ordinal,
+    TextDirection, TextEncoding, TextFormat, TotpAlgorithm, TranslationReview, Trigger,
+    UuidVersion, VectorDistance, Weekday, ZONE, enums, variant_ordinal,
 };
 pub use format::{BuiltinFormat, Component, FormatLength, FormatPart, TimeFormatSpec};
 pub use isolation::Isolation;
