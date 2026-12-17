@@ -111,6 +111,18 @@ pub struct Event {
     pub deployable: Option<String>,
     pub target: Option<String>,
     pub connection: Option<String>,
+    /// The way the request went through the build, as a number that
+    /// decodes against that build alone: decimal digits.
+    pub path: Option<String>,
+    /// The path's key, the same in any build: `pk_` and sixteen hex
+    /// digits.
+    pub path_key: Option<String>,
+    /// A failure's kind: `not_found`, `conflict`.
+    pub failure_kind: Option<String>,
+    /// Whether policy concealed the record a failure was raised for, which
+    /// its internal fields say as `concealed_by: "policy"` (area 4,
+    /// "Concealing records"): what `jadpo why` explains of it (chunk E3).
+    pub concealed: bool,
 }
 
 impl Event {
@@ -323,6 +335,27 @@ fn read(map: &Map<String, Value>) -> Option<Event> {
         connection: text("connection")
             .filter(|name| is_word(name))
             .map(str::to_string),
+        path: match map.get("path") {
+            Some(Value::String(number)) => Some(number.clone()),
+            Some(Value::Number(number)) => number.as_u64().map(|n| n.to_string()),
+            _ => None,
+        }
+        .filter(|number| is_path(number)),
+        path_key: text("path_key")
+            .filter(|key| is_path_key(key))
+            .map(str::to_string),
+        failure_kind: match kind {
+            Kind::Failure => text("kind")
+                .filter(|kind| is_word(kind))
+                .map(str::to_string),
+            Kind::Fault => None,
+        },
+        concealed: kind == Kind::Failure
+            && map
+                .get("internal")
+                .and_then(|internal| internal.get("concealed_by"))
+                .and_then(Value::as_str)
+                == Some("policy"),
     })
 }
 
@@ -418,7 +451,7 @@ fn is_printable(text: &str) -> bool {
 }
 
 /// A code, classification or name: lower-case letters, digits and `_`.
-fn is_word(text: &str) -> bool {
+pub fn is_word(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 80
         && text
@@ -447,6 +480,21 @@ pub fn is_build(text: &str) -> bool {
 pub fn is_commit(text: &str) -> bool {
     (7..=64).contains(&text.len())
         && text
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+/// A path's number: decimal digits, no longer than any path a build
+/// numbers.
+pub fn is_path(text: &str) -> bool {
+    (1..=80).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `pk_` and sixteen hex digits.
+fn is_path_key(text: &str) -> bool {
+    text.len() == 19
+        && text.starts_with("pk_")
+        && text[3..]
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
 }
@@ -553,6 +601,17 @@ mod tests {
         let place = event.place().expect("its site");
         assert_eq!(place.label, "action reserve");
         assert_eq!(place.line, 6);
+        assert_eq!(event.failure_kind.as_deref(), Some("conflict"));
+        assert!(!event.concealed);
+    }
+
+    /// A failure policy concealed says so in its internal fields, which
+    /// `jadpo why --log` explains (chunk E3).
+    #[test]
+    fn a_failure_policy_concealed_says_so() {
+        let text = r#"{"event":"failure.rejected","code":"todo_not_found","kind":"not_found","site":"domains/planning/queries/find_todo.jadpo:9","trace":["query find_todo","route GET /todos/{todo_id}"],"request_id":"req_0b1e5f0a","internal":{"todo_id":"0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1df1","concealed_by":"policy"}}"#;
+        let events = find(text);
+        assert!(the_event(&events).concealed);
     }
 
     /// Log text is untrusted: a value not of the form the runtime writes is

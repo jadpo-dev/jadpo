@@ -94,7 +94,7 @@ impl Body<'_> {
                 )
                 .at(span, "asks a model")
                 .reason(format!(
-                    "`{written}` asks a model for an embedding; a test reaches one through the application's actions, every embedding made by the `ai` fake from the text (area 21, \"Tests\")."
+                    "`{written}` asks a model for an embedding; a test reaches one through the application's actions, every embedding made by the `ai` fake from the text (AI, \"Tests\")."
                 ))
                 .next("Call an action that embeds the text"),
             );

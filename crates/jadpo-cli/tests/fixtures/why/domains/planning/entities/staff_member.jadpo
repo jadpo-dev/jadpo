@@ -1,0 +1,30 @@
+use accounts/entities { User }
+use planning/types { StaffRole }
+
+/// Someone who works on the app, across all of it. An admin counts only
+/// signed in with an external token and a second factor.
+entity StaffMember {
+    id: Uuid
+    user_id: User.id {
+        on_delete: OnDelete.cascade
+    }
+    role: StaffRole
+
+    membership: {
+        scope: MembershipScope.application
+        member: user_id
+        role: role
+        requires: {
+            StaffRole.admin: {
+                sign_in: [SignInMethod.external_token]
+                strength: AuthenticationStrength.multi_factor
+            }
+            StaffRole.support: {}
+        }
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [user_id]
+    }
+}

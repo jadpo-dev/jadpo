@@ -95,6 +95,22 @@ impl Body<'_> {
                 self.store_fake(&entry, store, span);
                 continue;
             }
+            // The bot check's answers (area 13, "Bot checks"; chunk C5).
+            if let [capability] = names.as_slice()
+                && capability == jadpo_std::bot_check::CAPABILITY
+            {
+                if seen.contains(&written) {
+                    self.out.push(
+                        invalid(format!("`{written}` is scripted twice"), span, "scripted again")
+                            .reason("A test lists the bot check's answers once, in the order its requests are checked.")
+                            .next(format!("Put every answer of `{written}` in one list")),
+                    );
+                    continue;
+                }
+                seen.push(written.clone());
+                self.bot_check_fakes(&entry, span);
+                continue;
+            }
             let [connection, resource, name] = names.as_slice() else {
                 self.out.push(
                     invalid(
@@ -175,6 +191,12 @@ impl Body<'_> {
                 if let Expr::NameRef(named) = &answer {
                     let word = super::text(named);
                     let given = if codes.contains(&word) {
+                        Some(FakeAnswer::Failed(word.clone()))
+                    } else if word == jadpo_std::http::GRANT_REVOKED_CONDITION
+                        && self.grant_connection(connection)
+                    {
+                        // The provider no longer honours the owner's grant
+                        // (area 13, "OAuth grants"; chunk K12b).
                         Some(FakeAnswer::Failed(word.clone()))
                     } else {
                         FakeCondition::named(&word).map(FakeAnswer::Condition)
@@ -317,6 +339,99 @@ impl Body<'_> {
                 answer,
             },
         );
+    }
+
+    /// `fakes: { bot_check: [answers] }` (area 13, "Bot checks"; chunk
+    /// C5): each answer one request's check takes, in order: `passed`,
+    /// `bot_check_failed`, or `unavailable`, a provider that can't be
+    /// reached. Each travels as the word it is, a failure's code where it
+    /// is one; the local driver reads it.
+    fn bot_check_fakes(&mut self, entry: &ast::Member, span: jadpo_diag::Span) {
+        let words = jadpo_std::bot_check::ANSWERS;
+        let reason = "A test scripts the bot check's answers in order, one for each request it checks: `passed`, `bot_check_failed`, a token its provider refuses, or `unavailable`, a provider that can't be reached. A test that scripts none passes every check; one that scripts the check gives every check it makes an answer.";
+        let Some(connection) = crate::bot_check::settings(self.db, self.project)
+            .connection
+            .clone()
+        else {
+            self.out.push(
+                invalid(
+                    "`bot_check` is scripted, and the application checks no tokens".to_string(),
+                    span,
+                    "no bot check",
+                )
+                .reason("`fakes: { bot_check: }` scripts the answers of the check `application { bot_check: }` makes, which this application doesn't name a connection for.")
+                .next("Add `bot_check: { connection: <name> }` to `application { }`, or remove `bot_check:` from `fakes:`"),
+            );
+            return;
+        };
+        let Some(Expr::ListExpr(answers)) = entry.value() else {
+            let at = entry
+                .value()
+                .map_or_else(|| span.clone(), |value| self.span(&value));
+            self.out.push(
+                invalid(
+                    "`bot_check`'s answers aren't a list".to_string(),
+                    at,
+                    "not a list",
+                )
+                .reason(reason)
+                .next("Write `bot_check: [bot_check_failed]`"),
+            );
+            return;
+        };
+        let items: Vec<Expr> = answers.exprs().collect();
+        if items.is_empty() {
+            self.out.push(
+                invalid(
+                    "`bot_check` is scripted with no answers".to_string(),
+                    self.span(&answers),
+                    "no answers",
+                )
+                .reason(reason)
+                .next("Remove `bot_check:`, or list the answers its checks take"),
+            );
+            return;
+        }
+        for answer in items {
+            let word = match &answer {
+                Expr::NameRef(named) => super::text(named),
+                _ => String::new(),
+            };
+            let given = match word.as_str() {
+                jadpo_std::bot_check::UNAVAILABLE => {
+                    Some(FakeAnswer::Condition(FakeCondition::Unavailable))
+                }
+                known if words.contains(&known) => Some(FakeAnswer::Failed(known.to_string())),
+                _ => None,
+            };
+            let Some(given) = given else {
+                let mut problem = invalid(
+                    format!(
+                        "`{}` isn't an answer the bot check gives",
+                        crate::tree::written(answer.syntax())
+                    ),
+                    self.span(&answer),
+                    "not `passed`, `bot_check_failed` or `unavailable`",
+                )
+                .reason(reason);
+                problem = match nearest(&word, words.iter().copied()).filter(|_| !word.is_empty()) {
+                    Some(near) => problem
+                        .next(format!("Use `{near}` instead of `{word}`"))
+                        .edit(self.span(&answer), near),
+                    None => problem.next("Write `passed`, `bot_check_failed` or `unavailable`"),
+                };
+                self.out.push(problem);
+                continue;
+            };
+            self.facts.fakes.insert(
+                node_key(answer.syntax()),
+                FakeFact {
+                    connection: connection.clone(),
+                    operation: jadpo_std::bot_check::CHECK.to_string(),
+                    answer: given,
+                },
+            );
+        }
     }
 
     /// `connection.resource.operation.requests` in a test: what the code
@@ -506,6 +621,150 @@ impl Naming<'_> {
     fn problem(&self, headline: String, span: jadpo_diag::Span, label: &str) -> Diagnostic {
         Diagnostic::new(self.rule, headline).at(span, label.to_string())
     }
+}
+
+impl Body<'_> {
+    /// A test's `grants: { <connection>: [<fixture>, ...] }` (area 13,
+    /// "OAuth grants"; chunk K12b): the grant connections, and the
+    /// fixtures whose records own a fake grant on each, made as the test
+    /// calls each fixture. A fixture's value names its owner: a record of
+    /// the owner's entity, a caller whose entity it is, or its `id`.
+    pub(super) fn fake_grants(&mut self, member: &ast::Member) {
+        let key_span = member
+            .member_key()
+            .map_or_else(|| self.span(member), |key| self.span(&key));
+        let Some(list) = member.block() else {
+            self.out.push(
+                invalid(
+                    "`grants:` lists each grant connection's fixtures in a block".to_string(),
+                    key_span,
+                    "not a block",
+                )
+                .reason("A test gives fake OAuth grants to the records its fixtures make, each connection written `<connection>: [<fixture>, ...]`.")
+                .next("Write `grants: { <connection>: [<fixture>] }`"),
+            );
+            return;
+        };
+        let grants = crate::grants::grants(self.db, self.project).clone();
+        let identity = crate::identity::identity(self.db, self.project);
+        for item in list.member_items() {
+            let ast::MemberItem::Member(entry) = item else {
+                continue;
+            };
+            let Some(key) = entry.member_key() else {
+                continue;
+            };
+            let written = tree_written(key.syntax());
+            let span = self.span(&key);
+            let Some(connection) = grants.connection(&written).cloned() else {
+                let names: Vec<String> = grants
+                    .connections
+                    .iter()
+                    .map(|connection| connection.name.clone())
+                    .collect();
+                let near = nearest(&written, names.iter().map(String::as_str));
+                let mut problem = invalid(
+                    format!("`{written}` isn't a connection whose credential is an OAuth grant"),
+                    span.clone(),
+                    "no grants",
+                )
+                .reason(format!(
+                    "`grants:` names the connections whose `credential:` is `OAuthGrant {{ ... }}`, which hold a grant for each owner; {}.",
+                    if names.is_empty() {
+                        "this application has none".to_string()
+                    } else {
+                        format!(
+                            "this application's are {}",
+                            crate::and_list(&names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>())
+                        )
+                    }
+                ));
+                problem = match near {
+                    Some(near) => problem
+                        .next(format!("Use `{near}` instead of `{written}`"))
+                        .edit(span, near),
+                    None => problem.next(format!("Remove `{written}:`")),
+                };
+                self.out.push(problem);
+                continue;
+            };
+            let Some(Expr::ListExpr(fixtures)) = entry.value() else {
+                let at = entry
+                    .value()
+                    .map_or_else(|| span.clone(), |value| self.span(&value));
+                self.out.push(
+                    invalid(
+                        format!("`{written}`'s fixtures aren't a list"),
+                        at,
+                        "not a list",
+                    )
+                    .reason("A test names the fixtures whose records own a grant in a list.")
+                    .next(format!("Write `{written}: [<fixture>]`")),
+                );
+                continue;
+            };
+            for owner in fixtures.exprs() {
+                let name = match &owner {
+                    Expr::NameRef(name) => super::text(name),
+                    other => tree_written(other.syntax()),
+                };
+                let at = self.span(&owner);
+                let fixture = matches!(owner, Expr::NameRef(_))
+                    && self.callable_kind(&name) == Some(jadpo_db::ItemKind::Fixture);
+                let result = fixture
+                    .then(|| self.calls.signature(&name).map(|sig| sig.result.clone()))
+                    .flatten();
+                let Some(result) = result else {
+                    self.out.push(
+                        invalid(format!("`{name}` isn't a fixture"), at, "not a fixture")
+                            .reason(format!(
+                                "`grants:` names the fixtures whose records own a grant on `{written}`: each time the test calls one, the record it gives gets a fake grant."
+                            ))
+                            .next(format!(
+                                "Name a fixture that gives a `{}`, or its `id`",
+                                connection.owner
+                            )),
+                    );
+                    continue;
+                };
+                let owned = match result.strip_nullable() {
+                    Ty::Named(entity) => *entity == connection.owner,
+                    Ty::Field(entity, path) => {
+                        *entity == connection.owner && path.as_slice() == ["id"]
+                    }
+                    other => super::identity::caller_kind(other)
+                        .and_then(|kind| identity.variant(kind))
+                        .is_some_and(|variant| variant.entity == connection.owner),
+                };
+                if !owned {
+                    self.out.push(
+                        invalid(
+                            format!("`{name}` gives a `{result}`, which names no `{}`", connection.owner),
+                            at,
+                            "not an owner",
+                        )
+                        .reason(format!(
+                            "`{written}`'s grants are owned by `{}` records, so the fixture's value says whose grant it is: a `{}`, a caller whose entity it is, or its `id`.",
+                            connection.owner, connection.owner
+                        ))
+                        .next(format!(
+                            "Name a fixture that gives a `{}`, or its `id`",
+                            connection.owner
+                        )),
+                    );
+                    continue;
+                }
+                let listed = self.facts.fake_grants.entry(name).or_default();
+                if !listed.contains(&connection.name) {
+                    listed.push(connection.name.clone());
+                }
+            }
+        }
+    }
+}
+
+fn tree_written(node: &jadpo_syntax::SyntaxNode) -> String {
+    crate::tree::written(node)
 }
 
 fn invalid(headline: String, span: jadpo_diag::Span, label: &str) -> Diagnostic {

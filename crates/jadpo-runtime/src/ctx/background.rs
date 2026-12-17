@@ -33,6 +33,10 @@ pub(crate) struct Background {
     /// The trace context of the work under way (area 12, question 17): a
     /// request's, or the event's a delivery continues.
     trace: Option<Trace>,
+    /// The span a delivery's attempt ran in, under its event's trace, once
+    /// its subscriber's work has made it: what its own trace is sent as
+    /// (chunk O7).
+    delivery_span: Option<Trace>,
     /// What runs after the response, in the order it was left: what
     /// committed actions emitted, and runs the runner was handed (chunk
     /// 6.1a).
@@ -80,6 +84,14 @@ impl Background {
 
     pub(crate) fn set_trace(&mut self, trace: Option<Trace>) {
         self.trace = trace;
+    }
+
+    pub(crate) fn set_delivery_span(&mut self, span: Option<Trace>) {
+        self.delivery_span = span;
+    }
+
+    pub(crate) fn take_delivery_span(&mut self) -> Option<Trace> {
+        self.delivery_span.take()
     }
 
     pub(crate) fn defer(&mut self, work: Deferred) {

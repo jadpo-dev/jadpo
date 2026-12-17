@@ -136,6 +136,9 @@ pub const ACCESS: Kind = Kind {
         "copy",
         "sign_in",
         "own_source",
+        // The bot check, and whether it lets requests through while its
+        // provider can't be reached (chunk C5).
+        "bot_check",
         // The scopes external tokens are narrowed to (chunk N2).
         "scopes",
     ],
@@ -160,6 +163,9 @@ pub const ACCESS: Kind = Kind {
         // record exists (chunk 10.4b): removing either lets callers set it.
         "generated",
         "immutable",
+        // An `id` a create may give (chunk F2): adding it lets callers
+        // choose a new record's id.
+        "supplied",
     ],
     older: &[],
 };
@@ -180,7 +186,7 @@ pub const NETWORK: Kind = Kind {
     update: "`jadpo records update`",
     command: "jadpo records update",
     headings: &["connection"],
-    facts: &["for", "host"],
+    facts: &["for", "service", "host"],
     older: &[],
 };
 

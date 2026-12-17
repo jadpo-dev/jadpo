@@ -225,8 +225,9 @@ impl Part<'_> {
             Decl::ResourceDecl(d) => self.resource(d),
             Decl::ProvideDecl(d) => self.mapping(d),
             // A metric isn't a node of the graph yet (chunk O1): the
-            // plan carries it by name.
-            Decl::MetricDecl(_) | Decl::SingletonDecl(_) => {}
+            // plan carries it by name. Nor is a tools declaration (chunk
+            // V9): its tools are its actions', which the plan reads.
+            Decl::MetricDecl(_) | Decl::ToolsDecl(_) | Decl::SingletonDecl(_) => {}
         }
     }
 
@@ -748,7 +749,20 @@ impl Part<'_> {
             })
             .collect();
         // Its `create`, `update` and `delete` write the entity (area 6).
-        let writes: BTreeSet<Key> = body.writes().map(|(_, entity, _)| entity.clone()).collect();
+        // And an invitation's `redeem` deletes one of its records (area 9;
+        // chunk F3).
+        let writes: BTreeSet<Key> = body
+            .writes()
+            .map(|(_, entity, _)| entity.clone())
+            .chain(body.calls().filter_map(|(_, callee)| match callee {
+                jadpo_graph::body::Callee::Entity { entity, operation }
+                    if operation == crate::policy::invitations::REDEEM =>
+                {
+                    Some(entity.clone())
+                }
+                _ => None,
+            }))
+            .collect();
         // The events it emits (area 12), by their types.
         let emits: BTreeSet<Key> = body
             .sites
@@ -792,7 +806,8 @@ impl Part<'_> {
                     }
                 }
                 jadpo_graph::body::Callee::PackageAction { connection, .. }
-                | jadpo_graph::body::Callee::Files { connection, .. } => {
+                | jadpo_graph::body::Callee::Files { connection, .. }
+                | jadpo_graph::body::Callee::Pdf { connection } => {
                     connections.insert(connection.clone());
                 }
                 _ => {}
@@ -881,6 +896,13 @@ impl Part<'_> {
             .unwrap_or_default();
         let def = self.lookup.def(&name);
         let base = match def {
+            // A bulk email is an email to every rule, and its own base in
+            // the graph, so changing an email's kind is a change a
+            // reviewer sees (area 16, "Bulk mail"; chunk L2e).
+            Some(Def::Fields {
+                base: crate::types::FieldsBase::EmailMessage,
+                ..
+            }) if written_base == jadpo_std::email::BULK_MESSAGE => Base::BulkEmailMessage,
             Some(Def::Scalar { parent, .. }) if !parent.has_error() => {
                 Base::Refines(type_ref(self.lookup, parent))
             }
@@ -894,9 +916,11 @@ impl Part<'_> {
                 "Failure" => Base::Failure,
                 "Event" => Base::Event,
                 "EmailMessage" => Base::EmailMessage,
+                "BulkEmailMessage" => Base::BulkEmailMessage,
                 "EmailPartial" => Base::EmailPartial,
                 "Message" => Base::Message,
                 "Prompt" => Base::Prompt,
+                "Document" => Base::Document,
                 _ => Base::Refines(TypeRef::Written(written_base.clone())),
             },
         };
@@ -1625,6 +1649,7 @@ fn fields_base(base: FieldsBase) -> Base {
         FieldsBase::EmailPartial => Base::EmailPartial,
         FieldsBase::Message => Base::Message,
         FieldsBase::Prompt => Base::Prompt,
+        FieldsBase::Document => Base::Document,
         FieldsBase::Failure => Base::Failure,
     }
 }

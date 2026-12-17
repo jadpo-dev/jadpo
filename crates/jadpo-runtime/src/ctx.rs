@@ -59,6 +59,34 @@ pub enum SessionEffect {
     End,
 }
 
+/// The start of a batch item of a provider's list whose `each:` action
+/// makes outside calls (area 12, "Items that make outside calls"; chunk
+/// J6): the run's place with a copy of the item in it, written in a
+/// statement of its own before the item's first outside call goes out, so
+/// a run taken up after a crash finishes the item from its copy when the
+/// provider no longer lists it.
+#[derive(Clone, Debug)]
+pub(crate) struct ItemStart {
+    /// The store the run is kept in.
+    pub store: String,
+    /// The run's id.
+    pub run: SqlValue,
+    /// The run's place as the item was read, which the write is held to.
+    pub from: Option<String>,
+    /// The place with the item's copy in it.
+    pub to: String,
+    /// It has been written, by this runner or, for an item started
+    /// before, by the one before it.
+    pub written: bool,
+    /// The item was started before, by a runner that may have sent its
+    /// calls: a changing call with no key isn't sent again.
+    pub resumed: bool,
+}
+
+/// Marks a batch item started: the run's place, held to where it was as
+/// the item was read, given the item's copy.
+pub(crate) const ITEM_STARTED: &str = "UPDATE \"jadpo_batch_runs\" SET \"position\" = $2 WHERE \"id\" = $1 AND \"state\" = 'running' AND \"position\" IS NOT DISTINCT FROM $3 RETURNING \"id\"";
+
 /// Why a sign-in was refused (area 8, "Events"; chunk 7.3b4), which the
 /// log keeps while the person sees only the refusal's own failure: a
 /// `SignInRefusal`'s name, and for `refused_by_app` the failure the
@@ -224,6 +252,10 @@ pub enum EmitRefused {
 /// One invocation's context.
 pub struct Ctx<'p> {
     places: &'p Places,
+    /// The executor running it, when it was made for one ([`Ctx::of`]):
+    /// what a search in an engine runs the package's encoders with (area
+    /// 16; chunk C4).
+    executor: Option<&'p dyn crate::Executor>,
     env: Env,
     /// Outermost first.
     frames: Vec<Frame>,
@@ -255,6 +287,10 @@ pub struct Ctx<'p> {
     /// The cookie binding a `same_browser:` magic link to this browser,
     /// as the request being answered sent it (area 8; chunk 7.3b3).
     sign_in_cookie: Option<String>,
+    /// The cookie binding an OAuth client's request for access to this
+    /// browser, as the request being answered sent it (area 8, "Acting as
+    /// an OAuth provider").
+    oauth_cookie: Option<String>,
     /// Why a sign-in was refused while answering the request, for the
     /// host's log line (area 8, "Events"; chunk 7.3b4).
     sign_in_refused: Option<SignInRefused>,
@@ -280,6 +316,9 @@ pub struct Ctx<'p> {
     /// What a generated test gives the next request in place of signing
     /// in and of what its route runs (area 13, "Tests generated for each route").
     generated: Option<Generated>,
+    /// The caller an MCP endpoint signed in, for the tool it calls next
+    /// (area 7, "Actions as tools for agents").
+    admitted: Option<Caller>,
     /// What a test's `flags:` gives, by flag and value number (area 16).
     test_flags: Vec<(u32, u32)>,
     /// The flags' state the operation's first flag fixed, and each flag's
@@ -329,6 +368,10 @@ pub struct Ctx<'p> {
     /// per record"; chunk 7.5b). `None` for anything else, which keeps no
     /// record of its steps.
     resumable: Option<i64>,
+    /// The start of the batch item it runs, an item of a provider's list
+    /// whose `each:` action makes outside calls (area 12, "Items that make
+    /// outside calls"; chunk J6): written before its first outside call.
+    item_start: Option<ItemStart>,
     /// The record of the steps of the action its outermost boundary runs,
     /// while that is open (chunk 7.5b).
     record: Option<crate::steps::Record>,
@@ -336,6 +379,9 @@ pub struct Ctx<'p> {
     /// through, innermost last (area 11, "What package code may do";
     /// chunk 7.6): a package action's own operations go through it.
     through: Vec<String>,
+    /// The owner each of `through`'s package actions acts for, where its
+    /// connection's credential is an OAuth grant (chunk K12b).
+    acting_for: Vec<Option<[u8; 16]>>,
     /// The steps it reached under a record, and the crash `jadpo test`
     /// asked for, if any (chunk 7.5d).
     #[cfg(feature = "testing")]
@@ -410,6 +456,7 @@ impl<'p> Ctx<'p> {
         }
         Ctx {
             places,
+            executor: None,
             env,
             frames: Vec::new(),
             recording: None,
@@ -423,6 +470,7 @@ impl<'p> Ctx<'p> {
             client: None,
             outside: None,
             sign_in_cookie: None,
+            oauth_cookie: None,
             sign_in_refused: None,
             unpoliced: false,
             rolls_back: false,
@@ -431,6 +479,7 @@ impl<'p> Ctx<'p> {
             settings: Vec::new(),
             confirming: None,
             generated: None,
+            admitted: None,
             test_flags: Vec::new(),
             flag_state: None,
             flag_values: Vec::new(),
@@ -446,8 +495,10 @@ impl<'p> Ctx<'p> {
             request_id: None,
             standalone_calls: false,
             resumable: None,
+            item_start: None,
             record: None,
             through: Vec::new(),
+            acting_for: Vec::new(),
             #[cfg(feature = "testing")]
             crashes: crate::crashes::Crashes::default(),
             reused: Vec::new(),
@@ -467,10 +518,16 @@ impl<'p> Ctx<'p> {
     /// delivery, a tick.
     pub fn of(executor: &'p dyn crate::Executor, host: &'p dyn Host, env: Env) -> Ctx<'p> {
         let mut ctx = Ctx::new(executor.places(), host, env);
+        ctx.executor = Some(executor);
         if let Some(started) = executor.started() {
             ctx.start(started);
         }
         ctx
+    }
+
+    /// The executor it was made for, when it was.
+    pub(crate) fn executor(&self) -> Option<&'p dyn crate::Executor> {
+        self.executor
     }
 
     /// Gives it what the program running in it started with: its
@@ -549,12 +606,26 @@ impl<'p> Ctx<'p> {
 
     /// A package action called through `connection` starts (chunk 7.6).
     pub fn enter_package(&mut self, connection: &str) {
+        self.enter_package_for(connection, None);
+    }
+
+    /// A package action called through `connection` starts, acting with
+    /// `owner`'s grant where its credential is an OAuth grant (chunk
+    /// K12b).
+    pub fn enter_package_for(&mut self, connection: &str, owner: Option<[u8; 16]>) {
         self.through.push(connection.to_string());
+        self.acting_for.push(owner);
     }
 
     /// The package action [`Ctx::enter_package`] started has ended.
     pub fn leave_package(&mut self) {
         self.through.pop();
+        self.acting_for.pop();
+    }
+
+    /// The owner whose grant the package action running was called with.
+    pub fn package_owner(&self) -> Option<[u8; 16]> {
+        self.acting_for.last().copied().flatten()
     }
 
     /// The connection the package action running was called through, which
@@ -580,6 +651,49 @@ impl<'p> Ctx<'p> {
             scope: scope.into(),
             key: key.into(),
         });
+    }
+
+    /// Gives the batch item it runs its start, or takes it away (chunk
+    /// J6), giving back what it had: written before its first outside
+    /// call unless it was already.
+    pub(crate) fn set_item_start(&mut self, start: Option<ItemStart>) -> Option<ItemStart> {
+        std::mem::replace(&mut self.item_start, start)
+    }
+
+    /// Whether a changing call with no key must not go out: the batch item
+    /// it runs was started before and may have sent it, so sending it again
+    /// could act twice (area 12, "Items that make outside calls").
+    pub(crate) fn unkeyed_in_doubt(&self) -> bool {
+        self.item_start.as_ref().is_some_and(|start| start.resumed)
+    }
+
+    /// Writes the start of the batch item it runs, once, before its first
+    /// outside call goes out, in a statement of its own: its copy kept
+    /// with the run's place. `Err` when it couldn't be, the store
+    /// unreachable or the run's place not where the item was read.
+    pub(crate) async fn item_starting(&mut self) -> Result<(), ()> {
+        let host = self.host();
+        let Some(start) = self.item_start.as_mut().filter(|start| !start.written) else {
+            return Ok(());
+        };
+        let Some(database) = host.database(&start.store) else {
+            return Err(());
+        };
+        let params = [
+            start.run.clone(),
+            SqlValue::Text(start.to.clone()),
+            start
+                .from
+                .clone()
+                .map_or(SqlValue::Null(SqlType::Text), SqlValue::Text),
+        ];
+        match database.query_once(ITEM_STARTED, &params).await {
+            Ok(rows) if !rows.is_empty() => {
+                start.written = true;
+                Ok(())
+            }
+            _ => Err(()),
+        }
     }
 
     /// Puts `key` in place of the scope and key its provider calls' keys
@@ -673,6 +787,14 @@ impl<'p> Ctx<'p> {
     /// The open stream numbered `number`, taken to be sent.
     pub(crate) fn take_stream(&mut self, number: u32) -> Option<Box<dyn crate::stream::Events>> {
         self.streams.get_mut(number as usize)?.take()
+    }
+
+    /// Every open stream not taken to be sent, taken to be given up.
+    pub(crate) fn take_open_streams(&mut self) -> Vec<Box<dyn crate::stream::Events>> {
+        self.streams
+            .iter_mut()
+            .filter_map(|slot| slot.take())
+            .collect()
     }
 
     /// How many keyed calls it has made.
@@ -787,9 +909,20 @@ impl<'p> Ctx<'p> {
     pub fn timeline(&self) -> Option<Box<crate::timeline::Timeline>> {
         let watch = self.capabilities.timeline()?;
         if let Some(caller) = &self.caller {
-            watch.set_caller(Some(caller.key.clone()));
+            watch.set_caller(Some(caller));
         }
         Some(Box::new(watch.taken()))
+    }
+
+    /// Keeps in its timeline, under the write running now, the version a
+    /// write made from an old copy expected and the one its record holds
+    /// (area 6, "A change made from an old copy"; chunk E2).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_version(&self, expected: i64, found: i64) {
+        if let Some(watch) = self.capabilities.timeline() {
+            watch.version(expected, found);
+        }
     }
 
     /// Keeps the failure that ended the invocation in its timeline.
@@ -867,10 +1000,85 @@ impl<'p> Ctx<'p> {
         }
     }
 
+    /// How many things this invocation's timeline has kept in order so
+    /// far, or 0 when it keeps none: where a part of it starting now
+    /// begins (chunk E6).
+    pub(crate) fn timeline_seen(&self) -> usize {
+        self.capabilities
+            .timeline()
+            .map_or(0, crate::timeline::Watch::seen_len)
+    }
+
+    /// The part of this invocation from span `from` and timeline entry
+    /// `seen_from` as `jadpo watch` reads it, with `fields` added (chunk
+    /// E6); `None` unless its host keeps timelines.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn watched_part(
+        &self,
+        from: usize,
+        seen_from: usize,
+        fields: serde_json::Map<String, serde_json::Value>,
+    ) -> Option<serde_json::Value> {
+        if !self.host().keeps_timelines() {
+            return None;
+        }
+        let timeline = self.timeline()?;
+        let mut document = crate::timeline::document_of(
+            self.spans.as_slice(),
+            from,
+            self.spans.dropped(),
+            &timeline,
+            seen_from,
+            self.places,
+        );
+        crate::timeline::with_values(&mut document, &timeline, from);
+        if let Some(object) = document.as_object_mut() {
+            object.extend(fields);
+        }
+        Some(document)
+    }
+
+    /// Keeps the input of the span `begun` started, for `jadpo watch`
+    /// (chunk E6), when its host keeps timelines.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_input(&self, begun: crate::spans::Begun, args: &[Value]) {
+        if let (Some(watch), Some(at)) = (self.capabilities.timeline(), begun.index()) {
+            watch.input(at, args);
+        }
+    }
+
+    /// Keeps what the span `begun` started gave, for `jadpo watch` (chunk
+    /// E6), when its host keeps timelines.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_output(&self, begun: crate::spans::Begun, value: &Value) {
+        if let (Some(watch), Some(at)) = (self.capabilities.timeline(), begun.index()) {
+            watch.output(at, value);
+        }
+    }
+
+    /// Keeps what the call span `begun` started was answered with, as its
+    /// provider sent it, for `jadpo watch` (chunk E6).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn timeline_output_text(&self, begun: crate::spans::Begun, text: &str) {
+        if let (Some(watch), Some(at)) = (self.capabilities.timeline(), begun.index()) {
+            watch.output_text(at, text);
+        }
+    }
+
     /// Keeps a provider's request ID on the call span `begun` started
     /// (chunk O2).
     pub(crate) fn span_request_id(&mut self, begun: crate::spans::Begun, id: String) {
         self.spans.request_id(begun, id);
+    }
+
+    /// Keeps the span id the call span `begun` started was named by in
+    /// its `traceparent` (chunk O8).
+    pub(crate) fn span_sent_as(&mut self, begun: crate::spans::Begun, id: [u8; 8]) {
+        self.spans.sent_as(begun, id);
     }
 
     /// Where the operation at `site` of the frame on top is, for its span:
@@ -1020,7 +1228,7 @@ impl<'p> Ctx<'p> {
     }
 
     /// Continues the trace context the request named, once its caller,
-    /// `caller`, is known to be one `telemetry: { trusted_callers: }` lists (chunk O2):
+    /// `caller`, is known to be one `telemetry: { trusted_apps: }` lists (chunk O2):
     /// the request's trace becomes a new span of it, in place of the trace
     /// of its own it started, and the link to it goes.
     pub fn continue_trusted(
@@ -1054,6 +1262,18 @@ impl<'p> Ctx<'p> {
         self.sign_in_cookie = cookie;
     }
 
+    /// The cookie binding an OAuth client's request to the browser the
+    /// request being answered came from, when it sent one.
+    pub fn oauth_cookie(&self) -> Option<&str> {
+        self.oauth_cookie.as_deref()
+    }
+
+    /// Sets the cookie binding an OAuth client's request to the request's
+    /// browser.
+    pub fn set_oauth_cookie(&mut self, cookie: Option<String>) {
+        self.oauth_cookie = cookie;
+    }
+
     /// Gives the test passkey, by its device's number, that the next
     /// request a route test makes to a route with `confirm:` is confirmed
     /// with, and where `test_passkeys.confirm` was called (chunk R1).
@@ -1077,7 +1297,17 @@ impl<'p> Ctx<'p> {
     /// The caller a generated test's request is answered as, in place of
     /// one it signs in, once.
     pub fn take_admitted(&mut self) -> Option<Caller> {
+        if let Some(caller) = self.admitted.take() {
+            return Some(caller);
+        }
         self.generated.as_mut()?.caller.take()
+    }
+
+    /// Gives the tool an MCP endpoint calls next the caller it signed in
+    /// (area 7, "Actions as tools for agents"), in place of one the tool's
+    /// route would sign in.
+    pub(crate) fn admit(&mut self, caller: Caller) {
+        self.admitted = Some(caller);
     }
 
     /// What a generated test's request is answered with in place of what
@@ -1161,7 +1391,7 @@ impl<'p> Ctx<'p> {
     #[inline(never)]
     fn timeline_caller(&self, caller: Option<&Caller>) {
         if let (Some(watch), Some(caller)) = (self.capabilities.timeline(), caller) {
-            watch.set_caller(Some(caller.key.clone()));
+            watch.set_caller(Some(caller));
         }
     }
 
@@ -1388,6 +1618,12 @@ impl<'p> Ctx<'p> {
 
     pub fn host(&self) -> &'p dyn Host {
         self.capabilities.host()
+    }
+
+    /// The address of the service Jadpo runs for `connection`, as the host
+    /// that started it hands it over (chunk K11).
+    pub fn service_address(&self, connection: &str) -> Option<String> {
+        self.host().service_address(connection)
     }
 
     pub fn env(&self) -> &Env {

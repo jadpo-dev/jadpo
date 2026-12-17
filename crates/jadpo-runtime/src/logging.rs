@@ -15,7 +15,8 @@
 //!   as values, text and personal data as a hash, and a secret not at all.
 //! - **Access records** ([`exported`], [`erased`], [`read`]): every export,
 //!   erasure and read of a sensitive field, as a long-kept event with who
-//!   asked, for which person's `id`, and when, never a value.
+//!   asked, for which person's `id`, and when, never a value; and each
+//!   tool an agent calls ([`tool_called`]), never with its arguments.
 
 use std::sync::OnceLock;
 
@@ -418,6 +419,32 @@ pub(crate) fn erased(ctx: &Ctx<'_>, entity: &str, id: &str) -> Map<String, Json>
     let mut fields = access(ctx, entity);
     fields.insert("person_id".to_string(), id.into());
     fields
+}
+
+/// An agent called a tool (area 7, "Actions as tools for agents"): who
+/// for, through which OAuth client, which tool of which API, and how it
+/// ended, `ok` or its failure's code; kept for a long time, as an access
+/// record is, and never with an argument.
+pub(crate) fn tool_called(
+    ctx: &Ctx<'_>,
+    (user, client): (&str, &[u8; 16]),
+    (api, tool): (&str, &str),
+    outcome: &str,
+) {
+    let mut fields = Map::new();
+    fields.insert("at".to_string(), instant(ctx.now()));
+    fields.insert("by".to_string(), jadpo_std::AuditBy::User.name().into());
+    fields.insert("user_id".to_string(), user.into());
+    fields.insert("client_id".to_string(), uuid_text(client).into());
+    fields.insert("api".to_string(), api.into());
+    fields.insert("tool".to_string(), tool.into());
+    fields.insert("outcome".to_string(), outcome.into());
+    fields.insert("kept".to_string(), KEPT.into());
+    fields.insert(
+        "request_id".to_string(),
+        ctx.request_id().map_or(Json::Null, Json::from),
+    );
+    ctx.host().log("mcp.tool_called", fields);
 }
 
 /// What a read of a sensitive field read, for its access record.

@@ -80,7 +80,7 @@ pub(crate) fn wrong_arguments(
             )
             .at(span, format!("its geometry is `{geometry}`"))
             .reason(format!(
-                "A GeoJSON feature holds one geometry (area 20, \"Interop\"): its first type argument is `Point`, `LineString`, `Polygon`, `MultiPoint`, `MultiLineString`, `MultiPolygon`, or `Geometry` for any of them; `{geometry}` isn't one."
+                "A GeoJSON feature holds one geometry (Geospatial, \"Interop\"): its first type argument is `Point`, `LineString`, `Polygon`, `MultiPoint`, `MultiLineString`, `MultiPolygon`, or `Geometry` for any of them; `{geometry}` isn't one."
             ))
             .next(format!("Write `{name}<Polygon, ...>`, or the geometry type the feature holds")),
         );
@@ -93,7 +93,7 @@ pub(crate) fn wrong_arguments(
             )
             .at(span, format!("its properties are `{properties}`"))
             .reason(format!(
-                "A GeoJSON feature's `properties` is a JSON object (area 20, \"Interop\"), so its second type argument is an `Object` type of the application's, whose fields are the properties; `{properties}` isn't one."
+                "A GeoJSON feature's `properties` is a JSON object (Geospatial, \"Interop\"), so its second type argument is an `Object` type of the application's, whose fields are the properties; `{properties}` isn't one."
             ))
             .next("Declare `type ... = Object { ... }` with the feature's properties, and use it here"),
         );

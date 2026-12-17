@@ -1,0 +1,16 @@
+use market/types { StallName, PitchFee, Stock, StallKind }
+
+/// What opening a stall takes.
+type NewStall = Input {
+    name: StallName
+    price: PitchFee
+    stock: Stock {
+        default: 0
+    }
+    kind: StallKind
+    /// Which till asked, for the hall's own logs.
+    till: StallName {
+        header: "X-Till"
+        optional: true
+    }
+}

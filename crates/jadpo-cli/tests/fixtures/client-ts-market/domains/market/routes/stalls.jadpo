@@ -1,0 +1,55 @@
+use market/entities { Stall }
+use market/types { ListStalls, NewStall, SheetUpload, StallView }
+use market/actions { close_stall, keep_sheet, open_stall, sheet_slot }
+use market/queries { stall_by_id, stalls_page }
+
+/// The hall's stalls.
+routes Stalls {
+    prefix: /stalls
+
+    /// Every stall, a page at a time.
+    GET / {
+        authentication: RouteAuthentication.none
+        input: ListStalls
+        output: Page<StallView>
+        run: stalls_page(input)
+    }
+
+    /// Opens a stall.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: NewStall
+        output: StallView
+        status: SuccessStatus.created
+        run: open_stall(input)
+    }
+
+    /// One stall.
+    GET /{stall_id: Stall.id} {
+        authentication: RouteAuthentication.none
+        output: StallView
+        run: stall_by_id(stall_id)
+    }
+
+    /// Where a stall's price sheet goes.
+    POST /sheet-slot {
+        authentication: RouteAuthentication.none
+        output: UploadSlot
+        run: sheet_slot()
+    }
+
+    /// Keeps an uploaded price sheet.
+    PUT /{stall_id: Stall.id}/sheet {
+        authentication: RouteAuthentication.none
+        input: SheetUpload
+        output: StallView
+        run: keep_sheet(stall_id, input)
+    }
+
+    /// Closes a stall, once its trader confirms with a passkey.
+    POST /{stall_id: Stall.id}/close {
+        confirm: Confirmation.passkey
+        status: SuccessStatus.no_content
+        run: close_stall(stall_id)
+    }
+}

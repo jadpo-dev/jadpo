@@ -705,7 +705,7 @@ pub(crate) async fn history(
             params.push(match &param.source {
                 Source::Arg { index: 0, path } if path.is_empty() => id.clone(),
                 Source::Caller(part) => ctx.caller_param(*part),
-                Source::Stored(value) => value.clone(),
+                Source::Stored(value) | Source::StoredVariant(value) => value.clone(),
                 Source::Now => SqlValue::Timestamp(now.saturating_mul(1000)),
                 _ => return Err(defect(ctx, "a history parameter it can't bind", site)),
             });

@@ -128,7 +128,13 @@ impl Body<'_> {
             _ => None,
         };
         let local = first.is_some_and(|first| self.is_local(&first));
+        let reported = self.resolved.len();
         self.resolved_by(|names, out| names.callee(call, local, out));
+        if let Some(Expr::NameRef(name)) = call.expr()
+            && !local
+        {
+            self.fit_bare_standard_name(&text(&name), &name, call, reported);
+        }
         match call.expr() {
             Some(Expr::NameRef(name)) => {
                 let callee = text(&name);
@@ -284,6 +290,22 @@ impl Body<'_> {
             {
                 return self.caller_call(kind, call, callee, &written);
             }
+            // The client applications an OAuth provider keeps (area 8,
+            // "Acting as an OAuth provider").
+            if head == jadpo_std::http::OAUTH_CLIENT
+                && let [member] = rest.as_slice()
+                && self.callable_kind(&head).is_none()
+            {
+                if let Ownership::Package(_) = self.ownership {
+                    let span = self.span(callee);
+                    self.package_signs_in(span, &written);
+                    self.args_only(call);
+                    return (Ty::Error, CallKind::Effect(written), Reach::Unknown);
+                }
+                if let Some(op) = jadpo_std::http::SessionOp::client_op(member) {
+                    return self.oauth_call(op, call, callee, &written);
+                }
+            }
             if self.table.field(&head, &rest).is_some() {
                 let target = self.table.field_type(&head, &rest);
                 let ty = self.construct(&written, Some(target.clone()), call);
@@ -352,6 +374,19 @@ impl Body<'_> {
                         None => Reach::Unknown,
                     };
                     return (ty, CallKind::Read(written), reach);
+                }
+                // An invitation used to join its tenant (area 9, "Joining
+                // by an invitation"; chunk F3), unless a lifecycle's
+                // transition has the name.
+                if rest[0] == crate::policy::invitations::REDEEM
+                    && !self
+                        .writes
+                        .write_rules(&head)
+                        .is_some_and(|rules| rules.transition(&rest[0]).is_some())
+                {
+                    self.walk(|walk| walk.member_values(block));
+                    let ty = self.entity_redeem(&head, call, span);
+                    return (ty, CallKind::Effect(written), reach);
                 }
                 if self.context.is_pure() {
                     self.persistence(span, &written);
@@ -555,7 +590,8 @@ impl Body<'_> {
                     || head == jadpo_std::http::MAGIC_LINKS
                     || head == jadpo_std::http::PRIVACY
                     || head == jadpo_std::http::TEST_PASSKEYS
-                    || head == jadpo_std::http::TEST_PROVIDERS)
+                    || head == jadpo_std::http::TEST_PROVIDERS
+                    || head == jadpo_std::http::OAUTH)
             {
                 let span = self.span(callee);
                 self.package_signs_in(span, &written);
@@ -585,6 +621,13 @@ impl Body<'_> {
             if head == jadpo_std::http::TEST_PROVIDERS && member == "sign_in" {
                 return self.test_provider_call(call, callee, &written);
             }
+            // A consent page's operations (area 8, "Acting as an OAuth
+            // provider").
+            if head == jadpo_std::http::OAUTH
+                && let Some(op) = jadpo_std::http::SessionOp::oauth_op(member)
+            {
+                return self.oauth_call(op, call, callee, &written);
+            }
             if head == "batches"
                 && let Some(op) = jadpo_std::batch::BatchOp::from_name(member)
             {
@@ -607,6 +650,12 @@ impl Body<'_> {
             }
             if head == crate::prompts::PROMPTS && member == "render" {
                 return self.prompt_render(call, &written);
+            }
+            if head == crate::documents::NAMESPACE && member == "html" {
+                return self.document_html(call, &written);
+            }
+            if head == crate::documents::NAMESPACE && member == "pdf" {
+                return self.document_pdf(call, callee, &written);
             }
             // Nothing else a generated namespace holds is called: `clock.now`
             // is a value, and the rest wait for their areas.
@@ -800,6 +849,134 @@ impl Body<'_> {
         }
         self.args_only(call);
         (Ty::Error, CallKind::Pure(to), Reach::Unknown)
+    }
+
+    /// A bare standard-library name that several namespaces answer to
+    /// (`length` is `text.length` and `geo.length`, and what other languages
+    /// call `list.count`): resolution says the first, since it reads no
+    /// types, so the one that fits the first value replaces it (area 19,
+    /// "What every operation follows"). Where the value's type isn't known
+    /// to belong to one of them, the error names each.
+    fn fit_bare_standard_name(
+        &mut self,
+        written: &str,
+        name: &ast::NameRef,
+        call: &ast::CallExpr,
+        reported: usize,
+    ) {
+        let rule_id = rule::SEMANTIC_STANDARD_OPERATION_QUALIFICATION.id;
+        let Some(at) = self.resolved[reported..]
+            .iter()
+            .position(|found| found.rule.id == rule_id)
+            .map(|at| at + reported)
+        else {
+            return;
+        };
+        let names = StdNames::get();
+        // (namespace, the operation to write, whether it is another
+        // language's name for it)
+        let mut fits: Vec<(String, String, bool)> = names
+            .namespaces()
+            .into_iter()
+            .filter(|(space, _)| names.has_operation(space, written))
+            .map(|(space, _)| (space.to_string(), format!("{space}.{written}"), false))
+            .collect();
+        for other in jadpo_std::other_names::named(written) {
+            if !fits.iter().any(|(space, ..)| *space == other.namespace) {
+                fits.push((other.namespace.to_string(), other.means.to_string(), true));
+            }
+        }
+        fits.sort();
+        if fits.len() < 2 {
+            return;
+        }
+        let first = Self::arguments(call).first().and_then(ast::Arg::expr);
+        let space = first
+            .as_ref()
+            .and_then(|value| self.namespace_of_value(value));
+        let span = self.span(name);
+        let (reason, next, edit) = match space
+            .and_then(|space| fits.iter().find(|(owner, ..)| owner == space))
+        {
+            Some((space, means, other)) => {
+                let value = first
+                    .as_ref()
+                    .map(|v| tree::written(v.syntax()))
+                    .unwrap_or_default();
+                let kind = match space.as_str() {
+                    "geo" => "a geometry",
+                    "text" => "text",
+                    "list" => "a list",
+                    "set" => "a set",
+                    _ => "a map",
+                };
+                let reason = if *other {
+                    format!(
+                        "The standard library is always called through its namespace, so the dot says who owns the operation. `{value}` is {kind}, and `{means}` does what other languages call `{written}` on one."
+                    )
+                } else {
+                    format!(
+                        "The standard library is always called through its namespace, so the dot says who owns the operation. `{value}` is {kind}, whose operation is `{means}`."
+                    )
+                };
+                (reason, format!("Call `{means}(...)`"), Some(means.clone()))
+            }
+            None => {
+                let shown: Vec<String> = fits
+                    .iter()
+                    .map(|(_, means, _)| format!("`{means}(...)`"))
+                    .collect();
+                (
+                    "The standard library is always called through its namespace, so the dot says who owns the operation, and more than one has this name: which fits depends on what the call's first value is.".to_string(),
+                    format!("Call {}, by what the value is", crate::or_list(&shown)),
+                    None,
+                )
+            }
+        };
+        let mut problem = Diagnostic::new(
+            &rule::SEMANTIC_STANDARD_OPERATION_QUALIFICATION,
+            format!("`{written}` is a standard-library operation"),
+        )
+        .at(span.clone(), "needs its namespace")
+        .reason(reason)
+        .next(next);
+        if let Some(means) = edit {
+            problem = problem.edit(span, means);
+        }
+        self.resolved[at] = problem;
+    }
+
+    /// The standard namespace a value's type belongs to, read without
+    /// reporting anything: `list`, `set`, `map`, `text` or `geo`.
+    fn namespace_of_value(&mut self, value: &Expr) -> Option<&'static str> {
+        if !matches!(value, Expr::NameRef(_) | Expr::FieldExpr(_)) {
+            return None;
+        }
+        let before = (self.out.len(), self.resolved.len());
+        let ty = self.infer(value);
+        self.out.truncate(before.0);
+        self.resolved.truncate(before.1);
+        match self.table.structure(&ty) {
+            Ty::List(_) => Some("list"),
+            Ty::Set(_) => Some("set"),
+            Ty::Map(..) => Some("map"),
+            Ty::Prim(Prim::Text) => Some("text"),
+            Ty::Named(name) | Ty::Opaque(name, _)
+                if matches!(
+                    name.as_str(),
+                    "Geometry"
+                        | "Point"
+                        | "LineString"
+                        | "Polygon"
+                        | "MultiPoint"
+                        | "MultiLineString"
+                        | "MultiPolygon"
+                ) =>
+            {
+                Some("geo")
+            }
+            _ => None,
+        }
     }
 
     /// Whether a value is a list, a set or a map, read without reporting
@@ -1150,7 +1327,19 @@ impl Body<'_> {
     /// Checks arguments against one of the project's signatures: given in
     /// order, without names, one for each parameter (area 3).
     pub(super) fn args(&mut self, sig: &Sig, call: &ast::CallExpr, callee: &str) {
-        let args = Self::arguments(call);
+        self.args_given(sig, Self::arguments(call), call, callee);
+    }
+
+    /// [`Body::args`] with the arguments `args` of `call`: all of them but
+    /// a grant's `on_behalf_of:`, which a package action's call through a
+    /// grant connection gives beside its own.
+    pub(super) fn args_given(
+        &mut self,
+        sig: &Sig,
+        args: Vec<ast::Arg>,
+        call: &ast::CallExpr,
+        callee: &str,
+    ) {
         let named: Vec<&ast::Arg> = args.iter().filter(|arg| arg.name().is_some()).collect();
         if let Some(first) = named.first()
             && let Some(name) = first.name()
@@ -2005,7 +2194,7 @@ impl Body<'_> {
                     "Pass a value whose type has `min: 0`, building it where a negative one is handled",
                 ),
                 jadpo_std::Op::GeoWithin => (
-                    "is how far apart the two points may be (area 20, \"Operations\")",
+                    "is how far apart the two points may be (Geospatial, \"Operations\")",
                     "Pass a length whose type has `min: 0metre`, or a length written out",
                 ),
                 jadpo_std::Op::DecimalPower => (
@@ -2377,11 +2566,11 @@ impl Body<'_> {
                 .join(" or ")
         };
         let why = if accepts == [jadpo_std::standard::geo::POINT] {
-            "measures between points only: from a point to a line or a polygon is a further geodesic algorithm, left out until a scenario needs it (area 20, question 10)"
+            "measures between points only: from a point to a line or a polygon is a further geodesic algorithm, left out until a scenario needs it (Geospatial)"
         } else if any_geometry {
-            "compares shapes, each a `Point`, a `LineString`, a `Polygon`, one of the three multi-part geometries, or a `Geometry` holding one (area 20, \"Operations\")"
+            "compares shapes, each a `Point`, a `LineString`, a `Polygon`, one of the three multi-part geometries, or a `Geometry` holding one (Geospatial, \"Operations\")"
         } else {
-            "measures only those (area 20, \"Operations\"); a `Geometry` is matched first, to measure the shape it holds"
+            "measures only those (Geospatial, \"Operations\"); a `Geometry` is matched first, to measure the shape it holds"
         };
         let span = self.span(value);
         self.out.push(
@@ -2463,7 +2652,7 @@ impl Body<'_> {
                 )
                 .at(span, format!("this is `{ty}`"))
                 .reason(format!(
-                    "`{written}`'s `{name}` takes a `Point` here: {because}, and a distance from a point to a line or a polygon is a further geodesic algorithm, left out until a scenario needs it (area 20, question 10)."
+                    "`{written}`'s `{name}` takes a `Point` here: {because}, and a distance from a point to a line or a polygon is a further geodesic algorithm, left out until a scenario needs it (Geospatial)."
                 ))
                 .next("Pass a `Point` here, or compare the shape with a `Polygon`"),
             );

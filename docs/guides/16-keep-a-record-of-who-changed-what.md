@@ -467,7 +467,7 @@ error: Auditing `Invoice` isn't built yet
    |     -------------- an `Email`
 26 |     audit: {
    |     ^^^^^ decided, not built
-  reason: `customer_email` is an `Email`, personal data (`PersonalData.contact`) whatever holds it, and its history keeps a personal value only as a keyed hash, as logs do, which isn't built yet (area 15, "Marked fields in logs"): accepted, the value would be copied into every entry.
+  reason: `customer_email` is an `Email`, personal data (`PersonalData.contact`) whatever holds it, and its history keeps a personal value only as a keyed hash, as logs do, which isn't built yet (Personal data, "Marked fields in logs"): accepted, the value would be copied into every entry.
   next: Leave `audit:` out of `Invoice` for now (agent)
 ```
 

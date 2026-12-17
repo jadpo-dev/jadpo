@@ -53,7 +53,7 @@ impl RetentionModel {
 
 /// What a retention is on: a field, by name, or the whole entity.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum On<'a> {
+pub(crate) enum On<'a> {
     Field(&'a str),
     Entity,
     /// An entity's `audit: { retention: }` (area 16; chunk B11): how long
@@ -61,15 +61,58 @@ pub(super) enum On<'a> {
     Audit,
 }
 
+/// The record a retention is written in, as its `since:` and its messages
+/// read it: an entity, or an event or an email whose field it is on
+/// (chunk P13), with each of its fields.
+pub(crate) struct Holder {
+    /// `Visitor`, `VisitorArrived`.
+    pub name: String,
+    pub fields: Vec<HeldField>,
+}
+
+/// One field of a [`Holder`].
+pub(crate) struct HeldField {
+    pub name: String,
+    /// Its type, as a lookup reads it, without `?`.
+    pub ty: Ty,
+    /// Its type as a message shows it, without `?`.
+    pub shown: Ty,
+    /// Whether its type has an error, reported where it is written.
+    pub error: bool,
+    /// Whether it is sealed (area 15, "Encrypted fields"), which `since:`
+    /// may not read.
+    pub sealed: bool,
+}
+
+impl Holder {
+    /// `entity`, whose fields are read already.
+    pub(crate) fn entity(entity: &EntityModel) -> Holder {
+        Holder {
+            name: entity.name.clone(),
+            fields: entity
+                .fields
+                .iter()
+                .map(|field| HeldField {
+                    name: field.name.clone(),
+                    ty: field_ty(entity, field),
+                    shown: field.ty.strip_nullable().clone(),
+                    error: field.ty.has_error(),
+                    sealed: field.sealed.is_some(),
+                })
+                .collect(),
+        }
+    }
+}
+
 const TAKES: &str = "`retention:` says how long a value or record is kept, `after:`, a `Duration` setting, counted from one of the record's `Instant` fields, `since:`.";
 
-/// Reads `retention: { ... }` on `entity`, whose fields are read already.
+/// Reads `retention: { ... }` in `entity`, whose fields are read already.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn read(
+pub(crate) fn read(
     lookup: &dyn TypeView,
     settings: &dyn Fn(&str) -> Option<crate::config::SettingFact>,
     path: &str,
-    entity: &EntityModel,
+    entity: &Holder,
     on: On<'_>,
     member: &ast::Member,
     key_span: &Span,
@@ -139,7 +182,7 @@ pub(super) fn read(
         }
     }
     let after = match after {
-        Some(found) => period(lookup, settings, path, entity, on, &found, out),
+        Some(found) => period(lookup, settings, path, &entity.name, on, &found, out),
         None => {
             out.push(
                 Diagnostic::new(
@@ -150,7 +193,7 @@ pub(super) fn read(
                 .reason(TAKES)
                 .next(format!(
                     "Add `after: config.{}`, a `Duration` setting in `config.jadpo`",
-                    setting_name(entity, on)
+                    setting_name(&entity.name, on)
                 )),
             );
             None
@@ -178,11 +221,11 @@ pub(super) fn read(
 
 /// The setting a retention's period might be called: `signup_ip_retention`
 /// for a field, `invoice_retention` for an entity.
-fn setting_name(entity: &EntityModel, on: On<'_>) -> String {
+fn setting_name(holder: &str, on: On<'_>) -> String {
     match on {
         On::Field(field) => format!("{field}_retention"),
-        On::Entity => format!("{}_retention", crate::case::to_snake(&entity.name)),
-        On::Audit => format!("{}_audit_retention", crate::case::to_snake(&entity.name)),
+        On::Entity => format!("{}_retention", crate::case::to_snake(holder)),
+        On::Audit => format!("{}_audit_retention", crate::case::to_snake(holder)),
     }
 }
 
@@ -192,7 +235,7 @@ pub(super) fn period(
     lookup: &dyn TypeView,
     settings: &dyn Fn(&str) -> Option<crate::config::SettingFact>,
     path: &str,
-    entity: &EntityModel,
+    holder: &str,
     on: On<'_>,
     member: &ast::Member,
     out: &mut Vec<Diagnostic>,
@@ -200,7 +243,7 @@ pub(super) fn period(
     let value = member.value()?;
     let span = node_span(path, value.syntax());
     let written = shown(value.syntax());
-    let name = setting_name(entity, on);
+    let name = setting_name(holder, on);
     if let Some((first, rest)) = dotted(&value)
         && tree::name_ref_text(&first).as_deref() == Some("config")
         && let [setting] = rest.as_slice()
@@ -259,7 +302,7 @@ pub(super) fn period(
 fn since_field(
     lookup: &dyn TypeView,
     path: &str,
-    entity: &EntityModel,
+    entity: &Holder,
     member: &ast::Member,
     out: &mut Vec<Diagnostic>,
 ) -> Option<String> {
@@ -305,10 +348,10 @@ fn since_field(
         });
         return None;
     };
-    if field.ty.has_error() {
+    if field.error {
         return None;
     }
-    if field.sealed.is_some() {
+    if field.sealed {
         out.push(super::sealed::used(
             &entity.name,
             &field.name,
@@ -318,10 +361,10 @@ fn since_field(
         ));
         return None;
     }
-    if lookup.representation(&field_ty(entity, field)) != Some(Prim::Instant) {
+    if lookup.representation(&field.ty) != Some(Prim::Instant) {
         out.push(
             Diagnostic::new(&rule::DATA_RETENTION_SINCE, format!("`{name}` isn't a time"))
-                .at(span, format!("a `{}`", field.ty.strip_nullable()))
+                .at(span, format!("a `{}`", field.shown))
                 .reason(format!(
                     "`since:` names the `Instant` field a retention counts from: a value or record goes once that time is longer ago than `after:`. `{}`'s `Instant` fields are {}.",
                     entity.name,
@@ -336,14 +379,11 @@ fn since_field(
 
 /// The entity's `Instant` fields, listed for a message: "`created_at` and
 /// `issued_at`", or "none".
-fn instants(lookup: &dyn TypeView, entity: &EntityModel) -> String {
+fn instants(lookup: &dyn TypeView, entity: &Holder) -> String {
     let found: Vec<String> = entity
         .fields
         .iter()
-        .filter(|field| {
-            !field.ty.has_error()
-                && lookup.representation(&field_ty(entity, field)) == Some(Prim::Instant)
-        })
+        .filter(|field| !field.error && lookup.representation(&field.ty) == Some(Prim::Instant))
         .map(|field| format!("`{}`", field.name))
         .collect();
     if found.is_empty() {

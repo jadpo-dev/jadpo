@@ -456,7 +456,10 @@ fn help_json_documents_every_field_test_json_writes() {
         &["test", ".", "--json", "--seed", "1", "--full"],
     ));
     let data = &document["data"];
-    assert_eq!(keys(data), keys(&schema["data"]));
+    // `production` is written only with `--production` (chunk E1c).
+    let mut documented = keys(&schema["data"]);
+    documented.retain(|key| key != "production");
+    assert_eq!(keys(data), documented);
     for test in data["tests"].as_array().expect("tests") {
         let mut listed = keys(&schema["test"]);
         if test.get("failure").is_none() {

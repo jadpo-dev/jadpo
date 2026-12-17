@@ -16,10 +16,12 @@ use jadpo_std::email::{
 use jadpo_std::subscriber::{SubscriberPlan, Target, TenantFrom};
 use jadpo_std::translation::TranslationParam;
 
-/// The key of each template's callable, by the template's path.
+/// The key of each template's callable, by the template's path: each
+/// email's, and each document's (area 16, "Documents"; chunk C6).
 pub(crate) fn template_keys(db: &dyn Db, project: Project) -> Vec<(String, Key)> {
     jadpo_check::emails::template_paths(db, project)
         .into_iter()
+        .chain(jadpo_check::documents::template_paths(db, project))
         .filter_map(|path| {
             let checked =
                 jadpo_check::types::template_body(db, project, Name::new(db, path.clone()));
@@ -79,11 +81,23 @@ pub(crate) fn plan(
             EmailPlan {
                 key: key.as_str().to_string(),
                 name: jadpo_check::emails::email_name(email),
-                fields: email.fields.iter().map(|(name, ..)| name.clone()).collect(),
+                // A bulk email's templates are given its unsubscribe link
+                // after its fields (chunk L2e).
+                fields: email
+                    .fields
+                    .iter()
+                    .map(|(name, ..)| name.clone())
+                    .chain(
+                        email
+                            .bulk
+                            .then(|| jadpo_std::email::UNSUBSCRIBE_LINK.to_string()),
+                    )
+                    .collect(),
                 html: callable_of(&email.html),
                 text: callable_of(&email.text),
                 subject,
                 attachments: email.attachments.clone(),
+                bulk: email.bulk,
                 builtin: None,
             },
             email.path.clone(),
@@ -132,11 +146,8 @@ pub(crate) fn plan(
     let emails: Vec<EmailPlan> = emails.into_iter().map(|(email, _)| email).collect();
     // A mail package's mapping (chunk 7.3c), each setting it reads by the
     // number of the app's setting its connection gives.
-    let package = settings
-        .connection
-        .as_deref()
-        .filter(|_| running)
-        .and_then(|connection| {
+    let package_of = |connection: &str| {
+        running.then_some(connection).and_then(|connection| {
             let mapping = jadpo_check::mail::mapping_of(db, project, connection)?;
             let given = &jadpo_check::connections::package_connections(db, project)
                 .connections
@@ -153,20 +164,42 @@ pub(crate) fn plan(
                 failures: mapping.failures.clone(),
                 attachments: mapping.attachments,
             })
-        });
-    let plan = EmailsPlan {
-        package,
-        connection: settings.connection.clone(),
-        from: settings
-            .from
-            .as_ref()
+        })
+    };
+    let package = settings.connection.as_deref().and_then(package_of);
+    let sender = |from: &Option<jadpo_check::emails::Sender>| {
+        from.as_ref()
             .filter(|_| running)
             .and_then(|from| match from {
                 jadpo_check::emails::Sender::Setting(name) => setting(name).map(Sender::Setting),
                 jadpo_check::emails::Sender::Address(address) => {
                     Some(Sender::Address(address.clone()))
                 }
-            }),
+            })
+    };
+    // How bulk mail is sent (area 16, "Bulk mail"; chunk L2e): its
+    // connection, sender, store, key and links.
+    let identity = jadpo_check::identity::identity(db, project);
+    let bulk = settings.bulk.as_ref().and_then(|bulk| {
+        let connection = bulk.connection.clone()?;
+        Some(jadpo_std::email::BulkPlan {
+            package: package_of(&connection),
+            from: sender(&bulk.from).or_else(|| sender(&settings.from)),
+            store: bulk.store.clone()?,
+            key: bulk.signing_key.as_deref().and_then(setting),
+            origin: identity
+                .method(jadpo_std::AuthenticationMethod::BrowserSession)
+                .and_then(|method| method.origin.as_deref())
+                .and_then(setting),
+            link: bulk.link.clone(),
+            connection,
+        })
+    });
+    let plan = EmailsPlan {
+        package,
+        bulk,
+        connection: settings.connection.clone(),
+        from: sender(&settings.from),
         emails,
         layout_html: callable_of(&analysis.layout_html),
         layout_text: callable_of(&analysis.layout_text),
@@ -221,6 +254,17 @@ pub(crate) fn plan(
                         .map(|connections| connections.iter().cloned().collect())
                         .unwrap_or_default(),
                 ),
+                // Bulk mail through its own connection (chunk L2e).
+                (None, _) if email.bulk => match &plan.bulk {
+                    Some(bulk) => (
+                        Target::Email {
+                            connection: bulk.connection.clone(),
+                        },
+                        None,
+                        Vec::new(),
+                    ),
+                    None => return None,
+                },
                 // No action: what it calls out through is its connection
                 // (`SubscriberPlan::calls_through`; chunk 7.2b).
                 (None, Some(connection)) => (
@@ -289,7 +333,7 @@ fn mail_inputs(
                         Given::Text(text) => MailInput::Text(text.clone()),
                         Given::Int(n) => MailInput::Int(*n),
                         Given::Bool(flag) => MailInput::Bool(*flag),
-                        Given::Other => return None,
+                        Given::Decimal(_) | Given::Other => return None,
                     }
                 }
             };
@@ -384,6 +428,7 @@ fn privacy_notice_email(
             text: None,
             subject: None,
             attachments: Vec::new(),
+            bulk: false,
             builtin: Some(BuiltinEmail::PrivacyNotice(PrivacyNoticePlan {
                 notice,
                 app_name,
@@ -478,6 +523,7 @@ fn privacy_address_check_email(
             text: None,
             subject: Some(subject),
             attachments: Vec::new(),
+            bulk: false,
             builtin: Some(BuiltinEmail::PrivacyAddressCheck(
                 PrivacyAddressCheckEmailPlan {
                     store,
@@ -560,6 +606,7 @@ fn magic_link_email(
             text: None,
             subject: Some(subject),
             attachments: Vec::new(),
+            bulk: false,
             builtin: Some(BuiltinEmail::MagicLink(MagicLinkEmailPlan {
                 store,
                 origin,

@@ -51,7 +51,11 @@ impl Role<'_> {
             Grant::Role {
                 membership, role, ..
             } => membership == self.membership && *role == self.value,
-            Grant::Caller { .. } | Grant::System => false,
+            // A condition on the record or another record's grant lets a
+            // role in to some records only, never to every one (chunk F6).
+            Grant::Caller { .. } | Grant::System | Grant::When { .. } | Grant::Through { .. } => {
+                false
+            }
         })
     }
 

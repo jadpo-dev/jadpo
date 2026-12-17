@@ -11,8 +11,8 @@ ORDER BY "created_at" ASC, "id" ASC
 LIMIT 100
 -- $1: argument 0 as Array(Uuid)
 -- $2: clock.now as Timestamp
--- $3: literal Text("open") as Text
--- $4: literal Text("waiting") as Text
+-- $3: variant Text("open") as Text
+-- $4: variant Text("waiting") as Text
 -- $5: literal Int8(10) as Int8
 -- $6: caller User as Uuid
 -- columns: uuid, text, enum TodoStatus

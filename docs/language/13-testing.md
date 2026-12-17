@@ -209,7 +209,7 @@ error: A test can't call `Shelf.update`
   |
 2 |     var shelf: Shelf = attempt Shelf.update("0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e") {
   |                                ^^^^^^^^^^^^ writes a record
-  reason: Only actions write records (area 6), so a test changes data through the action that does it, which is what it proves; a fixture, a test-only action, or a data builder, `make.Shelf { ... }`, builds the data a test starts from. A test may still read, with `Shelf.get` and queries.
+  reason: Only actions write records (Reads and writes), so a test changes data through the action that does it, which is what it proves; a fixture, a test-only action, or a data builder, `make.Shelf { ... }`, builds the data a test starts from. A test may still read, with `Shelf.get` and queries.
   next: Call the action that writes `Shelf`, or make the record it starts from with `make.Shelf { ... }` (agent)
   rule: semantic.not_callable
   help: https://jadpo.dev/docs/errors/semantic.not_callable
@@ -930,7 +930,7 @@ provider answers with its fake's generated default; and each feature flag
 has its `default:`.
 
 To change any of these, write a `name: value` setting at the top of the
-test's body, before its first statement. There are four, and all are
+test's body, before its first statement. There are five, and all are
 optional.
 
 ### `clock:`
@@ -956,6 +956,12 @@ or `false`, or the enum's variant
 ([What the compiler checks](16-built-in-services.md#what-the-compiler-checks)).
 A flag it doesn't name has its `default:`, never a value an environment
 holds.
+
+### `grants:`
+
+The fixtures whose records own a fake OAuth grant on each connection,
+`grants: { calendar: [platform_team] }`
+([OAuth grants in tests](#oauth-grants-in-tests)).
 
 ### Everything in the test itself
 
@@ -1134,6 +1140,11 @@ test "a todo due in an hour becomes overdue" {
 ([The current time: `clock.now`](10-configuration-and-time.md#the-current-time-clocknow)).
 An action reads one time for its whole run, so advancing changes what the
 next call sees, not a call already running.
+
+Everything that reads the time follows it, a sign-in's send limits
+(`resend_after:` and `codes_per_hour:`, [Magic links in
+tests](08-identity.md#magic-links-in-tests)) among it, so a test that
+signs in twice moves the clock past the wait and never waits in real time.
 
 The clock only moves forward: a negative duration is the fault
 `clock_backward` ([Faults](04-failures.md#faults)). `clock.advance` is an error
@@ -1567,28 +1578,65 @@ every connection that fills it.
 
 `documents.pdf` returns a placeholder PDF, and `documents.html` the real
 rendered HTML, which a test can assert on
-([Documents](16-built-in-services.md#documents)).
+([Documents](16-built-in-services.md#documents)). The placeholder is one
+page, the same bytes every time, so a test can keep it with `put` as a
+PDF and read the record that holds it. The connection `documents:` names
+is asked nothing for a render, though the document's HTML is still
+rendered and the render is still an outside call, so a template's
+fault, or a render inside an open transaction, fails the test as it
+would fail in production. The package's own operations, called from
+code, are faked as any package's.
 
 #### Bot checks
 
-Bot checks pass through a local driver. A test scripts a failure with
+Bot checks pass through a local driver, whether or not a request
+carries a token. A test scripts a failure with
 `fakes: { bot_check: [bot_check_failed] }`, and the request is refused
-with `403 bot_check_failed` before the action runs.
+with `403 bot_check_failed` before the action runs
+([Bot protection](16-built-in-services.md#bot-protection)).
+
+Each answer is taken by the next request the test checks: `passed`,
+`bot_check_failed`, or `unavailable`, a provider that can't be reached,
+which refuses the request `503 unavailable` unless the application lets
+it through. Once a test scripts the check, it scripts every check its
+requests make, as it scripts an operation's calls
+([The number of answers](#the-number-of-answers)):
+
+```jadpo fragment
+test "a request whose token fails is refused before it runs" {
+    fakes: {
+        bot_check: [bot_check_failed, passed]
+    }
+    var refused: Response = request {
+        method: HttpMethod.post
+        path: "/demo-requests"
+        input: DemoForm {
+            company: "Acme"
+        }
+    }
+    assert refused.code == "bot_check_failed"
+    var taken: Response = request {
+        method: HttpMethod.post
+        path: "/demo-requests"
+        input: DemoForm {
+            company: "Acme"
+        }
+    }
+    assert taken.status == 201
+}
+```
 
 #### Search
 
 Search uses PostgreSQL's full-text search, whatever engine production
-names ([Search](16-built-in-services.md#search)).
-
-#### OAuth grants
-
-An OAuth grant lets the app call another service on a user's behalf
-([OAuth grants](11-integrations.md#oauth-grants)).
-A test declares its grants at the top, beside `fakes:`, as
-`grants: { calendar: [alice] }`: the connection's name, and the fixtures
-whose records own a grant, as `jadpo dev grants add`, not built yet, will
-make them in development. A call on behalf of an owner with no grant fails
-`grant_missing`, and a script can answer `grant_revoked`.
+names ([Search](16-built-in-services.md#search)). An entity whose words
+an engine keeps is searched through the `search` capability's fake: it
+answers with PostgreSQL's ranked ids of the same records under the
+query's equality filters, and those records are read back through the
+query and its policy as an engine's are, a page at a time
+([An engine instead of PostgreSQL](16-built-in-services.md#an-engine-instead-of-postgresql)).
+Nothing is sent to keep the engine up to date. The package's own
+operations, called from code, are faked as any package's.
 
 #### Files
 
@@ -1873,7 +1921,8 @@ on.
 These parts of fakes aren't built yet:
 
 - The capabilities' fakes, apart from `email.sent`, the store of files'
-  ([Files](#files)) and the `ai` capability's: its fake,
+  ([Files](#files)), `search`'s ([Search](#search)), `documents`'
+  ([Documents](#documents)) and the `ai` capability's: its fake,
   `fakes: { ai.<prompt>: }`, `ai.<prompt>.requests`, `recorded("<name>")`,
   the fake's embeddings and `fakes: { ai.embed: }`
   ([Testing AI calls](21-ai.md#testing-ai-calls)).
@@ -1885,6 +1934,355 @@ or a condition, a store of files told to fail and its fixture files, and
 batch runs going to their end within the test, two items a batch with a
 restart between batches. Why fakes work this way is in the
 [External services design notes](notes/11-integrations.md).
+
+## OAuth grants in tests
+<!-- topic: oauth-grants-in-tests -->
+
+An OAuth grant lets the app call another service on a user's or a
+team's behalf ([OAuth grants](11-integrations.md#oauth-grants)).
+A test declares its grants at the top, beside `fakes:`, as
+`grants: { calendar: [platform_team] }`: the connection's name, and the
+fixtures whose records own a grant. Each time the test calls one of those
+fixtures, the record it gives, or the record a caller or an `id` it gives
+names, gets a fake grant, as `jadpo dev grants add` makes one in
+development. A call on behalf of an owner with no grant fails
+`grant_missing`, and a script can answer `grant_revoked`, which ends the
+grant and publishes `GrantRevoked` as a provider's refusal does.
+
+Here the platform team's stand-up is booked through its grant, the team
+asked to connect again once its grant is revoked, and a team that never
+connected is told to:
+
+```jadpo check project=grant-tests file=domains/teams/schedules/standups.test.jadpo
+use app { calendar }
+use teams/entities { ReconnectRequest }
+use teams/failures { CalendarNotConnected }
+use teams/queries { reconnect_requests }
+use teams/fixtures { platform_team }
+use shared/providers/google_calendar
+
+test "each morning the platform team's stand-up is booked through its grant" {
+    grants: {
+        calendar: [platform_team]
+    }
+    platform_team()
+    attempt standups.run()
+    var sent: List<GoogleCalendar.NewEvent> = calendar.events.insert.requests
+    assert list.map(sent, event -> event.summary) == ["Stand-up"]
+}
+
+test "a grant the provider no longer honours is ended and the team asked again" {
+    grants: {
+        calendar: [platform_team]
+    }
+    fakes: {
+        calendar.events.insert: [grant_revoked]
+    }
+    platform_team()
+    assert standups.run() fails CalendarNotConnected
+    var asked: List<ReconnectRequest> = reconnect_requests()
+    assert list.map(asked, request -> request.reconnect_to) == ["calendar"]
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/actions/add_standup.test.jadpo
+use app { calendar }
+use teams/entities { Team }
+use teams/failures { CalendarNotConnected }
+use teams/fixtures { platform_team }
+
+test "a connected team's stand-up goes into its calendar" {
+    grants: {
+        calendar: [platform_team]
+    }
+    var team: Team = platform_team()
+    attempt add_standup(team.id)
+    assert list.count(calendar.events.insert.requests) == 1
+}
+
+test "a team that hasn't connected is told to" {
+    var team: Team = platform_team()
+    assert add_standup(team.id) fails CalendarNotConnected
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/fixtures/platform_team.jadpo hidden
+use teams/entities { Team }
+
+/// The platform team.
+fixture platform_team() -> Team {
+    return make.Team {
+        name: "Platform"
+    }
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/subscribers/reconnections.jadpo hidden
+use teams/actions { ask_to_reconnect }
+
+/// Asks each team whose calendar grant was revoked to connect again.
+subscriber reconnections {
+    on: GrantRevoked
+    run: ask_to_reconnect(event)
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/actions/ask_to_reconnect.jadpo hidden
+use teams/entities { ReconnectRequest }
+
+/// Asks the team whose grant was revoked to connect again.
+action ask_to_reconnect(event: GrantRevoked) -> ReconnectRequest {
+    return ReconnectRequest.create {
+        set: {
+            team_id: event.owner_id
+            reconnect_to: event.connection
+        }
+    }
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/entities/reconnect_request.jadpo hidden
+entity ReconnectRequest {
+    id: Uuid
+    team_id: Uuid
+    reconnect_to: Text
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+    }
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/queries/reconnect_requests.jadpo hidden
+use teams/entities { ReconnectRequest }
+
+/// The requests asking teams to connect again.
+query reconnect_requests() -> List<ReconnectRequest> {
+    from: ReconnectRequest
+    order: [ReconnectRequest.id asc]
+    limit: 10
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/schedules/standups.jadpo hidden
+use teams/actions { book_platform_standup }
+
+/// Books the platform team's stand-up each morning.
+schedule standups {
+    every: 1d
+    run: book_platform_standup()
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/actions/add_standup.jadpo hidden
+use app { calendar }
+use teams/entities { Team }
+use teams/failures { CalendarNotConnected }
+use shared/providers/google_calendar
+
+/// Adds tomorrow's stand-up to the team's calendar, through its grant.
+action add_standup(team_id: Team.id) fails CalendarNotConnected -> GoogleCalendar.AddedEvent {
+    var event: GoogleCalendar.NewEvent = GoogleCalendar.NewEvent {
+        summary: "Stand-up"
+    }
+    return attempt calendar.events.insert(event, on_behalf_of: team_id) {
+        grant_missing: CalendarNotConnected
+        grant_revoked: CalendarNotConnected
+    }
+}
+```
+
+```jadpo check project=grant-tests file=app.jadpo hidden
+use teams/entities { Member, Team }
+
+application {
+    connections: {
+        calendar: {
+            package: GoogleCalendar.v3
+            domains: [teams]
+            environment: config.calendar_environment
+            credential: OAuthGrant {
+                owner: Team
+                client_id: config.google_client_id
+                client_secret: config.google_client_secret
+                scopes: ["calendar.events"]
+                return_to: "/settings/integrations"
+            }
+        }
+    }
+    grants: {
+        encryption_key: config.grant_encryption_key
+    }
+}
+
+principal {
+    user: {
+        subject: Member.email
+    }
+}
+```
+
+```jadpo check project=grant-tests file=config.jadpo hidden
+config {
+    calendar_environment: ProviderEnvironment {
+        default: ProviderEnvironment.sandbox
+    }
+    google_client_id: Text {
+        test: "1077-standups.apps.googleusercontent.com"
+    }
+    google_client_secret: Text {
+        secret: true
+    }
+    grant_encryption_key: SigningKey
+    site: Url {
+        test: "https://standups.example"
+    }
+}
+```
+
+```jadpo check project=grant-tests file=authentication.jadpo hidden
+authentication {
+    browser_session: {
+        cookie: "standups_session"
+        origin: config.site
+    }
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/entities/member.jadpo hidden
+entity Member {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [id]
+        update: [id]
+    }
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/types/team_name.jadpo hidden
+/// What a team is called.
+type TeamName = Text {
+    max_length: 80
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/entities/team.jadpo hidden
+use teams/types { TeamName }
+
+entity Team {
+    id: Uuid
+    name: TeamName {
+        unique: true
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+        update: [Access.system]
+    }
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/failures/calendar_not_connected.jadpo hidden
+/// The team hasn't connected its calendar, or has to connect it again.
+type CalendarNotConnected = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/failures/team_not_found.jadpo hidden
+/// No team has that name.
+type TeamNotFound = Failure {
+    kind: FailureKind.not_found
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/queries/team_named.jadpo hidden
+use teams/entities { Team }
+use teams/types { TeamName }
+use teams/failures { TeamNotFound }
+
+/// The team with this name.
+query team_named(name: TeamName) fails TeamNotFound -> Team {
+    from: Team
+    where: Team.name == name
+    missing: TeamNotFound
+}
+```
+
+```jadpo check project=grant-tests file=domains/teams/actions/book_platform_standup.jadpo hidden
+use teams/entities { Team }
+use teams/failures { CalendarNotConnected, TeamNotFound }
+use teams/actions { add_standup }
+use teams/queries { team_named }
+
+/// Books the platform team's stand-up, for the schedule.
+action book_platform_standup() fails CalendarNotConnected, TeamNotFound -> Unit {
+    var team: Team = attempt team_named("Platform")
+    attempt add_standup(team.id)
+}
+```
+
+```jadpo check project=grant-tests file=shared/providers/google_calendar/v3/package.jadpo hidden
+/// Google Calendar's API, written from its documentation.
+package GoogleCalendar.v3 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=grant-tests file=shared/providers/google_calendar/v3/provider.jadpo hidden
+/// Google Calendar's API, which each team connects its calendar to.
+provider {
+    protocol: Protocol.json_http
+    hosts: {
+        live: "https://www.googleapis.com"
+        sandbox: "https://www.googleapis.com"
+    }
+    credential: CredentialScheme.bearer
+    oauth: {
+        authorize: "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline"
+        token: "https://oauth2.googleapis.com/token"
+        revoke: "https://oauth2.googleapis.com/revoke"
+    }
+}
+```
+
+```jadpo check project=grant-tests file=shared/providers/google_calendar/v3/resources/events.jadpo hidden
+public resource events {
+    insert: {
+        method: HttpMethod.post
+        path: "/calendar/v3/calendars/primary/events"
+        input: NewEvent
+        output: AddedEvent
+        changes: true
+        scope: "calendar.events"
+        source: PackageSource.written
+    }
+}
+```
+
+```jadpo check project=grant-tests file=shared/providers/google_calendar/v3/types/new_event.jadpo hidden
+/// An event to add to the team's calendar.
+public type NewEvent = Object {
+    summary: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=grant-tests file=shared/providers/google_calendar/v3/types/added_event.jadpo hidden migrate=initial
+/// The event the calendar added.
+public type AddedEvent = Object {
+    id: Text
+}
+```
 
 ## Shared test data: fixtures
 <!-- topic: shared-test-data-fixtures -->
@@ -2540,7 +2938,9 @@ the report shows as `what ran`, `clock` and `fakes`, each line of `ran`
 whole and every line kept, and the `rerun` command, which works from where
 the command ran. `counts.paths` counts the paths through the app the
 tests' requests took, and `--full` lists them in `paths`
-([Coverage by path](17-debugging-and-review.md#coverage-by-path)). A fault with the same kind, reason and
+([Coverage by path](17-debugging-and-review.md#coverage-by-path)); with
+`--production <file>`, `production` holds the paths production took that
+no test takes and those it hasn't used for 90 days. A fault with the same kind, reason and
 next step as an earlier test's has `sameAs`, that test's `order`, in place
 of its `reason`, `next` and `stack`. `--full` lists every test, gives each
 fault whole, and keeps the fields that are `null` or empty. Part of the
@@ -2753,7 +3153,11 @@ as in production.
 in the report: `trace  jadpo trace t-7f3a9c1e` shows exactly what the test
 did, as `jadpo trace` shows a request `jadpo dev` answered
 ([The request timeline](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)).
-The newest 500 traces are kept, in `build/test/traces/`. Not built yet:
+The newest 500 traces are kept, in `build/test/traces/`. A test that fails
+when it runs again with a crash at a step boundary keeps the trace of the
+run that crashed, and `jadpo trace` shows the crash under the test's line.
+A test that fails compiled, natively or inside workerd, keeps its trace
+there too, saying how it ran (`ran  natively compiled`). Not built yet:
 the trace in the developer console.
 
 ## Events and caches in tests
@@ -3006,7 +3410,7 @@ cached read).
 | Batches | Built: a batch run a step starts, or a delivery or an item starts in turn, runs to its end before the test's next statement, drawn among the deliveries a batch at a time, at the test's clock, two items a batch with a fresh runner claiming each, as after a restart. An item that fails is the run's problem, and a `finished:` that fails leaves the run `failed`, which `batches.status` reads; the test goes on. A run whose batch couldn't commit, such as one whose item's call a fake answers `unavailable`, gives its runner's lease back and waits, as for the tick, until the next `clock.advance`, of any length ("Batches"). |
 | Clock | Built: a test's clock starts at its `clock:`, or at 2000-01-01T00:00:00Z without one, and `clock.advance(...)` moves it on for the calls after it; only a test moves it (`type.test_clock_context`, a fixture and a seed included), and a move backwards is the fault `clock_backward`. |
 | Configuration | Built: `test:` values on fields, defaults, generated secrets and a test's own `config:`; a request sent through a route is not followed for the compile-time check that every setting a test reads has a value, and a read with none then ends the test as a fault naming the setting. |
-| Integration fakes | Partly built: for provider packages, every provider call a test reaches answers through its package's fake, with the operation's generated default unless the test's `fakes:` scripts its answers, each checked against the package (`semantic.fake_invalid`); a script the calls run past is `test.fake_exhausted`, one with answers left `test.fake_unused` ("Fakes for integrations"). Package fakes keep keys, and a test that reaches an action with several changing calls runs again with a crash at each step boundary ("Provider calls and capabilities in tests"). `email.sent` ([Email](16-built-in-services.md#email)): every email a test sends is caught, rendered whole, a mail package's included, and read as a `List<SentEmail>`. `.requests` lists what the code sent an operation, typed as its input, with secrets redacted, as the `ai` fake's `ai.<prompt>.requests` does. In a test, `fixture_file` keeps a file from the test's domain's `fixtures/files/` in the in-memory store as a stored `File`, and `fakes: { <store>: unavailable }` or `storage_full` makes the store fail every call, or every write, for the rest of the test ("Files"). Not built yet: the capability fakes but the store of files' and `ai`'s, grants and documents. |
+| Integration fakes | Partly built: for provider packages, every provider call a test reaches answers through its package's fake, with the operation's generated default unless the test's `fakes:` scripts its answers, each checked against the package (`semantic.fake_invalid`); a script the calls run past is `test.fake_exhausted`, one with answers left `test.fake_unused` ("Fakes for integrations"). Package fakes keep keys, and a test that reaches an action with several changing calls runs again with a crash at each step boundary ("Provider calls and capabilities in tests"). `email.sent` ([Email](16-built-in-services.md#email)): every email a test sends is caught, rendered whole, a mail package's included, and read as a `List<SentEmail>`. `.requests` lists what the code sent an operation, typed as its input, with secrets redacted, as the `ai` fake's `ai.<prompt>.requests` does. In a test, `fixture_file` keeps a file from the test's domain's `fixtures/files/` in the in-memory store as a stored `File`, and `fakes: { <store>: unavailable }` or `storage_full` makes the store fail every call, or every write, for the rest of the test ("Files"). The `search` capability's fake: PostgreSQL's search in an engine's place, its ids read back through the query and its policy ("Search"). The `documents` capability's fake: the placeholder PDF for every render, the HTML still rendered and the render still an outside call ("Documents"). A test's `grants:`: a fake OAuth grant for the record each fixture it names gives, made as the test calls it, and `grant_revoked` scripted as an answer, which ends the grant and publishes `GrantRevoked` ("OAuth grants in tests"). `fakes: { bot_check: }` scripts the bot check's local driver, which passes every check unless told otherwise ("Bot checks"). Not built yet: the capability fakes but the store of files', `ai`'s, `search`'s, `documents`' and the bot check's. |
 | Contract runs | Built: `jadpo test --kind contract` runs the tests that reach a provider operation, each call their `fakes:` doesn't script sent through the connection to the provider's sandbox, the connection's settings read as `jadpo dev` reads them ([Tests and fakes](11-integrations.md#tests-and-fakes)). |
 | Database | Built: `jadpo test` gives each action test in a project with tables its own copy of a template built from the migrations, on the server `JADPO_TEST_DATABASE_URL` names or a disposable one started from the machine's PostgreSQL tools; copies are prepared in the background, and a test gets its copy the first time it uses a store. `--keep-failed` keeps a failed test's database and names it in the report. Tests read and write records through actions, queries and fixtures; a concurrent change, which needs a second connection, is shown by the runtime's own tests. |
 | Caller | Built: `Principal.user(user)` and `Principal.service(service)` in tests, fixtures and seeds; a call passing a caller runs as that caller, one passing none runs without policy. |
@@ -3016,7 +3420,7 @@ cached read).
 | Fixtures | Built: a fixture is checked like an action and called by name from tests, fixtures and seeds; an action calling one is `semantic.not_callable`. A `public` fixture is called through its domain from other domains' tests, fixtures and seeds and from root `tests/`; a private one from there is `visibility.private_cross_domain`. Seeds are checked like tests and run with `jadpo seed` ([Seeds](05-data.md#seeds)). |
 | Data builders | Built: `make.Entity { ... }` in tests, fixtures and seeds creates a record through the entity's create, given any field the store doesn't generate, one a lifecycle owns included; a field left out starts at its lifecycle's `initial:` value when the lifecycle owns it, and otherwise is `none` when it may be absent, a record its reference's own builder makes, or a value of its type keeping its rules, a different one each time for a field a unique rule holds. A `File`, a key, text with a `pattern:` and a field an entity's rule reads are given (`type.missing_field`); elsewhere `make` is `semantic.not_callable`. A fixture returns a named object holding what it made ("Data builders"). |
 | `assert emitted` | Built: `assert emitted Event { ... }` holds when an event of that type the test's committed steps or their deliveries emitted has the fields it gives; the report shows each emitted event of that type, and with one, a diff of the fields given. A batch's items run on their own runner, and the events they emit aren't listed. |
-| The trace `--keep-failed` keeps, for `jadpo trace` | Partly built: a failed test run by the interpreter keeps its timeline in `build/test/traces/<id>.json`, the report's `trace` line and its JSON's `trace` naming it. Not built yet: a trace for a test run compiled or under workerd, or for a run with a crash. |
+| The trace `--keep-failed` keeps, for `jadpo trace` | Partly built: a failed test keeps its timeline in `build/test/traces/<id>.json`, the report's `trace` line and its JSON's `trace` naming it; a test failed by a run with a crash at a step boundary keeps that run's, its `crash` line under the test's; and the differential run keeps the trace of each test that fails compiled, natively or inside workerd, its `ran` line saying which ("Keeping a failed test's database: `--keep-failed`"). Not built yet: the trace in the developer console, which comes with the console. |
 | Interactive mode | Built: `jadpo test --interactive` opens the keyboard view on the alternate screen: each domain and file with its tests and their last results (the project's record keeps passes as well as failures), search as you type, `enter` on a file or test, `a`, `f`, `o` for a failure's report as `jadpo test` prints it, `w` to watch, on the same long-lived session as `--watch`. A build with errors shows them in the view. On quit, the last run's footer is left in the scrollback. It refuses `--json`, a missing terminal, and a path, `--name`, `--kind`, `--failed` or `--affected`, as `cli.test_arguments`. |
 | Generated tests | Built: for every route the application declares, `jadpo test` runs a test that it refuses bad input with `{ field, rule }`, one that each failure its OpenAPI document lists reaches the client in its envelope with its status, and one that its output sends no member its schema doesn't declare and each in the JSON form its schema gives, each at the route's lines and counted apart. Every person a test erases is checked once its deliveries are done, and an [`export`](15-personal-data.md#export) of them that holds anything ends the test as a fault; for each person entity no test erases, a test at the entity makes them and a record of each kind of theirs through builders the runner calls, erases them and holds their export to that. Each runs interpreted, natively compiled and inside workerd ("Tests generated for each route"). |
 | Caches in tests | Built: each cache a route's query keeps is the test's own, in memory, behaving as Redis does, empty at the start of each test and expiring by its clock, interpreted and compiled, natively and inside workerd ("Caches and events"). |

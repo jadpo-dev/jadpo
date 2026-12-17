@@ -64,6 +64,7 @@ pub(crate) fn plans(
         sign_in: Default::default(),
         retired: Default::default(),
         flag_stores: Default::default(),
+        granting_entities: Default::default(),
         apart: Default::default(),
         provider_keys: Default::default(),
     };
@@ -283,6 +284,8 @@ impl Planner<'_> {
             gate: None,
             redis: None,
             every: None,
+            engine: None,
+            writes: false,
         })
     }
 
@@ -384,6 +387,8 @@ impl Planner<'_> {
                 gate: None,
                 redis: None,
                 every: None,
+                engine: None,
+                writes: false,
             },
             fields,
         })
@@ -411,7 +416,7 @@ impl Planner<'_> {
         let answer = TypeRef::Nullable(Box::new(text()));
         let messages_number = self.json_number(messages)?;
         let answer_number = self.json_number(answer)?;
-        let fields: [(&str, Column, u32); 6] = [
+        let fields: [(&str, Column, u32); 7] = [
             (
                 "id",
                 Column::Uuid,
@@ -441,6 +446,13 @@ impl Planner<'_> {
                     id: 0,
                 },
                 answer_number,
+            ),
+            // Whether the answer's end never came: a stream given up on
+            // part-way, kept with what was received (chunk K14).
+            (
+                "partial",
+                Column::Bool,
+                self.json_number(TypeRef::Builtin(Builtin::Bool))?,
             ),
         ];
         let mut columns = Columns::default();
@@ -499,6 +511,8 @@ impl Planner<'_> {
                 gate: None,
                 redis: None,
                 every: None,
+                engine: None,
+                writes: false,
             },
             fields: exported,
         })

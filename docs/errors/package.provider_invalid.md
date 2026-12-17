@@ -41,7 +41,7 @@ error: `provider` has no key `host:`
   |
 3 |     host: "https://api.acme-couriers.example"
   |     ^^^^ not a provider key
-  reason: `provider { }` has one fixed set of keys: `protocol:`, `hosts:`, `runs:`, `credential:`, `oauth:`, `idempotency:`, `error_code:`, `webhooks:`, `polls:`, `erasure:`, `max_concurrent:`, `settings:`, `imported:`, `reviewed:`, `description:`, `aws:`, `credential_header:`, `headers:` and `request_id_header:`. Did you mean `hosts:`?
+  reason: `provider { }` has one fixed set of keys: `protocol:`, `hosts:`, `runs:`, `credential:`, `oauth:`, `idempotency:`, `error_code:`, `webhooks:`, `polls:`, `erasure:`, `max_concurrent:`, `settings:`, `imported:`, `reviewed:`, `description:`, `aws:`, `credential_header:`, `credential_field:`, `headers:` and `request_id_header:`. Did you mean `hosts:`?
   next: Use `hosts:` instead of `host:` (agent)
   fix:
     3 - host: "https://api.acme-couriers.example"

@@ -34,6 +34,7 @@ use jadpo_runtime::schedules::{Due, Ran, why};
 use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Symbol, Table};
 
 use crate::database::Address;
+use crate::migrate::Where;
 use crate::run::{Call, Reply, quoted};
 
 /// What `jadpo schedules` does besides listing.
@@ -298,8 +299,9 @@ impl Project {
         }
     }
 
-    /// The database the schedules' state is in: `(store, url)`.
-    fn database(&self, call: &Call) -> Result<(String, Address), Reply> {
+    /// The database the schedules' state is in: `(store, url)`, a D1
+    /// store's its local D1 (chunk Q20d).
+    fn database(&self, call: &Call) -> Result<(String, Where), Reply> {
         let Some(store) = self.store.clone() else {
             return Err(Reply::failed(
                 Diagnostic::new(
@@ -310,11 +312,11 @@ impl Project {
                 .next("Run `jadpo check`, and fix what it reports"),
             ));
         };
-        match url_of(call, &self.root, &self.loaded, &store) {
+        match where_of(call, &self.root, &self.loaded, &store) {
             Ok(Some(url)) => Ok((store, url)),
             Ok(None) => Err(Reply::failed(arguments(
                 format!("`jadpo schedules` needs the address of the database `{store}`"),
-                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (area 10), and `--url` names a database directly.".to_string(),
+                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (Configuration), and `--url` names a database directly.".to_string(),
                 "Run `jadpo config set <the connection's setting>`, start `jadpo dev`, or add `--url postgresql://…`".to_string(),
             ))),
             Err(reply) => Err(reply),
@@ -345,6 +347,21 @@ fn qualified(schedule: &ScheduleModel) -> String {
 /// The address of `store`'s database: `--url`, else its connection's
 /// setting, each secured as its connection says, else the one a running
 /// `jadpo dev` started for it.
+/// [`url_of`], but with no `--url` a D1 store's database is its local D1
+/// (chunk Q20d), or with `--remote` its database on Cloudflare (chunk
+/// Q20e).
+pub(crate) fn where_of(
+    call: &Call,
+    root: &Path,
+    loaded: &jadpo_db::Loaded,
+    store: &str,
+) -> Result<Option<Where>, Reply> {
+    if let Some(d1) = crate::migrate::operated_d1(call, loaded, store)? {
+        return Ok(Some(d1));
+    }
+    Ok(url_of(call, root, loaded, store)?.map(Where::Postgres))
+}
+
 pub(crate) fn url_of(
     call: &Call,
     root: &Path,
@@ -405,7 +422,7 @@ pub(crate) fn tick_every(declared: &[Declared]) -> u64 {
 /// failure to reach or read it is `schedules.unavailable`.
 fn with_database<T>(
     store: &str,
-    url: &Address,
+    url: &Where,
     work: impl for<'d> FnOnce(
         &'d dyn jadpo_runtime::Database,
     )
@@ -421,8 +438,9 @@ fn with_database<T>(
     };
     let runtime = jadpo_host_native::Runtime::new()
         .map_err(|error| failed(jadpo_runtime::StoreError::Fault(error.to_string())))?;
-    let database = url.open().map_err(failed)?;
-    runtime.block_on(work(&database)).map_err(failed)
+    url.with(store, |database| runtime.block_on(work(database)))
+        .and_then(|done| done)
+        .map_err(failed)
 }
 
 pub(crate) fn store_error(error: &jadpo_runtime::StoreError) -> String {
@@ -1347,7 +1365,13 @@ fn run(call: &Call, project: &Project, schedule: &ScheduleModel) -> Reply {
     // Only `jadpo dev`'s own database, which it notes for the session, is
     // run against here; any other is a deployment's, whose own server
     // runs it (area 12, decided 2026-10-19).
-    if dev_stores(&project.root).get(&state_store) != Some(&state_url.url) {
+    let dev_own = match &state_url {
+        Where::Postgres(address) => {
+            dev_stores(&project.root).get(&state_store) == Some(&address.url)
+        }
+        _ => false,
+    };
+    if !dev_own {
         return request(call, project, schedule, &state_store, &state_url);
     }
     crate::run::say(&format!("Running `{name}`"));
@@ -1494,7 +1518,7 @@ fn request(
     project: &Project,
     schedule: &ScheduleModel,
     store: &str,
-    url: &Address,
+    url: &Where,
 ) -> Reply {
     let name = project.shown(schedule);
     let declared = Declared {
@@ -1516,7 +1540,7 @@ pub(crate) fn ask_tick(
     period: u64,
     now: i64,
     store: &str,
-    url: &Address,
+    url: &Where,
 ) -> Reply {
     let name = declared.name.clone();
     crate::run::say(&format!("Asking the app's next tick to run `{name}`"));

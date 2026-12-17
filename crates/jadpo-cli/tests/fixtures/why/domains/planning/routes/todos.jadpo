@@ -1,6 +1,6 @@
 use planning/entities { Todo }
 use planning/types { NewTodo, TodoView }
-use planning/actions { add_todo, complete_todo, remind }
+use planning/actions { add_todo, complete_todo, remind, tidy_title }
 use planning/queries { find_todo, todos_for_owner }
 
 /// The caller's todo list.
@@ -36,5 +36,11 @@ routes Todos {
     POST /{todo_id: Todo.id}/remind {
         output: TodoView
         run: remind(todo_id)
+    }
+
+    /// Tidies a todo's title.
+    POST /{todo_id: Todo.id}/tidy {
+        output: TodoView
+        run: tidy_title(todo_id)
     }
 }

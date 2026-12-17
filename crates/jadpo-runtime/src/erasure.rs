@@ -323,7 +323,7 @@ fn bound(params: &[WriteParam], id: &SqlValue, at: i64) -> Result<Vec<SqlValue>,
         .map(|param| match &param.source {
             WriteSource::Input(0) => Ok(id.clone()),
             WriteSource::Now => Ok(micros(at)),
-            WriteSource::Stored(value) => Ok(value.clone()),
+            WriteSource::Stored(value) | WriteSource::StoredVariant(value) => Ok(value.clone()),
             _ => Err(StoreError::Fault(
                 "an erasure's parameter it can't bind".into(),
             )),

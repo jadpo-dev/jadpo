@@ -344,6 +344,7 @@ fn read_at(
             .collect();
         files.extend(contents(top, base, prefix, &reviewed));
     }
+    let identities = base_identities(root, top, base, &files);
     Ok(Before::At(BeforeSide {
         commit: base.get(..7).unwrap_or(base).to_string(),
         described,
@@ -351,7 +352,39 @@ fn read_at(
         files,
         domains,
         migrations,
+        identities,
     }))
+}
+
+/// What the base commit's build knew of each thing the identity registry
+/// can name, when the registry has lines its file at `base` doesn't
+/// (area 18, "Checking a record"; chunk T6): each such line is checked to
+/// be one its command could write, which needs the base built, as `jadpo
+/// approval` builds it. Built once per base in a run, since `jadpo check`
+/// loads the project again after writing a record.
+fn base_identities(
+    root: &Path,
+    top: &Path,
+    base: &str,
+    files: &BTreeMap<String, String>,
+) -> Option<Vec<jadpo_db::BaseIdentity>> {
+    use std::sync::{Mutex, OnceLock};
+    type Built = BTreeMap<String, Vec<jadpo_db::BaseIdentity>>;
+    static BUILT: OnceLock<Mutex<Built>> = OnceLock::new();
+    let now = std::fs::read_to_string(root.join(jadpo_db::IDENTITIES)).ok()?;
+    let before = files.get(jadpo_db::IDENTITIES).map(String::as_str);
+    if jadpo_check::added_lines::added(before, &now).is_empty() {
+        return None;
+    }
+    let cache = BUILT.get_or_init(Mutex::default);
+    let at = format!("{}\0{base}", top.display());
+    if let Some(found) = cache.lock().ok()?.get(&at) {
+        return Some(found.clone());
+    }
+    let loaded = jadpo_db::load_files(root.to_path_buf(), &tree(root, base));
+    let built = jadpo_check::added_lines::base_identities(&loaded.db, loaded.project);
+    cache.lock().ok()?.insert(at, built.clone());
+    Some(built)
 }
 
 /// The text of each of `paths` at `base`, through one `git cat-file

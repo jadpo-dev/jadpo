@@ -40,6 +40,9 @@ pub enum Session {
     Dev(Box<crate::dev::DevArgs>),
     /// `jadpo config set`, which asks for the value at a prompt.
     ConfigSet(Box<crate::config::SetArgs>),
+    /// `jadpo config push`, which asks for each value a Worker lacks at a
+    /// prompt, then stores them on Cloudflare.
+    ConfigPush(Box<crate::config_push::PushArgs>),
     /// `jadpo package new`, which asks who publishes the package.
     PackageNew(Box<crate::package_new::NewArgs>),
     /// `jadpo migrate new` without a purpose, which asks for one.
@@ -51,6 +54,13 @@ pub enum Session {
     /// `jadpo traces`, `metrics` or `logs` with `--follow`, until it is
     /// stopped.
     Follow(Box<crate::telemetry::FollowArgs>),
+    /// `jadpo watch`, until it has what it waits for or is stopped.
+    WatchCode(Box<crate::watching::WatchCodeArgs>),
+    /// `jadpo services logs --follow`, until the service stops or it is
+    /// stopped.
+    ServiceLogs(Box<crate::services::LogsArgs>),
+    /// `jadpo services shell`, until the shell ends.
+    ServiceShell(Box<crate::services::ShellArgs>),
 }
 
 /// Everything a command's `run` function receives.
@@ -316,6 +326,31 @@ pub(crate) fn finish(
                 session: Some(Session::ConfigSet(args)),
             };
         }
+        Reply::Session(Session::ConfigPush(mut args)) => {
+            if json {
+                // Its prompts have no JSON form: `--dry-run --json` does
+                // the reading.
+                let refusal = Diagnostic::new(
+                    &rule::CLI_CONFIG_ARGUMENTS,
+                    "`jadpo config push` can't write JSON while it asks for values",
+                )
+                .reason("The values are typed at a prompt, and nothing about them may be printed, so there is no document to write.")
+                .next("Leave out `--json`; `jadpo config push --dry-run --json` lists how each setting stands");
+                return Output {
+                    stdout: document(name, None, &[refusal], &(), asked),
+                    stderr: String::new(),
+                    code: 2,
+                    session: None,
+                };
+            }
+            args.choice = choice;
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::ConfigPush(args)),
+            };
+        }
         Reply::Session(Session::PackageNew(mut args)) => {
             // A prompt has no JSON form: JSON goes where there is no one to ask.
             if json {
@@ -365,6 +400,54 @@ pub(crate) fn finish(
                 stderr: String::new(),
                 code: 0,
                 session: Some(Session::Follow(args)),
+            };
+        }
+        Reply::Session(Session::ServiceLogs(mut args)) => {
+            args.json = json;
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::ServiceLogs(args)),
+            };
+        }
+        Reply::Session(Session::ServiceShell(args)) => {
+            // A shell has no JSON form.
+            if json {
+                return finish(
+                    name,
+                    Reply::failed(
+                        Diagnostic::new(
+                            &jadpo_diag::rule::CLI_SERVICES_ARGUMENTS,
+                            "`jadpo services shell` opens a terminal, which has no `--json`",
+                        )
+                        .reason("A shell inside a service is typed into, and `--json` gives one document an agent reads.")
+                        .next_for(
+                            "Run `jadpo services shell` without `--json`, or `jadpo services logs --json` to read what it wrote",
+                            jadpo_diag::Decider::Agent,
+                        ),
+                    ),
+                    env,
+                    json,
+                    choice,
+                    asked,
+                );
+            }
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::ServiceShell(args)),
+            };
+        }
+        Reply::Session(Session::WatchCode(mut args)) => {
+            args.json = json;
+            args.choice = choice;
+            return Output {
+                stdout: String::new(),
+                stderr: String::new(),
+                code: 0,
+                session: Some(Session::WatchCode(args)),
             };
         }
         Reply::Session(Session::Preview(mut args)) => {
@@ -557,6 +640,8 @@ pub fn spinner(args: &[String], env: &Environment) -> jadpo_term::Spinner {
         (Some("migrate"), Some("apply")) => "Applying migrations",
         // Against a deployment it waits for the app's tick (chunk 6.2d).
         (Some("schedules"), Some("run")) => "Running the schedule",
+        // Each record sent says how far it has got (chunk C4b).
+        (Some("search"), Some("reindex")) => "Rebuilding the index",
         // A schedule's run retried waits for the app's tick (chunk 6.12).
         (Some("deliveries"), Some("retry" | "resolve")) => "Acting on it",
         _ => "",
@@ -738,7 +823,8 @@ fn parse(args: &[String]) -> Result<Parsed, Box<Diagnostic>> {
                 if let (Some(command), Some((_, first))) = (
                     command,
                     parsed.values.iter().find(|(given, _)| *given == flag.name),
-                ) {
+                ) && !REPEATABLE.contains(&(command.name, flag.name))
+                {
                     return Err(Box::new(repeated_value(command, flag, first, &value)));
                 }
                 parsed.values.push((flag.name, value));
@@ -991,6 +1077,10 @@ fn not_built_flag(planned: &table::Planned) -> Diagnostic {
         planned.name, planned.command
     ))
 }
+
+/// The flags that take a value and may be given again, each by its
+/// command: every value counts ([`Call::all`]).
+const REPEATABLE: &[(&str, &str)] = &[("config", "--reset"), ("config", "--set")];
 
 /// A flag that takes one value, given more than once: which one was meant
 /// can't be known, so neither is guessed.

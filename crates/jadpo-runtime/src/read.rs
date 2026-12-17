@@ -117,6 +117,10 @@ pub(crate) async fn read_as(
     site: u32,
     gives: PageCursor,
 ) -> Result<Found, Interrupt> {
+    // A search whose words an engine keeps (area 16; chunk C4).
+    if let Some(engine) = &plan.engine {
+        return engine_read(ctx, plan, engine, json, args, site, gives).await;
+    }
     let now = ctx.now();
     let loaded = RefCell::new(Vec::new());
     let started = ctx.started();
@@ -153,7 +157,14 @@ pub(crate) async fn read_as(
         }
     }
     let result = {
-        let transaction = match ctx.read_transaction(&plan.store).await {
+        // A statement that changes what it reads (chunk F3) runs in the
+        // action's transaction as a write.
+        let transaction = if plan.writes {
+            ctx.transaction(&plan.store).await
+        } else {
+            ctx.read_transaction(&plan.store).await
+        };
+        let transaction = match transaction {
             Ok(transaction) => transaction,
             Err(error) => return Err(refused(ctx, error, site)),
         };
@@ -246,6 +257,179 @@ pub(crate) fn too_many(found: usize, most: u64) -> bool {
 pub(crate) fn too_many_records(ctx: &mut Ctx<'_>, plan: &ReadPlan, site: u32) -> Interrupt {
     let most = plan.every.unwrap_or(jadpo_std::read::EVERY_MOST);
     Interrupt::Fault(ctx.fault(FaultKind::TooManyRecords { most }, site))
+}
+
+/// A search of records whose words an engine keeps (area 16, "An engine
+/// instead of PostgreSQL"; chunk C4): the engine is asked for ids, best
+/// first, from where the page's cursor says; the plan's statement reads
+/// those records by `id`, under its policy and lifecycle; and the engine is
+/// asked for more while what policy let through leaves the page short and
+/// the engine has more, up to [`jadpo_std::search::MOST_HITS`]. A page's
+/// cursor is how many of the engine's best it has passed over, so a record
+/// the caller can't read never moves one they can.
+async fn engine_read(
+    ctx: &mut Ctx<'_>,
+    plan: &ReadPlan,
+    engine: &jadpo_std::search::EngineRead,
+    json: JsonCodecs<'_>,
+    args: &[Value],
+    site: u32,
+    gives: PageCursor,
+) -> Result<Found, Interrupt> {
+    use jadpo_std::search::{ASK_AT_LEAST, MOST_HITS};
+    let size_of = |ctx: &mut Ctx<'_>, size: &Size| match size {
+        Size::Fixed(n) => Ok(i64::try_from(*n).unwrap_or(i64::MAX)),
+        Size::From(source) => match value_at(source, args) {
+            Some(Value::Int(n)) => Ok(n),
+            _ => Err(defect(ctx, "a page size that isn't a whole number", site)),
+        },
+    };
+    let (want, mut offset) = match (&plan.page, plan.cardinality) {
+        (Some(page), _) => {
+            let want = size_of(ctx, &page.size)?;
+            let offset = match value_at(&page.after, args) {
+                Some(Value::None) | None => 0,
+                Some(Value::Text(text)) => {
+                    match cursor::decode(&text, page.tag, &[(0, SqlType::Int8)]) {
+                        Some(values) => match values.first() {
+                            Some(SqlValue::Int8(n)) if *n >= 0 => *n,
+                            _ => {
+                                return Err(Interrupt::Failed(ctx.fail(invalid_cursor(), site)));
+                            }
+                        },
+                        None => return Err(Interrupt::Failed(ctx.fail(invalid_cursor(), site))),
+                    }
+                }
+                Some(_) => return Err(defect(ctx, "a page cursor that isn't text", site)),
+            };
+            (want, offset)
+        }
+        (None, Cardinality::List) => match &engine.limit {
+            Some(size) => (size_of(ctx, size)?, 0),
+            None => (MOST_HITS, 0),
+        },
+        (None, _) => (1, 0),
+    };
+    // A page asks for one more, to know whether another follows.
+    let wanted = if plan.page.is_some() { want + 1 } else { want };
+    let now = ctx.now();
+    let started = ctx.started();
+    // Each record found, with its place among the engine's answers.
+    let mut found: Vec<(i64, Value)> = Vec::new();
+    while i64::try_from(found.len()).unwrap_or(i64::MAX) < wanted && offset < MOST_HITS {
+        let need = wanted - i64::try_from(found.len()).unwrap_or(0);
+        let ask = need.max(ASK_AT_LEAST).min(MOST_HITS - offset);
+        let ids = match crate::search::ask(ctx, engine, args, (ask, offset), site).await {
+            Ok(ids) => ids,
+            Err(crate::search::Unasked::Failed(failure)) => {
+                return Err(Interrupt::Failed(ctx.fail(*failure, site)));
+            }
+            Err(crate::search::Unasked::Fault(kind)) => {
+                return Err(Interrupt::Fault(ctx.fault(kind, site)));
+            }
+        };
+        let asked = ids.len();
+        if asked == 0 {
+            break;
+        }
+        let loaded = RefCell::new(Vec::new());
+        let env = Env {
+            args,
+            json,
+            ring: started.field_ring(),
+            now,
+            size: 0,
+            cursor: Vec::new(),
+            keys: None,
+            kept: Some(SqlValue::Array(
+                SqlType::Uuid,
+                ids.iter().map(|id| SqlValue::Uuid(*id)).collect(),
+            )),
+            callers: callers(ctx),
+            unpoliced: ctx.unpoliced(),
+            fetch: Cell::new(0),
+            loaded: Some(&loaded),
+            accessed: Rc::default(),
+        };
+        let result = {
+            let transaction = match ctx.read_transaction(&plan.store).await {
+                Ok(transaction) => transaction,
+                Err(error) => return Err(refused(ctx, error, site)),
+            };
+            run_read(transaction, plan, &env).await
+        };
+        crate::logging::read(ctx, env.accessed.take());
+        for (versions, loaded_ids) in loaded.take() {
+            ctx.loaded(&plan.store, &versions, loaded_ids);
+        }
+        let (rows, values, _) = match result {
+            Ok(read) => read,
+            Err(Problem::Store(error)) => return Err(refused(ctx, error, site)),
+            Err(Problem::Defect(what)) => return Err(defect(ctx, &what, site)),
+            Err(Problem::Refused) => {
+                return Err(Interrupt::Failed(ctx.fail(not_permitted(), site)));
+            }
+        };
+        let mut placed: Vec<(i64, Value)> = rows
+            .iter()
+            .zip(values)
+            .filter_map(|(row, value)| {
+                let SqlValue::Uuid(id) = row.get(engine.id_column as usize)? else {
+                    return None;
+                };
+                let at = ids.iter().position(|found| found == id)?;
+                Some((offset + i64::try_from(at).ok()?, value))
+            })
+            .collect();
+        placed.sort_by_key(|(at, _)| *at);
+        found.extend(placed);
+        offset += i64::try_from(asked).unwrap_or(0);
+        if i64::try_from(asked).unwrap_or(0) < ask {
+            break;
+        }
+    }
+    let size = usize::try_from(want).unwrap_or(0);
+    Ok(match plan.cardinality {
+        Cardinality::Page => {
+            let more = found.len() > size;
+            found.truncate(size);
+            let next = match (&plan.page, more || gives == PageCursor::Last, found.last()) {
+                (Some(page), true, Some((at, _))) => {
+                    match cursor::encode(page.tag, &[SqlValue::Int8(at + 1)]) {
+                        Some(text) => Value::text(&text),
+                        None => return Err(defect(ctx, "a page cursor it couldn't write", site)),
+                    }
+                }
+                _ => Value::None,
+            };
+            Found::Value(Value::record(
+                PAGE,
+                vec![
+                    (
+                        Rc::from("items"),
+                        Value::list(found.into_iter().map(|(_, value)| value).collect()),
+                    ),
+                    (Rc::from("next"), next),
+                ],
+            ))
+        }
+        Cardinality::List => {
+            found.truncate(size);
+            Found::Value(Value::list(
+                found.into_iter().map(|(_, value)| value).collect(),
+            ))
+        }
+        Cardinality::One => match found.into_iter().next() {
+            Some((_, value)) => Found::Value(value),
+            None => Found::Missing(false),
+        },
+        Cardinality::Optional => Found::Value(
+            found
+                .into_iter()
+                .next()
+                .map_or(Value::None, |(_, value)| value),
+        ),
+    })
 }
 
 /// A read that isn't part of the running action's transaction: one
@@ -492,6 +676,38 @@ enum Problem {
     Refused,
 }
 
+/// Which of `params`, from 0, hold an enum's variant: a variant the plan
+/// wrote, one laid out by the name its column stores, or an argument that
+/// is one, or a list of them.
+pub(crate) fn variants(params: &[jadpo_std::read::Param], args: &[Value]) -> Vec<u32> {
+    params
+        .iter()
+        .enumerate()
+        .filter(|(_, param)| match &param.source {
+            Source::StoredVariant(_)
+            | Source::Laid {
+                laying: Laying::Variant(_),
+                ..
+            } => true,
+            source @ Source::Arg { .. } => {
+                value_at(source, args).is_some_and(|value| is_variant(&value))
+            }
+            _ => false,
+        })
+        .map(|(at, _)| at as u32)
+        .collect()
+}
+
+/// Whether `value` is a variant of an enum without data, or a list or a
+/// set of them.
+pub(crate) fn is_variant(value: &Value) -> bool {
+    match value {
+        Value::Variant(variant) => variant.fields.is_empty(),
+        Value::List(items) | Value::Set(items) => !items.is_empty() && items.iter().all(is_variant),
+        _ => false,
+    }
+}
+
 /// One parameter's value.
 fn bind(param: &jadpo_std::read::Param, env: &Env<'_>) -> Result<SqlValue, Problem> {
     Ok(match &param.source {
@@ -514,12 +730,17 @@ fn bind(param: &jadpo_std::read::Param, env: &Env<'_>) -> Result<SqlValue, Probl
         Source::Caller(part) => caller_of(&env.callers, *part),
         // A literal or an enum value, as the storage codec bound it when
         // the plan was made (chunk 5.5w3b).
-        Source::Stored(value) => value.clone(),
+        Source::Stored(value) | Source::StoredVariant(value) => value.clone(),
         Source::Fetch => SqlValue::Int8(env.fetch.get()),
         Source::Kept => env
             .kept
             .clone()
             .ok_or_else(|| Problem::Defect("totals without the records they count".into()))?,
+        // The ids an engine found, best first (area 16; chunk C4).
+        Source::SearchIds => env
+            .kept
+            .clone()
+            .ok_or_else(|| Problem::Defect("a search without the ids its engine found".into()))?,
         // A side of a box filter's envelopes (area 20, chunk 5.5u5).
         Source::Envelope { index, path, part } => {
             let bounds = value_at(
@@ -955,10 +1176,24 @@ async fn run(
         (Some(unpoliced), true) => unpoliced,
         _ => &select.sql,
     };
-    transaction
-        .query(sql, &params)
-        .await
-        .map_err(Problem::Store)
+    // A development timeline shows an enum's variant as it is (chunk E2).
+    if transaction.watched() {
+        let at = variants(&select.params, env.args);
+        if !at.is_empty() {
+            transaction.variants(&at);
+        }
+    }
+    // Rows an action may write after: a store with no snapshot reads
+    // their versions now (area 5, "Actions on D1").
+    match (&select.versions, env.loaded) {
+        (Some(versions), Some(_)) => {
+            transaction
+                .query_loading(sql, &params, &versions.table, versions.id)
+                .await
+        }
+        _ => transaction.query(sql, &params).await,
+    }
+    .map_err(Problem::Store)
 }
 
 /// The records `rows` of `select` become, with their includes: one more

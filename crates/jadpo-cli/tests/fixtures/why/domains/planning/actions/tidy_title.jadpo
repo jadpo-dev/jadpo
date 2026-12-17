@@ -1,0 +1,16 @@
+use planning/entities { Todo }
+use planning/types { TodoView }
+use planning/failures { TodoNotFound }
+
+/// Tidies a todo's title: its owner may, and so may support staff.
+action tidy_title(todo_id: Todo.id) fails TodoNotFound -> TodoView {
+    var todo: Todo = attempt Todo.update(todo_id) {
+        set: {
+            title: "Tidied"
+        }
+    }
+    return TodoView {
+        id: todo.id
+        title: todo.title
+    }
+}

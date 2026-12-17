@@ -221,7 +221,7 @@ fn answer(
 }
 
 /// Every span, metric or log record in what was sent on `path`.
-fn parts(received: &[Received], path: &str) -> Vec<Value> {
+pub(crate) fn parts(received: &[Received], path: &str) -> Vec<Value> {
     received
         .iter()
         .filter(|one| one.path == path)
@@ -229,7 +229,7 @@ fn parts(received: &[Received], path: &str) -> Vec<Value> {
         .collect()
 }
 
-fn spans(payloads: &[Value]) -> Vec<Value> {
+pub(crate) fn spans(payloads: &[Value]) -> Vec<Value> {
     payloads
         .iter()
         .flat_map(|payload| {
@@ -248,7 +248,7 @@ fn spans(payloads: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn metrics(payloads: &[Value]) -> Vec<Value> {
+pub(crate) fn metrics(payloads: &[Value]) -> Vec<Value> {
     payloads
         .iter()
         .flat_map(|payload| {
@@ -267,7 +267,7 @@ fn metrics(payloads: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn records(payloads: &[Value]) -> Vec<Value> {
+pub(crate) fn records(payloads: &[Value]) -> Vec<Value> {
     payloads
         .iter()
         .flat_map(|payload| {
@@ -287,7 +287,7 @@ fn records(payloads: &[Value]) -> Vec<Value> {
 }
 
 /// An attribute's value in an OTLP attribute list.
-fn attribute<'a>(list: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn attribute<'a>(list: &'a Value, key: &str) -> Option<&'a Value> {
     list.as_array()?
         .iter()
         .find(|attribute| attribute["key"] == key)
@@ -412,6 +412,37 @@ pub(crate) fn reaches_the_collector(
         assert!(
             metrics.iter().any(|metric| metric["name"] == name),
             "{name} wasn't sent"
+        );
+    }
+    // Each request's duration is measured by the path it took, as its
+    // root span names it, so each way through the code, a flag's value's
+    // among them, has its own series (area 16, "Path IDs"; chunk E1c).
+    let durations: Vec<&Value> = metrics
+        .iter()
+        .filter(|metric| metric["name"] == "http.server.request.duration")
+        .flat_map(|metric| {
+            metric["histogram"]["dataPoints"]
+                .as_array()
+                .map(|points| points.iter().collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
+        .collect();
+    for root in &roots {
+        let status = attribute(&root["attributes"], "http.response.status_code");
+        let key = attribute(&root["attributes"], "jadpo.path_key").expect("the root's path key");
+        let measured = durations
+            .iter()
+            .find(|point| attribute(&point["attributes"], "http.response.status_code") == status)
+            .expect("the request's duration");
+        assert_eq!(
+            attribute(&measured["attributes"], "jadpo.path_key"),
+            Some(key),
+            "{measured}"
+        );
+        assert_eq!(
+            attribute(&measured["attributes"], "jadpo.path"),
+            attribute(&root["attributes"], "jadpo.path"),
+            "{measured}"
         );
     }
     let counted = metrics
@@ -639,6 +670,36 @@ fn jadpo_dev_sends_spans_metrics_and_logs_and_keeps_them() {
     let metrics = jadpo(&["metrics", "--action", "greet"]);
     assert!(metrics.contains("greeting.greetings"), "{metrics}");
     assert!(metrics.contains("warm=true"), "{metrics}");
+    // A request's duration is shown by its path.
+    assert!(metrics.contains("POST /greeting 200 path "), "{metrics}");
+    // The refusal's path chooses its metrics alone (chunk E1c).
+    let kept =
+        std::fs::read_to_string(dir.path().join("build/dev/telemetry/traces.jsonl")).expect("kept");
+    let refusal_key = kept
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .flat_map(|payload| spans(&[payload]))
+        .find(|span| {
+            span["kind"] == 2
+                && attribute(&span["attributes"], "jadpo.failure")
+                    == Some(&serde_json::json!({ "stringValue": "nobody_to_greet" }))
+        })
+        .and_then(|span| attribute(&span["attributes"], "jadpo.path_key").cloned())
+        .and_then(|key| key["stringValue"].as_str().map(str::to_string))
+        .expect("the refusal's path key");
+    let chosen = jadpo(&["metrics", "--path", &refusal_key, "--json"]);
+    let chosen: Value = serde_json::from_str(&chosen).expect("JSON");
+    let series = chosen["data"]["metrics"].as_array().expect("metrics");
+    assert!(!series.is_empty(), "{chosen}");
+    assert!(
+        series
+            .iter()
+            .filter(|one| one["name"] == "http.server.request.duration")
+            .all(|one| one.to_string().contains("nobody_to_greet")),
+        "{chosen}"
+    );
+    let shown = jadpo(&["metrics", "--path", &refusal_key]);
+    assert!(shown.contains("1 request"), "{shown}");
     let logs = jadpo(&["logs", "--failure", "nobody_to_greet"]);
     assert!(logs.contains("failure.rejected"), "{logs}");
     assert!(logs.contains("code=nobody_to_greet"), "{logs}");
@@ -748,17 +809,19 @@ fn a_personal_field_given_as_a_label_is_refused() {
     assert!(rules.contains(&"telemetry.personal_data"), "{rules:?}");
 }
 
-/// `trusted_callers:` lists services by their subject (chunk O2): an app
-/// whose services can't sign in has none to trust, and a list of anything
-/// but text is refused, each where it is written.
+/// `trusted_apps:` lists services by their subject (chunk O2) and
+/// connections by their name (chunks O8 and O9): in an app whose services
+/// can't sign in, a name no connection has names nothing, a list of
+/// anything but text is refused, and the list's old name, `trusted_callers:`,
+/// is refused with the edit to the new one, each where it is written.
 #[test]
-fn trusted_callers_name_services_that_sign_in() {
-    let titles = |trusted: &str| {
+fn trusted_apps_name_services_that_sign_in_or_connections() {
+    let refused = |key: &str, trusted: &str| {
         let dir = tempdir::Dir::new("telemetry-trusted");
         project_at(
             dir.path(),
             &format!(
-                "application {{\n    telemetry: {{\n        endpoint: config.collector\n        trusted_callers: {trusted}\n    }}\n}}\n"
+                "application {{\n    telemetry: {{\n        endpoint: config.collector\n        {key}: {trusted}\n    }}\n}}\n"
             ),
         );
         let env = Environment::empty().with_cwd(dir.path());
@@ -770,15 +833,39 @@ fn trusted_callers_name_services_that_sign_in() {
             .expect("diagnostics")
             .iter()
             .filter(|diagnostic| diagnostic["rule"] == "telemetry.settings_invalid")
-            .filter_map(|diagnostic| diagnostic["message"].as_str().map(str::to_string))
+            .map(|diagnostic| {
+                (
+                    diagnostic["message"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    diagnostic["next"]["edits"][0]["replacement"]
+                        .as_str()
+                        .map(str::to_string),
+                )
+            })
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        titles("[\"orders\"]"),
-        ["`trusted_callers:` names services, but no service signs in"]
+        refused("trusted_apps", "[\"orders\"]"),
+        [(
+            "`trusted_apps:` names `orders`, but no service signs in and no connection is called that"
+                .to_string(),
+            None
+        )]
     );
     assert_eq!(
-        titles("[orders, 3]"),
-        ["`telemetry:`'s `trusted_callers:` must list services by their subject"]
+        refused("trusted_apps", "[orders, 3]"),
+        [(
+            "`telemetry:`'s `trusted_apps:` must list services and connections by name".to_string(),
+            None
+        )]
+    );
+    assert_eq!(
+        refused("trusted_callers", "[\"orders\"]"),
+        [(
+            "`trusted_callers:` is now `trusted_apps:`".to_string(),
+            Some("trusted_apps".to_string())
+        )]
     );
 }

@@ -537,7 +537,10 @@ pub fn events_settings(db: &dyn Db, project: Project) -> Arc<EventsRead> {
                     .value()
                     .map(|value| tree::written(value.syntax()))
                     .unwrap_or_default();
-                if connections.kind(&written) == Some(crate::data::ConnectionKind::Postgres) {
+                if connections
+                    .kind(&written)
+                    .is_some_and(crate::data::ConnectionKind::is_database)
+                {
                     out.store = Some(written);
                     continue;
                 }
@@ -871,7 +874,12 @@ impl Reader<'_> {
             let identity = crate::identity::identity(self.db, self.project);
             let passkeys = jadpo_std::http::passkey_event(name);
             let privacy = jadpo_std::http::privacy_event(name);
-            let published = if privacy {
+            let grant = jadpo_std::http::grant_event(name);
+            let published = if grant {
+                !crate::grants::grants(self.db, self.project)
+                    .connections
+                    .is_empty()
+            } else if privacy {
                 crate::privacy::privacy(self.db, self.project).takes_requests()
             } else if passkeys {
                 identity.passkey.is_some()
@@ -879,7 +887,17 @@ impl Reader<'_> {
                 identity.magic_link.is_some()
             };
             if !published {
-                let (label, way, declare) = if privacy {
+                let (label, way, declare) = if grant {
+                    (
+                        "no grant connection",
+                        "as a call finds an owner's grant its provider no longer honours"
+                            .to_string(),
+                        (
+                            "credential:` is an `OAuthGrant",
+                            "a connection whose `credential:` is `OAuthGrant { ... }`",
+                        ),
+                    )
+                } else if privacy {
                     (
                         "no `privacy:`",
                         "as a person makes a data request".to_string(),
@@ -911,10 +929,17 @@ impl Reader<'_> {
                         format!("Nothing publishes `{name}`"),
                     )
                     .at(self.span(&value), label)
-                    .reason(format!(
-                        "`{name}` is published {way}, so an application whose `authentication {{ sign_in: }}` declares no `{}` never publishes it.",
-                        declare.0
-                    ))
+                    .reason(if grant {
+                        format!(
+                            "`{name}` is published {way}, so an application with no connection whose `{}` never publishes it.",
+                            declare.0
+                        )
+                    } else {
+                        format!(
+                            "`{name}` is published {way}, so an application whose `authentication {{ sign_in: }}` declares no `{}` never publishes it.",
+                            declare.0
+                        )
+                    })
                     .next(format!("Declare {}, or remove this subscriber", declare.1)),
                 );
                 return None;

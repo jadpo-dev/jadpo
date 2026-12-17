@@ -69,7 +69,7 @@ fn a_distance_and_a_circle_measure_between_points_only() {
         assert!(
             problem.starts_with("type.mismatch")
                 && problem.contains("can't be used where a `Point` is required")
-                && problem.contains("area 20, question 10"),
+                && problem.contains("(Geospatial)"),
             "{problem}"
         );
     }

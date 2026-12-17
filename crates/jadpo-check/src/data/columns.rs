@@ -101,6 +101,7 @@ pub fn column_type(table: &dyn TypeView, ty: &Ty) -> Result<String, String> {
             prim @ (Builtin::ApiToken
             | Builtin::ServiceKey
             | Builtin::WebhookSecret
+            | Builtin::ClientSecret
             | Builtin::SignInCode
             | Builtin::SignInToken),
         ) => {
@@ -137,6 +138,7 @@ pub fn column_type(table: &dyn TypeView, ty: &Ty) -> Result<String, String> {
             | Builtin::ApiToken
             | Builtin::ServiceKey
             | Builtin::WebhookSecret
+            | Builtin::ClientSecret
             | Builtin::SignInCode
             | Builtin::SignInToken
             | Builtin::PostgresUrl
@@ -540,6 +542,7 @@ fn column(position: u32, sql_type: &str, nullable: bool) -> Column {
         retired: false,
         sealed: false,
         version: false,
+        searched: false,
         allows: None,
         comment: None,
         generated: None,
@@ -570,10 +573,9 @@ pub fn system_table(system: &jadpo_std::system::SystemTable) -> Table {
         .enumerate()
         .map(|(position, c)| {
             let position = u32::try_from(position).unwrap_or(u32::MAX);
-            (
-                c.name.to_string(),
-                column(position, &c.sql_type.postgres_column(), c.nullable),
-            )
+            let mut made = column(position, &c.sql_type.postgres_column(), c.nullable);
+            made.default = c.default.map(str::to_string);
+            (c.name.to_string(), made)
         })
         .collect();
     let unique = system

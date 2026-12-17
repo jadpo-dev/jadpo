@@ -97,7 +97,7 @@ impl Reader<'_> {
             self.unsupported(
                 scope,
                 whole,
-                format!("A GiST index finds the records a `geo.` condition holds for, never those it doesn't, so the condition can't be under `{word}`: it stands on a `where:` line of its own, or joined to the others with `and` (area 20, \"Queries\")."),
+                format!("A GiST index finds the records a `geo.` condition holds for, never those it doesn't, so the condition can't be under `{word}`: it stands on a `where:` line of its own, or joined to the others with `and` (Geospatial, \"Queries\")."),
                 if *word == "or" {
                     "Write each side as a query of its own".to_string()
                 } else {
@@ -153,7 +153,7 @@ impl Reader<'_> {
         let Some(field) = self.field_named(entity, first) else {
             let reason = if self.field_named(entity, second).is_some() {
                 format!(
-                    "A GiST index on the field serves the condition when the field comes first and the value after: `{written}({}.<field>, <parameter>)` (area 20, \"Queries\").",
+                    "A GiST index on the field serves the condition when the field comes first and the value after: `{written}({}.<field>, <parameter>)` (Geospatial, \"Queries\").",
                     entity.name
                 )
             } else {
@@ -189,7 +189,7 @@ impl Reader<'_> {
                 self.unsupported(
                     scope,
                     whole,
-                    format!("`{field_written}` is a `{}`, kept in named columns rather than one `geography` column, so no GiST index holds it (area 20, \"Storage\").", field.compound.unwrap_or_default()),
+                    format!("`{field_written}` is a `{}`, kept in named columns rather than one `geography` column, so no GiST index holds it (Geospatial, \"Storage\").", field.compound.unwrap_or_default()),
                     "Test a geometry field, or keep the shape as a `Polygon`".to_string(),
                 );
                 return None;
@@ -202,7 +202,7 @@ impl Reader<'_> {
                             format!("`{field_written}` can't be used where a geometry is required"),
                         )
                         .at(Self::span(path, first), format!("a `{}`", field.ty.strip_nullable()))
-                        .reason(format!("`{written}` compares shapes, each a `Point`, a `LineString`, a `Polygon`, one of the three multi-part geometries, or a `Geometry` holding one (area 20, \"Operations\"); `{field_written}` is `{}`.", field.ty.strip_nullable()))
+                        .reason(format!("`{written}` compares shapes, each a `Point`, a `LineString`, a `Polygon`, one of the three multi-part geometries, or a `Geometry` holding one (Geospatial, \"Operations\"); `{field_written}` is `{}`.", field.ty.strip_nullable()))
                         .next("Test a geometry field"),
                     );
                 }
@@ -258,7 +258,7 @@ impl Reader<'_> {
                         first,
                         &field_ty,
                         "a `Point`",
-                        "`within` measures a distance between points only, from a point to a line or a polygon being left out (area 20, question 10)",
+                        "`within` measures a distance between points only, from a point to a line or a polygon being left out (Geospatial)",
                     );
                     return None;
                 }
@@ -268,7 +268,7 @@ impl Reader<'_> {
                         second,
                         &given,
                         "a `Point`",
-                        "`within` measures a distance between points only, from a point to a line or a polygon being left out (area 20, question 10)",
+                        "`within` measures a distance between points only, from a point to a line or a polygon being left out (Geospatial)",
                     );
                     return None;
                 }
@@ -295,7 +295,7 @@ impl Reader<'_> {
                         self.unsupported(
                             scope,
                             whole,
-                            format!("A box's sides are parallels and meridians, and a stored line's or polygon's edges are great circles, so the index the box filter searches holds points only (area 20, question 11); `{field_written}` is `{field_kind}`."),
+                            format!("A box's sides are parallels and meridians, and a stored line's or polygon's edges are great circles, so the index the box filter searches holds points only (Geospatial); `{field_written}` is `{field_kind}`."),
                             "Test a shape field with `geo.intersects` and a `Polygon`".to_string(),
                         );
                         return None;
@@ -312,7 +312,7 @@ impl Reader<'_> {
                             first,
                             &field_ty,
                             "a `Point`",
-                            "a `Circle` holds points only, a distance to a line or a polygon being left out (area 20, question 10)",
+                            "a `Circle` holds points only, a distance to a line or a polygon being left out (Geospatial)",
                         );
                         return None;
                     }
@@ -327,7 +327,7 @@ impl Reader<'_> {
                         second,
                         &given,
                         "a `Polygon`, a `MultiPolygon`, a `BoundingBox` or a `Circle`",
-                        "the area the field's records are inside (area 20, \"Queries\")",
+                        "the area the field's records are inside (Geospatial, \"Queries\")",
                     );
                     return None;
                 }
@@ -339,7 +339,7 @@ impl Reader<'_> {
                         second,
                         &given,
                         "a geometry",
-                        "a `Point`, a `LineString`, a `Polygon`, one of the three multi-part geometries, or a `Geometry` holding one (area 20, \"Operations\")",
+                        "a `Point`, a `LineString`, a `Polygon`, one of the three multi-part geometries, or a `Geometry` holding one (Geospatial, \"Operations\")",
                     );
                     return None;
                 };
@@ -374,7 +374,7 @@ impl Reader<'_> {
         let negative = |message: String, label: String, why: String| {
             Diagnostic::new(&rule::TYPE_ARGUMENT_NEGATIVE, message)
                 .at(Self::span(scope.path, reach), label)
-                .reason(format!("`geo.within`'s `distance` is how far apart the two points may be (area 20, \"Operations\"), so it is never negative, which is proved while compiling: a literal isn't below `0` and a value's type has a `min` of at least `0`; {why}"))
+                .reason(format!("`geo.within`'s `distance` is how far apart the two points may be (Geospatial, \"Operations\"), so it is never negative, which is proved while compiling: a literal isn't below `0` and a value's type has a `min` of at least `0`; {why}"))
                 .next("Pass a length whose type has `min: 0metre`, or a length written out")
         };
         match &value {
@@ -451,7 +451,7 @@ impl Reader<'_> {
                     "`geo.distance` is the only order a query can have".to_string(),
                 )
                 .at(other, "another order beside `geo.distance`")
-                .reason("Records nearest first are sorted by their distance alone, with `id` breaking ties, as `geo.distance` works it out (area 20, \"Queries\").")
+                .reason("Records nearest first are sorted by their distance alone, with `id` breaking ties, as `geo.distance` works it out (Geospatial, \"Queries\").")
                 .next("Remove the other order"),
             );
             return None;
@@ -463,7 +463,7 @@ impl Reader<'_> {
                     "A page can't be ordered by `geo.distance`".to_string(),
                 )
                 .at(entry_span, "a page by distance")
-                .reason("A page continues after a cursor of its order's values, and a distance is worked out, not stored, so no cursor can hold it; nearest first is one list with `limit:` (area 20, question 4).")
+                .reason("A page continues after a cursor of its order's values, and a distance is worked out, not stored, so no cursor can hold it; nearest first is one list with `limit:` (Geospatial).")
                 .next("Return a `List` with `limit:`, or page by a field"),
             );
             return None;
@@ -475,7 +475,7 @@ impl Reader<'_> {
                     "`geo.distance` sorts nearest first only".to_string(),
                 )
                 .at(entry_span, "not `asc`")
-                .reason("Records are sorted by distance only inside the radius a `geo.within(..., distance:)` line gives, which bounds what is read nearest first; farthest first has nothing to bound it (area 20, question 4).")
+                .reason("Records are sorted by distance only inside the radius a `geo.within(..., distance:)` line gives, which bounds what is read nearest first; farthest first has nothing to bound it (Geospatial).")
                 .next("Write `asc`"),
             );
             return None;
@@ -524,7 +524,7 @@ impl Reader<'_> {
             usage(
                 self,
                 format!(
-                    "`geo.distance` measures between points only (area 20, question 10), and `{}.{}` is `{}`.",
+                    "`geo.distance` measures between points only (Geospatial), and `{}.{}` is `{}`.",
                     entity.name,
                     field.name,
                     field.ty.strip_nullable()
@@ -546,7 +546,7 @@ impl Reader<'_> {
             usage(
                 self,
                 format!(
-                    "`geo.distance` measures between points only (area 20, question 10), and `{}` is `{given}`.",
+                    "`geo.distance` measures between points only (Geospatial), and `{}` is `{given}`.",
                     shown(second.syntax())
                 ),
             );
@@ -575,7 +575,7 @@ impl Reader<'_> {
                 )
                 .at(entry_span, "no radius")
                 .reason(format!(
-                    "Records are sorted by distance only inside a radius, `where: geo.within({}.{}, {shown_point}, distance: <length>)`, which the index searches; PostGIS's own nearest-first search measures on a sphere, so its order would disagree with `geo.distance` (area 20, question 4).",
+                    "Records are sorted by distance only inside a radius, `where: geo.within({}.{}, {shown_point}, distance: <length>)`, which the index searches; PostGIS's own nearest-first search measures on a sphere, so its order would disagree with `geo.distance` (Geospatial).",
                     entity.name, field.name
                 ))
                 .next(format!(

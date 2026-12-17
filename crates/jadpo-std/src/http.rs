@@ -233,9 +233,20 @@ pub enum Run {
     /// "Providers"; chunk A7b): the provider by its place in
     /// [`ProvidersPlan::providers`], which the runtime answers itself.
     Provider(u32, ProviderStep),
+    /// One of the three routes each connection whose credential is an
+    /// OAuth grant generates (area 11, "Connecting"; chunk K12): the
+    /// connection by its place in [`GrantsPlan::connections`], which the
+    /// runtime answers itself.
+    Grant(u32, GrantStep),
     /// One of the routes `privacy:` generates (area 15, "Data requests"),
     /// which the runtime answers itself.
     Privacy(PrivacyStep),
+    /// `POST /email/unsubscribe` (area 16, "Bulk mail"; chunk L2e): a bulk
+    /// email's one-click unsubscribe, which the runtime answers itself,
+    /// keeping the address its token names in `store`'s
+    /// `jadpo_unsubscribes`; the token is checked against the
+    /// `SigningKey` setting numbered `key`.
+    Unsubscribe { store: String, key: Option<u32> },
     /// `GET <prefix>/openapi.json` (area 7, "OpenAPI"): the API's own
     /// OpenAPI document, its text as `jadpo check` writes it, which the
     /// runtime answers with as it is.
@@ -255,7 +266,52 @@ pub enum Run {
         numbers: Vec<u32>,
         member: Option<crate::flags::TenantMember>,
     },
+    /// One of the routes `oauth_provider:` generates (area 8, "Acting as
+    /// an OAuth provider"), which the runtime answers itself.
+    OAuth(crate::oauth::OAuthStep),
+    /// `POST <prefix>/mcp`, an API's MCP endpoint (area 7, "Actions as
+    /// tools for agents"), by its number in [`RouteTable::mcp`].
+    Mcp(u32),
+    /// `GET /.well-known/oauth-protected-resource<prefix>/mcp`, the
+    /// endpoint's protected-resource metadata (RFC 9728), by its number in
+    /// [`RouteTable::mcp`].
+    McpMetadata(u32),
 }
+
+/// An API's MCP server (area 7, "Actions as tools for agents"): what its
+/// endpoint answers, and the tools it serves.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct McpPlan {
+    /// The API, by its number in [`RouteTable::apis`].
+    pub api: u32,
+    /// The endpoint's path: the API's prefix's segments, then `mcp`.
+    pub endpoint: Vec<String>,
+    /// What `serverInfo` names: the project's name.
+    pub name: String,
+    /// The `tools` declaration's doc comment, sent as `instructions`.
+    pub instructions: Option<String>,
+    /// Each tool, in declaration order.
+    pub tools: Vec<ToolPlan>,
+    /// The `tools` array `tools/list` answers with, as JSON, worked out
+    /// when compiling.
+    pub listed: String,
+}
+
+/// One tool: its name, and the hidden route that runs its action as a
+/// route would, by its number in [`RouteTable::routes`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ToolPlan {
+    pub name: String,
+    pub route: u32,
+}
+
+/// The last segment of an API's MCP endpoint (area 7, "Actions as tools
+/// for agents").
+pub const MCP_PATH: &str = "mcp";
+
+/// Where an MCP endpoint's protected-resource metadata is, before the
+/// endpoint's own path (RFC 9728 §3.1).
+pub const PROTECTED_RESOURCE_PATH: [&str; 2] = [".well-known", "oauth-protected-resource"];
 
 /// The last segment of each API's generated `GET <prefix>/flags`.
 pub const FLAGS_PATH: &str = "flags";
@@ -961,7 +1017,11 @@ pub const SIGN_IN_CODES_DISABLED: &str = "SignInCodesDisabled";
 /// passkey's, never its credential ID or key.
 pub const PASSKEY_ADDED: &str = "PasskeyAdded";
 pub const PASSKEY_REMOVED: &str = "PasskeyRemoved";
-pub const SIGN_IN_EVENTS: [&str; 10] = [
+/// A grant its provider no longer honours was ended (area 11, "Calling
+/// with a grant"; chunk K12b): its connection's name and its owner's `id`,
+/// never a token.
+pub const GRANT_REVOKED: &str = "GrantRevoked";
+pub const SIGN_IN_EVENTS: [&str; 11] = [
     SIGNED_IN,
     SIGN_IN_REFUSED,
     SIGN_IN_CODES_DISABLED,
@@ -972,6 +1032,7 @@ pub const SIGN_IN_EVENTS: [&str; 10] = [
     PRIVACY_EXPORT_READY,
     PRIVACY_ERASURE_COMPLETED,
     PRIVACY_REQUEST_OVERDUE,
+    GRANT_REVOKED,
 ];
 
 /// The identity key the outbox keeps the built-in sign-in event `name`
@@ -988,6 +1049,7 @@ pub fn sign_in_event_key(name: &str) -> Option<&'static str> {
         PRIVACY_EXPORT_READY => Some("jadpo.PrivacyExportReady"),
         PRIVACY_ERASURE_COMPLETED => Some("jadpo.PrivacyErasureCompleted"),
         PRIVACY_REQUEST_OVERDUE => Some("jadpo.PrivacyRequestOverdue"),
+        GRANT_REVOKED => Some("jadpo.GrantRevoked"),
         _ => None,
     }
 }
@@ -996,6 +1058,12 @@ pub fn sign_in_event_key(name: &str) -> Option<&'static str> {
 /// `passkey:` publishes, rather than one every way in publishes.
 pub fn passkey_event(name: &str) -> bool {
     matches!(name, PASSKEY_ADDED | PASSKEY_REMOVED)
+}
+
+/// Whether the built-in event `name` is a grant's own, which only a
+/// connection whose credential is an OAuth grant publishes.
+pub fn grant_event(name: &str) -> bool {
+    name == GRANT_REVOKED
 }
 
 /// Whether the built-in event `name` is a data request's own, which only
@@ -1022,6 +1090,7 @@ pub fn published_by(name: &str) -> &'static str {
         PRIVACY_EXPORT_READY => "an export made for a data request",
         PRIVACY_ERASURE_COMPLETED => "an erasure every provider has confirmed",
         PRIVACY_REQUEST_OVERDUE => "a data request past its deadline",
+        GRANT_REVOKED => "a grant its provider no longer honours",
         _ => "signing in",
     }
 }
@@ -1046,10 +1115,14 @@ pub fn test_built_fields(name: &str) -> Option<&'static [&'static str]> {
         PRIVACY_EXPORT_READY => Some(&["request_id", "user_id", "download_link", "expires_at"]),
         PRIVACY_ERASURE_COMPLETED => Some(&["request_id", "user_id", "completed_at"]),
         PRIVACY_REQUEST_OVERDUE => Some(&["request_id", "user_id", "kind", "deadline"]),
+        GRANT_REVOKED => Some(&["connection", "owner_id"]),
         PRIVACY_ASK => Some(&["address", "locale"]),
         PRIVACY_CONFIRMATION => Some(&["token", "kind"]),
         PRIVACY_CANCELLATION => Some(&["token"]),
         PRIVACY_DOWNLOAD => Some(&["token"]),
+        // What a route test sends a bulk email's unsubscribe (area 16,
+        // "Bulk mail"; chunk L2e).
+        crate::email::EMAIL_UNSUBSCRIBE => Some(&["token"]),
         // What a route test sends the generated magic-link routes (area 8,
         // "In development and tests").
         MAGIC_LINK_ASK => Some(&["address", "return_to", "locale"]),
@@ -1082,6 +1155,7 @@ pub fn magic_link_input(name: &str) -> bool {
             | PRIVACY_CONFIRMATION
             | PRIVACY_CANCELLATION
             | PRIVACY_DOWNLOAD
+            | crate::email::EMAIL_UNSUBSCRIBE
     )
 }
 
@@ -1109,6 +1183,13 @@ pub const TEST_PASSKEYS: &str = "test_passkeys";
 /// "Providers"; chunk A7b), and what it says about the person.
 pub const TEST_PROVIDERS: &str = "test_providers";
 pub const TEST_ACCOUNT: &str = "TestAccount";
+
+/// The namespace an application's own consent page calls (area 8,
+/// "Acting as an OAuth provider").
+pub const OAUTH: &str = "oauth";
+
+/// The built-in name whose operations keep OAuth client applications.
+pub const OAUTH_CLIENT: &str = "OAuthClient";
 
 /// The `TestAccount` fields a test may leave out (chunk A10): the company
 /// the account belongs to and how strongly it signed in, `none` when left
@@ -1278,10 +1359,35 @@ pub enum SessionOp {
     /// provider's two routes with the local issuer as the provider, and
     /// giving the callback's `Response`.
     TestProviderSignIn,
+    /// `oauth.request(request_id)` (area 8, "Acting as an OAuth
+    /// provider"): what a client's authorization request asks, for the
+    /// app's own consent page, as an `OAuthRequest`.
+    OAuthRequest,
+    /// `oauth.approve(request_id, user)`: the request approved by the
+    /// signed-in person, giving the `OAuthRedirect` carrying its code.
+    OAuthApprove,
+    /// `oauth.deny(request_id)`: the request refused, giving the
+    /// `OAuthRedirect` carrying `error=access_denied`.
+    OAuthDeny,
+    /// `OAuthClient.register(name, redirect_uris, confidential)`: keeps a
+    /// client application, giving a `RegisteredClient` with its secret,
+    /// shown once, for a confidential one.
+    RegisterClient,
+    /// `OAuthClient.list()`: the registered clients, as `IssuedClient`s,
+    /// never a secret.
+    Clients,
+    /// `OAuthClient.revoke(client_id)`: removes a client and ends its
+    /// tokens.
+    RevokeClient,
+    /// `OAuthClient.register(name, redirect_uris, confidential, service:)`:
+    /// keeps a confidential client tied to a service record, which its
+    /// `client_credentials` tokens act as (area 8, "Client credentials"),
+    /// for a service the caller may update.
+    RegisterServiceClient,
 }
 
 impl SessionOp {
-    pub const ALL: [SessionOp; 25] = [
+    pub const ALL: [SessionOp; 32] = [
         SessionOp::Start,
         SessionOp::End,
         SessionOp::IssueToken,
@@ -1307,6 +1413,13 @@ impl SessionOp {
         SessionOp::TestPasskeySignIn,
         SessionOp::TestPasskeyConfirm,
         SessionOp::TestProviderSignIn,
+        SessionOp::OAuthRequest,
+        SessionOp::OAuthApprove,
+        SessionOp::OAuthDeny,
+        SessionOp::RegisterClient,
+        SessionOp::Clients,
+        SessionOp::RevokeClient,
+        SessionOp::RegisterServiceClient,
     ];
 
     pub fn name(self) -> &'static str {
@@ -1335,14 +1448,22 @@ impl SessionOp {
             SessionOp::TestPasskeyRegister => "register",
             SessionOp::TestPasskeySignIn | SessionOp::TestProviderSignIn => "sign_in",
             SessionOp::TestPasskeyConfirm => "confirm",
+            SessionOp::OAuthRequest => "request",
+            SessionOp::OAuthApprove => "approve",
+            SessionOp::OAuthDeny => "deny",
+            SessionOp::RegisterClient | SessionOp::RegisterServiceClient => "register",
+            SessionOp::Clients => "list",
+            SessionOp::RevokeClient => "revoke",
         }
     }
 
     /// The namespace it is called through: `sessions`, `magic_links`, or
     /// none for the service entity's.
     pub fn namespace(self) -> Option<&'static str> {
-        if self.on_service() || self.on_webhooks() {
+        if self.on_service() || self.on_webhooks() || self.on_clients() {
             None
+        } else if self.oauth() {
+            Some(OAUTH)
         } else if self.magic_link() {
             Some(MAGIC_LINKS)
         } else if self.privacy() {
@@ -1418,6 +1539,41 @@ impl SessionOp {
         )
     }
 
+    /// The operation `oauth.<name>` names (area 8, "Acting as an OAuth
+    /// provider").
+    pub fn oauth_op(name: &str) -> Option<SessionOp> {
+        SessionOp::ALL
+            .into_iter()
+            .find(|op| op.oauth() && op.name() == name)
+    }
+
+    /// Whether it is one of the consent page's `oauth` operations.
+    pub fn oauth(self) -> bool {
+        matches!(
+            self,
+            SessionOp::OAuthRequest | SessionOp::OAuthApprove | SessionOp::OAuthDeny
+        )
+    }
+
+    /// The operation `OAuthClient.<name>` names.
+    pub fn client_op(name: &str) -> Option<SessionOp> {
+        SessionOp::ALL
+            .into_iter()
+            .find(|op| op.on_clients() && op.name() == name)
+    }
+
+    /// Whether it is one of `OAuthClient`'s operations, which keep the
+    /// client applications that may ask people for access.
+    pub fn on_clients(self) -> bool {
+        matches!(
+            self,
+            SessionOp::RegisterClient
+                | SessionOp::Clients
+                | SessionOp::RevokeClient
+                | SessionOp::RegisterServiceClient
+        )
+    }
+
     /// The operation `<Service>.<name>` names on the service entity.
     pub fn key_op(name: &str) -> Option<SessionOp> {
         SessionOp::ALL
@@ -1455,7 +1611,11 @@ impl SessionOp {
     pub fn reads_only(self) -> bool {
         matches!(
             self,
-            SessionOp::Tokens | SessionOp::BrowserSessions | SessionOp::Keys | SessionOp::Webhooks
+            SessionOp::Tokens
+                | SessionOp::BrowserSessions
+                | SessionOp::Keys
+                | SessionOp::Webhooks
+                | SessionOp::Clients
         )
     }
 
@@ -1491,6 +1651,14 @@ impl SessionOp {
             SessionOp::IssueKey | SessionOp::Keys | SessionOp::RevokeKey => {
                 crate::AuthenticationMethod::ServiceKey
             }
+            // Acting as an OAuth provider gives `oauth_token`s.
+            SessionOp::OAuthRequest
+            | SessionOp::OAuthApprove
+            | SessionOp::OAuthDeny
+            | SessionOp::RegisterClient
+            | SessionOp::Clients
+            | SessionOp::RevokeClient
+            | SessionOp::RegisterServiceClient => crate::AuthenticationMethod::OauthToken,
         }
     }
 }
@@ -1664,6 +1832,225 @@ pub struct IdentityPlan {
     /// declared.
     #[serde(default)]
     pub providers: Option<ProvidersPlan>,
+    /// The connections whose credential is an OAuth grant (area 11, "OAuth
+    /// grants"; chunk K12), when any is.
+    #[serde(default)]
+    pub grants: Option<GrantsPlan>,
+    /// `oauth_provider:` (area 8, "Acting as an OAuth provider"), when
+    /// declared.
+    #[serde(default)]
+    pub oauth: Option<crate::oauth::OAuthProviderPlan>,
+}
+
+/// The routes each connection whose credential is an OAuth grant
+/// generates (area 11, "Connecting"; chunk K12), under
+/// `/connections/<name>`, which the runtime answers itself.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+pub enum GrantStep {
+    /// `POST /connections/<name>/start`: the provider's consent address
+    /// for an owner the signed-in caller may update, its `state` kept on
+    /// the server.
+    Start,
+    /// `GET /connections/<name>/callback`: where the provider sends the
+    /// person back, which keeps the grant and redirects to `return_to`.
+    Callback,
+    /// `POST /connections/<name>/disconnect`: the owner's grant deleted,
+    /// and revoked at the provider where its package says how.
+    Disconnect,
+    /// `GET /connections/<name>/status?owner=<id>`: whether an owner the
+    /// signed-in caller may read is connected, its scopes and when, never
+    /// its tokens (area 11, "Whether an owner is connected"; chunk K12c).
+    Status,
+}
+
+impl GrantStep {
+    pub const ALL: [GrantStep; 4] = [
+        GrantStep::Start,
+        GrantStep::Callback,
+        GrantStep::Disconnect,
+        GrantStep::Status,
+    ];
+
+    pub fn method(self) -> crate::HttpMethod {
+        match self {
+            GrantStep::Callback | GrantStep::Status => crate::HttpMethod::Get,
+            GrantStep::Start | GrantStep::Disconnect => crate::HttpMethod::Post,
+        }
+    }
+
+    /// Its full path's segments for the connection `name`.
+    pub fn segments(self, name: &str) -> Vec<String> {
+        let tail = match self {
+            GrantStep::Start => "start",
+            GrantStep::Callback => "callback",
+            GrantStep::Disconnect => "disconnect",
+            GrantStep::Status => "status",
+        };
+        vec![GRANTS_PATH.to_string(), name.to_string(), tail.to_string()]
+    }
+
+    /// The start, the disconnection and the status need a signed-in
+    /// caller; the callback needs none, since the `state` the start kept is
+    /// what ties it to that caller.
+    pub fn authentication(self) -> Authentication {
+        match self {
+            GrantStep::Callback => Authentication::Public,
+            GrantStep::Start | GrantStep::Disconnect | GrantStep::Status => {
+                Authentication::Required
+            }
+        }
+    }
+
+    /// The status a route plan records; the callback answers `303`
+    /// ([`GrantStep::code`]), which no route of the app's can.
+    pub fn status(self) -> crate::SuccessStatus {
+        match self {
+            GrantStep::Disconnect => crate::SuccessStatus::NoContent,
+            GrantStep::Start | GrantStep::Callback | GrantStep::Status => crate::SuccessStatus::Ok,
+        }
+    }
+
+    /// The status it answers with when it succeeds.
+    pub fn code(self) -> u16 {
+        match self {
+            GrantStep::Start | GrantStep::Status => 200,
+            GrantStep::Callback => 303,
+            GrantStep::Disconnect => 204,
+        }
+    }
+
+    /// What `jadpo routes` and the API record say it runs: `grant start`.
+    pub fn label(self) -> &'static str {
+        match self {
+            GrantStep::Start => "grant start",
+            GrantStep::Callback => "grant callback",
+            GrantStep::Disconnect => "grant disconnect",
+            GrantStep::Status => "grant status",
+        }
+    }
+}
+
+/// The first segment of every grant route: `/connections/<name>/...`.
+pub const GRANTS_PATH: &str = "connections";
+
+/// Whether `path` is a path on the application's own site, which a
+/// browser can't read as another host: one `/`, then printable ASCII with
+/// no `\`, at most [`RETURN_TO_MAX`] bytes.
+pub fn site_path(path: &str) -> bool {
+    path.len() <= RETURN_TO_MAX
+        && path.starts_with('/')
+        && !path.starts_with("//")
+        && path.bytes().all(|b| b.is_ascii_graphic() && b != b'\\')
+}
+
+/// Whether `text` is one scope-token as RFC 6749 §3.3 writes it: one or
+/// more of `%x21 / %x23-5B / %x5D-7E`, printable ASCII but for a space,
+/// `"` and `\`.
+pub fn scope_token(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| b == 0x21 || (0x23..=0x5B).contains(&b) || (0x5D..=0x7E).contains(&b))
+}
+
+/// What `POST /connections/<name>/start` and `/disconnect` take, and what
+/// the start answers with, by the names the API record and OpenAPI give
+/// them (chunk K12).
+pub const GRANT_OWNER: &str = "GrantOwner";
+pub const GRANT_ADDRESS: &str = "GrantAddress";
+
+/// What `GET /connections/<name>/status` answers with, by the name the API
+/// record and OpenAPI give it (chunk K12c): `connected`, `scopes` and
+/// `connected_at`, never a token or anything worked out from one.
+pub const GRANT_STATUS: &str = "GrantStatus";
+
+/// The codes the callback's redirect names after `?error=` (chunk K12):
+/// the owner said no at the provider; or the consent expired, was used,
+/// was started from a session that has since ended, or the provider
+/// refused the code, answered with no usable token or couldn't be reached.
+pub const GRANT_DECLINED: &str = "grant_declined";
+pub const GRANT_FAILED: &str = "grant_failed";
+
+/// The two conditions a call through a grant raises for its `attempt` to
+/// map (area 11, "Calling with a grant"; chunk K12b): the owner it names
+/// has no grant, or its grant can act no longer.
+pub const GRANT_MISSING: &str = "grant_missing";
+pub const GRANT_REVOKED_CONDITION: &str = "grant_revoked";
+
+/// `connection.disconnect(on_behalf_of: id)`, the disconnection's
+/// operation (chunk K12b): the one name a grant connection answers beside
+/// its package's operations and actions.
+pub const GRANT_DISCONNECT: &str = "disconnect";
+
+/// `on_behalf_of:`, the argument naming whose grant a call uses.
+pub const ON_BEHALF_OF: &str = "on_behalf_of";
+
+/// The connections whose credential is an OAuth grant (area 11, "OAuth
+/// grants"; chunk K12).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GrantsPlan {
+    /// The `SigningKey` setting `application { grants: { encryption_key:
+    /// } }` reads, by its number in the plan's settings once they are
+    /// numbered: what every token is sealed with.
+    pub encryption_key: Option<u32>,
+    pub connections: Vec<GrantPlan>,
+}
+
+/// One connection whose credential is an OAuth grant.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GrantPlan {
+    /// The connection's name: its routes' segment.
+    pub name: String,
+    /// Its package's name and version, `GoogleCalendar.v3`.
+    pub package: String,
+    /// The entity owning its grants, and the store `jadpo_grants` is in
+    /// beside it.
+    pub owner: String,
+    pub store: String,
+    /// The settings its client's id and secret are read from, by name.
+    pub client_id: String,
+    pub client_secret: String,
+    /// The scopes it asks for, in the order written.
+    pub scopes: Vec<String>,
+    /// The path on the app's own site the callback redirects to.
+    pub return_to: String,
+    /// The provider's addresses, from its package's `oauth:`.
+    pub authorize: String,
+    pub token: String,
+    pub revoke: Option<String>,
+    /// Whether the caller may `update` the owner's record, `$1` its `id`:
+    /// a row when it may, none when it may not or there is no such record
+    /// (area 11, "Who may connect"). `None` when the owner's entity can't
+    /// be read for a caller, so no caller may.
+    pub may_update: Option<crate::policy::Gated>,
+    /// Whether the caller may `read` the owner's record, `$1` its `id`, as
+    /// [`GrantPlan::may_update`] says it may update it: what the status
+    /// needs (area 11, "Whether an owner is connected"; chunk K12c).
+    #[serde(default)]
+    pub may_read: Option<crate::policy::Gated>,
+}
+
+impl GrantsPlan {
+    /// The stores grants are kept in, each once.
+    pub fn stores(&self) -> Vec<&str> {
+        let mut stores: Vec<&str> = self
+            .connections
+            .iter()
+            .map(|connection| connection.store.as_str())
+            .collect();
+        stores.sort_unstable();
+        stores.dedup();
+        stores
+    }
+
+    /// The connection called `name`.
+    pub fn connection(&self, name: &str) -> Option<&GrantPlan> {
+        self.connections
+            .iter()
+            .find(|connection| connection.name == name)
+    }
 }
 
 /// External JWT authentication (area 8): configuration names and one
@@ -1934,6 +2321,12 @@ pub struct RoutePlan {
     /// Confirmation.passkey`, area 8).
     #[serde(default)]
     pub confirm: bool,
+    /// Whether the widget's token in `X-Bot-Check` is checked before it
+    /// runs (area 16, "Bot protection"; chunk C5): `bot_check: true`, or
+    /// Jadpo's own magic-link and data requests once `bot_check:` names a
+    /// connection.
+    #[serde(default)]
+    pub bot_check: bool,
     /// The limit it, or its API, writes with `rate_limit:` (area 16, "Rate
     /// limits"), which it counts in place of the default limits, or none
     /// at all (`rate_limit: none`); `None` for the defaults.
@@ -1982,6 +2375,71 @@ pub struct ApiPlan {
     /// The sign-in methods it accepts (area 8): its `authentication:`, or
     /// every declared one.
     pub methods: Vec<AuthenticationMethod>,
+    /// The origins a browser may call it from (`allowed_origins:`, area 7,
+    /// "Calls from another origin"; chunk F1), in written order.
+    #[serde(default)]
+    pub origins: Vec<AllowedOrigin>,
+}
+
+/// One entry of an API's `allowed_origins:` (area 7, "Calls from another
+/// origin").
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum AllowedOrigin {
+    /// `config.<name>`: a `Url` setting, by name, whose scheme, host and
+    /// port are the origin.
+    Setting(String),
+    /// A fixed origin of a scheme other than `http` or `https`, written as
+    /// text: `tauri://localhost`.
+    Fixed(String),
+}
+
+/// Whether `text` is an origin `allowed_origins:` may hold as text: a
+/// scheme other than `http` or `https` (RFC 3986's letters, digits, `+`,
+/// `-` and `.`, starting with a letter, in lower case), `://`, and a host
+/// of lower-case letters, digits, `-` and `.`, with a port from 1 to
+/// 65535 if it has one; no path, query, fragment or user.
+pub fn fixed_origin(text: &str) -> Result<(), FixedOriginProblem> {
+    if text == "*" || text == "null" {
+        return Err(FixedOriginProblem::Any);
+    }
+    let Some((scheme, rest)) = text.split_once("://") else {
+        return Err(FixedOriginProblem::NotOrigin);
+    };
+    let scheme_ok = scheme.starts_with(|c: char| c.is_ascii_lowercase())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '+' | '-' | '.'));
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (rest, None),
+    };
+    let host_ok = !host.is_empty()
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+        && host
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.'));
+    let port_ok = port.is_none_or(|port| {
+        !port.starts_with('0') && port.parse::<u16>().is_ok_and(|port| port > 0)
+    });
+    if !scheme_ok || !host_ok || !port_ok {
+        return Err(FixedOriginProblem::NotOrigin);
+    }
+    if scheme == "http" || scheme == "https" {
+        return Err(FixedOriginProblem::Web);
+    }
+    Ok(())
+}
+
+/// Why text isn't an origin `allowed_origins:` holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FixedOriginProblem {
+    /// `*` or `null`.
+    Any,
+    /// Not `<scheme>://<host>[:<port>]` in lower case.
+    NotOrigin,
+    /// An `http` or `https` origin, which is a setting.
+    Web,
 }
 
 /// A declared failure's client fields as they reach a client (area 4):
@@ -2190,6 +2648,15 @@ pub struct RouteTable {
     /// "Replaying a production request"; chunk E1b).
     #[serde(default)]
     pub personal: Personal,
+    /// How a route's bot check is made, once `application { bot_check: }`
+    /// names a connection (area 16, "Bot protection"; chunk C5).
+    #[serde(default)]
+    pub bot_check: Option<crate::bot_check::BotCheckPlan>,
+    /// Each API's MCP server, in API order (area 7, "Actions as tools for
+    /// agents"; chunk V9). The routes its tools run are at the end of
+    /// `routes`, where no request's path finds them.
+    #[serde(default)]
+    pub mcp: Vec<McpPlan>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash
@@ -2224,6 +2691,15 @@ impl Personal {
 }
 
 impl RouteTable {
+    /// Whether route `number` runs a tool's action (area 7, "Actions as
+    /// tools for agents"): one only its API's MCP endpoint calls, which no
+    /// request's path finds.
+    pub fn is_tool(&self, number: u32) -> bool {
+        self.mcp
+            .iter()
+            .any(|mcp| mcp.tools.iter().any(|tool| tool.route == number))
+    }
+
     /// The number of the route a test's request names by `key`: a route
     /// of the app's own by its key, `route POST /todos`, or a generated
     /// one by its graph node's, `generated_route POST /auth/magic-link`,
@@ -2295,6 +2771,35 @@ impl JsonTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fixed_origin_is_a_shells_scheme_and_host() {
+        for good in [
+            "tauri://localhost",
+            "capacitor://localhost",
+            "app+x.y-z://host.example:8443",
+        ] {
+            assert_eq!(fixed_origin(good), Ok(()), "{good}");
+        }
+        for (bad, problem) in [
+            ("*", FixedOriginProblem::Any),
+            ("null", FixedOriginProblem::Any),
+            ("https://app.example", FixedOriginProblem::Web),
+            ("http://localhost:5173", FixedOriginProblem::Web),
+            ("tauri://localhost/", FixedOriginProblem::NotOrigin),
+            ("tauri://Localhost", FixedOriginProblem::NotOrigin),
+            ("Tauri://localhost", FixedOriginProblem::NotOrigin),
+            ("tauri://", FixedOriginProblem::NotOrigin),
+            ("tauri://user@localhost", FixedOriginProblem::NotOrigin),
+            ("tauri://localhost:0", FixedOriginProblem::NotOrigin),
+            ("tauri://localhost:65536", FixedOriginProblem::NotOrigin),
+            ("tauri://localhost?x", FixedOriginProblem::NotOrigin),
+            ("localhost", FixedOriginProblem::NotOrigin),
+            ("1app://localhost", FixedOriginProblem::NotOrigin),
+        ] {
+            assert_eq!(fixed_origin(bad), Err(problem), "{bad}");
+        }
+    }
 
     #[test]
     fn paths_print_their_placeholders_by_name() {

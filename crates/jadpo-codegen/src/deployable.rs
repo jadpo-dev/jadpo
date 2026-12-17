@@ -97,6 +97,9 @@ pub struct Drivers {
     /// Redis, for a project with a Redis connection, which every
     /// deployable reaches: its rate limits are counted there (chunk Q8).
     pub redis: bool,
+    /// D1 through the Worker's binding, for a project with a `Driver.d1`
+    /// store (chunk Q20).
+    pub d1: bool,
 }
 
 impl Drivers {
@@ -111,6 +114,9 @@ impl Drivers {
         }
         if self.redis {
             out.push("redis");
+        }
+        if self.d1 {
+            out.push("d1");
         }
         out
     }
@@ -133,6 +139,10 @@ pub struct Stamp<'a> {
 pub struct Deployable<'a> {
     /// Its name, which its binary or module takes.
     pub name: &'a str,
+    /// The app's name, its folder's until `app.jadpo` gives one, which
+    /// names its services' network and containers with the deployable's
+    /// (chunk K11b).
+    pub app: &'a str,
     pub host: Host,
     pub stamp: Stamp<'a>,
     /// Each store's migrations, by the store's connection, in the order
@@ -375,11 +385,15 @@ fn constant(deployable: &Deployable<'_>) -> proc_macro2::TokenStream {
         compiler,
         target,
     } = deployable.stamp;
-    let (build, compiler, target, name) = (
+    let (build, compiler, target, name, qualified) = (
         text(build),
         text(compiler),
         text(target),
         text(deployable.name),
+        text(&crate::workers::worker_name(
+            deployable.app,
+            deployable.name,
+        )),
     );
     let commit = match commit {
         Some(commit) => {
@@ -409,6 +423,7 @@ fn constant(deployable: &Deployable<'_>) -> proc_macro2::TokenStream {
                 target: #target,
             },
             stores: &[#(#stores),*],
+            qualified: #qualified,
         };
     }
 }
@@ -672,6 +687,9 @@ fn run(release: &Release<'_>, args: &[&str]) -> Result<String, Failed> {
         .env("CARGO_ENCODED_RUSTFLAGS", flags)
         .env_remove("RUSTFLAGS")
         .env("SOURCE_DATE_EPOCH", release.epoch.to_string())
+        // AWS-LC, rustls's cryptography, compiled from the source the lock
+        // names and linked in, never a copy this machine has installed.
+        .env("AWS_LC_SYS_USE_SYSTEM", "0")
         // ICU4X's data crates read the data the deployable carries from
         // here, in place of the full set they ship with; `include!` reads
         // a relative path from the including file, so it is absolute.

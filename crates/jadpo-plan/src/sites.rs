@@ -264,6 +264,14 @@ fn provider_site(types: &Types, body: &Body, call: SiteId) -> jadpo_std::provide
         arms.iter()
             .any(|arm| arm.named.as_deref() == Some("timed_out"))
     });
+    let grant = attempt.is_some_and(|(_, arms)| {
+        arms.iter().any(|arm| {
+            matches!(
+                arm.named.as_deref(),
+                Some(jadpo_std::http::GRANT_MISSING | jadpo_std::http::GRANT_REVOKED_CONDITION)
+            )
+        })
+    });
     let held = attempt.map_or(call, |(at, _)| at);
     let local = body.sites.iter().find_map(|site| match &site.node {
         Node::Stmt(jadpo_graph::body::Stmt::Var {
@@ -298,6 +306,7 @@ fn provider_site(types: &Types, body: &Body, call: SiteId) -> jadpo_std::provide
     jadpo_std::provider::CallSite {
         reads,
         timed_out,
+        grant,
         ..Default::default()
     }
 }
@@ -522,10 +531,22 @@ impl Decoder<'_> {
                 }
             }
             shape.push(')');
+            // Its page's item type, `T` of `Page<T>`, which a calling
+            // item's copy is kept in (chunk J6).
+            let item = match &from.ty {
+                TypeRef::Std(name, of) if name == "Page" && of.len() == 1 => {
+                    of.first().and_then(|ty| match self.json_type(ty.clone()) {
+                        Decoded::Json(number) => Some(number),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            };
             listed = Some(jadpo_std::batch::Listed {
                 called: (self.called)(connection, operation),
                 operation: format!("{connection}.{operation}"),
                 cursor,
+                item,
             });
         }
         // A file helper's file, saved with the run first.
@@ -1085,6 +1106,14 @@ impl Decoder<'_> {
                         field,
                     )))
                 }
+                // An invitation's redeem runs as a query does (chunk F3).
+                Callee::Entity { entity, operation }
+                    if operation == jadpo_check::policy::invitations::REDEEM =>
+                {
+                    Decoded::Query((self.query)(&crate::queries::redeem_key(
+                        self.types.name(entity),
+                    )))
+                }
                 Callee::Entity { entity, operation } if operation == "get" => {
                     Decoded::Get((self.entity)(entity))
                 }
@@ -1118,9 +1147,13 @@ impl Decoder<'_> {
                 | Callee::Variant(_)
                 | Callee::Caller(_)
                 | Callee::Session(_)
+                | Callee::Webhooks { .. }
                 | Callee::Batch(_)
                 | Callee::Files { .. }
+                | Callee::Pdf { .. }
                 | Callee::Fake { .. }
+                | Callee::GrantDisconnect { .. }
+                | Callee::FakeGrant { .. }
                 | Callee::AiFake { .. }
                 | Callee::AiRequests { .. }
                 | Callee::OperationRequests { .. }

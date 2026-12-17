@@ -41,6 +41,10 @@ pub enum Fact {
     Writes(Write),
     /// A session or key operation (area 8).
     Session(SessionOp),
+    /// An operation on the addresses an entity's records register for
+    /// outgoing webhooks (area 16; chunks C1b and C1c): the entity's name
+    /// and the operation.
+    Webhooks(String, SessionOp),
     /// `emit`: the event type's key (area 12).
     Emits(Key),
     /// `batches.each` (area 12): a run, started once the action commits,
@@ -58,6 +62,10 @@ pub enum Fact {
     /// email"; chunk 10.13b): the entity's name. It reads one record
     /// behind the action's own line, never the entity's `read:`.
     LooksUp(String),
+    /// `Entity.redeem(token)` (area 9, "Joining by an invitation"; chunk
+    /// F3): the invitation entity's name. It deletes one record behind its
+    /// token, never the entity's `delete:`.
+    Redeems(String),
 }
 
 /// A batch an action starts, without positions.
@@ -152,11 +160,17 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
             {
                 Fact::LooksUp(entity.name().to_string())
             }
+            Callee::Entity { entity, operation }
+                if operation == crate::policy::invitations::REDEEM =>
+            {
+                Fact::Redeems(entity.name().to_string())
+            }
             Callee::Query(query) => Fact::Queries(query.name().to_string()),
             Callee::Action(key) => Fact::Action(key.clone()),
             Callee::Fixture(key) => Fact::Fixture(key.clone()),
             Callee::Function(key) | Callee::LibraryFunction(key) => Fact::Function(key.clone()),
             Callee::Session(op) => Fact::Session(*op),
+            Callee::Webhooks { entity, op } => Fact::Webhooks(entity.name().to_string(), *op),
             Callee::Batch(op @ (BatchOp::Status | BatchOp::Cancel)) => Fact::Runs(*op),
             _ => return None,
         },
@@ -266,6 +280,24 @@ fn batch_of(body: &Body, args: &[Option<SiteId>], op: BatchOp) -> (BatchFact, Ve
     fact.each = called(args.get(calls).copied().flatten(), &mut skip);
     fact.finished = called(args.get(calls + 1).copied().flatten(), &mut skip);
     (fact, skip)
+}
+
+/// The sites inside `body`'s calls starting a run that are the run's,
+/// not the action's: `from:`'s query or list call, and the actions `each:`
+/// and `finished:` call, each made after the action commits.
+pub(super) fn runs_own(body: &Body) -> BTreeSet<SiteId> {
+    body.sites
+        .iter()
+        .filter_map(|site| match &site.node {
+            Node::Expr(Expr::Call {
+                callee: Callee::Batch(op),
+                args,
+                ..
+            }) if op.starts() => Some(batch_of(body, args, *op).1),
+            _ => None,
+        })
+        .flatten()
+        .collect()
 }
 
 /// Each of `body`'s facts with the site it is at, in source order: a

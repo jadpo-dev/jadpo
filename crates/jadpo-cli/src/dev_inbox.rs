@@ -63,6 +63,10 @@ pub(crate) struct Mail {
     pub html: Option<String>,
     pub text: Option<String>,
     pub attachments: Vec<Attachment>,
+    /// A bulk email's one-click unsubscribe headers (chunk L2e):
+    /// `List-Unsubscribe` and `List-Unsubscribe-Post`.
+    pub list_unsubscribe: Option<String>,
+    pub list_unsubscribe_post: Option<String>,
     /// What SpamAssassin made of it.
     pub spam: Spam,
 }
@@ -93,7 +97,15 @@ impl Mail {
 
     /// What Jadpo's checks found in it.
     pub fn health(&self) -> Vec<Finding> {
-        email_health::check_message(&self.subject, self.html.as_deref(), self.text.as_deref())
+        email_health::check_mail(
+            &self.subject,
+            self.html.as_deref(),
+            self.text.as_deref(),
+            email_health::Unsubscribe {
+                header: self.list_unsubscribe.as_deref(),
+                post: self.list_unsubscribe_post.as_deref(),
+            },
+        )
     }
 
     /// How many problems its health has: Jadpo's checks', and one more
@@ -118,6 +130,8 @@ impl Mail {
             "subject": self.subject,
             "html": self.html,
             "text": self.text,
+            "listUnsubscribe": self.list_unsubscribe,
+            "listUnsubscribePost": self.list_unsubscribe_post,
             "attachments": self.attachments.iter().map(|attachment| serde_json::json!({
                 "name": attachment.name,
                 "contentType": attachment.content_type,
@@ -157,6 +171,8 @@ impl Mail {
                     })
                 })
                 .collect(),
+            list_unsubscribe: text("listUnsubscribe"),
+            list_unsubscribe_post: text("listUnsubscribePost"),
             spam: Spam::from_json(json.get("spamassassin")),
         })
     }
@@ -306,6 +322,8 @@ pub(crate) fn keep(
         html: text_of(field("html")),
         text: text_of(field("text")),
         attachments,
+        list_unsubscribe: text_of(field(jadpo_std::email::LIST_UNSUBSCRIBE)),
+        list_unsubscribe_post: text_of(field(jadpo_std::email::LIST_UNSUBSCRIBE_POST)),
         spam,
     };
     let partial = folder.join(format!("{id}.json.partial"));

@@ -54,8 +54,10 @@ fn source(source: &Source) -> String {
         Source::SizePlusOne => "page size + 1".to_string(),
         Source::Caller(part) => format!("caller {part:?}"),
         Source::Stored(value) => format!("literal {value:?}"),
+        Source::StoredVariant(value) => format!("variant {value:?}"),
         Source::Fetch => "rows to fetch".to_string(),
         Source::Kept => "the ids the code kept".to_string(),
+        Source::SearchIds => "the ids the engine found".to_string(),
         Source::Envelope { index, path, part } => format!(
             "{part:?} of {}",
             self::source(&Source::Arg {
@@ -278,6 +280,7 @@ fn write(name: &str, write: &WriteSitePlan) -> String {
             WriteSource::Part { of, index } => format!("part {index} of {of:?}"),
             WriteSource::Json { of, codec } => format!("JSON {codec} of {of:?}"),
             WriteSource::Stored(value) => format!("literal {value:?}"),
+            WriteSource::StoredVariant(value) => format!("variant {value:?}"),
             WriteSource::Sealed { of, .. } => format!("sealed {of:?}"),
             WriteSource::Variant { of, stored } => format!("{of:?} stored as {stored:?}"),
         };
@@ -412,6 +415,8 @@ fn every_query_shape_matches_its_golden_sql() {
             PurgeKind::FieldRetention(field) => format!("{entity}_{field}_retention"),
             PurgeKind::Audit => format!("{entity}_audit_retention"),
             PurgeKind::AuditField(field) => format!("{entity}_{field}_audit_retention"),
+            PurgeKind::EventField(field) => format!("{entity}_{field}_outbox_retention"),
+            PurgeKind::ParkedField(field) => format!("{entity}_{field}_parked_retention"),
         };
         written.push((name, purge(plan)));
     }

@@ -1,0 +1,37 @@
+/// Keeps each record as one document, by its id, made when the index has
+/// none; takes one out, a document the index never held counting as
+/// taken out; and searches by words, best first, with each filter a term.
+provide search {
+    upsert: {
+        call: documents.update
+        input: {
+            index: settings.index
+            id: record.id
+            doc: record.document
+            doc_as_upsert: true
+        }
+    }
+    remove: {
+        call: documents.delete
+        input: {
+            index: settings.index
+            id: record.id
+        }
+        gone: [not_found]
+    }
+    find: {
+        call: documents.search
+        input: {
+            index: settings.index
+            from: search.offset
+            size: search.limit
+            source: false
+            asked: {
+                phrase: search.phrase
+                filters: search.filters
+            }
+        }
+        hits: response.hits.hits
+        id: item.id
+    }
+}

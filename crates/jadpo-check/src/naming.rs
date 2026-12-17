@@ -100,6 +100,7 @@ fn public_not_allowed(path: &str, decl: &jadpo_syntax::ast::Decl) -> Option<Diag
         Decl::FunctionDecl(_) => "function",
         Decl::ConstantDecl(_) => "constant",
         Decl::RoutesDecl(_) => "route group",
+        Decl::ToolsDecl(_) => "tools declaration",
         Decl::ScheduleDecl(_) => "schedule",
         Decl::SubscriberDecl(_) => "subscriber",
         Decl::TestDecl(_) => "test",
@@ -115,7 +116,7 @@ fn public_not_allowed(path: &str, decl: &jadpo_syntax::ast::Decl) -> Option<Diag
     let reason = match word {
         "function" => "Another domain uses a helper through a public library, so a plain function stays with the code that calls it.".to_string(),
         "constant" => "Another domain reads a constant through a public library, so a constant beside its use stays with the code that reads it.".to_string(),
-        "route group" | "schedule" | "subscriber" => format!(
+        "route group" | "tools declaration" | "schedule" | "subscriber" => format!(
             "A {word} is a trigger: nothing calls it, so there is nothing to offer another domain; who reaches a route is decided by the route and its policy."
         ),
         _ => format!(
@@ -589,7 +590,7 @@ pub fn name_case(name: &str, fixed: &str, word: &str, form: &str, span: Span) ->
         format!("{word} `{name}` isn't written in {form}"),
     )
     .at(span.clone(), format!("should be `{fixed}`"))
-    .reason("Types, entities and route groups are written in UpperCamelCase; functions, actions, queries, fields, variables and the rest in lower_snake_case.")
+    .reason("Types, entities, route groups and tools declarations are written in UpperCamelCase; functions, actions, queries, fields, variables and the rest in lower_snake_case.")
     .next(format!("Rename `{name}` to `{fixed}`, here and where it's used"))
     .edit(span, fixed)
 }

@@ -12,8 +12,8 @@
 //!   adds up the metrics of the requests listed, a line a series; `jadpo
 //!   logs` lists the log events, with their request. Each takes the same
 //!   filters, `--route`, `--action`, `--domain`, `--failure`,
-//!   `--slower-than` and `--request`, and for traces and logs `--path`
-//!   (chunk E1), which choose requests: metrics and
+//!   `--slower-than`, `--request` and `--path` (chunks E1 and E1c),
+//!   which choose requests: metrics and
 //!   logs are those of the requests chosen. `--follow` keeps printing as
 //!   new ones arrive, and `--json` gives them as data.
 
@@ -434,7 +434,7 @@ fn command(call: &Call, which: Which) -> Reply {
             which,
             format!("`jadpo {}` takes no `{extra}`", which.name()),
             format!(
-                "`jadpo {}` lists what `jadpo dev` kept, chosen by its filters: `--route`, `--action`, `--domain`, `--failure`, `--slower-than` and `--request`, and `jadpo traces` and `jadpo logs` `--path`.",
+                "`jadpo {}` lists what `jadpo dev` kept, chosen by its filters: `--route`, `--action`, `--domain`, `--failure`, `--slower-than`, `--request` and `--path`.",
                 which.name()
             ),
             format!(
@@ -728,6 +728,8 @@ impl View {
 fn metric_chosen(payload: &Value, filters: &Filters) -> bool {
     let mut route = None;
     let mut failure = None;
+    let mut path = None;
+    let mut path_key = None;
     let mut ms = 0u64;
     let mut names = Vec::new();
     for metric in metric_list(payload) {
@@ -738,6 +740,8 @@ fn metric_chosen(payload: &Value, filters: &Filters) -> bool {
                     let attrs = attributes(&point["attributes"]);
                     route = text(&attrs, "http.route");
                     failure = text(&attrs, "error.type");
+                    path = text(&attrs, "jadpo.path");
+                    path_key = text(&attrs, "jadpo.path_key");
                     ms = (point["sum"].as_f64().unwrap_or_default() * 1000.0) as u64;
                 }
             }
@@ -759,8 +763,8 @@ fn metric_chosen(payload: &Value, filters: &Filters) -> bool {
         status: None,
         failure,
         fault: None,
-        path: None,
-        path_key: None,
+        path,
+        path_key,
         at_ms: 0,
         ms,
         spans: names
@@ -811,7 +815,7 @@ fn points_of(metric: &Value) -> Vec<&Value> {
 
 /// The runtime's own attributes, which a series is shown by the values
 /// of, in this order.
-const OWN_ATTRIBUTES: [&str; 10] = [
+const OWN_ATTRIBUTES: [&str; 12] = [
     "http.request.method",
     "http.route",
     "http.response.status_code",
@@ -822,6 +826,10 @@ const OWN_ATTRIBUTES: [&str; 10] = [
     "error.type",
     "jadpo.failure",
     "jadpo.outcome",
+    // A request's path (chunk E1c): by its number, `path 2354`; its key
+    // is in `--json`.
+    "jadpo.path",
+    "jadpo.path_key",
 ];
 
 /// One metric's series, added up over the requests listed.
@@ -850,7 +858,14 @@ impl Series {
         };
         let mut out: Vec<String> = OWN_ATTRIBUTES
             .iter()
-            .filter_map(|key| self.labels.get(*key).map(shown))
+            .filter_map(|key| match *key {
+                "jadpo.path" => self
+                    .labels
+                    .get(*key)
+                    .map(|path| format!("path {}", shown(path))),
+                "jadpo.path_key" => None,
+                key => self.labels.get(key).map(shown),
+            })
             .collect();
         if let (Some(failure), Some(error)) = (
             self.labels.get("jadpo.failure"),

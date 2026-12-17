@@ -41,7 +41,7 @@ capability the built-in services use, and the whole of its job:
 | `search` | Upsert, remove, and query by words with equality filters, returning ranked ids | PostgreSQL full-text search, built in; an engine's package |
 | `bot_check` | Check a token: pass or fail | A package (Turnstile, hCaptcha, reCAPTCHA) |
 | `scanning` | Scan an uploaded file: clean or infected | A ClamAV container package or a scanning API's package |
-| `publishing` | Deliver chosen events outward, and outgoing webhooks | `Driver.webhook`, one address; `Driver.kafka`, a topic, natively; packages later ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)) |
+| `publishing` | Deliver chosen events outward, and outgoing webhooks | `Driver.webhook`, one address; `Driver.kafka`, a topic, natively; `Driver.cloudflare_queues`, a queue, on Workers; packages later ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)) |
 | `receiving` | Fetch messages from a queue, the inbound twin of `publishing` | Packages; built-in drivers for Cloudflare Queues on Workers and Kafka natively ([Where events travel](12-jobs-and-events.md#where-events-travel)) |
 
 [Capabilities](11-integrations.md#capabilities) lists the others, such as
@@ -53,10 +53,8 @@ development, one fake for tests
 and a conformance suite that a package filling it must pass.
 
 The table gives each capability's whole job, and not all of it works yet.
-`documents`, `bot_check` and `scanning` aren't built, and `publishing` has
-only `Driver.webhook`, posting to one address, and `Driver.kafka`, writing
-to one topic
-([What is built](#what-is-built)).
+`scanning` isn't built, and `documents` reads a PDF only
+from a JSON answer ([What is built](#what-is-built)).
 
 ## Feature flags
 <!-- topic: feature-flags -->
@@ -2751,7 +2749,7 @@ reference to Ada reads `<erased>`, as her name's hash does in a deployed app;
 its stars stay as they were.
 
 A copy of an entry already sent as `AuditEntryRecorded` keeps what it held,
-as every event does
+as an event does whose field has no retention of its own
 ([When it runs](15-personal-data.md#when-it-runs)).
 
 ## Telemetry
@@ -2845,10 +2843,16 @@ naming the variable to set.
   ran. A request's trace is its own, and continues a caller's
   `traceparent` only for a trusted caller
   ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)).
-  A delivery carries the trace of the action that emitted its event, but
-  schedule runs and deliveries don't send spans of their own yet.
-- **Metrics.** Each request's duration by route, status and failure
-  (`http.server.request.duration`), each action's
+  A schedule's run is a trace of its own, its root span named after the
+  schedule (`schedule census`); a delivery is a span of the trace of
+  the action that emitted its event, under that action's span, named
+  after its subscriber (`subscriber remind`) and carrying the
+  event's type, the delivery's id and the state its record was left in.
+  Under each are the spans of the work it did, as under a request. Their
+  whole traces are sent as a request's are, by `detail:`, a schedule or a
+  subscriber counting as a path.
+- **Metrics.** Each request's duration by route, status, failure and
+  path (`http.server.request.duration`), each action's
   (`jadpo.run.duration`), each query's, read's and write's
   (`jadpo.query.duration`), provider calls and their durations
   (`jadpo.provider.calls`), failures by code (`jadpo.failures`) and
@@ -2856,8 +2860,23 @@ naming the variable to set.
   histogram with a bucket at every threshold's duration, and the
   payloads dropped while the collector couldn't be reached
   (`jadpo.telemetry.dropped`, [below](#when-the-collector-cant-be-reached)).
-  They are sent with delta temporality, one request's worth at a time,
-  which a collector adds up.
+  Each schedule run's and delivery's duration is `jadpo.run.duration`
+  with `jadpo.kind` `schedule` or `subscriber`, and its failure
+  `jadpo.failures`, by `jadpo.name` as a threshold names it
+  (`home.census`); a due run's
+  lateness, its start less its due time, is `jadpo.schedule.delay`.
+  Each tick adds its own: each schedule's skipped ticks
+  (`jadpo.schedule.skipped`, by `jadpo.reason`), the deliveries waiting
+  for each subscriber and how long the oldest has waited since its event
+  (`jadpo.delivery.waiting` and `jadpo.delivery.oldest_waiting`, which a
+  threshold's `oldest_waiting:` reads), and the unfinished records of
+  actions with several changing calls (`jadpo.steps.unfinished` and
+  `jadpo.steps.oldest_unfinished`, by `jadpo.store`).
+  They are sent with delta temporality, one request's, run's or tick's
+  worth at a time, which a collector adds up.
+- **Logs.** The runtime's own events at the levels `send:` gives, an
+  alert a tick raises among them
+  ([Watching schedules](12-jobs-and-events.md#watching-schedules)).
 - **No values from your app's data,** unless you add them deliberately.
   Spans carry names, identifiers and failure codes, never field values,
   and a log event's fields follow the log's rules
@@ -2872,7 +2891,10 @@ naming the variable to set.
   manifest protocol](#the-manifest-protocol).
 
 Health checks send nothing. A payload the collector refuses is counted
-in the host's log as `telemetry.send_failed` and never sent again.
+in the host's log as `telemetry.send_failed` and never sent again. What
+a tick did goes once it has ended, and the tick waits for it, so a tick
+run as a command of its own sends before it ends; what a delivery after
+a response did goes once its invocation's work has ended.
 
 ### When the collector can't be reached
 
@@ -2921,7 +2943,7 @@ whatever its caller sends, so a caller can't choose which trace a request
 joins or make two requests share an id. What a caller sends about its own
 trace is kept beside them:
 
-- **A trusted caller's `traceparent` is continued.** `trusted_callers:`
+- **A trusted caller's `traceparent` is continued.** `trusted_apps:`
   lists the services, by their `subject:` as text
   ([Services](08-identity.md#services)), that are other apps of the same
   installation. A request one of them signs in with its key, or the token
@@ -2955,7 +2977,7 @@ use accounts/types { ServiceStatus }
 
 application {
     telemetry: {
-        trusted_callers: ["orders", "billing"]
+        trusted_apps: ["orders", "billing"]
     }
 }
 
@@ -2981,15 +3003,22 @@ type ServiceStatus = Enum {
 }
 ```
 
+```jadpo check project=trace-context file=domains/accounts/types/service_name.jadpo hidden
+/// Another app's name, which its key signs it in as.
+type ServiceName = Text {
+    min_length: 1
+    max_length: 100
+}
+```
+
 ```jadpo check project=trace-context file=domains/accounts/entities/service.jadpo hidden migrate=initial
-use accounts/types { ServiceStatus }
+use accounts/types { ServiceName, ServiceStatus }
 
 /// Another app of the installation that calls this one.
 entity Service {
     id: Uuid
-    name: Text {
+    name: ServiceName {
         unique: true
-        max_length: 100
     }
     status: ServiceStatus
 
@@ -3000,12 +3029,74 @@ entity Service {
 }
 ```
 
+```jadpo check project=trace-context file=domains/accounts/types/service_view.jadpo hidden
+use accounts/entities { Service }
+
+/// What another app reads of itself.
+type ServiceView = Output {
+    pick: [Service.name]
+}
+```
+
+```jadpo check project=trace-context file=domains/accounts/queries/this_service.jadpo hidden
+use accounts/entities { Service, ServiceNotFound }
+use accounts/types { ServiceView }
+
+/// The service a key belongs to.
+query this_service(service: Principal.service) fails ServiceNotFound -> ServiceView {
+    from: Service
+    where: Service.id == service.id
+    missing: ServiceNotFound
+}
+```
+
+```jadpo check project=trace-context file=domains/accounts/failures/service_taken.jadpo hidden
+/// Another app already has this name.
+type ServiceTaken = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=trace-context file=domains/accounts/actions/add_service.jadpo hidden
+use accounts/entities { Service }
+use accounts/types { ServiceName, ServiceStatus }
+use accounts/failures { ServiceTaken }
+
+/// Adds another app of the installation, and gives it its first key.
+action add_service(name: ServiceName) fails ServiceTaken -> ServiceKey {
+    var service: Service = attempt Service.create {
+        set: {
+            name: name
+            status: ServiceStatus.active
+        }
+        conflict: {
+            Service.name: ServiceTaken
+        }
+    }
+    return Service.issue_key(service.id, clock.now + 30d)
+}
+```
+
+```jadpo check project=trace-context file=domains/accounts/routes/me.jadpo hidden
+use accounts/types { ServiceView }
+use accounts/queries { this_service }
+
+/// What another app of the installation reads of itself.
+routes Me {
+    prefix: /me
+
+    /// The calling app, as this one knows it.
+    GET / {
+        output: ServiceView
+        run: this_service(current_principal.service)
+    }
+}
+```
+
 Here a request the `orders` app signs in with its key continues the trace
-it names; a partner's, signed in as another service, is linked. A list
-with no services signing in with a key, or anything but text in it, is
-[`telemetry.settings_invalid`](../errors/telemetry.settings_invalid.md).
-With no `trusted_callers:`, and with no `telemetry:` section, every
-caller's trace is linked.
+it names; a partner's, signed in as another service, is linked. With no
+`trusted_apps:`, and with no `telemetry:` section, every caller's
+trace is linked.
 
 Every one of these headers is the caller's word, so each is read only
 when it comes as one line of at most 256 bytes in its own format: a
@@ -3017,9 +3108,215 @@ and a provider's are, as 1 to 128 visible characters with no spaces.
 Anything else, two lines of one header among it, is refused and never
 stored; the request is answered as if it hadn't been sent.
 
-Jadpo's own calls don't send a `traceparent` yet, so a trace continues
-from a caller that sends one, not yet from one Jadpo app's call to
-another.
+#### Jadpo's own calls to the apps it trusts
+
+A connection's name in `trusted_apps:` marks another app of the
+installation too, the one that connection calls or publishes to. Each
+call through it sends `traceparent`, naming the call's own span, so the
+app it calls continues the trace beneath it once it trusts the caller in
+turn. One list says both: which apps' calls this app continues, and which
+apps it calls with its trace.
+
+Here the `orders` app calls the app above, `invoicing`, through a
+package made from its API ([Packages from other Jadpo apps](11-integrations.md#packages-from-other-jadpo-apps)),
+signed in with the key `invoicing` gave it. Each list names the other
+app, so an `orders` request's trace continues through `invoicing` as one
+trace:
+
+```jadpo check project=trace-orders file=app.jadpo
+application {
+    connections: {
+        invoicing: {
+            package: Invoicing.v1
+            domains: [ordering]
+            host: config.invoicing_url
+            credential: config.invoicing_service_key
+        }
+    }
+    telemetry: {
+        trusted_apps: ["invoicing"]
+    }
+}
+```
+
+```jadpo check project=trace-orders file=config.jadpo hidden
+config {
+    /// The key the invoicing app gave this one.
+    invoicing_service_key: Text {
+        secret: true
+    }
+    /// Where the invoicing app's API is.
+    invoicing_url: Url
+}
+```
+
+```jadpo check project=trace-orders file=policy.jadpo hidden
+use ordering
+
+policy {
+    actions: {
+        ordering.check_account: [Access.public]
+    }
+}
+```
+
+```jadpo check project=trace-orders file=domains/ordering/failures/account_missing.jadpo hidden
+/// The invoicing app doesn't know this one.
+type AccountMissing = Failure {
+    kind: FailureKind.not_found
+}
+```
+
+```jadpo check project=trace-orders file=domains/ordering/actions/check_account.jadpo hidden
+use app { invoicing }
+use ordering/failures { AccountMissing }
+
+/// Asks the invoicing app whether it knows this one.
+action check_account() fails AccountMissing -> Unit {
+    attempt invoicing.me.list() {
+        service_not_found: AccountMissing
+    }
+}
+```
+
+```jadpo check project=trace-orders file=domains/ordering/routes/account_checks.jadpo hidden
+use ordering/actions { check_account }
+
+/// Checks this app is known where it is billed.
+routes AccountChecks {
+    prefix: /account-checks
+
+    /// Asks the invoicing app what it knows of this one.
+    POST / {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: check_account()
+    }
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/package.jadpo hidden
+/// invoicing, imported from its OpenAPI document.
+package Invoicing.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/provider.jadpo hidden
+/// How invoicing is reached and called.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.bearer
+    error_code: "error.code"
+    imported: {
+        file: "../invoicing"
+        digest: "sha256:fcea4fc63b72d7cd6727a98d2146845736b5277f2661d6edb9f213073741183c"
+    }
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/resources/me.jadpo hidden
+/// What another app of the installation reads of itself.
+public resource me {
+    /// The calling app, as this one knows it.
+    list: {
+        method: HttpMethod.get
+        path: "/me"
+        output: ServiceView
+        changes: false
+        failures: [ServiceNotFound]
+        source: PackageSource.imported
+    }
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/types/service_view.jadpo hidden
+/// What another app reads of itself.
+public type ServiceView = Object {
+    name: Text {
+        min_length: 1
+        max_length: 100
+    }
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/failures/service_not_found.jadpo hidden
+public type ServiceNotFound = Failure {
+    kind: FailureKind.not_found
+}
+```
+
+```jadpo check project=trace-orders file=packages/invoicing/v1/surface.jadpo_record hidden
+// Generated by Jadpo from this package's code; update it with `jadpo package check`, never by hand.
+record surface 1
+
+package Invoicing.v1
+    /// invoicing, imported from its OpenAPI document.
+    file package.jadpo
+    kind provider
+    version 1.0.0
+    licence proprietary
+    jadpo 1.0
+
+provider
+    /// How invoicing is reached and called.
+    file provider.jadpo
+    protocol json_http
+    credential bearer
+
+operation me.list
+    /// The calling app, as this one knows it.
+    file resources/me.jadpo
+    request GET /me
+    output ServiceView
+    fails ServiceNotFound
+    source imported
+
+type ServiceView = Object
+    /// What another app reads of itself.
+    file types/service_view.jadpo
+    name: Text { min_length: 1, max_length: 100 }
+
+failure ServiceNotFound
+    file failures/service_not_found.jadpo
+    kind not_found
+    code service_not_found
+```
+
+```jadpo check project=trace-orders file=jadpo.lock hidden
+// Generated by Jadpo from the installed packages; update it with `jadpo package add`, `update` or `remove`, never by hand.
+record lock 1
+
+package Invoicing.v1 version 1.0.0 app ../invoicing digest sha256:be8c519edc889942b94ec81ea74c7c69ebcf5217dc77aefd30bf5328f4175929
+```
+
+- **Only to an app you trust.** A provider's connection isn't named in
+  `trusted_apps:`, so a call to Stripe carries no trace context, and
+  a model's call through `ai` never does. Its span is recorded as every
+  call's is, with its timing, status, failure and the provider's request
+  ID, but nothing about your trace leaves.
+- **`traceparent` alone.** `tracestate` is never sent, since what other
+  vendors keep in it isn't Jadpo's to pass on. The header names the
+  call's span in the trace of the work that made it: the request's own,
+  which continues its caller's only when that caller is trusted, or a
+  subscriber's or a schedule's run.
+- **Published events by the same rule.** An event published through a
+  connection `trusted_apps:` names
+  ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward))
+  goes with `traceparent` naming its delivery's span: a webhook's header,
+  or a queue message's `traceparent` member. Any other destination, and
+  every address a customer registers for [outgoing
+  webhooks](#outgoing-webhooks), is sent the event with no trace context,
+  and its delivery is still a span of the event's trace.
+
+A name in `trusted_apps:` is a service's `subject:` or the name of a
+connection a call or `publishing:` goes through. In an app no service
+signs in to, each must name a connection; one that names neither, or
+anything but text in the list, is
+[`telemetry.settings_invalid`](../errors/telemetry.settings_invalid.md).
+So is `trusted_callers:`, the list's old name, and the error renames it
+`trusted_apps:`.
 
 ### Custom metrics
 
@@ -3587,12 +3884,21 @@ its first entry.
 
 ### Where path IDs go
 
-Both go on the root span, as `jadpo.path` and `jadpo.path_key`, and on
+Both go on the root span, as `jadpo.path` and `jadpo.path_key`, on
+the request's duration metric, `http.server.request.duration`, and on
 every failure and fault event, as `path` and `path_key`
 ([Logging](04-failures.md#logging)); `jadpo trace` shows them. A path ID
 says which way a request went, not how long it took or what it carried.
 Timings, the request and the response come from the trace
 ([The request timeline in `jadpo dev`](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)).
+
+Since the duration is measured by path, each way through your code has
+its own series, so a flag's values, which take different ways, are
+measured apart: the p95 of the new checkout's path beside the old one's,
+each drawn by `jadpo path` with the flag's line. The compiler knows
+every path, so the series can't grow without bound, and `jadpo metrics
+--path` adds up one path's in development
+([Traces, metrics and logs in development](17-debugging-and-review.md#traces-metrics-and-logs-in-development)).
 
 Two failures at the same line reached from different routes keep
 different paths. A path also shows the branches that ran and finished
@@ -3600,9 +3906,14 @@ before the failure, which a stack no longer holds. `detail:`'s
 `Trace.new_paths` and `samples:` count paths by `path_key`
 ([Telemetry](#telemetry)).
 
-A request a route answers carries both. A request no route takes, a
-`404` or a health check, carries neither, and nor yet does a webhook's
-([What is built](#what-is-built)).
+A request a route answers carries both, and so does a webhook's. A
+webhook's route isn't one your app declares, so its places come after
+the routes: one for each connection receiving webhooks, for the requests
+the runtime answers with none of your code, which is every one but a
+reply's, and then one for each action its `replies:` names, whose frame
+the path draws as a route's action's
+([Webhooks that need a reply](11-integrations.md#webhooks-that-need-a-reply)).
+A request no route takes, a `404` or a health check, carries neither.
 
 ## Monitoring
 <!-- topic: monitoring-thresholds -->
@@ -3703,6 +4014,9 @@ names nothing in its domain is
 any other mistake in one, such as a limit that doesn't apply to what it
 watches, is
 [`threshold.declaration_invalid`](../errors/threshold.declaration_invalid.md).
+A [`jadpo domain split`](14-tooling.md#jadpo-domain) that moves what a
+threshold watches takes the threshold with it, to the new domain's
+monitoring file, and an acceptance reads it there as kept.
 
 ### Thresholds per request
 
@@ -3771,10 +4085,13 @@ less free than its floor, as puts start answering `storage_full`.
   when the limit is below what the code can send. It writes nothing into
   your monitoring file: a threshold is only what you write.
 
-Not built yet: starting values worked out from production, an agent
-proposing changes from what it observes through the MCP
-server ([The developer console and MCP](17-debugging-and-review.md#the-developer-console-and-mcp)),
-and metrics for each flag value's path ([Path IDs](#path-ids)).
+Each request's duration is measured by the path it took, so each flag
+value's way through the code has its own series ([Where path IDs
+go](#where-path-ids-go)).
+
+Not built yet: starting values worked out from production, and an agent
+proposing changes from production's values through `jadpo`'s `--json`
+commands.
 
 ## Email
 <!-- topic: email -->
@@ -4079,8 +4396,9 @@ be rendered fails the test. A test reads what it has sent so far as
 `email.sent`, a `List<SentEmail>`. Each has its `to`, `from`, `subject`,
 `html` and `text` (`none` without that template), every link in it
 (`links`), its attachments' file names (`attachments`), the sign-in
-email's token and code (`sign_in_token`, `sign_in_code`) and the privacy
-address check's token (`privacy_token`). Only a test
+email's token and code (`sign_in_token`, `sign_in_code`), the privacy
+address check's token (`privacy_token`) and a bulk email's unsubscribe
+token (`unsubscribe_token`, [Bulk mail](#bulk-mail)). Only a test
 can read `email.sent` (`email.sent_context`). The mail is caught whole
 whichever connection `email:` names, a mail package's included.
 
@@ -4347,8 +4665,9 @@ read for its other fields, and a file it holds isn't attached.
 Every mail in the dev inbox, and `jadpo email show <id>`, shows what
 Jadpo's own checks found and how to fix each problem: no plain-text
 part, content that is only images, broken HTML, links that aren't
-absolute HTTPS, link shorteners, a subject in capitals, and more than
-102 KB, where Gmail clips a mail. `jadpo check` reports templates that would fail as
+absolute HTTPS, link shorteners, a subject in capitals, more than
+102 KB, where Gmail clips a mail, and bulk mail without a working one-click
+unsubscribe. `jadpo check` reports templates that would fail as
 [`email.health_problem`](../errors/email.health_problem.md), an error
 you can decline
 ([Keeping code as it is, with a reason](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason)).
@@ -4372,8 +4691,9 @@ Everything specific to one provider is the package's own:
 - Per-send values, such as Postmark's message streams or SES
   configuration sets, are typed settings on the connection.
 - Hosted templates with variables
-  (`postmark.email.send_with_template(...)`), suppression lists and
-  marketing sends are the package's operations. You call them from an
+  (`postmark.email.send_with_template(...)`), suppression lists and a
+  provider's own campaign sends are the package's operations. Bulk mail
+  your app sends itself is [Bulk mail](#bulk-mail). You call them from an
   action or subscriber in a domain the connection lists. One connection
   serves both: `email:` uses it, and the listed domains call it. Mail
   sent from a hosted template gets no dev inbox entry, no health score
@@ -4400,6 +4720,12 @@ The personal-data report lists the mail connection as receiving every
 marked field a mail carries. A mail package that declares an `erasure:`
 operation is called when a person is erased
 ([Erasure at providers](15-personal-data.md#erasure-at-providers)).
+
+An email's field may have a `retention:` of its own, `since:` naming one
+of the email's `Instant` fields. Once its time is up the value is
+replaced with `none` in the email's outbox row, which still says the
+email was sent or is waiting, so a send after that renders without it
+([On an event's or an email's field](15-personal-data.md#on-an-events-or-an-emails-field)).
 
 ## The SMTP driver
 <!-- topic: the-smtp-driver -->
@@ -4485,6 +4811,418 @@ The driver classifies what happened as every driver does
 - A recipient refused for good (`5xx`) fails as `recipient_rejected`, and
   a refused message as `message_rejected`.
 - A refused credential or sender is `misconfigured`.
+
+## Bulk mail
+<!-- topic: bulk-mail -->
+
+Most of an app's mail is transactional: it tells one person about their own
+account, order or request, and they need it whether or not they want
+newsletters. Bulk mail is the same news sent to many people: a newsletter,
+an announcement, a product update. Mail providers treat the two apart, and
+so does Jadpo:
+
+- A bulk email is `type X = BulkEmailMessage { ... }`. Everything this page
+  says of an email holds for it: its folder, its templates, its subject and
+  `emit`.
+- It goes through a connection of its own, which `email: { bulk: }` names,
+  so complaints about a newsletter never hold up a sign-in link.
+- It carries a one-click unsubscribe, and it isn't sent to an address that
+  used one.
+
+Jadpo's own emails, the sign-in and privacy emails, are always
+transactional, and so is your own version of one
+([Built-in emails](#built-in-emails), level 4).
+
+### Sending a newsletter
+
+Here members of a notes app say whether they want the monthly news, and an
+action sends it to each one who does. The email is declared on
+`BulkEmailMessage`.
+
+`domains/notes/emails/news_issue.jadpo`:
+
+```jadpo check project=email-bulk file=domains/notes/emails/news_issue.jadpo
+use notes/types { Headline }
+
+/// This month's news, sent to every member who asked for it.
+type NewsIssue = BulkEmailMessage {
+    headline: Headline
+}
+```
+
+Each of its templates writes `{{ unsubscribe_link }}`, a `Url` every bulk
+email's templates are given beside its fields.
+
+`domains/notes/emails/news_issue.html`:
+
+```jadpo check project=email-bulk file=domains/notes/emails/news_issue.html
+<h1>{{ headline }}</h1>
+<p><a href="{{ unsubscribe_link }}">Unsubscribe</a></p>
+```
+
+`domains/notes/emails/news_issue.txt`:
+
+```jadpo check project=email-bulk file=domains/notes/emails/news_issue.txt
+{{ headline }}
+
+Unsubscribe: {{ unsubscribe_link }}
+```
+
+```jadpo check project=email-bulk file=domains/notes/translations/en_gb.jadpo hidden
+translations {
+    news_issue: "News from Notes"
+}
+```
+
+```jadpo check project=email-bulk file=domains/notes/types/headline.jadpo hidden
+type Headline = Text {
+    min_length: 1
+    max_length: 120
+}
+```
+
+```jadpo check project=email-bulk file=domains/notes/failures/already_a_member.jadpo hidden
+/// Someone joined with this address before.
+type AlreadyAMember = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+Whether someone asked for bulk mail is your app's own data, as consent is
+([What this does not cover](15-personal-data.md#what-this-does-not-cover)).
+Here it is a field on the member, and the query that picks the readers
+honours it.
+
+`domains/notes/entities/member.jadpo`:
+
+```jadpo check project=email-bulk file=domains/notes/entities/member.jadpo
+/// Someone who reads the notes, and whether they asked for the news.
+entity Member {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+    wants_news: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public, Access.system]
+    }
+}
+```
+
+`domains/notes/queries/news_readers.jadpo`:
+
+```jadpo check project=email-bulk file=domains/notes/queries/news_readers.jadpo
+use notes/entities { Member }
+
+/// Every member who asked for the news.
+query news_readers() -> List<Member> {
+    from: Member
+    where: Member.wants_news == true
+    order: [Member.email asc]
+    limit: every
+}
+```
+
+```jadpo check project=email-bulk file=domains/notes/actions/become_member.jadpo hidden
+use notes/entities { Member }
+use notes/failures { AlreadyAMember }
+
+/// Makes a member, who may ask for the news.
+action become_member(
+    email: Member.email,
+    wants_news: Member.wants_news
+) fails AlreadyAMember -> Member {
+    return attempt Member.create {
+        set: {
+            email: email
+            wants_news: wants_news
+        }
+        conflict: {
+            Member.email: AlreadyAMember
+        }
+    }
+}
+```
+
+The action emits one email for each reader. Each goes once the action
+commits, as any email does ([Sending](#sending)).
+
+`domains/notes/actions/send_news.jadpo`:
+
+```jadpo check project=email-bulk file=domains/notes/actions/send_news.jadpo
+use notes/types { Headline }
+use notes/queries { news_readers }
+use notes/emails { NewsIssue }
+
+/// Sends this month's news to every member who asked for it.
+action send_news(headline: Headline) -> Unit {
+    for reader in news_readers() {
+        emit NewsIssue {
+            to: reader.email
+            locale: Locale.en_gb
+            headline: headline
+        }
+    }
+}
+```
+
+`app.jadpo` names a second connection for bulk mail, and the `SigningKey`
+setting its unsubscribe links are signed with:
+
+```jadpo check project=email-bulk file=app.jadpo
+use notes/entities { Member }
+
+application {
+    display_name: "Notes"
+    connections: {
+        mail: {
+            driver: Driver.smtp
+            host: config.smtp_host
+        }
+        news: {
+            driver: Driver.smtp
+            host: config.news_host
+        }
+    }
+    email: {
+        connection: mail
+        from: config.mail_sender
+        bulk: {
+            connection: news
+            from: config.news_sender
+            signing_key: config.unsubscribe_key
+        }
+    }
+    events: {
+        store: main
+    }
+}
+
+principal {
+    user: {
+        subject: Member.email
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=email-bulk file=config.jadpo
+config {
+    mail_sender: Email {
+        default: "hello@notes.example"
+    }
+    news_host: Hostname {
+        default: "localhost"
+    }
+    news_sender: Email {
+        default: "news@notes.example"
+    }
+    site: Url {
+        default: "https://notes.example"
+    }
+    smtp_host: Hostname {
+        default: "localhost"
+    }
+    unsubscribe_key: SigningKey
+}
+```
+
+The links point at the browser session's `origin:`, as the privacy links do
+([Data requests](15-personal-data.md#data-requests)).
+
+`authentication.jadpo`:
+
+```jadpo check project=email-bulk file=authentication.jadpo
+authentication {
+    browser_session: {
+        cookie: "notes_session"
+        origin: config.site
+    }
+}
+```
+
+```jadpo check project=email-bulk file=api/main.jadpo_record hidden
+// Generated by Jadpo from the routes of API main; update it with `jadpo api update`, never by hand.
+record api 1
+
+api main
+    authentication browser_session
+
+POST /email/unsubscribe
+    generated unsubscribe
+    authentication none
+    input EmailUnsubscribe (body)
+    status 204
+```
+
+A test reads the news it sent from `email.sent`, and unsubscribes with the
+token each one carries, `unsubscribe_token`, as a mail reader's one-click
+unsubscribe would. The next issue isn't sent to that reader.
+
+`domains/notes/actions/send_news.test.jadpo`:
+
+```jadpo check project=email-bulk file=domains/notes/actions/send_news.test.jadpo migrate=initial
+use notes/entities { Member }
+use notes/actions { become_member }
+
+test "the news goes to each reader who asked, with a way to stop it" {
+    var ada: Member = attempt become_member("ada@notes.example", true)
+    var bob: Member = attempt become_member("bob@notes.example", false)
+    assert bob.wants_news == false
+    send_news("Notes can be shared")
+    var sent: List<SentEmail> = email.sent
+    assert list.count(sent) == 1
+    assert list.all(sent, item -> item.to == ada.email and item.from == "news@notes.example")
+    assert list.all(sent, item -> item.unsubscribe_token != none)
+}
+
+test "a reader who unsubscribes gets no more news" {
+    var ada: Member = attempt become_member("ada@notes.example", true)
+    send_news("Notes can be shared")
+    match list.first(email.sent) {
+        none -> {
+            assert list.count(email.sent) == 1
+        }
+        some(sent) -> {
+            assert sent.to == ada.email
+            var opted_out: Response = request {
+                method: HttpMethod.post
+                path: "/email/unsubscribe"
+                input: EmailUnsubscribe {
+                    token: sent.unsubscribe_token
+                }
+            }
+            assert opted_out.status == 204
+        }
+    }
+    send_news("Notes in folders")
+    assert list.count(email.sent) == 1
+}
+
+test "a link this app didn't send is refused" {
+    var opted_out: Response = request {
+        method: HttpMethod.post
+        path: "/email/unsubscribe"
+        input: EmailUnsubscribe {
+            token: "AAAA"
+        }
+    }
+    assert opted_out.status == 404
+    assert opted_out.code == "unsubscribe_link_invalid"
+}
+```
+
+### `bulk:`
+
+`email: { bulk: }` in `application { }` says how bulk mail is sent:
+
+| Setting | Required | What it is |
+|---|---|---|
+| `connection:` | Yes | The connection bulk mail goes through: one with `driver: Driver.smtp`, or a mail package's that can send the unsubscribe headers ([Through a mail package](#through-a-mail-package)). It can't be the one `email: { connection: }` names. |
+| `signing_key:` | Yes | A `SigningKey` setting, which signs each unsubscribe link. Its `_PREVIOUS` value still checks a link while the key is rotated ([Signing keys](10-configuration-and-time.md#signing-keys)). |
+| `from:` | No | Who bulk mail is from, as `email: { from: }` is written. Without it, `email:`'s address. |
+| `store:` | No | The database the addresses that unsubscribed are kept in. Without it, the app's only database. |
+| `link:` | No | The frontend's page the visible unsubscribe link opens: `"/unsubscribe"` unless it says. |
+
+A mistake in any of them is
+[`email.settings_invalid`](../errors/email.settings_invalid.md). Emitting
+a bulk email when `email:` has no `bulk:` is
+[`email.connection_required`](../errors/email.connection_required.md),
+and `bulk:` needs `browser_session:` with its `origin:`
+(`semantic.auth_setting_required`).
+
+Two connections can be one provider. For a Postmark account they are two
+connections to the same package, each with its own message stream, since
+Postmark keeps transactional and broadcast mail on separate streams.
+
+### The unsubscribe
+
+Every bulk email carries a one-click unsubscribe, as Gmail and Yahoo ask of
+bulk senders, written as RFC 8058 says:
+
+```text
+List-Unsubscribe: <https://notes.example/email/unsubscribe?token=…>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+```
+
+- **The mail reader's button** posts that address, and the runtime answers
+  `POST /email/unsubscribe` itself, in the first API that accepts browser
+  sessions. It needs no cookie and no sign-in, since the reader's provider
+  posts it from its own servers. It answers `204` however often it is asked,
+  and `404` with `unsubscribe_link_invalid` for a token the app didn't send.
+- **The visible link**, `{{ unsubscribe_link }}`, opens your frontend's page
+  at the same origin, `bulk: { link: }`, with `?token=`. Loading the page
+  unsubscribes nothing, so a mail scanner that follows links changes
+  nothing. The page posts the token to `POST /email/unsubscribe`, in its
+  query or as `{ "token": "…" }`.
+- **The token** names the address by a digest of it, never the address
+  itself, with a signature made with `signing_key:`, so a link can't be made
+  for someone else's address. It never expires.
+- **An unsubscribe is honoured as each email is sent.** A bulk email to an
+  address that unsubscribed is sent to nobody, and its delivery is done.
+  One unsubscribe stops all of the app's bulk mail to that address, and
+  none of its transactional mail.
+
+A bulk email's template that doesn't write `{{ unsubscribe_link }}` is
+[`email.unsubscribe_missing`](../errors/email.unsubscribe_missing.md), and
+the health score checks the headers and the link in every bulk mail the dev
+inbox catches ([The score's checks](#the-scores-checks)).
+
+### Bulk mail and personal data
+
+The addresses that unsubscribed are kept in `jadpo_unsubscribes` in
+`bulk: { store: }`, each as the digest of its lower-cased text, never as the
+address. The list is kept when a person is erased, so an erased person who
+said no is never sent bulk mail again. The personal-data report lists the
+bulk connection, as it lists the email connection, as receiving every
+marked field a mail carries.
+
+Jadpo doesn't decide who may be sent bulk mail. Whether a person consented,
+or is a customer you may write to under a soft opt-in, is your app's data,
+and the query that picks the readers is where you honour it. The
+unsubscribe is the one rule Jadpo keeps for you.
+
+### Through a mail package
+
+A mail package's `provides/email.jadpo` gives the two headers as two more
+parts of the message, `message.list_unsubscribe` and
+`message.list_unsubscribe_post`, both `none` on transactional mail. A
+package that maps both can be the bulk connection, and one that doesn't
+can't, which is `email.settings_invalid`. Resend's package doesn't map
+them yet.
+
+For a provider that takes its headers as an object, as Resend's API does,
+the mapping gives them to an object of the package's own:
+
+```jadpo fragment
+// in provides/email.jadpo's send: { input: { } }
+headers: {
+    list_unsubscribe: message.list_unsubscribe
+    list_unsubscribe_post: message.list_unsubscribe_post
+}
+```
+
+The object's fields take their wire names from the package's type,
+`List-Unsubscribe` and `List-Unsubscribe-Post`, as every mapping's do, and
+both may be `none`, which leaves them out of what is sent.
+
+### Transactional mail sent as bulk mail
+
+Declaring a newsletter as `EmailMessage` would send it without an
+unsubscribe. The compiler can't tell what an email means, but it can see
+one sent the way bulk mail is: emitted for each item of a `for` loop, or by
+the action a batch's `each:` calls, with every field but `to:` and
+`locale:` the same for every item. That is
+[`email.sent_in_bulk`](../errors/email.sent_in_bulk.md), an error you can
+decline with a reason, since a notice can rightly tell everyone the same
+thing, such as a service outage. A reminder that names each person's own
+book, or an invoice with their own total, is never reported.
 
 ## Built-in emails
 <!-- topic: built-in-emails -->
@@ -4653,6 +5391,14 @@ route says it:
 | Message | `en_gb` wording |
 |---|---|
 | `confirmation_required` | "Confirm this with your passkey to go on." |
+
+[Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)
+brings two, on once you declare `oauth_provider:`:
+
+| Message | `en_gb` wording |
+|---|---|
+| `oauth_request_expired` | "That request for access has expired. Go back to the app and start again." |
+| `oauth_client_invalid` | "That app can't be registered. Give it a name and https:// addresses to return to." |
 
 ### Level 3: branding
 
@@ -4874,8 +5620,8 @@ minutes, as a magic link does.
 <!-- topic: documents -->
 
 A document is something your app renders for people to keep, such as an
-invoice as a PDF. The `documents` capability renders a typed template to
-HTML or PDF, exactly as email renders a message. A document is a
+invoice. The `documents` capability renders a typed template to HTML or
+PDF, exactly as email renders a message. A document is a
 `type X = Document { ... }` whose fields are the values its template
 uses. It lives in its domain's `documents/` folder, beside its `.html`
 template. The template follows the strict
@@ -4883,25 +5629,141 @@ template. The template follows the strict
 the locale it is given, and is wrapped in the optional
 `shared/documents/layout.html`.
 
-Not built yet: `documents:` is `toolchain.not_built_yet` where it is written, so
-this is the design. Here an invoice is rendered to a PDF by a subscriber, through
-Gotenberg, and kept as a file:
+Here an invoice is rendered to HTML, and a test reads what it gives.
 
-```jadpo fragment
-// domains/billing/documents/invoice_document.jadpo
+The document's type, `domains/billing/documents/invoice_document.jadpo`:
+
+```jadpo check project=documents-invoice file=domains/billing/documents/invoice_document.jadpo
 /// An invoice as the customer receives it.
 type InvoiceDocument = Document {
-    number: InvoiceNumber
-    customer_name: PersonName
+    number: Text
+    customer_name: Text
     total: PresentationText
 }
+```
 
-// app.jadpo
+Its template, `domains/billing/documents/invoice_document.html`:
+
+```jadpo check project=documents-invoice file=domains/billing/documents/invoice_document.html
+<h1>{{ translations.billing.invoice_heading(number: number) }}</h1>
+<p>{{ customer_name }}</p>
+<p>{{ total }}</p>
+```
+
+Its heading is one of the domain's messages,
+`domains/billing/translations/invoice_heading.jadpo`:
+
+```jadpo check project=documents-invoice file=domains/billing/translations/invoice_heading.jadpo
+/// An invoice's heading.
+type InvoiceHeading = Message {
+    number: Text
+}
+```
+
+`domains/billing/translations/en_gb.jadpo`:
+
+```jadpo check project=documents-invoice file=domains/billing/translations/en_gb.jadpo
+translations {
+    invoice_heading: "Invoice {number}"
+}
+```
+
+The layout every document is wrapped in, `shared/documents/layout.html`:
+
+```jadpo check project=documents-invoice file=shared/documents/layout.html
+<!doctype html>
+<html dir="{{ locale.direction }}">
+<body>
+{{ content }}
+</body>
+</html>
+```
+
+`app.jadpo` gives the app's name and its one locale:
+
+```jadpo check project=documents-invoice file=app.jadpo
 application {
+    display_name: "Acme"
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+A test beside the type renders one,
+`domains/billing/documents/invoice_document.test.jadpo`:
+
+```jadpo check project=documents-invoice file=domains/billing/documents/invoice_document.test.jadpo
+test "an invoice is rendered to HTML, its values escaped" {
+    var html: Text = documents.html(
+        InvoiceDocument {
+            number: "INV-7"
+            customer_name: "Ada <Lovelace> & Co"
+            total: "£12.50"
+        },
+        locale: Locale.en_gb
+    )
+    assert html == "<!doctype html>\n<html dir=\"ltr\">\n<body>\n<h1>Invoice INV-7</h1>\n<p>Ada &lt;Lovelace&gt; &amp; Co</p>\n<p>£12.50</p>\n\n</body>\n</html>\n"
+}
+```
+
+- `documents.html(document, locale:)` gives the rendered HTML as `Text`,
+  for previews and for a PDF to be made from. It is pure, so a test reads
+  what it gives, and it may be called wherever a translation may.
+- The template reads the document's fields and `locale`, the locale it
+  is rendered in: `{{ locale.direction }}`, and translations and
+  `text.format` written in it without a `locale:`. It may include an
+  email partial as an email's template does
+  ([Partials](#partials-pieces-several-emails-share)).
+- What it writes out is escaped as an email's HTML is
+  ([What is written out](#what-is-written-out)): `&`, `<`, `>`, `"` and
+  `'` become character references, a translation's placeholders
+  included. Markup goes in only as an `Html` value, which holds only what
+  the sanitiser keeps ([Text formats](19-standard-library.md#text-formats)).
+- The layout reads `content`, the document's HTML, written as it is, and
+  `locale`. `documents: { layout: "shared/documents/letterhead.html" }`
+  names another file in `shared/documents/` as the layout. Leave it out
+  and `shared/documents/layout.html` is used if it exists, and Jadpo's
+  plain layout otherwise: the template's own HTML, as it is.
+- A document with no template, a template beside no document and a file
+  in `shared/documents/` that isn't the layout are
+  `email.template_missing`; a field the template never writes is
+  `email.field_unused`, which you can decline; a template that does more
+  than read, translate and format is `email.template_not_allowed`; and a
+  `documents:` that holds anything else, or names a layout that isn't
+  there, is `documents.settings_invalid`.
+
+### PDFs
+
+`documents.pdf(document, locale:)` renders the same HTML and gives the
+PDF the connection `documents: { connection: }` names makes of it, as
+`Bytes`. That connection is a package that provides `documents`
+([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
+here a hosted API's, Acme PDF. Rendering is heavy work, so a subscriber
+does it: issuing an invoice emits an event, and its subscriber renders
+the invoice and keeps the PDF with `put`.
+
+`app.jadpo` names the connection that makes PDFs:
+
+```jadpo check project=documents-pdf file=app.jadpo
+application {
+    display_name: "Acme"
     connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.database_url
+        }
+        invoices: {
+            driver: Driver.disk
+            path: "/var/lib/acme/invoices"
+        }
         pdfs: {
-            package: Gotenberg.v8
-            domains: [billing]
+            package: AcmePdf.v1
+            credential: config.pdf_key
+            host: config.pdf_host
+            paper: "a4"
         }
     }
     documents: {
@@ -4909,34 +5771,301 @@ application {
     }
 }
 
-// domains/billing/actions/render_invoice.jadpo
-var pdf: Bytes = attempt documents.pdf(InvoiceDocument { ... }, locale: customer.locale)
-var file: File = attempt invoices.put(pdf, FileType.pdf)
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
 ```
 
-- `documents.pdf(document, locale:)` returns the PDF's `Bytes`.
-  `documents.html(document, locale:)` returns the rendered HTML, for
-  previews.
-- `documents: { layout: ... }` names the shared document layout file.
-  Leave it out and `shared/documents/layout.html` is used if it exists,
-  and Jadpo's plain layout otherwise.
-- The connection turns HTML into a PDF. It is Gotenberg as a container
-  package, which `jadpo dev` starts in development
-  ([Services](11-integrations.md#services)), or a hosted API's package,
-  such as DocRaptor or PDFShift. `documents:` with no connection that
-  provides `documents` is a compile error.
+```jadpo check project=documents-pdf file=config.jadpo hidden
+config {
+    database_url: PostgresUrl
+    pdf_host: Url {
+        default: "https://pdf.invalid"
+    }
+    pdf_key: Text {
+        secret: true
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/package.jadpo hidden
+/// Acme PDF: a hosted API that turns HTML into a PDF, as the `documents`
+/// capability.
+package AcmePdf.v1 {
+    licence: Licence.apache_2_0
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/provider.jadpo hidden
+/// Acme PDF's API, each request carrying the account's API key as a
+/// bearer credential. The connection gives its address in `host:` and the
+/// paper each PDF is printed on in `paper:`.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.bearer
+    error_code: "error"
+    max_concurrent: 2
+    settings: {
+        paper: Text
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/resources/pdfs.jadpo hidden
+public resource pdfs {
+    render: {
+        method: HttpMethod.post
+        path: "/v1/pdfs"
+        input: RenderRequest
+        output: RenderedPdf
+        changes: false
+        failures: []
+        source: PackageSource.written
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/types/render_request.jadpo hidden
+/// HTML to print, and the paper to print it on.
+public type RenderRequest = Object {
+    html: Text {
+        personal: PersonalData.identifying
+    }
+    paper: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/types/rendered_pdf.jadpo hidden
+/// The PDF printed, its bytes in Base64.
+public type RenderedPdf = Object {
+    pdf: Bytes
+}
+```
+
+```jadpo check project=documents-pdf file=shared/providers/acme_pdf/v1/provides/documents.jadpo hidden
+/// Prints each document's HTML as one PDF on the connection's paper, the
+/// PDF's bytes read from the answer.
+provide documents {
+    pdf: {
+        call: pdfs.render
+        input: {
+            html: document.html
+            paper: settings.paper
+        }
+        pdf: response.pdf
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/documents/invoice_document.jadpo hidden
+use billing/types { InvoiceText }
+
+/// An invoice as the customer receives it.
+type InvoiceDocument = Document {
+    number: InvoiceText
+    customer_name: InvoiceText
+    total: InvoiceText
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/documents/invoice_document.html hidden
+<h1>Invoice {{ number }}</h1>
+<p>{{ customer_name }}</p>
+<p>{{ total }}</p>
+```
+
+```jadpo check project=documents-pdf file=domains/billing/types/invoice_text.jadpo hidden
+/// A line of an invoice.
+type InvoiceText = Text {
+    min_length: 1
+    max_length: 200
+}
+```
+
+The invoice keeps its PDF in a `File` field,
+`domains/billing/entities/invoice.jadpo`:
+
+```jadpo check project=documents-pdf file=domains/billing/entities/invoice.jadpo
+use billing/types { InvoiceText }
+
+/// An invoice issued to a customer, and its PDF once rendered.
+entity Invoice {
+    id: Uuid
+    number: InvoiceText
+    customer_name: InvoiceText
+    total: InvoiceText
+    pdf: File? {
+        store: invoices
+        max_size: 5mb
+        types: [FileType.pdf]
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public, Access.system]
+        update: [Access.system]
+    }
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/events/invoice_issued.jadpo hidden
+use billing/entities { Invoice }
+
+/// An invoice was issued.
+type InvoiceIssued = Event {
+    invoice_id: Invoice.id
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/failures/invoice_not_rendered.jadpo hidden
+/// The PDF service didn't render an invoice in time.
+type InvoiceNotRendered = Failure {
+    kind: FailureKind.unavailable
+    message: "The invoice couldn't be rendered yet."
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/failures/invoice_not_kept.jadpo hidden
+/// The invoices store had no room for an invoice's PDF.
+type InvoiceNotKept = Failure {
+    kind: FailureKind.unavailable
+    message: "There was no room to keep the invoice."
+}
+```
+
+```jadpo check project=documents-pdf file=domains/billing/actions/issue_invoice.jadpo hidden
+use billing/entities { Invoice }
+use billing/types { InvoiceText }
+use billing/events { InvoiceIssued }
+
+/// Issues an invoice; its PDF follows in a subscriber.
+action issue_invoice(
+    number: InvoiceText,
+    customer_name: InvoiceText,
+    total: InvoiceText
+) -> Invoice {
+    var invoice: Invoice = Invoice.create {
+        set: {
+            number: number
+            customer_name: customer_name
+            total: total
+            pdf: none
+        }
+    }
+    emit InvoiceIssued {
+        invoice_id: invoice.id
+    }
+    return invoice
+}
+```
+
+The action the subscriber runs renders the invoice and keeps its PDF,
+`domains/billing/actions/render_invoice.jadpo`:
+
+```jadpo check project=documents-pdf file=domains/billing/actions/render_invoice.jadpo
+use app { invoices }
+use billing/entities { Invoice, InvoiceNotFound }
+use billing/failures { InvoiceNotKept, InvoiceNotRendered }
+use billing/documents { InvoiceDocument }
+
+/// Renders an invoice to a PDF and keeps it on the invoice.
+action render_invoice(
+    invoice_id: Invoice.id
+) fails InvoiceNotFound, InvoiceNotRendered, InvoiceNotKept -> Unit {
+    var invoice: Invoice = attempt Invoice.get(invoice_id)
+    var pdf: Bytes = attempt documents.pdf(
+        InvoiceDocument {
+            number: invoice.number
+            customer_name: invoice.customer_name
+            total: invoice.total
+        },
+        locale: Locale.en_gb
+    ) {
+        timed_out: InvoiceNotRendered
+    }
+    var file: File = attempt invoices.put(pdf, FileType.pdf) {
+        storage_full: InvoiceNotKept
+    }
+    Invoice.update(invoice) {
+        set: {
+            pdf: file
+        }
+    }
+}
+```
+
+`domains/billing/subscribers/render_issued.jadpo`:
+
+```jadpo check project=documents-pdf file=domains/billing/subscribers/render_issued.jadpo migrate=initial
+use billing/actions { render_invoice }
+use billing/events { InvoiceIssued }
+
+/// Renders each invoice issued.
+subscriber render_issued {
+    on: InvoiceIssued
+    run: render_invoice(event.invoice_id)
+}
+```
+
+A test issues an invoice and finds its PDF kept on the next line,
+`domains/billing/actions/issue_invoice.test.jadpo`:
+
+```jadpo check project=documents-pdf file=domains/billing/actions/issue_invoice.test.jadpo
+use billing/entities { Invoice }
+
+test "an issued invoice is rendered to a PDF and kept" {
+    var invoice: Invoice = issue_invoice("INV-7", "Ada", "£12.50")
+    assert invoice.pdf == none
+    var kept: Invoice = attempt Invoice.get(invoice.id)
+    assert kept.pdf != none
+}
+```
+
+- `documents.pdf(document, locale:)` gives the PDF's `Bytes`, made from
+  the HTML `documents.html` gives. It is an outside call, so it is made
+  outside a transaction, as `put` is
+  ([Outside calls hold no transaction](06-reads-and-writes.md#outside-calls-hold-no-transaction)).
+- The connection turns HTML into a PDF: a package that provides
+  `documents`, mapping the capability onto one of its operations that
+  changes nothing at the provider. The connection `documents:` names
+  needs no `domains:`, since only `documents.pdf` calls it. A
+  `documents.pdf` with no `documents: { connection: }`, and a
+  `connection:` naming one that doesn't provide `documents`, are
+  `documents.settings_invalid`.
+- A render that takes longer than the connection's `timeout:` on every
+  attempt ends in `timed_out`, which its `attempt` maps to one of your
+  `unavailable` failures, so the subscriber's delivery tries again. A
+  provider that can't be reached is the runtime's `unavailable`, tried
+  again the same way.
 - Rendering is heavy work, so it runs in subscribers, never in a route,
   and no more renders run at once than the provider's `max_concurrent:`
   allows ([How polls and `max_concurrent:` run](11-integrations.md#how-polls-and-max_concurrent-run)).
-  A `documents.pdf` call reached from a route is a compile error naming
-  the subscriber shape.
-- In tests the fake returns a placeholder PDF, and a test can read the
-  rendered HTML
+  A `documents.pdf` call a route's action reaches, itself or through
+  what it calls, is
+  [`documents.pdf_in_route`](../errors/documents.pdf_in_route.md), which
+  names the subscriber shape.
+- In tests and `jadpo dev` the capability's fake answers every render
+  with a placeholder PDF, the same bytes each time, and the provider is
+  asked nothing, except that `jadpo dev` renders through a service it
+  runs, such as Gotenberg, unless `--fake` names its connection. A test renders through an action, never calling
+  `documents.pdf` itself, and reads the HTML with `documents.html`
   ([Provider calls and capabilities in tests](13-testing.md#provider-calls-and-capabilities-in-tests)).
+- `jadpo package conform <package> documents` proves a package renders
+  ([Proving a package works](11-integrations.md#proving-a-package-works)).
 
-An app that must make a PDF today describes a rendering service as a package
-([Call an outside API](../guides/06-call-an-outside-api.md)), calls it from an
-action, and keeps the bytes it answers with `put` ([Files](#files)).
+A provider may answer with the PDF itself rather than JSON holding its
+bytes, as Gotenberg does: its operation's `output:` is `Bytes`, read
+whole, and its mapping reads `pdf: response`
+([An answer read whole](11-integrations.md#an-answer-read-whole)).
+Gotenberg's package runs it as a service that `jadpo dev` starts beside
+the app, so the same invoice renders with nothing hosted elsewhere
+([Running a service in a container](11-integrations.md#running-a-service-in-a-container)):
+the connection is `pdfs: { package: Gotenberg.v9  paper: "A4" }` in
+place of Acme PDF's, and nothing else in the app changes.
 
 ## Search
 <!-- topic: search -->
@@ -5450,16 +6579,13 @@ searched.
 
 ### An engine instead of PostgreSQL
 
-Not built yet: `store:` is `toolchain.not_built_yet` where it is written
-([What is built](#what-is-built)), so every search today is PostgreSQL's.
-What follows is the design.
-
 Search is the `search` capability, so an engine's package, such as
 Meilisearch, Typesense, Algolia or OpenSearch, can fill it.
-`search: { fields: [...]  store: products_index }` names a connection whose
-package provides `search`. The engine's package does the whole job: it
-upserts a record's searchable fields, removes a record, and queries by words
-with equality filters.
+`search: { fields: [...]  language: ...  store: products_index }` names a
+connection whose package provides `search`. The engine's package does the
+whole job: it upserts a record's searchable fields, removes a record, and
+queries by words with equality filters
+([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)).
 
 ```jadpo fragment
 // domains/catalogue/entities/product.jadpo
@@ -5467,33 +6593,64 @@ entity Product {
     ...
     search: {
         fields: [name, description]
+        language: SearchLanguage.english
         store: products_index
     }
 }
 ```
 
+- **What the engine holds.** Each record is one document, kept under its
+  `id`, which must be a `Uuid`: each field `fields:` lists, by its name,
+  and, for a record that belongs to a tenant, its tenancy reference
+  ([Tenancy](09-policy.md#tenancy)). One connection is one index, so it
+  keeps one entity's records. `language:` is still written: development
+  and tests search on PostgreSQL, below. Anything wrong with `store:` is
+  `search.settings_invalid`.
 - **Only equality filters reach an engine.** A `matches` query on an
-  entity whose search uses an engine may only have `where:` lines that
-  test equality on fields the index holds. Anything else is a compile
-  error naming PostgreSQL search, which can filter any way.
+  entity whose search uses an engine may only have `where:` and
+  `where_present:` lines that test `==` on what a document holds, against
+  a parameter or text, and gives its records best first, with no
+  `order:`. Anything else is `query.condition_unsupported` naming
+  PostgreSQL search, which can filter any way. A filter whose
+  `where_present:` value is `none` is left out.
 - **Ids from the engine, records through policy.** The engine returns
-  ranked ids, already filtered by tenant. Jadpo then reads those records
-  through the query, with policy applied as for any query
-  ([Policy](09-policy.md)), so a result is never one the caller couldn't
-  read.
+  ranked ids, filtered by the query's equality filters, a tenant's among
+  them. Jadpo then reads those records through the query, by `id`, with
+  policy, the lifecycle's `visible:` and every line applied as for any
+  query ([Policy](09-policy.md)), so a result is never one the caller
+  couldn't read, and keeps the engine's order. When policy hides some,
+  the engine is asked for more until the page is full or the engine has
+  no more, up to its 1,000 best. A page's cursor says how many of the
+  engine's best it has passed, so a record the caller can't see never
+  moves one they can. An engine that can't be reached, or refuses, makes
+  the search `unavailable`.
 - **Kept up to date after commit.** Every committed change to a
-  searchable field reaches the engine through the outbox, and is retried
-  like any delivery
+  document's fields, the record's create and delete included, a cascade's
+  and a purge's too, reaches the engine through the outbox as the
+  mapping's upsert or remove, and is retried like any delivery
   ([Delivery: at least once, safe to repeat](12-jobs-and-events.md#delivery-at-least-once-safe-to-repeat)).
-  Erasing a person removes their records from the index
-  ([Erasure](15-personal-data.md#erasure)). `jadpo search reindex <entity>`,
-  not built yet, will rebuild the index.
-- **Engine features** (synonyms, ranking rules, typo tolerance settings)
-  are the package's own operations, called from a domain the connection
-  lists.
+  The delivery reads the record as it is then, so a repeat sends the same
+  again. Erasing a person removes their records from the index
+  ([Erasure](15-personal-data.md#erasure)), as their deletion does. Once
+  the engine has answered, the record is read again, and one that changed
+  or went while its document was out is sent again or taken out, so the
+  engine never keeps a document its record no longer has.
+- **Rebuilding the index.** `jadpo search reindex <Entity>` sends every
+  record's document again, as the outbox does, from the entity's records
+  ([`jadpo search reindex`](14-tooling.md#jadpo-search-reindex)), so an
+  index that was emptied, is new, or fell out of step answers every
+  search as the records say. A record erased before is gone, so it is
+  never sent, and nothing but the document's fields is.
+- **Engine features** (synonyms, ranking rules, typo tolerance settings,
+  which fields can be filtered) are the package's own operations, called
+  from a domain the connection lists.
 - **Development and tests use PostgreSQL search** whatever production
   uses, so nothing leaves the machine and no engine is needed to run a
-  test.
+  test: the `search` capability's fake answers each search with
+  PostgreSQL's ranked ids of the same records, filtered the same way, and
+  they are read back through the query as an engine's are. The words'
+  column and its index are kept for it, in every database, from the same
+  migrations.
 
 ## Bot protection
 <!-- topic: bot-protection -->
@@ -5503,61 +6660,300 @@ or a demo request. The browser shows a challenge widget, and your app
 checks the token it gives. `bot_check` is a capability with one
 operation, checking a token: pass or fail. A package fills it, such as
 Cloudflare Turnstile, hCaptcha or reCAPTCHA, and you name its connection
-in `application { }`. A route, or a generated feature, asks for the
-check with `bot_check: true`.
+in `application { }`. A route asks for the check with `bot_check: true`.
 
-Not built yet: `bot_check:` is `toolchain.not_built_yet` where it is written, so
-this is the design:
+Here a sales desk checks its demo requests through Acme Shield, a provider
+the app describes in its own integration; an installed package is
+connected the same way. `app.jadpo` names the connection:
+
+```jadpo check project=bot-protection file=app.jadpo
+application {
+    connections: {
+        shield: {
+            package: AcmeShield.v1
+            credential: config.shield_key
+            host: config.shield_host
+            site_key: config.shield_site
+        }
+    }
+    bot_check: {
+        connection: shield
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo check project=bot-protection file=config.jadpo
+config {
+    shield_host: Url {
+        default: "https://shield.example"
+    }
+    shield_key: Text {
+        secret: true
+    }
+    shield_site: Text
+}
+```
+
+`policy.jadpo` lets anyone ask for a demo:
+
+```jadpo check project=bot-protection file=policy.jadpo
+use sales
+
+policy {
+    actions: {
+        sales.request_demo: [Access.public]
+    }
+}
+```
+
+`domains/sales/types/demo_form.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/types/demo_form.jadpo
+/// A demo request.
+type DemoForm = Input {
+    company: Text {
+        max_length: 80
+    }
+}
+```
+
+`domains/sales/types/demo_received.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/types/demo_received.jadpo
+/// A demo request taken.
+type DemoReceived = Output {
+    company: Text {
+        max_length: 80
+    }
+}
+```
+
+`domains/sales/actions/request_demo.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/actions/request_demo.jadpo
+use sales/types { DemoForm, DemoReceived }
+
+/// Takes a demo request.
+action request_demo(enquiry: DemoForm) -> DemoReceived {
+    return DemoReceived {
+        company: enquiry.company
+    }
+}
+```
+
+The route asks for the check, in `domains/sales/routes/demo_requests.jadpo`:
+
+```jadpo check project=bot-protection file=domains/sales/routes/demo_requests.jadpo
+use sales/types { DemoForm, DemoReceived }
+use sales/actions { request_demo }
+
+/// Demo requests, which scripts can't send.
+routes DemoRequests {
+    prefix: /demo-requests
+
+    POST / {
+        authentication: RouteAuthentication.none
+        input: DemoForm
+        output: DemoReceived
+        status: SuccessStatus.created
+        run: request_demo(input)
+        bot_check: true
+    }
+}
+```
+
+The integration, in `shared/providers/acme_shield/v1/`, describes the provider's one operation and
+maps the check onto it ([How a package checks a token](#how-a-package-checks-a-token)).
+`package.jadpo` and `provider.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/package.jadpo
+/// Acme Shield.
+package AcmeShield.v1 {
+    licence: Licence.proprietary
+    jadpo: "1.0"
+}
+```
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/provider.jadpo
+/// Acme Shield's token check, each request carrying the account's key as
+/// a bearer credential.
+provider {
+    protocol: Protocol.json_http
+    credential: CredentialScheme.bearer
+    error_code: "code"
+    settings: {
+        site_key: Text
+        score_threshold: Decimal {
+            default: 0.5
+        }
+    }
+}
+```
+
+`resources/siteverify.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/resources/siteverify.jadpo
+public resource siteverify {
+    verify: {
+        method: HttpMethod.post
+        path: "/siteverify"
+        input: VerifyRequest
+        output: TokenVerdict
+        changes: false
+        source: PackageSource.written
+    }
+}
+```
+
+`types/verify_request.jadpo` and `types/token_verdict.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/types/verify_request.jadpo
+/// A token to check.
+public type VerifyRequest = Object {
+    response: Text {
+        personal: none
+    }
+    remoteip: Text? {
+        personal: PersonalData.online
+    }
+    sitekey: Text {
+        personal: none
+    }
+}
+```
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/types/token_verdict.jadpo
+/// Whether the token passed, and how likely its sender is a person.
+public type TokenVerdict = Object {
+    token_valid: Bool
+    score: Decimal?
+}
+```
+
+`provides/bot_check.jadpo`:
+
+```jadpo check project=bot-protection file=shared/providers/acme_shield/v1/provides/bot_check.jadpo
+/// Checks each token with the address it came from; a request scoring
+/// under the connection's threshold fails.
+provide bot_check {
+    check: {
+        call: siteverify.verify
+        input: {
+            response: check.token
+            remoteip: check.client_address
+            sitekey: settings.site_key
+        }
+        passed: response.token_valid
+        score: response.score
+        threshold: settings.score_threshold
+    }
+}
+```
+
+- **Jadpo's own public endpoints are checked too,** the magic-link and
+  data requests, whenever `bot_check:` names a connection. These are the
+  generated features anyone may call to have something sent; no other
+  generated route takes the check.
+- **The frontend shows the widget.** The token travels in the
+  `X-Bot-Check` header, never in the route's input, and is checked
+  once the caller is known and before the input is read or anything
+  runs, within the request's deadline. A token is used once, so the
+  frontend resets its widget after each request. The route's OpenAPI
+  operation lists the header and the failure.
+- **A failed check** is the built-in failure `bot_check_failed` (403),
+  worded from translations like every failure
+  ([Failures for client apps](10-configuration-and-time.md#failures-for-client-apps)).
+  A request with no token, or one longer than 2,048 characters, fails
+  without a call.
+- **reCAPTCHA's score** gets a threshold setting on its connection: the
+  package names the score in its answer and the setting each connection
+  gives, and a request scoring under it fails.
+- **An unreachable provider refuses the request,** `unavailable` (503),
+  so the check fails closed. Letting requests through while it is down is
+  `pass_when_unreachable: true` in `bot_check:`, which needs an
+  [acceptance](18-records-and-manifest.md#acceptances),
+  `PolicyChange.bot_check_loosened`, listed in the approval report. An
+  answer that can't be read, or a connection whose settings are refused,
+  is never a pass.
+- **Development and tests pass every check** through a local driver,
+  and a test can script `bot_check_failed`
+  ([Fakes for integrations](13-testing.md#fakes-for-integrations)).
+- `bot_check: true` with no `bot_check:` connection is a compile error
+  naming the setting to add
+  ([`bot_check.settings_invalid`](../errors/bot_check.settings_invalid.md)).
+
+### How a package checks a token
+
+The package maps the check onto one of its operations in
+`provides/bot_check.jadpo`, as data, the way
+[a package provides any capability](11-integrations.md#how-a-package-provides-a-capability),
+as Acme Shield's does above:
+
+- **`input:`** gives the operation's fields: `check.token`, the
+  widget's token; `check.client_address`, the address the request
+  counts as ([Client addresses](10-configuration-and-time.md#client-addresses)),
+  which only a field the provider can go without takes, since it may be
+  unknown; `settings.<name>`, a setting the package declares; or a value
+  written there.
+- **`passed:`** names the `Bool` in the answer that says the token
+  passed.
+- **`score:` and `threshold:`** are for a provider that scores each
+  request: where the score is, and a `Decimal` setting of the package's,
+  or a number, it must reach.
+
+A mapping that isn't data, or doesn't match the package's operation, is
+[`package.provider_invalid`](../errors/package.provider_invalid.md).
+`jadpo package conform <package> bot_check` proves a mapping against the
+package's recordings
+([Proving a package works](11-integrations.md#proving-a-package-works)).
+
+### Jadpo's bot-check packages
+
+Jadpo writes a package for each of the three widely used providers. Each
+sends the connection's secret as the form field `secret`
+([A credential in the body](11-integrations.md#a-credential-in-the-body)),
+and the connection gives the provider's address in `host:`:
+
+| Package | Address | The connection gives | Decided by |
+|---|---|---|---|
+| `Turnstile.v0`, Cloudflare Turnstile | `https://challenges.cloudflare.com` | The widget's secret key | Its verdict |
+| `Hcaptcha.v1`, hCaptcha | `https://api.hcaptcha.com` | The secret key, and `site_key:`, the site key its widget shows, which each token is checked against | Its verdict |
+| `Recaptcha.v1`, Google reCAPTCHA | `https://www.google.com` | The secret key, and `score_threshold:`, the lowest score a v3 token passes with, 0.5 unless given | Its verdict, and a v3 token's score; a v2 token has none |
+
+hCaptcha Enterprise's `score` is a risk, higher for a likelier bot, so
+`Hcaptcha.v1` doesn't read it as a score to reach.
 
 ```jadpo fragment
 // app.jadpo
 application {
     connections: {
-        turnstile: {
-            package: Turnstile.v0
-            credential: config.turnstile_secret
+        captcha: {
+            package: Recaptcha.v1
+            credential: config.recaptcha_secret
+            host: config.recaptcha_address
+            score_threshold: 0.7
         }
     }
     bot_check: {
-        connection: turnstile
+        connection: captcha
     }
 }
 
-// domains/sales/routes/demo_requests.jadpo
-POST / {
-    authentication: RouteAuthentication.none
-    input: DemoForm
-    output: DemoReceived
-    status: SuccessStatus.created
-    run: request_demo(input)
-    bot_check: true
+// config.jadpo
+config {
+    recaptcha_address: Url {
+        default: "https://www.google.com"
+    }
+    recaptcha_secret: Text {
+        secret: true
+    }
 }
 ```
 
-- **Jadpo's own public endpoints are checked too,** the magic-link and
-  privacy requests, whenever `bot_check:` names a connection.
-- **The frontend shows the widget.** The token travels in the
-  `X-Bot-Check` header, never in the route's input, and is checked
-  before the action runs, within the request's deadline.
-- **A failed check** is the built-in failure `bot_check_failed` (403),
-  worded from translations like every failure
-  ([Failures for client apps](10-configuration-and-time.md#failures-for-client-apps)).
-- **reCAPTCHA's score** gets a threshold setting on its connection.
-- **An unreachable provider refuses the request,** so the check fails
-  closed. Letting requests through while it is down needs an
-  [acceptance](18-records-and-manifest.md#acceptances), listed in the
-  approval report.
-- **Development and tests pass every check** through a local driver,
-  and a test can script `bot_check_failed`
-  ([Fakes for integrations](13-testing.md#fakes-for-integrations)).
-- `bot_check: true` with no `bot_check:` connection is a compile error
-  naming the setting to add.
-
-An app that needs a check today takes the widget's token in the route's input, describes
-the challenge service as a package
-([Call an outside API](../guides/06-call-an-outside-api.md)), and calls it first
-in the action. Every public route already has a [rate limit](#rate-limits),
-which slows a script but does not stop one.
+> The three packages are held with Jadpo's tests until each has a
+> repository of its own under jadpo-dev and is on the registry.
 
 ## Outgoing webhooks
 <!-- topic: outgoing-webhooks -->
@@ -5594,7 +6990,8 @@ connection is, so it needs no exception. Receiving a webhook is
 
 The customer's entity lists, in `webhooks:`, the events its records'
 addresses receive. Here each stall on a market hears of the orders placed
-with it, at the addresses its trader registers:
+with it, at the addresses its trader registers, and each trader hears of
+their own payouts at addresses of their own:
 
 `app.jadpo`:
 
@@ -5634,13 +7031,20 @@ config {
 `domains/market/entities/trader.jadpo`:
 
 ```jadpo check project=outgoing-webhooks file=domains/market/entities/trader.jadpo
-/// Someone who trades on the market.
+use market/events { PayoutSent }
+
+/// Someone who trades on the market, whose own systems hear of their
+/// payouts.
 public entity Trader {
     id: Uuid
     handle: Text {
         min_length: 3
         max_length: 40
         unique: true
+    }
+
+    webhooks: {
+        events: [PayoutSent]
     }
 
     policy: {
@@ -5692,6 +7096,19 @@ public type OrderPlaced = Event {
         max_length: 20
     }
     ordered_at: Instant
+}
+```
+
+`domains/market/events/payout_sent.jadpo`:
+
+```jadpo check project=outgoing-webhooks file=domains/market/events/payout_sent.jadpo
+use market/entities { Trader }
+
+/// A trader was paid what their stalls took.
+public type PayoutSent = Event {
+    wire_name: "payout.sent"
+    trader_id: Trader.id
+    paid_at: Instant
 }
 ```
 
@@ -5817,6 +7234,19 @@ action list_webhooks(stall_id: Stall.id) -> WebhookList {
 }
 ```
 
+```jadpo check project=outgoing-webhooks file=domains/market/actions/pay_trader.jadpo hidden
+use market/entities { Trader }
+use market/events { PayoutSent }
+
+/// Pays a trader, whose addresses hear of it.
+action pay_trader(trader_id: Trader.id) -> Unit {
+    emit PayoutSent {
+        trader_id: trader_id
+        paid_at: clock.now
+    }
+}
+```
+
 ```jadpo check project=outgoing-webhooks file=domains/market/actions/place_order.jadpo hidden migrate=initial
 use market/entities { Stall }
 use market/events { OrderPlaced }
@@ -5865,12 +7295,18 @@ test "a stall's address is registered and hears of its orders" {
   which names the record whose addresses receive it, so an event never
   reaches another customer's address. An event with no such field, with
   two, or with one that may be `none`, is
-  [`publishing.invalid`](../errors/publishing.invalid.md). The records of
-  one entity register addresses: `webhooks:` on a second entity is
-  `toolchain.not_built_yet`.
+  [`publishing.invalid`](../errors/publishing.invalid.md).
+- **More than one entity.** The records of each entity whose `webhooks:`
+  lists events register addresses of their own, here a `Stall`'s and a
+  `Trader`'s, and each entity's events name a record of that entity: an
+  `OrderPlaced` reaches only its stall's addresses, a `PayoutSent` only
+  its trader's. An event two entities both list, naming a record of each
+  in a field of its own, goes to both records' addresses, each delivery
+  apart. Each entity's operations reach only its own records' addresses:
+  `Trader.remove_webhook` given a stall's address removes nothing.
 - **The operations.** Jadpo keeps the addresses, as it keeps a service's
-  keys, and generates three operations on the entity to register, list
-  and remove them: `Stall.register_webhook(stall_id, url)`,
+  keys, and generates three operations on each such entity to register,
+  list and remove them: `Stall.register_webhook(stall_id, url)`,
   `Stall.webhooks(stall_id)` and `Stall.remove_webhook(webhook_id)`
   ([Service credentials](08-identity.md#service-credentials)). Only an
   action calls them (`type.auth_sessions_context`), and each is limited
@@ -5916,9 +7352,12 @@ test "a stall's address is registered and hears of its orders" {
   ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward)):
   a `POST` of `{"id": "…", "type": "order.placed", "data": {…}}`, signed
   as Standard Webhooks signs, with `webhook-id` the event's id,
-  `webhook-timestamp` the time it is sent, `webhook-signature` under the
-  address's own secret, and `traceparent`. A Jadpo app receives it with
-  `SignatureScheme.standard_webhooks` and the secret it was given.
+  `webhook-timestamp` the time it is sent and `webhook-signature` under
+  the address's own secret. It carries no `traceparent`, since a
+  customer's address is never another app of the installation
+  ([Jadpo's own calls to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts)).
+  A Jadpo app receives it with `SignatureScheme.standard_webhooks` and
+  the secret it was given.
 - **Delivered to each address.** Each event's delivery reads the
   addresses its record has as it is tried, and posts to each in turn, at
   least once, tried as a subscriber's is: 10 attempts within 24 hours. An
@@ -5941,9 +7380,11 @@ test "a stall's address is registered and hears of its orders" {
   Natively this is the runtime's own outward client; on Workers, the
   same checks of the address as written, and the platform's strictly
   public `fetch`, which the generated Wrangler file turns on.
-- **Reports.** The network report lists the exception once, as
-  `outgoing_webhooks`, the addresses a `Stall` registers. It is kept in
-  `network.jadpo_record`, so the change that first adds `webhooks:` needs
+- **Reports.** The network report lists the exception as
+  `outgoing_webhooks`, once for each entity whose records register
+  addresses: the addresses a `Stall` registers, and those a `Trader`
+  registers. Each is kept in `network.jadpo_record`, so the change that
+  adds `webhooks:` to an entity needs
   `outgoing_webhooks: NetworkChange.host_added`
   ([Acceptances](18-records-and-manifest.md#acceptances)). Personal data
   in an event leaves through `outgoing_webhooks`, which can't be asked to
@@ -6271,7 +7712,7 @@ call log never sees it.
 or on one the system chooses when that is taken. Its address is on the
 ready screen once the app sends mail, and it answers only requests
 addressed to `localhost`. The page is read-only, as the console is
-([The developer console and MCP](17-debugging-and-review.md#the-developer-console-and-mcp)).
+([The developer console](17-debugging-and-review.md#the-developer-console-and-the-application-graph)).
 
 It lists the mail newest first. The mail you choose is shown with its
 HTML in a sandboxed frame on white, its links opening a new tab, then
@@ -6299,7 +7740,7 @@ An id is written `mail_3` or `3`.
 
 ### The score's checks
 
-The score runs seven checks. Each gives the same answer every time, and
+The score runs eight checks. Each gives the same answer every time, and
 each comes with its fix:
 
 1. No plain-text part beside the HTML.
@@ -6314,10 +7755,15 @@ each comes with its fix:
 6. A subject of four or more letters that have a case, none of them
    lower case.
 7. HTML over 102 KB.
+8. Bulk mail without a working one-click unsubscribe
+   ([Bulk mail](#bulk-mail)): its `List-Unsubscribe` isn't one `https://`
+   address, its `List-Unsubscribe-Post` isn't
+   `List-Unsubscribe=One-Click`, or its HTML or text shows no link carrying
+   the same token. In the dev inbox a link to this machine passes. A mail
+   with neither header isn't bulk mail, and passes.
 
-A score is the problems found and "N of 7 checks pass", with the note
-that it can't predict inbox placement. The check for an unsubscribe
-header waits for bulk mail, which no email is yet.
+A score is the problems found and "N of 8 checks pass", with the note
+that it can't predict inbox placement.
 [SpamAssassin in the health score](#spamassassin-in-the-health-score)
 adds SpamAssassin's rules.
 
@@ -6425,7 +7871,7 @@ command exits 0 with its verdicts, and `--json` says whether every record
 
 When SpamAssassin is installed on your machine, `jadpo dev` adds its
 rules to each mail's health score. Without it, the score is Jadpo's own
-seven checks ([The dev inbox and the health score](#the-dev-inbox-and-the-health-score)).
+eight checks ([The dev inbox and the health score](#the-dev-inbox-and-the-health-score)).
 
 ### When it runs
 
@@ -6453,7 +7899,7 @@ text in `--json`.
 ### How it changes the score
 
 A mail SpamAssassin calls spam, its score at or over its threshold, has
-one more problem. "N of 7 checks pass" stays Jadpo's own count.
+one more problem. "N of 8 checks pass" stays Jadpo's own count.
 `jadpo email show` and the page's health view list SpamAssassin's rules
 after Jadpo's checks, with points over zero in the warning colour. The
 score's line and the page's strip name SpamAssassin's verdict. A mail is
@@ -6525,6 +7971,10 @@ order it was sent. A `SentEmail` holds:
   ([Sign-in in development and tests](08-identity.md#sign-in-in-development-and-tests)).
   Both are `none` on every other email. Only a host that catches mail
   is handed them, beside the message, so no driver ever sees them.
+- `unsubscribe_token`, a `Text?`: a bulk email's unsubscribe token, read
+  from its `List-Unsubscribe` header, which a route test posts to `POST
+  /email/unsubscribe` ([Bulk mail](#bulk-mail)). It is `none` on
+  transactional mail.
 
 A local variable named `email` is read before the namespace, since an
 address is often called that. A test that reaches no store reads an
@@ -6551,6 +8001,10 @@ A mail package fills `email` with a `provides/email.jadpo`, which gives
   and `item.content`. Its media type, `item.content_type`, is optional.
   `html` and `text` go only to fields that may be `none`, the content
   only to `Bytes`, sent in base64, and the rest to text.
+- **The unsubscribe headers**, `message.list_unsubscribe` and
+  `message.list_unsubscribe_post`, are optional, and go only to fields
+  that may be `none`, since only bulk mail has them. A package that maps
+  both can be the bulk connection ([Bulk mail](#bulk-mail)).
 - **`receipt:`** is optional and names text in the answer. It is read,
   and not kept anywhere yet.
 - **`failures:`** maps the operation's failure codes onto
@@ -7407,11 +8861,12 @@ being named.
 ### The log
 
 Each change writes a row of `jadpo_flag_changes` in the same statement
-as the change: when, the flag, `set` or `reset`, its state before and
-after (`value`, `users`, `shares`, and `tenants` when it names any), the name the operator's machine gives (`USER`, else `LOGNAME` or
-`USERNAME`), and the database role PostgreSQL authenticated
-(`session_user`), which the statement reads itself so it can't be
-faked. The screen shows both, as `jadpo deliveries` does. A row is kept
+as the change, or on D1 in the same batch: when, the flag, `set` or
+`reset`, its state before and after (`value`, `users`, `shares`, and
+`tenants` when it names any), the name the operator's machine gives
+(`USER`, else `LOGNAME` or `USERNAME`), and the database role PostgreSQL
+authenticated (`session_user`), which the statement reads itself so it
+can't be faked. D1 has no roles, so a D1 store's row holds `d1`. The screen shows both, as `jadpo deliveries` does. A row is kept
 for good: changes are few, and a flag's history is what a reviewer reads
 when a release went wrong. Its rows, like `jadpo_flags`, hold named
 users' `id`s; a person's erasure takes their `id` out of both
@@ -7549,7 +9004,7 @@ Prometheus that takes OpenTelemetry gives them:
 
 | Metric | Prometheus name | Attributes |
 |---|---|---|
-| A route's duration, a histogram in seconds | `http_server_request_duration_seconds` | `http.request.method`, `http.route` as `jadpo routes` prints it, `http.response.status_code` |
+| A route's duration, a histogram in seconds | `http_server_request_duration_seconds` | `http.request.method`, `http.route` as `jadpo routes` prints it, `http.response.status_code`, `jadpo.path` and `jadpo.path_key` |
 | An action's, query's, schedule run's or delivery's duration, a histogram in seconds | `jadpo_run_duration_seconds` | `jadpo.kind` (`action`, `query`, `schedule`, `subscriber`), `jadpo.name` (`hello.greet`), `jadpo.outcome` (`ok`, `failure`, `server_failure`) |
 | The age of a subscriber's oldest waiting delivery, a gauge in seconds | `jadpo_delivery_oldest_waiting_seconds` | `jadpo.name` |
 | The share of a disk store's disk that is free, a gauge from 0 to 1 | `jadpo_files_free_ratio` | `jadpo.connection` |
@@ -7574,7 +9029,7 @@ The errors this page describes are built with the feature they belong to.
 
 | Feature | Status |
 |---|---|
-| Email | Built: email's templates, the shared layout, `email:`, sending after commit through the SMTP driver, attachments and parking ([Email rules: templates and sending](#email-rules-templates-and-sending)). The SMTP conversation runs in the driver, over the host's transport and its TLS upgrade. |
+| Email | Built: email's templates, the shared layout, `email:`, sending after commit through the SMTP driver, attachments and parking ([Email rules: templates and sending](#email-rules-templates-and-sending)). The SMTP conversation runs in the driver, over the host's transport and its TLS upgrade. Bulk mail through a connection of its own, with its one-click unsubscribe, honoured as each is sent ([Bulk mail](#bulk-mail)). |
 | Jadpo's own magic-link email | Built: at all five levels, worded by Jadpo or reworded by the app, wrapped in the app's layout, the app's own email filled with the link and the code, or the app's own sending given them ([Jadpo's own magic-link email](#jadpos-own-magic-link-email), [Your own magic-link email](#your-own-magic-link-email)). |
 | The privacy emails | Built: the address check, export ready, erasure confirmed and erasure completed, each at the five levels ([Every built-in email](#every-built-in-email)), interpreted and compiled. |
 | Mail packages | Built: a mail package as the connection, partials and `email.sent` ([Mail packages, partials and `email.sent`](#mail-packages-partials-and-emailsent)). |
@@ -7585,13 +9040,14 @@ The errors this page describes are built with the feature they belong to.
 | Files | Partly built. Built: the `files` capability's first part, its calls made the same way: `Driver.disk` and [`Driver.s3`](#the-s3-driver) connections, `File` fields, `store.put`, `store.read` with its whole-read cap and its two errors, the disk driver `jadpo dev` keeps files with and the in-memory store a test's are in, which the file helpers' reads walk ([Data formats](19-standard-library.md#data-formats-json-csv-tsv-and-json-lines); [File fields, `put`, `read` and the disk driver](#file-fields-put-read-and-the-disk-driver)); every write of a `File` field holding the file to the field's `store:`, `types:` and `max_size:` ([What a write checks](#what-a-write-checks)); the pieces the file helpers' writes put, joined into one file or dropped by the store ([How an export writes its file](#how-an-export-writes-its-file)); and a gzip file unpacked as the file helpers read it, up to `max_unpacked_size:` ([Reading gzip](#reading-gzip)). A native deployable's disk driver keeps each store at its `path:`, made the app's user's alone as it starts, a root other users can write to not built, and a write below `free_space_floor:` answering `storage_full`, in `jadpo dev` too; `jadpo check` refuses a `path:` that is relative or inside the project ([`connection.disk_path_invalid`](../errors/connection.disk_path_invalid.md)); and the manifest lists the disk stores that keep a deployable on one server ([The disk driver](#the-disk-driver)). A file's bytes are deleted once no record holds it, after the change commits, through the generated subscriber `files <store>`, and a day after a `put` when no record ever held them, a person's erasure and retention included, a `File` inside a structured field held as a `File` field's is ([Deleting and erasing](#deleting-and-erasing)). The floor is a monitoring threshold ([Monitoring](#monitoring)). A `File` an `Output` or a person's export reaches goes out as a signed link valid for five minutes, served from the disk with single ranges, `If-Range` and an ETag from the file's hash ([Downloading](#downloading)). A client's file reaches a store through a [slot](#uploading), single or [in parts](#large-uploads-go-in-parts): `Entity.field_upload()`, the disk driver's upload address, and a `FileUpload` attached by an ordinary create or update. A test keeps a fixture file in its in-memory store with `fixture_file`, and tells the store to fail every call or every write ([Files](13-testing.md#files)). `jadpo files` lists a store's files on either driver, or `jadpo dev`'s copy, shows, gets and puts one, and copies every file and the erasure log from one store into another, a disk store's folder among them ([`jadpo files`](14-tooling.md#jadpo-files)). A `File` an operation's `input:` or a webhook's `reply:` holds is sent as its bytes ([What a `File` holds](#what-a-file-holds)), and fields in entities of two databases may name one store of files, each counting its own records' holders ([Deleting and erasing](#deleting-and-erasing)). Not built yet: image variants and scanning when an app needs them, the application's `scanning:` being `toolchain.not_built_yet` where it is written. |
 | Flags | Built: `flags { }` of `Bool` and enum flags with their `default:`, `owner:` and `expires:`; `flags.<name>` in actions, tests and a route's `run:` arguments, worked out for the caller from `jadpo_flags` in `flags: { store: }`, held in each server's memory and fixed for the operation; a test's `flags:`; `flag.unknown`, `flag.read_context` and `flag.expired` ([Flag rules: declaring, reading, testing](#flag-rules-declaring-reading-testing)). `jadpo flags list`, `set`, `reset` and `remove`, each change logged in `jadpo_flag_changes`; `flag.value_untested`; and `client: true` with each API's `GET /flags` ([Flag rules: changing, listing, removing](#flag-rules-changing-listing-removing)). A person's erasure takes their `id` out of `jadpo_flags` and `jadpo_flag_changes`, and `jadpo migrate new --drop jadpo_flags` drops both once the last flag has gone ([The log](#the-log), [Removing](#removing)). Flags decided by tenant, `by: FlagKey.tenant`: each read naming the tenant (`flag.tenant_read`), named tenants and a share of tenants, `jadpo flags set --tenants`, and `GET /flags?tenant=` for a member ([A flag for each tenant](#a-flag-for-each-tenant)). |
 | Audit | Built, interpreted and compiled: an entity's `audit:`, an entry in the same transaction as each change, a change a delete's cascade makes included, linked to the delete by `cause_entity` and `cause_id` ([Changes a delete's cascade makes](#changes-a-deletes-cascade-makes)); `history` with the record's `read` grant and the fields the caller can read; retention by the purge schedule, and a field's own retention blanking the history's copies of it ([A field with its own retention](#a-field-with-its-own-retention)); a `File` kept as its id, name, size and digest ([Files in a history](#files-in-a-history)); a marked field as a keyed hash, and a sealed field and a `PasswordHash` as changed with no value ([Personal data in a history](#personal-data-in-a-history)); a person's records deleted in code ([Deleting a person's records](#deleting-a-persons-records)); entries deleted with their record by erasure, and `<erased>` in place of the person's values in the history of each record it keeps ([Erasure and the records it keeps](#erasure-and-the-records-it-keeps)); `AuditEntryRecorded` to subscribers and through `publishing` ([Sending audit entries elsewhere](#sending-audit-entries-elsewhere)); and the permissions report's line ([Audit trail](#audit-trail)). |
-| Search | Partly built: on PostgreSQL, `search: { fields: language: }` with its generated column, GIN index and migrations, `matches` with a `SearchText`, the best matches first in keyset pages, and policy over every search ([Search](#search)). Not built yet: an engine's `store:`, `toolchain.not_built_yet` where it is written, and `jadpo search reindex`, which come with the `search` capability's packages. |
-| Documents | Not built yet: the application's `documents:` is `toolchain.not_built_yet` where it is written. |
-| Bot protection | Not built yet: the application's `bot_check:` and a route's are `toolchain.not_built_yet` where they are written. |
-| Outgoing webhooks | Partly built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on the entity whose `webhooks:` lists them, each with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). Not built yet: the records of a second entity registering addresses. |
-| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, which no test has yet run under workerd; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_callers:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). Not built yet: spans of schedule runs and deliveries of their own, the queue's size and its oldest delivery's age, which come with a tick's metrics, a `traceparent` on Jadpo's own calls, so one Jadpo app's call continues in another, and telemetry in the developer console. |
-| Path IDs | Partly built: each request a route answers carries its `path` and `path_key`, on its root span, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)). Not built yet: a webhook's request's path, path coverage in `jadpo test`, production path counts and query cost in review, and metrics for each flag value's path. |
-| Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through MCP. |
+| Search | Built: on PostgreSQL, `search: { fields: language: }` with its generated column, GIN index and migrations, `matches` with a `SearchText`, the best matches first in keyset pages, and policy over every search ([Search](#search)); in an engine, `store:` naming a connection whose package provides `search`, only equality filters reaching it, its ranked ids read back through the query under policy, a page at a time, every committed change and every erasure reaching it through the outbox, and PostgreSQL's search in its place in `jadpo dev` and tests ([An engine instead of PostgreSQL](#an-engine-instead-of-postgresql)), interpreted and compiled; and `jadpo search reindex`, rebuilding an entity's index from its records. |
+| Documents | Built: `type X = Document` in a domain's `documents/` with its `.html` template under the email template rules, the layout in `shared/documents/layout.html` or the one `documents: { layout: }` names, and `documents.html(document, locale:)`, rendering the same HTML interpreted and compiled ([Documents](#documents)); `documents.pdf(document, locale:)` through the connection `documents: { connection: }` names, a package mapping the `documents` capability onto an operation that changes nothing, `timed_out` for its `attempt` to map, a render a route reaches refused (`documents.pdf_in_route`), the provider's `max_concurrent:` held to, the placeholder PDF in tests and `jadpo dev`, and `jadpo package conform <package> documents`, interpreted and compiled ([PDFs](#pdfs)). A provider whose answer is the PDF itself, read whole, as Gotenberg's package, run as a service by `jadpo dev`, answers. |
+| Bot protection | Built: the `bot_check` capability through a package's `provides/bot_check.jadpo`, its score against the connection's threshold included; `application { bot_check: }`, a route's `bot_check: true`, and Jadpo's own magic-link and data requests, checked from `X-Bot-Check` before anything runs, within the deadline; `bot_check_failed`; failing closed, or letting requests through with `pass_when_unreachable: true` and its acceptance, listed in the approval report; the local driver in `jadpo dev` and tests, with `fakes: { bot_check: }`, interpreted and compiled ([Bot protection](#bot-protection)). Jadpo's packages for Cloudflare Turnstile (`Turnstile.v0`), hCaptcha (`Hcaptcha.v1`) and Google reCAPTCHA (`Recaptcha.v1`), each sending its secret in the request body through `CredentialScheme.form_field` and passing `bot_check`'s conformance suite ([Jadpo's bot-check packages](#jadpos-bot-check-packages)). |
+| The bot-check packages on the registry | Not built yet: `@jadpo/turnstile`, `@jadpo/hcaptcha` and `@jadpo/recaptcha`; the three packages are held with Jadpo's tests, which run them against a server of their own, until each has a repository of its own under jadpo-dev, as Jadpo's other packages have. |
+| Outgoing webhooks | Built: chosen events posted to one address, a `Driver.webhook` connection, and to the addresses customers register through the operations generated on each entity whose `webhooks:` lists them, the records of any number of entities each receiving only their own events, each address with its own secret, sealed, signed as Standard Webhooks signs and retried, through the one runtime-owned network exception ([Outgoing webhooks](#outgoing-webhooks)). |
+| The `telemetry:` section | Partly built: `telemetry:` with `endpoint:`, `credential:`, `send:` and `detail:`, or the standard OpenTelemetry variables, sending each request's trace, metrics and log events over OTLP as JSON, interpreted and compiled natively, and from a Workers deployable in each request's `waitUntil`, and from a Worker's cron, which tests run under workerd; schedule runs and deliveries as spans of their own, with their durations, failures and lateness, the tick's metrics of skipped ticks, the queue of deliveries waiting and unfinished records, and the alerts' log events, natively and from a Worker; custom metrics in `monitoring.jadpo` and `telemetry.note`, a personal field refused as either; `jadpo dev`'s copy on the machine, `--export-telemetry`, and `jadpo traces`, `jadpo metrics` and `jadpo logs` ([Telemetry](#telemetry)); the manifest protocol, `jadpo manifest send` giving a monitoring product each deployable's manifest and `jadpo manifest protocol` its conformance test ([The manifest protocol](#the-manifest-protocol)). Trace context and request IDs from outside: each request's own trace, continuing the `traceparent` of a service `trusted_apps:` lists once it signs in and linking anyone else's, the seven schemes' IDs as `jadpo.external_id.<source>`, and a provider's request ID from its package's `request_id_header:` on each call's span and a signed webhook's request, every header bounded and refused when malformed, the same in both executors through the one HTTP component ([Trace context and request IDs from outside](#trace-context-and-request-ids-from-outside)). A `traceparent` on each call and each published event through a connection `trusted_apps:` names, naming the call's or the delivery's span, so one Jadpo app's request continues as one trace through another that trusts it, and none to any other provider, publishing destination or customer's address; `trusted_callers:`, the list's old name, refused with the edit to the new one ([Jadpo's own calls to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts)). Not built yet: telemetry in the developer console. |
+| Path IDs | Built: each request a route or a webhook answers carries its `path` and `path_key`, on its root span, its duration's metric, its failure's and fault's events and `jadpo dev`'s timeline, from either executor, which the gate compares for every route test; the manifest protocol carries the control flow they decode against; `jadpo path` draws one ([Path IDs](#path-ids)); path coverage and production path counts in `jadpo test`, and production counts and query cost in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |
+| Monitoring thresholds | Partly built: `thresholds { }` in each domain's `monitoring.jadpo`, each threshold checked to watch a route, action, query, schedule or subscriber of its domain with limits that apply to it; the per-request limits in the runtime's plan, the across-request limits and the disk floors written to `build/monitoring/` as Prometheus and OpenSLO rules and carried in the manifest; and a limit raised or removed, or a floor lowered, refused by `check` until a `ThresholdChange` acceptance names it ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). A route's, action's, schedule's or subscriber's most queries per request, where its `queries:` starts, in the query report. The per-request limits decide which traces `telemetry:` sends whole (`Trace.slow`), and every duration a threshold names is a bucket of its subject's duration histogram ([Telemetry](#telemetry)). Not built yet: starting values from production, and an agent's proposals through the command line's JSON. |
 
 ## Errors
 
@@ -7608,8 +9064,11 @@ The errors this page describes are built with the feature they belong to.
 - [`email.attachment_limit`](../errors/email.attachment_limit.md)
 - [`email.connection_required`](../errors/email.connection_required.md)
 - [`email.sent_context`](../errors/email.sent_context.md)
+- [`documents.pdf_in_route`](../errors/documents.pdf_in_route.md)
+- [`documents.settings_invalid`](../errors/documents.settings_invalid.md)
 - [`search.settings_invalid`](../errors/search.settings_invalid.md)
 - [`search.undeclared`](../errors/search.undeclared.md)
+- [`bot_check.settings_invalid`](../errors/bot_check.settings_invalid.md)
 - [`connection.memory_cache`](../errors/connection.memory_cache.md)
 - [`rate_limits.store_invalid`](../errors/rate_limits.store_invalid.md)
 - [`rate_limits.store_required`](../errors/rate_limits.store_required.md)

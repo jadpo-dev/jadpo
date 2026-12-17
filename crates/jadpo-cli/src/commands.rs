@@ -16,6 +16,7 @@ pub use crate::call::call;
 pub use crate::calls::calls;
 pub use crate::check::check;
 pub use crate::ci::ci;
+pub use crate::client_ts::client;
 pub use crate::config::config;
 pub use crate::declines::declines;
 pub use crate::deliveries::deliveries;
@@ -43,7 +44,9 @@ pub use crate::routes::routes;
 use crate::run::{Call, Reply, Session, both, either, quoted, unknown_topic};
 pub use crate::runs::runs;
 pub use crate::schedules::schedules;
+pub use crate::search::search;
 pub use crate::seed::seed;
+pub use crate::services::services;
 pub use crate::sql::sql;
 use crate::suggest::nearest;
 pub use crate::suggestions::suggest;
@@ -52,6 +55,7 @@ pub use crate::telemetry::{logs, metrics, traces};
 pub use crate::test::test;
 pub use crate::trace::trace;
 pub use crate::translations::translations;
+pub use crate::watching::watch;
 pub use crate::why::why;
 
 pub fn help(call: &Call) -> Reply {

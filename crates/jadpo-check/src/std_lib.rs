@@ -22,7 +22,7 @@ use crate::types::{BASES, Prim, TypeRef, container_arity};
 const NAMES: &str = include_str!("../std/names.txt");
 
 /// The stub files, by name.
-const STUBS: [(&str, &str); 29] = [
+const STUBS: [(&str, &str); 30] = [
     ("types.jadpo", include_str!("../std/types.jadpo")),
     ("standard.jadpo", include_str!("../std/standard.jadpo")),
     ("text.jadpo", include_str!("../std/text.jadpo")),
@@ -33,6 +33,7 @@ const STUBS: [(&str, &str); 29] = [
     ("decimal.jadpo", include_str!("../std/decimal.jadpo")),
     ("integer.jadpo", include_str!("../std/integer.jadpo")),
     ("money.jadpo", include_str!("../std/money.jadpo")),
+    ("phones.jadpo", include_str!("../std/phones.jadpo")),
     ("postal.jadpo", include_str!("../std/postal.jadpo")),
     ("locale.jadpo", include_str!("../std/locale.jadpo")),
     ("temporal.jadpo", include_str!("../std/temporal.jadpo")),
@@ -642,6 +643,33 @@ mod tests {
             Some(8),
             "v1 to v8"
         );
+    }
+
+    /// The names other languages use point only at operations the library
+    /// has, and never at a name it already has: a name in the list is never
+    /// callable.
+    #[test]
+    fn the_names_from_other_languages_hold_to_the_library() {
+        use jadpo_std::other_names::{OTHER_NAMES, plain};
+        let names = StdNames::get();
+        for entry in OTHER_NAMES {
+            let (namespace, name) = entry.means.split_once('.').expect("qualified");
+            assert!(
+                names.has_operation(namespace, name),
+                "{} points at {}, which the library lacks",
+                entry.written,
+                entry.means
+            );
+            assert!(
+                !names
+                    .operations(entry.namespace)
+                    .iter()
+                    .any(|operation| plain(operation) == plain(entry.written)),
+                "{}.{} is a name the library already has",
+                entry.namespace,
+                entry.written
+            );
+        }
     }
 
     #[test]

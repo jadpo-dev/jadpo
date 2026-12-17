@@ -31,8 +31,81 @@ pub struct Swap {
     pub standard: String,
     /// Each of the standard type's parts, in its entry's order, with the
     /// member of the stored object it is read from: `None` for an
-    /// optional part the application's type didn't have.
+    /// optional part the application's type didn't have. Empty for a
+    /// value held as text ([`Held::Text`]).
     pub parts: Vec<(String, Option<String>)>,
+    /// Where the old column holds it.
+    pub held: Held,
+}
+
+/// Where a swapped type's stored values are in the field's old column
+/// (chunks Q7 and Q19).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Held {
+    /// The field's value is the object, kept as its JSON (chunk Q7): the
+    /// field moves to the standard type's columns.
+    Object,
+    /// The field's value is text in a column of its own (chunk Q19), as a
+    /// `type.standard_clash` on a `Text` holds it: each is read whole by
+    /// the standard type's own text reader, and the field moves to the
+    /// standard type's columns.
+    Text,
+    /// The objects sit inside a value kept as JSON, at `within` (chunk
+    /// Q19), as in a `List<Slot>`: each is converted where it is, and the
+    /// whole value is read by the field's type now and written back in
+    /// place. `number` is the standard type's codec in the plan's JSON
+    /// table, which writes each converted object; the plan sets it.
+    Inside { within: Within, number: u32 },
+}
+
+/// The places inside a value kept as JSON where a swapped object sits
+/// (chunk Q19), from the shape the snapshot before the migration records:
+/// only the branches that reach one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Within {
+    /// The value here is the swapped object.
+    Here,
+    /// JSON's `null`, or the value within.
+    Optional(Box<Within>),
+    /// Each item of a list or a set.
+    Items(Box<Within>),
+    /// Each value of a map.
+    Values(Box<Within>),
+    /// These members of an object, each by the name it is stored under.
+    Members(Vec<(String, Within)>),
+    /// These variants of an enum with data, each by the name it is stored
+    /// under (its `tag`), with the members of it that reach one.
+    Variants(Vec<(String, Vec<(String, Within)>)>),
+}
+
+/// A rule across an entity's fields that a backfill worked out in Jadpo
+/// holds each record it would write to, before it writes (area 5, "Rules
+/// across an entity's fields"; chunk Q18), as a write is held: the record
+/// as it would be once filled, each field from where the batch has it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HeldRule {
+    /// `Course.enough_seats`.
+    pub name: String,
+    pub rule: crate::across::CrossRule,
+    /// Each of the entity's fields, in the order it declares them, as the
+    /// rule's locals number them.
+    pub fields: Vec<RuleField>,
+}
+
+/// Where a field of the record a backfill would write comes from, for a
+/// [`HeldRule`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RuleField {
+    /// The value the backfill works out.
+    Written,
+    /// The stored field read at `at` among the fields the batch reads.
+    /// `filled` when this migration fills it too: a row still without a
+    /// value waits for that backfill, which holds the record to the rule
+    /// once it has one. `refit` when this migration refits it: a stored
+    /// value its rules now refuse waits for the refit the same way.
+    Read { at: u32, filled: bool, refit: bool },
+    /// A field the rule doesn't read.
+    Unread,
 }
 
 /// The line that opens a backfill filled in batches (area 5, "Computed
@@ -53,6 +126,20 @@ pub const IN_JADPO: &str = "in Jadpo";
 /// meanwhile, read and written back with the table locked against
 /// writes, in the transaction that makes the column required.
 pub const FILL_MARKER: &str = "-- fill ";
+
+/// After a [`FILL_MARKER`]'s field, a D1 store's check of every value
+/// stored (area 5, "Actions on D1"; chunk Q20e): its one statement reads
+/// each row's key, its version and the value, and `jadpo migrate apply`
+/// refuses the migration while one doesn't read with the field's type
+/// now, changing nothing.
+pub const CHECKED_IN_JADPO: &str = "checked in Jadpo";
+
+/// After a [`FILL_MARKER`]'s field, a D1 store's rewrite of the stored
+/// values its field no longer reads or allows (chunk Q20e): its read gives
+/// each row's key, its version, the value and the columns the backfill
+/// reads, and only the rows whose value the field's type or rules now
+/// refuse are worked out in Jadpo and written back.
+pub const REWRITTEN_IN_JADPO: &str = "rewritten in Jadpo";
 
 /// The line that opens the check of a structured field's stored values
 /// (area 5, "Storage types"; chunk 5.9c), when its type may no longer
@@ -111,16 +198,21 @@ pub enum Part {
 }
 
 /// The rows still without a value, worked out in Jadpo and written back
-/// (chunk 5.6b2).
+/// (chunk 5.6b2); on D1, also a field's stored values checked, or those
+/// it no longer reads or allows rewritten (chunk Q20e).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fill {
     /// The field it fills, `Todo.priority`.
     pub field: String,
+    /// What it does with the rows it reads: [`Work::Fill`] but for a D1
+    /// store's [`CHECKED_IN_JADPO`] and [`REWRITTEN_IN_JADPO`].
+    pub work: Work,
     /// A statement giving each row still without a value: its key, then
     /// the columns the backfill reads.
     pub read: String,
     /// A statement taking the keys as `$1` and their values as `$2`, two
     /// arrays in the same order, and filling the rows still without one.
+    /// Empty for a check.
     pub write: String,
 }
 
@@ -317,11 +409,22 @@ impl Migration {
                     parts.push(Part::Sql(sql.to_string()));
                 }
                 once.clear();
-                let field = rest.split(' ').next().unwrap_or_default();
+                let (field, how) = rest.split_once(' ').unwrap_or((rest, ""));
+                let work = if how.starts_with(CHECKED_IN_JADPO) {
+                    Work::Check
+                } else if how.starts_with(REWRITTEN_IN_JADPO) {
+                    Work::Rewrite
+                } else {
+                    Work::Fill
+                };
                 let read = statement(&mut lines);
-                let write = statement(&mut lines);
+                let write = match work {
+                    Work::Check => String::new(),
+                    Work::Fill | Work::Rewrite => statement(&mut lines),
+                };
                 parts.push(Part::Fill(Fill {
                     field: field.to_string(),
+                    work,
                     read,
                     write,
                 }));
@@ -520,6 +623,7 @@ mod tests {
                     Part::Sql("LOCK TABLE \"todo\" IN SHARE ROW EXCLUSIVE MODE;".into()),
                     Part::Fill(Fill {
                         field: "Todo.priority".into(),
+                        work: Work::Fill,
                         read: "SELECT \"id\" FROM \"todo\" WHERE y".into(),
                         write: "UPDATE \"todo\" SET z".into(),
                     }),

@@ -1,4 +1,4 @@
-DataSize: every form its examples take (area 19, "Changing a standard type's encoding")
+DataSize: every form its examples take (Standard library, "Changing a standard type's encoding")
 encoding 1
 column numeric(38, 0) -- DataSize in bytes (B)
 

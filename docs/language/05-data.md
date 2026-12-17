@@ -19,8 +19,8 @@ is needed.
 ## Stores
 <!-- topic: stores -->
 
-A store is somewhere your app keeps records: a PostgreSQL database, or a
-Redis server. Every entity lives in exactly one store, `main` unless its
+A store is somewhere your app keeps records: a PostgreSQL database, a D1
+database on Cloudflare, or a Redis server. Every entity lives in exactly one store, `main` unless its
 file says `store: <name>`. With no database declared, `main` is a
 PostgreSQL database and you don't declare it yourself. Anything your app
 never saves is a `type`, not an entity.
@@ -99,11 +99,11 @@ of the type its driver needs: `url: config.database_url`, with
 `jadpo migrate apply` and `jadpo migrate status` read it from the
 environment, then `.env.local`, or take the URL with `--url`. A
 connection's other settings are described under
-[External services](11-integrations.md).
+[External services](11-integrations.md). A D1 store has no address
+([Actions on D1](#actions-on-d1)).
 
 Not built yet: the "only once something needs one" part, which comes with
-the first feature that can run without a database, and the D1 driver
-([Actions on D1](#actions-on-d1)).
+the first feature that can run without a database.
 
 ### PostgreSQL over TLS
 
@@ -365,9 +365,95 @@ from `JADPO_HYPERDRIVE_<variable>`
 
 Not built yet: checking a configuration's caching on a real deploy.
 
-### Actions on D1
+## Actions on D1
+<!-- topic: actions-on-d1 -->
 
-D1 is Cloudflare's SQLite database. It has no interactive transaction: it
+D1 is Cloudflare's SQLite database. A connection with `driver: Driver.d1`
+keeps a store's records in one, and takes no other key:
+
+```jadpo check project=d1-store file=app.jadpo
+// app.jadpo in an app that keeps its records in D1
+application {
+    connections: {
+        main: {
+            driver: Driver.d1
+        }
+    }
+}
+```
+
+On Cloudflare the Worker reaches the database through a D1 binding named
+after the connection in capitals, `MAIN` for `main`, which `jadpo build`
+writes into the Wrangler file ([The Wrangler
+file](14-tooling.md#the-wrangler-file)). Only a Worker can reach D1, so a
+native deployable that keeps records in a D1 store is refused when it is
+checked (`deployable.target_unsupported`).
+
+**On your machine.** `jadpo dev`, `jadpo test` and `jadpo migrate` run a D1
+store on workerd's own local D1, the SQLite engine D1 runs, on the workerd
+Jadpo already runs Workers tests on, so there is nothing else to install.
+`jadpo dev` and `jadpo migrate` keep each store's database under
+`.jadpo/d1/`, named after its connection. Each test gets a fresh database
+of its own, removed when the run ends.
+
+**The same statements, in SQLite.** A D1 store runs the statements a
+PostgreSQL store runs, translated to SQLite in one place, so a query reads
+and writes the same on both, and [`jadpo sql`](14-tooling.md#jadpo-sql)
+shows what D1 is sent. SQLite keeps fewer types, so a `Bool` is kept as 0
+or 1, a `Uuid` as its lower-case text, an `Instant` as ISO text to the
+millisecond, a list as JSON text, `Bytes` as a blob, and a `Decimal` or a
+structured value as text. A refusal is named as on PostgreSQL, by the
+unique rule, check or reference it broke.
+
+**Its migrations.** `jadpo migrate new` writes a D1 store's statements in
+SQLite to `sqlite.sql`, beside `snapshot.json`. A project whose stores
+are all on D1 has no `postgres.sql`. A migration creates a table whole,
+with its keys, references and checks, creates or drops an index, and adds
+a column that may be empty or has a default as PostgreSQL would.
+
+- **A table made again.** SQLite changes anything else in a table it
+  holds, such as a column that becomes required, a changed type or a
+  check, only by making the table again, so the migration does: it
+  creates the table under another name, copies every row with its row
+  version, drops the old one, renames the new and makes its indexes
+  again. A table whose references reach one made again is made again
+  with it, so dropping the old one deletes none of its rows, and
+  references are checked once the migration's statements have all run.
+- **A backfill, in Jadpo.** A backfill is worked out in Jadpo, as on
+  PostgreSQL when it has no SQL form
+  ([How a backfill runs](#how-a-backfill-runs)): each row is read with
+  its row version and its new value written in the migration's batch,
+  held to the version it was read at. A changed type moves the field to
+  a new column, filled this way before its table is made again with the
+  column required.
+- **One batch.** `jadpo migrate apply` applies each migration as one
+  batch with its record in `jadpo_migrations`, so it is applied whole or
+  not at all. A row another request changed while the batch was made
+  makes it again, at most three times.
+- **The checks SQLite can hold.** A table holds a column's variants, an
+  integer's or a real's bounds, a text's or bytes' lengths, and a rule
+  across fields with an exact SQL form
+  ([Rules across an entity's fields](#rules-across-an-entitys-fields))
+  that reads no decimal. A decimal is text on SQLite, which would compare
+  it as text, so its bounds, and a rule that reads one, are the
+  application's alone, as a pattern is.
+- **A type that allows less, in Jadpo.** When a field's type allows
+  less than it did, such as an `Int` whose `max:` is lowered, each
+  stored value is read with its row version and checked in Jadpo with
+  the field's rules now, since SQLite keeps a decimal as text and holds
+  no pattern. Those it refuses get the decision's value
+  ([Changing what a field allows](#changing-what-a-field-allows)),
+  written in the migration's batch and held to the version each was read
+  at; a row the field still allows is never touched.
+- **A structured value that may not read.** When a structured field's
+  type may no longer read every value stored, each one is read and
+  checked with the type now. With no decision the migration is refused
+  while one doesn't read, naming how many and the first rule broken but
+  never a value, and nothing of it is applied; with a `backfill:`, those
+  that don't read are rewritten with it and the rest left as they are
+  ([Migrating structured values](#migrating-structured-values)).
+
+**How an action runs on D1.** D1 has no interactive transaction: it
 refuses `BEGIN TRANSACTION`. The one way to commit several statements
 together is a batch, which runs them in order as one SQL transaction and
 rolls the whole batch back when any of them fails. So an action on D1
@@ -407,7 +493,68 @@ A batch counts as one query against D1's limit per invocation, but each
 statement in it keeps D1's own limits: 100 bound parameters and 100 KB of
 SQL. The whole batch has 30 seconds.
 
-Not built yet: D1 itself. This is the rule its driver is built to.
+**How each write is checked.** The driver reads what each write would
+do before it joins the batch: the rows it would change, with their
+versions, what its `RETURNING` would give, and whether it would break a
+unique rule, a reference or a restricted delete. A row an earlier
+write in the batch adds counts as there, as an action's delivery
+records refer to its events'. A refusal is given back then, as
+PostgreSQL would give it, and what the write returns is known as the
+action runs. In the batch each write follows a guard that reads
+the same again and fails the batch unless it is unchanged, so a row
+another request changed, or a refusal it brought, is a concurrent
+change. A write to a row the action loaded is held to the version it
+was loaded at. A write that would change no row joins the batch as its
+guard alone.
+
+**What it refuses.** [`data.batch_write_order`](../errors/data.batch_write_order.md)
+is the action whose writes can't all wait. A statement SQLite has no
+form of yet, such as ordering by an enum's declared order, is
+[`data.sqlite_unsupported`](../errors/data.sqlite_unsupported.md) at the query or
+write that needs it, once the project has no other error.
+
+**Fixtures.** A fixture only sets up a test's database, so on D1 its
+writes are sent as they come, each committed on its own, and it may
+create records that refer to one another.
+
+**On Cloudflare.** `jadpo migrate apply --remote` applies a D1 store's
+migrations to its database on Cloudflare
+([`jadpo migrate`](14-tooling.md#jadpo-migrate)), and the operator's
+commands take `--remote` to read and change it there
+([Commands for background work](14-tooling.md#commands-for-background-work)).
+
+**Events and schedules.** A D1 store delivers its events and runs its
+schedules as a PostgreSQL store does
+([Delivery](12-jobs-and-events.md#delivery-at-least-once-safe-to-repeat),
+[Schedules](12-jobs-and-events.md#schedules)): an action's events and
+their deliveries go in its batch, and the tick claims a schedule's run,
+holds and releases a connection's deliveries by its circuit breaker,
+raises its alerts and sweeps the runtime's tables. Where PostgreSQL takes
+one of those steps in a single statement that writes inside a `WITH`,
+which SQLite can't run, D1 takes it in two or three, each as conditional
+as the one.
+
+**The rest of the runtime.** Everything else the runtime keeps in a
+store runs on D1 too: a batch's run, a feature flag's change, AI
+budgets, passkeys, a grant's revocation and privacy requests,
+[acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)
+with its clients, requests, refresh tokens and a service's tokens, and
+the operator's commands on deliveries, runs and batches
+([`jadpo deliveries`](14-tooling.md#jadpo-deliveries)), on the local D1
+or with `--remote` on Cloudflare. Where PostgreSQL
+writes inside a `WITH`, D1 takes the steps apart in one batch, each as
+conditional as the one statement, so a change and its log row commit
+together. Deleting a record that signs in removes its sessions, keys,
+OAuth requests and tokens and its grants after it, in the action's
+batch, reading the `id`s of the records it deletes and of those it
+reaches through their references
+([Retention](15-personal-data.md#retention)). An action may start
+several keyed batch runs: a start finds a run its key already started,
+in this action or committed before it, and starts one otherwise
+([Starting a run, and `key:`](12-jobs-and-events.md#starting-a-run-and-key)). Where PostgreSQL calls a function SQLite lacks, such as a
+schedule's median duration, the runtime works it out from the rows. An
+operator's log row holds the database role that made the change, which
+D1 doesn't have, so on D1 it holds `d1`.
 
 ## Entities and the `id`
 <!-- topic: entities-and-the-id -->
@@ -440,7 +587,8 @@ type only this file uses lives in this file.
 
 Every entity's identity is one field, `id`, based on `Uuid`. Jadpo
 generates it as a version 7 UUID when the record is created, or as the
-version its named type pins, and callers never supply it. Other code
+version its named type pins. Callers don't supply it, unless the entity
+says they may ([Ids the client makes](#ids-the-client-makes)). Other code
 refers to the field as `Project.id`.
 
 There is no compound identity. A link between two entities is an entity
@@ -448,6 +596,72 @@ of its own, with its own `id` and a unique rule over the two references.
 
 An entity value is a snapshot that never changes: reading one of its
 fields never touches the database.
+
+### Ids the client makes
+
+An app whose clients create records while offline, such as a phone with
+no signal, needs each new record's id before the record reaches the
+server. A note written on a train is shown, changed and linked to straight
+away, and sent when the phone is back online. An entity whose `id` says
+`supplied: true` takes that id from its create:
+
+`domains/notes/entities/note.jadpo`:
+
+```jadpo check project=supplied-ids file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=supplied-ids file=domains/notes/entities/note.jadpo migrate=initial
+type NoteBody = Text {
+    max_length: 2000
+}
+
+/// A note, made on a phone that may be offline.
+entity Note {
+    id: Uuid {
+        supplied: true  // a create may give it
+    }
+    body: NoteBody
+}
+```
+
+The create gives the id in its `set:` like any other field, and maps a
+taken one in `conflict:`
+([A create that gives its `id`](06-reads-and-writes.md#a-create-that-gives-its-id)).
+
+- **A version 7 UUID.** The client makes it from its clock and random
+  bits, as RFC 9562 describes, so records sort by when they were made,
+  as generated ones do. A create given another version is refused. An
+  `id` whose type pins another version can't say `supplied: true`
+  ([`data.identity_type`](../errors/data.identity_type.md)).
+- **No more than a day ahead.** The time an id holds may be at most a day
+  after the server's clock. A phone whose clock is a time zone or a few
+  hours out still creates, while an id from far ahead, which would sort
+  after every record made until then, is refused. An id made offline
+  reaches the server after its time, so its age never matters.
+- **Unique in the whole store.** A create is refused when another record
+  holds its id, hidden or not, in any tenant, and an id of another
+  version or from more than a day ahead is refused the same way. The refusal says nothing about the
+  record that holds the id, and the random part of a version 7 UUID
+  means nobody finds a taken id by guessing. Once a record is deleted,
+  or purged after its lifecycle hid it, its id is free again.
+- **Generated when left out.** A create that gives no `id` gets a
+  generated one, as on any entity, so a client that is online can leave
+  it to the server. An entity without `supplied: true` never takes one.
+- **Never changed.** Only a create gives an id. An update, a patch, a
+  lifecycle and a test's data builder never set one
+  ([`data.set_generated_field`](../errors/data.set_generated_field.md)).
+- **Who may choose it.** Whoever the entity's `create:` lets in. Saying
+  `supplied: true` on an entity that already exists lets callers choose
+  what only the store chose before, a widening a person accepts,
+  `PolicyChange.restriction_removed`
+  ([Protecting policy](09-policy.md#protecting-policy)).
+- **What else stays the same.** The id is its table's primary key on
+  PostgreSQL and on D1, so `supplied: true` changes no column and needs
+  no migration. `Note.id` is still a `Uuid` to every route and `Input`
+  that takes one, so the API record and OpenAPI don't change, and a
+  route by id answers as before. An entity in Redis can't take a supplied id
+  ([`data.redis_unsupported`](../errors/data.redis_unsupported.md)).
 
 ## Fields and their settings
 <!-- topic: fields-and-their-settings -->
@@ -640,7 +854,11 @@ WHERE "id" = $2
   ([When a write is refused](06-reads-and-writes.md#when-a-write-is-refused)).
   A data builder makes its record through the entity's create, so it is
   given every field a rule reads (`type.missing_field`), and a record it
-  makes that breaks a rule fails the test.
+  makes that breaks a rule fails the test. A migration's backfill keeps
+  every rule that reads the field it fills, each record held to it
+  before the batch writes
+  ([How a backfill runs](#how-a-backfill-runs)), so it stops at a record
+  that would break one, naming it.
 - **Say it on the `Input` too.** `pick:` copies fields, never rules, so
   write the same rule on the `Input` a route takes, and a request that
   breaks it answers 422 before anything runs.
@@ -3556,7 +3774,10 @@ reads as its shape.
 **Any other change may read less.** The migration checks every stored
 value in batches, before anything else in the migration, and `jadpo
 migrate apply` refuses it while any value doesn't read. A `backfill:`
-rewrites those values instead; you need to write one only then. Here `Tag`
+rewrites those values instead; you need to write one only then. A type
+`jadpo fix` swapped for a standard one inside such a value needs none:
+the migration converts each where it is and rewrites the value
+([Swap to the standard type](19-standard-library.md#swap-to-the-standard-type)). Here `Tag`
 gets shorter, and parcels whose label no longer fits are relabelled:
 
 ```jadpo check project=structured-migration file=app.jadpo hidden
@@ -3804,7 +4025,8 @@ variant, a structured value or a value in several columns isn't
 offered, so such a field's value is worked out from the record's other
 fields. A field whose type `jadpo fix` swapped for a standard type needs
 no backfill: each value its old column holds as JSON is converted by its
-shape
+shape, and each it holds as text is read by the standard type's own
+reader
 ([Swap to the standard type](19-standard-library.md#swap-to-the-standard-type)).
 A type that takes other columns, an `Int` becoming an amount of
 money, moves the same way. Here a code held as a number becomes text:
@@ -4180,6 +4402,78 @@ nothing needs working out, so a new database takes every migration at
 once. `jadpo dev` applies migrations with the same interpreter; `jadpo
 test` builds its database on empty tables, so nothing needs it there.
 
+**Held to the entity's rules.** A backfill is a write, so it keeps every
+[rule across the entity's fields](#rules-across-an-entitys-fields) that
+reads the field it fills. Only Jadpo holds a record to every rule, so
+such a backfill is always worked out in Jadpo, even one with a SQL form
+or a value written out. Here each course gets the most seats it offers,
+which may never be fewer than its least:
+
+```jadpo check project=backfill-rules file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=backfill-rules file=domains/school/types/seats.jadpo hidden
+/// A number of seats on a course.
+type Seats = Int {}
+```
+
+```jadpo check project=backfill-rules file=domains/school/entities/course.jadpo hidden migrate=initial
+use school/types { Seats }
+
+/// A course people book seats on.
+entity Course {
+    id: Uuid
+    min_seats: Seats
+}
+```
+
+```jadpo check project=backfill-rules file=domains/school/entities/course.jadpo migrate=max_seats
+use school/types { Seats }
+
+/// A course people book seats on.
+entity Course {
+    id: Uuid
+    min_seats: Seats
+    max_seats: Seats
+
+    rule enough_seats: max_seats >= min_seats
+}
+```
+
+database/migrations/20261020T1401_max_seats/changes.jadpo:
+
+```jadpo check project=backfill-rules file=database/migrations/20261020T1401_max_seats/changes.jadpo migrate=finish
+// changes.jadpo
+/// Offers at least 12 seats on every course stored.
+migration {
+    Course.max_seats: {
+        backfill: Seats(integer.max(Course.min_seats, 12))
+    }
+}
+```
+
+Its line in the migration's SQL says why it runs in Jadpo (`-- backfill
+Course.max_seats: in Jadpo, …, slower than by UPDATE since each record
+is first held to the rule Course.enough_seats`), and each batch reads
+what the rule reads beside what the backfill reads, each column once
+(`SELECT "id", "min_seats" FROM "course" …`). Before a batch writes,
+each record is held to the rule as it would be once filled. One that
+breaks it stops the run at that record, as a defect does: its batch rolls
+back, every batch before it stays, and `jadpo migrate apply` names the
+record's key and the rule, never a value (`` Working out
+`Course.max_seats` in Jadpo stopped at record `…` ``, since `` the
+`Course` it would write breaks its rule `enough_seats` ``). Had the
+backfill been `12`, a course already stored with `min_seats` of 20
+would stop it so. Once that record keeps the rule, the run carries on
+from where it stopped.
+
+A rule over two fields the same migration fills is held when the second
+is filled, since until then the first has nothing to be held against:
+each backfill passes over a rule reading a field still without a value,
+or a stored value that field's own refit will replace, and that field's
+backfill holds the record to it.
+
 ### Batches, locks and resuming
 
 Every step of such a migration takes `jadpo_migrations`' lock first, as
@@ -4287,8 +4581,9 @@ can't turn back into the secret.
 
 - `jadpo_sessions`, browser sessions and API tokens: each one's user, the
   verifiers of its token and a browser session's CSRF token, when it
-  started and ends, and the scopes an API token was issued narrowed to. Only in the store the principal's user entity lives
-  in.
+  started and ends, and the scopes an API token was issued narrowed to;
+  and, in an app that is an OAuth provider, the client an access token was
+  given to. Only in the store the principal's user entity lives in.
 - `jadpo_service_keys`: each key's service, its verifier, and when it was
   issued and expires. Only in the store its service entity lives in.
 - `jadpo_passkeys`: each passkey's user, its credential ID, the user
@@ -4303,8 +4598,20 @@ can't turn back into the secret.
   a user, when `on_first_sign_in:` decides an external token's first
   sign-in ([A person the app has not seen](08-identity.md#a-person-the-app-has-not-seen)).
   Only in the store the principal's user entity lives in.
+- `jadpo_oauth_clients`, `jadpo_oauth_requests`,
+  `jadpo_oauth_refresh_tokens` and `jadpo_oauth_keys`, when the app is an
+  OAuth provider: each client, with its secret's verifier; each request
+  for access under way, with its code's verifier; each refresh token's
+  verifier, with the approval it continues; and the key ID tokens are
+  signed with, sealed
+  ([Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)).
+  With a service in `principal`, `jadpo_oauth_service_tokens` too: each
+  [client credentials](08-identity.md#client-credentials) token's
+  verifier, with the service it acts as and its client.
+  Beside the sessions they start.
 - `jadpo_ai_content`: each model call `ai: { keep_content: }` keeps, by
-  the caller it was made for, with its messages and answer sealed
+  the caller it was made for, with its messages and answer sealed and
+  whether a streamed answer was given up before its end
   ([Keeping prompts and answers](21-ai.md#keeping-prompts-and-answers)).
   Beside the sessions, so it goes with them.
 
@@ -4459,14 +4766,15 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Feature | Status |
 |---|---|
 | Entities, their fields, references, unique rules, indexes and stores | Built. |
+| Ids the client makes (`supplied: true`) | Built: a create's `id`, held to version 7 and to a day ahead of the clock, a taken one refused in any tenant, on PostgreSQL and D1 ([Ids the client makes](#ids-the-client-makes)). |
 | Migrations, computed backfills and the test database | Built. |
 | PostgreSQL over TLS and through Hyperdrive | Partly built: both connect. Not built yet: checking a Hyperdrive configuration's caching on a real deploy. |
-| D1, and actions on it as reads first and one checked batch of writes | Not built yet. |
+| D1, and actions on it as reads first and one checked batch of writes | Built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare, a table made again, a backfill worked out in Jadpo, and a type that allows less or may no longer read every value stored, each value checked in Jadpo and those it refuses replaced ([Actions on D1](#actions-on-d1), "Its migrations"). Delivering events and running schedules on D1, the tick's sweep and a connection's circuit breaker among them, and the rest of the runtime: a batch's run, several keyed in one action, a feature flag's change, AI budgets, passkeys, privacy requests, a deleted record's sign-in state, acting as an OAuth provider, and the operator's commands, on the local D1 or with `--remote` on Cloudflare ([Actions on D1](#actions-on-d1), "Events and schedules", "The rest of the runtime"). |
 | Lifecycles | Built. |
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |
 | `CHECK` constraints holding fields' rules in the database | Built: variants, bounds and lengths, widened at once and narrowed by the migration after a refit ([A field's rules in the database](#a-fields-rules-in-the-database)). |
-| Rules across an entity's fields | Partly built: an entity's `rule`, kept by every create, update, patch and transition, checked before the write or in its statement, mapped in `conflict:`, held by a `CHECK` constraint where it has an exact SQL form, and checked on read ([Rules across an entity's fields](#rules-across-an-entitys-fields)). Not built yet: a backfill worked out in Jadpo held to a rule, which only a rule's `CHECK` holds now. |
+| Rules across an entity's fields | Built: an entity's `rule`, kept by every create, update, patch, transition and backfill, checked before the write or in its statement, mapped in `conflict:`, held by a `CHECK` constraint where it has an exact SQL form, and checked on read ([Rules across an entity's fields](#rules-across-an-entitys-fields)); a backfill of a field a rule reads is worked out in Jadpo, each record held to the rule before its batch writes ([How a backfill runs](#how-a-backfill-runs)). |
 | Totals the runtime keeps (`total:`) | Built: a `count` or `sum` of related records, with a condition, kept on a field by the database in the same statement as each write to them, cascades, purges and erasures among them, a bound on it refusing the write, proved as a stored copy, and worked out by the migration that adds it ([Totals the runtime keeps](#totals-the-runtime-keeps)). |
 | Standard types stored in named columns, and the standard collections | Built: each is stored, read back, and compared and ordered in a query as code compares and orders it. |
 | Manifest nodes | Built: a node for each entity's placement, unique rule, index and reference, with `references` edges between entities, one for each system table and migration snapshot, and one for each lifecycle and transition (`lifecycle Todo`, `transition Todo.delete`, with its `when:`, whether it can refuse a record and the fields it sets). |

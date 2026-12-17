@@ -59,6 +59,7 @@ pub mod across;
 pub mod ai;
 pub mod audit;
 pub mod batch;
+pub mod bot_check;
 mod builtin;
 pub mod caches;
 pub mod canonical;
@@ -68,6 +69,7 @@ mod connection_url;
 pub mod connections;
 pub mod constant;
 pub mod database_tls;
+pub mod documents;
 pub mod email;
 pub mod email_health;
 pub mod embed;
@@ -88,7 +90,9 @@ pub mod migration;
 pub mod money;
 pub mod names;
 mod num;
+pub mod oauth;
 mod operations;
+pub mod other_names;
 pub mod outgoing;
 pub mod path_ids;
 pub mod percentage;
@@ -105,7 +109,9 @@ mod rules;
 mod runtime_plan;
 pub mod schedule;
 pub mod search;
+pub mod services;
 pub mod sphere;
+pub mod sqlite;
 pub mod standard;
 pub mod steps;
 pub mod subscriber;
@@ -138,8 +144,8 @@ pub use isolation::Isolation;
 pub use literal::Literal;
 pub use locale::{LocalePlan, locale_ordinal};
 pub use migration::{
-    BACKFILL_MARKER, Batches, CHECK_MARKER, FILL_MARKER, IN_JADPO, Migration, REWRITE_MARKER,
-    STEP_MARKER, Step, Work,
+    BACKFILL_MARKER, Batches, CHECK_MARKER, CHECKED_IN_JADPO, FILL_MARKER, IN_JADPO, Migration,
+    REWRITE_MARKER, REWRITTEN_IN_JADPO, STEP_MARKER, Step, Work,
 };
 pub use money::{CURRENCIES, CURRENCY, MONEY_FIELDS};
 pub use num::{Num, compare_exact};

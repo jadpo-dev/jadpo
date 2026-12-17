@@ -15,7 +15,7 @@ use rowan::NodeOrToken;
 pub const ROOT_FILES: [&str; 5] = ["app", "config", "authentication", "policy", "flags"];
 
 /// A domain's folders, in the layout's order (area 1, Domains).
-pub const FOLDERS: [&str; 14] = [
+pub const FOLDERS: [&str; 16] = [
     "entities",
     "types",
     "failures",
@@ -23,12 +23,14 @@ pub const FOLDERS: [&str; 14] = [
     "queries",
     "libraries",
     "routes",
+    "tools",
     "schedules",
     "events",
     "subscribers",
     "emails",
     "translations",
     "prompts",
+    "documents",
     "fixtures",
 ];
 

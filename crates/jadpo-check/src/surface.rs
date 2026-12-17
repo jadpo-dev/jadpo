@@ -872,6 +872,9 @@ fn read_provider(db: &dyn Db, file: jadpo_db::File) -> Option<Provider> {
             Some("credential_header") => {
                 credential.push(format!("credential header {}", unescape(&value(&member))));
             }
+            Some("credential_field") => {
+                credential.push(format!("credential field {}", unescape(&value(&member))));
+            }
             Some("headers") => {
                 let written = value(&member);
                 let list = written.trim_start_matches('[').trim_end_matches(']');

@@ -295,6 +295,41 @@ fn receiving_has_no_live_run() {
     );
 }
 
+/// The SQS package fills `publishing` too (chunk J5b): an event's message
+/// sent where `input:` maps it, a `503` read as unavailable, and its one
+/// declared failure read as itself.
+#[test]
+fn amazon_sqs_conforms_to_publishing_against_its_recordings_and_a_local_fake() {
+    let root = queue_app("sqs-publishing");
+    let out = jadpo(&root, &["package", "conform", "amazon_sqs", "publishing"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "Conformance suite\n  \
+         message       passed                        sent, its message in the request\n  \
+         unavailable   passed                        a 503 tried again\n  \
+         refusal       passed                        1 failure, each read as declared\n\
+         \n\
+         publishing conforms: AmazonSqs.v2012_11_05, 3 passed, its recordings and a local fake\n",
+    );
+}
+
+#[test]
+fn publishing_has_no_live_run() {
+    let root = queue_app("sqs-publishing-live");
+    let out = jadpo(
+        &root,
+        &["package", "conform", "amazon_sqs", "publishing", "--live"],
+    );
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+    assert!(said(&out).contains("conform.refused"), "{}", said(&out));
+    assert!(
+        said(&out).contains("`publishing` has no live run"),
+        "{}",
+        said(&out)
+    );
+}
+
 /// The app's own mail package, with fixed `hosts:`, written by hand.
 fn own_mail_app(test: &str, recorded: bool) -> PathBuf {
     let root = folder(test);
@@ -433,22 +468,22 @@ fn a_capability_the_package_doesnt_fill_is_named() {
 #[test]
 fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
     let root = folder("mappings");
-    let home = "shared/providers/acme_search/v1";
+    let home = "shared/providers/acme_scans/v1";
     write(&root, "app.jadpo", "application {}\n");
     write(
         &root,
         &format!("{home}/package.jadpo"),
-        "/// Acme's search engine.\npackage AcmeSearch.v1 {\n    licence: Licence.proprietary\n    jadpo: \"1.0\"\n}\n",
+        "/// Acme's upload scans.\npackage AcmeScans.v1 {\n    licence: Licence.proprietary\n    jadpo: \"1.0\"\n}\n",
     );
     write(
         &root,
         &format!("{home}/provider.jadpo"),
-        "/// Acme's search API. The connection gives its address in `host:`.\nprovider {\n    protocol: Protocol.json_http\n}\n",
+        "/// Acme's scanning API. The connection gives its address in `host:`.\nprovider {\n    protocol: Protocol.json_http\n}\n",
     );
     write(
         &root,
-        &format!("{home}/provides/search.jadpo"),
-        "/// Fills `search`.\nprovide search {\n    upsert: {\n        call: documents.put\n        input: {\n            id: record.id\n            words: lower(record.words)\n            boost: 2 + 1\n            tags: [\"a\", -1, Kind.plain]\n        }\n    }\n}\n",
+        &format!("{home}/provides/scanning.jadpo"),
+        "/// Fills `scanning`.\nprovide scanning {\n    upsert: {\n        call: documents.put\n        input: {\n            id: record.id\n            words: lower(record.words)\n            boost: 2 + 1\n            tags: [\"a\", -1, Kind.plain]\n        }\n    }\n}\n",
     );
     write(
         &root,
@@ -481,7 +516,7 @@ fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
     assert_eq!(
         has(
             "toolchain.not_built_yet",
-            "A package filling `search` isn't built yet"
+            "A package filling `scanning` isn't built yet"
         ),
         1,
         "{found:?}"
@@ -489,7 +524,7 @@ fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
     assert_eq!(
         has(
             "package.provider_invalid",
-            "`provide search` computes a value"
+            "`provide scanning` computes a value"
         ),
         2,
         "{found:?}"
@@ -501,5 +536,211 @@ fn a_mapping_is_data_and_names_a_capability_a_package_fills() {
         ),
         1,
         "{found:?}"
+    );
+}
+
+/// An app rendering its documents to PDFs through the Acme PDF test
+/// package, its own integration (chunk C6b).
+fn pdf_app(test: &str) -> PathBuf {
+    let root = folder(test);
+    let source = package("acme_pdf");
+    for entry in walk(&source) {
+        let relative = entry.strip_prefix(&source).expect("inside");
+        let text = fs::read_to_string(&entry).expect("text");
+        write(
+            &root,
+            &format!("shared/providers/acme_pdf/v1/{}", relative.display()),
+            &text,
+        );
+    }
+    write(
+        &root,
+        "app.jadpo",
+        "application {\n    connections: {\n        pdfs: {\n            package: AcmePdf.v1\n            credential: config.pdf_key\n            host: config.pdf_host\n            paper: \"a4\"\n        }\n    }\n    documents: {\n        connection: pdfs\n    }\n}\n",
+    );
+    write(
+        &root,
+        "config.jadpo",
+        "config {\n    pdf_host: Url\n    pdf_key: Text {\n        secret: true\n    }\n}\n",
+    );
+    checked(&root);
+    root
+}
+
+/// Every file under `from`, in name order.
+fn walk(from: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut entries: Vec<PathBuf> = fs::read_dir(from)
+        .expect("a folder")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
+
+#[test]
+fn acme_pdf_conforms_to_documents_against_its_recordings_and_a_local_fake() {
+    let root = pdf_app("documents");
+    let out = jadpo(&root, &["package", "conform", "acme_pdf", "documents"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "Conformance suite\n  \
+         render        passed                        its HTML sent, the PDF read\n  \
+         unavailable   passed                        a 503 tried again\n\
+         \n\
+         documents conforms: AcmePdf.v1, 2 passed, its recordings and a local fake\n\
+         \n\
+         next: jadpo package conform acme_pdf documents --live  renders one document through the provider's API\n",
+    );
+}
+
+/// The live run renders one document through the connection `documents:`
+/// names: here a provider on this machine. A provider can't be made to
+/// fail on request, so the second case is skipped.
+#[test]
+fn the_live_documents_run_renders_one_document_through_its_connection() {
+    let api = FakeProvider::start();
+    api.answer(200, "{\"pdf\":\"JVBERi0xLjQKJSVFT0YK\"}");
+    let root = pdf_app("documents-live");
+    write(
+        &root,
+        ".env.local",
+        &format!("PDF_KEY=test_key_c6b\nPDF_HOST={}\n", api.url),
+    );
+    let out = jadpo(
+        &root,
+        &[
+            "package",
+            "conform",
+            "acme_pdf",
+            "documents",
+            "--live",
+            "--json",
+        ],
+    );
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        cases(&out),
+        states(&[("render", "passed"), ("unavailable", "skipped")])
+    );
+    let requests = api.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert_eq!(requests[0].json()["paper"], "a4");
+    assert!(
+        requests[0].json()["html"]
+            .as_str()
+            .is_some_and(|html| html.contains("Jadpo conformance check")),
+        "{requests:?}"
+    );
+    assert_eq!(
+        requests[0].header("authorization"),
+        Some("Bearer test_key_c6b")
+    );
+}
+
+/// An app rendering its documents to PDFs through Gotenberg's package, run
+/// as a service, or with `host` the connection's `host:` where it is run
+/// elsewhere (chunk C6c).
+fn gotenberg_app(test: &str, host: &str) -> PathBuf {
+    let root = folder(test);
+    let source = package("gotenberg");
+    for entry in walk(&source) {
+        let relative = entry.strip_prefix(&source).expect("inside");
+        let text = fs::read_to_string(&entry).expect("text");
+        write(
+            &root,
+            &format!("shared/providers/gotenberg/v9/{}", relative.display()),
+            &text,
+        );
+    }
+    write(
+        &root,
+        "app.jadpo",
+        &format!(
+            "application {{\n    connections: {{\n        pdfs: {{\n            package: Gotenberg.v9\n{host}            paper: \"A4\"\n        }}\n    }}\n    documents: {{\n        connection: pdfs\n    }}\n}}\n"
+        ),
+    );
+    if !host.is_empty() {
+        write(&root, "config.jadpo", "config {\n    pdf_host: Url\n}\n");
+    }
+    checked(&root);
+    root
+}
+
+/// Gotenberg answers with the PDF itself, read whole: the suite answers
+/// the render with a PDF, as Gotenberg sends one, and finds the HTML in
+/// the body of parts the local fake was sent.
+#[test]
+fn gotenberg_conforms_to_documents_against_its_recordings_and_a_local_fake() {
+    let root = gotenberg_app("documents-gotenberg", "");
+    let out = jadpo(&root, &["package", "conform", "gotenberg", "documents"]);
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        out.stdout,
+        "Conformance suite\n  \
+         render        passed                        its HTML sent, the PDF read\n  \
+         unavailable   passed                        a 503 tried again\n\
+         \n\
+         documents conforms: Gotenberg.v9, 2 passed, its recordings and a local fake\n\
+         \n\
+         next: jadpo package conform gotenberg documents --live  renders one document through the provider's API\n",
+    );
+}
+
+/// The live run renders one document through a Gotenberg run elsewhere,
+/// the connection's `host:`: here one on this machine answering as
+/// Gotenberg does.
+#[test]
+fn the_live_documents_run_renders_through_gotenberg() {
+    let api = FakeProvider::start();
+    api.respond_bytes(std::sync::Arc::new(|request| {
+        if request.path == "/forms/chromium/convert/html"
+            && request.body.contains("Jadpo conformance check")
+        {
+            (
+                200,
+                "application/pdf".to_string(),
+                b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n%%EOF\n".to_vec(),
+            )
+        } else {
+            (400, "text/plain".to_string(), b"Invalid form data".to_vec())
+        }
+    }));
+    let root = gotenberg_app(
+        "documents-gotenberg-live",
+        "            host: config.pdf_host\n",
+    );
+    write(&root, ".env.local", &format!("PDF_HOST={}\n", api.url));
+    let out = jadpo(
+        &root,
+        &[
+            "package",
+            "conform",
+            "gotenberg",
+            "documents",
+            "--live",
+            "--json",
+        ],
+    );
+    assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+    assert_eq!(
+        cases(&out),
+        states(&[("render", "passed"), ("unavailable", "skipped")])
+    );
+    let requests = api.requests();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert!(
+        requests[0]
+            .body
+            .contains("name=\"paperSize\"\r\n\r\nA4\r\n"),
+        "{requests:?}"
     );
 }

@@ -377,6 +377,7 @@ impl<'a> Canon<'a> {
             Callee::Translation(key) => format!("translations.{key}"),
             Callee::Caller(kind) => format!("{kind:?}"),
             Callee::Session(op) => format!("{op:?}"),
+            Callee::Webhooks { entity, op } => format!("{}.{}", entity.written(), op.name()),
             Callee::Batch(
                 op @ (jadpo_std::batch::BatchOp::Read(format)
                 | jadpo_std::batch::BatchOp::Write(format)),
@@ -385,6 +386,7 @@ impl<'a> Canon<'a> {
             }
             Callee::Batch(op) => format!("batches.{}", op.name()),
             Callee::Files { connection, op } => format!("{connection}.{}", op.name()),
+            Callee::Pdf { .. } => "documents.pdf".into(),
             Callee::AdvanceClock => "clock.advance".into(),
             Callee::Telemetry(jadpo_std::telemetry::Recording::Note { .. }) => {
                 "telemetry.note".into()

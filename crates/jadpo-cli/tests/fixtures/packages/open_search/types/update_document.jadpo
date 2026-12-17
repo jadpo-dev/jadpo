@@ -1,0 +1,15 @@
+/// A document kept as it is now, made when the index has none by its id.
+public type UpdateDocument = Object {
+    index: Text {
+        personal: none
+    }
+    id: Text {
+        personal: none
+    }
+    doc: Map<Text, Text?> {
+        personal: PersonalData.identifying
+    }
+    doc_as_upsert: Bool {
+        personal: none
+    }
+}

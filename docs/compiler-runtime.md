@@ -62,12 +62,12 @@ How it is built, so it stays honest:
 | Path coverage, production in review, query cost per path | Path enumeration; queries per path | Area 17, "Coverage by path", "Production in review" and "Query cost of a change" |
 | Production replay | Every effect boundary (clock, random, integration, store read) as a node | Area 17, "Production replay" |
 | Exact review paths | Branch-level reachability instead of may-call | Area 17, "Review report and view" |
-| Application graph, console and MCP | The graph itself as versioned JSON | Area 17, "Developer console and MCP" |
+| Application graph and console | The graph itself as versioned JSON | Area 17, "The developer console and the application graph" |
 | More than one target (native, Wasm) | A target-independent graph | §1.2 |
 
 | From | Needs in the graph |
 |---|---|
-| Area 9 policy | Grants per effect and field, the four kinds of "who", tenancy reach, OAuth scopes; compiled into each query's conditions |
+| Area 9 policy | Grants per effect and field, the kinds of "who", a grant's `when:` and another record's grant, tenancy reach, OAuth scopes; compiled into each query's conditions |
 | Area 5 data | Lifecycle conditions, cache entries and which writes invalidate them, stores per entity, system-table placement by the stores actions write |
 | Area 15 personal data | Marks, the person tree through references, erasure outcomes per reference and field, retention, unreachable-data errors |
 | Area 12 events | Emit, subscriber and schedule edges, trace propagation, `Access.system` |
@@ -160,7 +160,7 @@ Rust 1.88 or later).
 | `jadpo-value` | Runtime values, operators, JSON codecs, validation, standard-library implementations | yes |
 | `jadpo-runtime` | Everything in §2.6, behind a `Host` trait | yes |
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
-| `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver; the inbox with email | |
+| `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -168,6 +168,7 @@ Rust 1.88 or later).
 | `jadpo-cldr` | The CLDR data a deployable carries: ICU4X's compiled data baked again for the app's supported locales | |
 | `jadpo-registry` | The registry protocol (area 11): its table, requests and answers, the RFC 6962 log and its proofs, release archives, a local registry served on this machine and the conformance test of a served OpenAPI document | |
 | `jadpo-verifier` | The registry's verifier (area 11): which of a commit's files a release may hold, fetching one commit with `git` at a checked address, the sandbox, the two runs of `jadpo package verify` and the service that answers the registry | |
+| `jadpo-gateway` | The egress gateway a service run by Jadpo reaches its granted hosts through (area 11): DNS for the granted names, and their TCP 80 and 443 passed through by name, std-only, the one program in its image | |
 | `jadpo-cli` | The `jadpo` binary: commands, help, completion | |
 
 **`jadpo-std`** decides once what both sides need: what a valid value is
@@ -540,7 +541,15 @@ shape match on the recorded fields. It decides the field as a backfill in
 Jadpo whose code digest is the conversion's, so the SQL is an ordinary
 one, and the plan carries the `Swap` in place of a callable; the runner
 reads each part from its member by the part's text reader and writes it
-as any backfill's value. Each standard type's data entry carries the
+as any backfill's value. The `Swap`'s `held` says where the old column
+holds it (chunk Q19): the object itself; text, read whole by the
+standard type's reader; or inside a structured value kept as JSON, at
+the places a `Within` names, found by walking the old and new recorded
+shapes together. That last is decided as the rewrite a `backfill:` gives
+a structured field, and the plan numbers the standard type's codec in
+the JSON table, so the runner converts each object where it is, writes
+it by that codec, and reads the whole value by the field's codec before
+it is kept. Each standard type's data entry carries the
 `release` that added it, which the clash names.
 
 **Renaming.** `jadpo_check::rename` is `jadpo rename`'s code and the
@@ -832,7 +841,14 @@ retention gives its entity the built-in
 purge schedule (`schedules::purge_place`), and the graph a `retention`
 node, keyed `retention Visitor.signup_ip` or `retention Invoice` by born
 names, under its field or entity, its digest over its period, `since:`
-and whether it clears.
+and whether it clears. An event's or an email's field's `retention:`
+(chunk P13) is read by `data::event_retention` through the same
+`retention::read`, over a `retention::Holder` of the type's fields, so
+`since:` names one of the event's own `Instant` fields, and a field that
+can't be `none` is `data.retention_field_required`. Each type with one
+gets a purge schedule of its own, `VisitorArrived.purge`, run by the
+type's identity, and its field a `retention` node; a package's event's
+`retention:` is `type.unknown_setting`.
 
 **Erasure** (area 15). A field's `erase:` is read onto `FieldModel::erase`
 (an `Erasure`, with where it is written in `EntitySpans::field_erasures`),
@@ -1050,7 +1066,8 @@ approval` reads the commit through `git cat-file --batch` into an in-memory
 file set (`jadpo_db::FileSet`, loaded by `load_files`, §2.2, "Loading"),
 checks it with the same compiler and keeps its manifest, its declines and its
 personal-data report in `build/before/<commit>/`, used again while this
-compiler wrote them.
+compiler wrote them: its version and the size and modification time of
+its binary, since two `jadpo`s of one version can build differently.
 `jadpo_check::approval` then reads both sides as manifests, the graph's
 canonical JSON, rather than as `Graph`s, since a kept manifest is all the
 before side has: it compares their nodes and edges for the source, the
@@ -1074,6 +1091,23 @@ at the same `verify`), `package_search`, `package_audit`, `package_publish` and
 uses and raises from the app's own code, and `type_shape` reduces a type as a
 fingerprint does. Tests run them against `jadpo-registry`'s local registry, and
 a stand-in in front of it that changes its answers.
+
+**The TypeScript client** (chunk F4, area 7, "A TypeScript client") is
+`jadpo-cli`'s `client_ts`. It reads one API's OpenAPI document through
+`package_app::folder_api` or `served_document`, as `jadpo package add` does,
+and names operations with `package_import::openapi::client_operations`, the
+importer's own names. `client_ts::emit` writes `index.js`, `index.d.ts`,
+`package.json`, `failures/<locale>.json` and `jadpo-client.json` from the
+document; `runtime.js` and `runtime.d.ts` are fixed files compiled in with
+`include_str!`, one per release, numbered by `PROTOCOL`. `jadpo check`'s
+`across_apps` runs `client_ts::in_repository`, which finds each
+`jadpo-client.json` git lists, compares its digests, and writes the client
+again in memory to say whether it is out of date. Tests are
+`crates/jadpo-cli/tests/client_ts.rs`: the market fixture's golden copy and
+its injected-fetch test on Node and Bun, and the golden todo's web client
+against `jadpo dev`; `cross_origin.rs` runs the client in Chrome with a
+browser session, and `benchmarks/harness/check_web_client.py` checks the
+types in the gate's `lint` group.
 
 **Suggestions from the registry** (chunk R8, area 14, "Functions that
 already exist") are `jadpo_check::suggest::functions`: `own_functions`
@@ -1199,6 +1233,10 @@ and invalidation is where hand-rolled caches go wrong.
 | `entity_policy` (no positions) | entity | that entity's resolved policy changes; never for a comment |
 | `root_read`, `root_policy`, `memberships`, `access`, `policy_clean` | project | root `policy { }`, or any entity's policy or membership, changes; `root_policy` holds no positions |
 | `policy_problems`, `query_policy_problems` | file | a read of what the file declares, or the policy of an entity its queries read, changes |
+| `hop_problems` | entity | its policy, or the policy of an entity another record's grant of its names, changes |
+| `linking_fields` | link entity | any entity's policy changes (it reads `access`) |
+| `linked_records` | link entity | any entity's policy changes (it reads `access`); what reads it runs again only when its answer changes |
+| `grant_conditions` | entity | its policy's `when:` entries, or where they are written, change |
 | `acts_of` | action, by name | the `body_facts` of its declarations change |
 | `reach_problems` | file | its route groups, the `acts_of` of an action they reach, or the policy of an entity they reach, changes |
 | `flow_summary` (what flows to its result and its outputs, by parameter; no positions) | callable | its typed body, a callee's summary, or the policy of an entity it reaches, changes; calls that go round are a cycle, solved by fixpoint iteration |
@@ -1250,6 +1288,29 @@ entity (it, its query and the action that creates it, whose signatures
 read its fields), the one body that writes it, its write rules and the
 schema; a body edit in an action that writes rechecks its own file; a new
 file nothing reads is the only one checked. The test asserts the counts.
+
+**Readers chosen per record (chunk F6).** A grant entry is one of
+`jadpo_check::policy::Grant`'s kinds, two of them depending on the record
+beyond who the caller is: `Grant::When` wraps an entry with the condition
+its `when:` reads, through the lifecycle's condition reader in grant mode,
+and `Grant::Through` names another entity's effect and the `Hop` to it, a
+reference the record holds or a link entity's two references. Resolving
+an entry never reads another entity's policy, so two entities naming each
+other's grants don't read in a circle; `hop_problems` reads the far policy
+after, for `policy.grant_chained`. The fields a `when:` tests and a hop's
+reference are fixed as a user field is, with a reason of their own
+(`EntityPolicy::decides`), and a link entity's references through
+`linking_fields`. The proofs keep a `when:` with its grant, so it proves
+what the grant proves on that record and only who the caller is on any
+other (`proof::caller_facts`); following a hop's reference proves the far
+record's own list (`Fact::Passed`), and a link's record reached that way
+proves the record it links. Route and background checks read the far
+list through the hop (`Policies::reaching`). `jadpo-plan` writes a
+`when:` as its condition beside the grant, over a row of the new values on
+a create, and a hop as an `EXISTS` of the far record with its `visible:`
+and grants inside and no second tenancy test (`jadpo_sql::policy::when`,
+`of_new`, `record_where`); a new link record's statement also tests the
+caller's `update` on the record it links (`Planner::links_updated`).
 
 **Policy, routes and flow by name.** Areas 7 to 9's checks
 read what they need the same way. What a body does past its own values
@@ -2333,7 +2394,11 @@ provider calls), the spans of what it did (§2.6, "What an invocation
 did"), the paths each body took and the final database diff;
 any difference fails the gate and prints both sides. Fuzzed function
 bodies are compared too, as Cranelift compares its own generated
-functions against its interpreter (below, "Fuzzed bodies").
+functions against its interpreter (below, "Fuzzed bodies"). A test that
+fails compiled keeps its trace in its project's `build/test/traces/` for
+`jadpo trace`, saying it ran natively compiled or inside workerd, whose
+test Worker sends the run's timeline back with its answer
+(`jadpo_test::kept_trace`; chunk E5).
 
 The record each run is compared by is
 `jadpo_runtime::record::Record`, written by the runtime whichever
@@ -2517,9 +2582,31 @@ HQ and in the passkey tests, beside `webauthn-rs`, their reference
 ("Passkeys", below). `crate_graph.rs` holds a native deployable's crates
 to it through `cargo tree` (normal and build edges, default features),
 and `tools/checks/deployable.py` reads a deployable's symbols for OpenSSL's and
-`webauthn-rs`'s. Its cryptography is `ring`, built with only
-a C compiler; aws-lc-rs would add the post-quantum key exchange for a
-far larger C build, and is one provider value away. Servers are checked
+`webauthn-rs`'s.
+
+Its cryptography is aws-lc-rs, rustls's default provider, chosen for its
+post-quantum key exchange. Every connection offers the hybrid
+X25519MLKEM768 first (rustls's `prefer-post-quantum`), so traffic
+recorded today can't be read later by a quantum computer that breaks
+X25519 alone, and falls back to X25519, P-256 or P-384 for a server that
+doesn't offer it (`crates/jadpo-host-native/tests/key_exchange.rs` holds
+both, against a server on this machine). `ring`, which has no ML-KEM,
+isn't linked. AWS-LC builds from C with the C compiler a native build
+already needs, through `aws-lc-sys`'s `cc` builder with pregenerated
+bindings and Windows's assembly prebuilt: no CMake, Go, NASM or Clang on
+any target `jadpo` is released for. It is compiled from source and
+linked statically, never a copy the build machine has installed (`jadpo
+build` sets `AWS_LC_SYS_USE_SYSTEM=0`). A Worker doesn't link rustls:
+its `fetch` and its sockets' `startTls()` are the platform's TLS, which
+Jadpo doesn't configure. `jadpo`'s own client for HQ is OpenSSL, and a
+release's, built in (`vendored-openssl`, OpenSSL 3.6), also offers
+X25519MLKEM768 first. What this doesn't cover: signatures stay
+classical, the certificates servers present and the RS256 and ES256 a
+deployable verifies (provider tokens, passkeys), and a native deployable
+serves plain HTTP, so TLS to it is whatever the deployment puts in front
+of it.
+
+Servers are checked
 against Mozilla's roots compiled in (`webpki-roots`), not the platform's
 verifier: a deployable trusts the same servers on every machine,
 container images without a CA bundle included, and a test can't pass on
@@ -2667,6 +2754,57 @@ cursor carries the rank's bits (a `float8` is the cursor's eighth kind),
 so the next page starts exactly after it. `ts_rank` reads only the row's
 own words, so policy's conditions in the same `WHERE` are all a search
 needs to keep hidden records out of every result, rank and page.
+
+**Search in an engine** (area 16, "An engine instead of PostgreSQL";
+chunk C4). `search: { store: }` is read into `SearchModel::store`;
+`jadpo_check::search_engines` checks it names a package connection whose
+`provides/search.jadpo` `jadpo_check::search_mapping` reads (`upsert:`,
+`remove:` with `gone:`, `find:` with `hits:` and `id:`, inputs given
+`record.id`, `record.document`, `search.phrase`, `search.filters`,
+`search.limit` and `search.offset`), one entity a connection and a
+`Uuid` id, and that a `matches` query on it filters only by `==` on a
+searched field or the tenancy reference, with no `order:`.
+`jadpo-plan`'s `search::engines` makes each `jadpo_std::search::EnginePlan`
+(the mapping's calls by operation number, the document's columns and a
+statement reading them by `id`) in the events plan, with the generated
+subscriber `search <Entity>` (`Target::Search`). A query is planned by
+`Planner::engine_query` as its own statement without the `matches` and
+reading `"id" = ANY($n)` of `Source::SearchIds`, the record's `id`
+selected, with a `ReadPlan::engine` (`EngineRead`) holding the phrase's
+and filters' sources, the page's or list's size and
+`jadpo_sql::search::on_postgres`, PostgreSQL's ranked ids of the same
+records with no policy. `jadpo_runtime::read::engine_read` asks
+`jadpo_runtime::search::ask` for at least 20 ids at a time from the
+page's cursor (an `int8` count of the engine's best passed), reads them
+through the statement, keeps the engine's order, and asks again while
+policy leaves the page short, up to 1,000. `ask` calls the mapped query
+through `provider::call`, its encoders run by the executor the `Ctx` was
+made for (`Ctx::executor`), or, where the host's capability for the
+connection `searches_on_postgres` (`search::PostgresSearch`, which `jadpo
+test` and `jadpo dev` put in the connection's place over the package's
+fake), runs `on_postgres` instead. The schema marks each kept column
+`searched`; `jadpo_graph::migration` gives such a table the trigger
+`jadpo_search` running `jadpo_search_changed`, which notes the row in the
+system table `jadpo_search_pending`; `boundary::seal` takes the rows of a
+store that wrote (`TAKE_PENDING`) into `jadpo.SearchChanged` events in the
+same commit, and `search::sweep`, on the tick beside the files' sweep,
+takes those a statement outside an action left. `search::deliver` hands
+the record to `search::keep`, which reads it by `id` and sends the upsert,
+or the remove once it is gone, a `gone:` failure counting as done, then
+reads it again and sends again while it changed meanwhile, at most
+`KEEP_ROUNDS` (3) sends (chunk C4b), so an erasure committed while a
+document was out is never left in the engine. `jadpo search reindex
+<Entity>` (`jadpo-cli`'s `search`) builds the app's host with only the
+entity's connection and store, reads the store's records' ids 100 at a
+time (`jadpo_sql::search::ids_after`, counted first by
+`count_records`), and calls `keep` for each, stopping at the first
+failure as `search.reindex_failed`. `jadpo package conform <package> search`
+runs `upsert`, `query` and `remove` against the recordings and a local
+fake. `crates/jadpo-cli/tests/search_engines.rs` runs area 16's search
+under policy through `jadpo test`, compiled too in the gate's compiled
+step, and OpenSearch's package against a provider on this machine;
+`search_reindex.rs` rebuilds an emptied index against an OpenSearch
+stand-in that keeps what it is sent.
 
 **Writes.** The runtime runs a write plan
 (`jadpo_std::write`, one per write site, planned in `jadpo-plan`'s
@@ -3038,7 +3176,12 @@ reads carry a `KeptRule` (`WritePlan::rules`): each field's value as
 the record would be written, from the write's inputs, the loaded record,
 the clock or a lifecycle's `initial:`, run by
 `jadpo_runtime::write::rules_kept` before the statement on both
-executors. Any other change by `id`, and a transition, hold the rule's
+executors. A create that gives a supplied `id` (area 5, "Ids the client
+makes"; chunk F2) carries a `SuppliedId` (`WritePlan::supplied`): where
+the id comes from and the position of its identity's refusal, the
+table's primary key `<table>_pkey`, which `rules_kept` raises first for
+an id that isn't version 7 or whose time is more than
+`SUPPLIED_ID_AHEAD_MS` after the clock. Any other change by `id`, and a transition, hold the rule's
 exact SQL form (`jadpo_check::data::entity_rules::rule_sql`, each field
 the write sets replaced by its new value) in the `WHERE`, and the `Guard`
 selects it after a one-step update's rules and a guarded transition's
@@ -3103,6 +3246,14 @@ the statement's snapshot; and a
 field's `FieldRetention`, an `UPDATE` setting every column of the field
 to `NULL`, and each `Generated.on_change` field to the run's time, on the
 oldest records holding a value whose `since:` is older than the cutoff.
+An event's or an email's field's is an `EventField` plan for each store
+whose schema holds the outbox, and a `ParkedField` plan beside it where
+the store holds parked queue messages: an `UPDATE` of the oldest 500
+rows of the event whose payload, or whose body read as a JSON object,
+holds a value at the field's name and whose `since:` reads as a time
+before the cutoff, `jsonb_set` putting JSON `null` there, the event's
+identity key and both names bound, and `pg_input_is_valid` keeping a
+body or a time that doesn't read from failing the batch.
 The plan holds an entity's in the order a run applies them, its
 retention, its purge, then its fields'. Area 12's hourly purge schedule
 calls `jadpo_runtime::purge_all` with them and their periods as the
@@ -3136,7 +3287,14 @@ runtime's action boundary, or the query through `store`, and writes the
 output, or the failure envelope with the client fields' codecs, the status
 the failure's kind sets and `request_id`, which `x-request-id` repeats; a
 fault is 500 `internal_fault` and travels on the response for the host's
-log. The component is the same for both executors and every host; route
+log. An API that lists origins (`allowed_origins:`, area 7) gets its CORS
+headers from `http::cors` as the answer leaves the component: the
+request's scope (its route's API, else the longest prefix's; a store of
+files' address any API's; none for the runtime's own paths) is found before
+it runs, each API's origins are read from their settings once as the
+program starts (`Started::origins`), and a listed origin's preflight is the
+`OPTIONS` answer with the CORS headers added from its `Allow`. The
+component is the same for both executors and every host; route
 tests (§2.5) drive it with a request built from typed values.
 `jadpo-host-native` serves it (`http::serve`): one listener whose thread
 hands each connection to a worker, and one current-thread tokio runtime
@@ -3205,6 +3363,63 @@ record's steps (`Ctx::steps_reached`, `Response::steps`) stay for what
 a span leaves out, a call's request and answer and a step's place in
 its record.
 
+**Services run by Jadpo** (area 11, "Services"; chunk K11). A
+connection to a package with `runs:` and no `host:` is planned as
+`Address::Service`, with its `ServicePlan` (image, port, granted hosts)
+on the `ConnectionPlan`. The runtime asks the host for its address
+(`Host::service_address`), which nothing a setting holds can move, and
+with none sends to `http://<connection>.service.invalid`, so the call is
+the provider down and a test's fake answers it as any other.
+`jadpo_host_native::services` is the engine's client, std-only HTTP/1.1
+over its Unix socket: it finds the engine, makes the app's network with
+address translation off, pulls by digest and creates each container with
+the four settings. `jadpo dev` (`dev_services`) starts each accepted
+service, keeps `NativeHost::with_services`' addresses current on every
+reload and removes what it started when it stops; its call log names
+the source `service`. Its tests run against an engine double on a Unix
+socket (`jadpo-cli`'s `services`).
+
+**Services in production** (area 11, "How a native deployable runs its
+services"; area 14, "`jadpo services`"; chunk K11b).
+`jadpo_host_native::supervisor` supervises one process's services:
+`want` starts one (or uses one already running its image under its
+name), a thread checks each every second and starts afresh one that
+stopped or turned unhealthy, waiting a second doubling to a minute,
+`start`, `stop` and `restart` act for `jadpo services`, and `shutdown`
+removes what it started; with `relay`, a thread per service follows its
+output through the engine (`Engine::logs`, which reads the engine's
+framed stream as it comes). `jadpo_host_native::control` is the control
+socket `jadpo services` asks, a `Controlled` behind a Unix socket of one
+JSON line a request. A native deployable's
+`deployable_services` names its services from `Deployable::qualified`,
+the app's and the deployable's names the generated crate carries, starts
+them before it listens, hands every worker's host their addresses, logs
+each event and sends it with its OpenTelemetry logs from a thread with
+its own program, and drops them after serving stops. `jadpo dev`'s
+`dev_services` keeps its acceptance rules and asks the same supervisor.
+`jadpo build` writes `compose.yaml` (`jadpo-cli`'s `compose`). The
+deployable's test runs a built binary against the engine double
+(`deployable::a_deployable_runs_restarts_and_removes_its_service`).
+
+**A service's granted hosts** (area 11, "How a service reaches the hosts
+it is granted"; chunk K11c). `jadpo-gateway` is the egress gateway's one
+program, std-only: DNS answers (`dns`), the server name of a TLS
+ClientHello (`tls`) and a request's `Host` (`http`), which addresses are
+public (`address`), and `Gateway`, run as the gateway (`pass`,
+`answer_dns`, connecting `Through` its way out) or the way out
+(`way_out`), each connection's service found by looking its container up
+by name (`Peers`). `deploy/gateway/Dockerfile` compiles it with `rustc`
+alone into an image with nothing else, and `gateway-image.yml` tests it
+with `deploy/gateway/smoke.py` before publishing it.
+`jadpo_host_native::services::GatewaySpec` names the two containers, the
+egress network and their commands; `Engine::run_gateway` creates them and
+gives the gateway's address, which `run` sets as a service's DNS. The
+supervisor keeps one gateway for the services held (`gateway_up`, every
+pass and before a service granted hosts starts), and `want_all` holds
+every service before starting any, so the gateway starts once with every
+grant. Its tests are the crate's own, against listeners on this machine,
+and `jadpo-cli`'s `services` and `deployable` against the engine double.
+
 **Request timelines** (area 17, "The request timeline in `jadpo dev`";
 chunk E0). `jadpo_runtime::timeline` keeps what a span leaves out, for a
 host that asks (`Host::keeps_timelines`, `jadpo dev`'s native host) or a
@@ -3229,6 +3444,25 @@ the request, its route's place, calls, steps, fault and flags) and
 trace` reads. Every delivery attempt reaches the call log
 (`DeliveryAttempt`, with its event, trace and time), which `jadpo dev`
 keeps for the timeline of the request whose trace it carries.
+
+What else the timeline shows (chunk E2). A statement's parameters carry
+only SQL types, so the store's caller says which hold an enum's variant:
+the plan marks a variant a condition compares with
+(`Source::StoredVariant`, `WriteSource::StoredVariant`, through
+`jadpo_sql::Bind::variant`), and a read or a write tells a transaction
+that is watched (`Transaction::watched`) which parameters, those or an
+argument or input that is a variant, before it runs the statement
+(`Transaction::variants`), which only `Watched` keeps; a store ignores
+both. A change made from an old copy's probe selects the version the
+record holds (`VersionCheck::expected` names the parameter holding the
+one expected), and both are kept under the write's span
+(`Ctx::timeline_version`, on PostgreSQL and Redis). A step's record
+notes `recorded` as its row is written and `sent` as it goes out, each
+kept on the step's trail as a later state replaces it
+(`steps::Shown::trail`). A delivery attempt carries its run's spans
+(`timeline::attempt_spans`, from the span it began at), and `jadpo
+call` gives its invocation a trace of its own and keeps each attempt it
+set off, as `jadpo dev` does, so its timeline lists them.
 
 **`jadpo why`** (area 17; chunk E0b) reads those documents, the compiler's
 view of the project and the local database, in the CLI alone. The
@@ -3269,6 +3503,25 @@ duration a threshold names is a histogram bucket (`RuntimePlan::
 buckets`). A start with nowhere to send fails
 (`deployable::start`).
 
+**Background work in telemetry** (area 16, "What is sent"; area 12,
+"Watching schedules"; chunk O7). A schedule's run and a delivery's
+attempt are `telemetry::What::Schedule` and `What::Delivery`, encoded
+by the same `otlp::traces` and `otlp::metrics` as a request: a run's
+root span is `INTERNAL` in its own trace, a delivery's `CONSUMER` under
+the span its event carried. `schedules::run_claimed` and the runner's
+`drive` hand each to `Telemetry::ran` from the fresh `Ctx` it ran in,
+the delivery's span the one `run_job` (or a publish) made, kept on
+`Background::delivery_span`; `ran` keeps the payloads as pending rather
+than deferring them, since a native host's deferred work is taken only
+after a response. `Serving::tick` waits for `Telemetry::ticked`, which
+logs each alert the tick raised, adds `otlp::ticked` (skipped ticks,
+`Ticked::waiting` from `schedules::WAITING` across the stores, measured
+only when the program has telemetry, and the unfinished-record gauges)
+and sends it with what is pending and the logs; the runner's
+`invocation` waits for `Telemetry::left` before it ends. A native
+deployable's `tick` command builds its host's `Telemetry` as a server's
+workers do.
+
 **When the collector can't be reached** (area 16, "When the collector
 can't be reached"; chunk O6). `Telemetry::answered` and `flush` hand
 one `Sender` to the host's deferred work: it sends what is new while
@@ -3295,7 +3548,7 @@ brings, each header one line within 256 bytes in its own format or not
 at all: the HTTP component keeps it on `Ctx` (`Outside`) and starts the
 request's own trace whatever it names; once its caller signs in,
 `Ctx::continue_trusted` makes the trace a span of the named one when
-`TelemetryPlan::trusted_callers` lists the service's subject. The
+`TelemetryPlan::trusted_apps` lists the service's subject. The
 response carries the trace, the parent it continued or the link it
 didn't (`Response::link`), and the root span's outside attributes: each
 `jadpo.external_id.<source>`, and a signed webhook's
@@ -3305,6 +3558,25 @@ its request's clones share, from the header `Reading::request_id` names,
 and `outside::send` moves it onto the call's span (`Span::request_id`).
 Both executors go through the one component, so neither does anything
 of its own.
+
+**Trace context on Jadpo's own calls** (area 16, "Jadpo's own calls to
+the apps it trusts"; chunk O8). The plan marks a package connection
+`ConnectionPlan::trace_context` when `trusted_apps:` names it, and
+`outside::Sending::provider` carries the mark to `outside::send`, which,
+with the work's trace on `Ctx`, draws a span id for the call's span,
+keeps it there (`Span::sent_as`) and sends `traceparent` naming it on a
+copy of the request; no other call, an `ai` call's among them, carries
+one, and `tracestate` is never sent. `telemetry::otlp::traces` sends
+that span under the id it was named by, so the called app's spans nest
+beneath it. A published event follows the same list (chunk O9): the plan
+marks `Target::Publish`'s `trace_context` when `trusted_apps:` names its
+connection, and the runner hands `publishing::published` the delivery's
+`traceparent` only then, so a webhook's header and a queue message's
+member are left out for any other destination; `Target::Webhooks`, a
+customer's address, is never handed one. The delivery's span is drawn
+either way. `trusted_callers:`, the list's old name, is
+`telemetry.settings_invalid` with the edit to `trusted_apps:`
+(`telemetry::Reader::renamed`).
 
 **The manifest protocol** (area 16, "The manifest protocol"; chunk O3).
 `jadpo_graph::manifest::build_manifest` is the build manifest's view for
@@ -3379,6 +3651,30 @@ files (`jadpo_db::load_with`), no record of the run written, and the
 recorded bytes given by `Ctx::replay_random_on_request` once the request's
 route is found. Proved by `crates/jadpo-cli/tests/path_coverage.rs` and
 `replay.rs`, and in `deployable.rs` from a native deployable.
+
+**Webhook paths, per-path metrics and production counts** (area 16,
+"Path IDs"; area 17, "Coverage by path", "Production in review" and
+"Query cost of a change"; chunk E1c). A path's first digit is a place in
+the route table followed by the webhooks' places
+(`jadpo_std::path_ids::webhook_places`: one a connection, then one an
+action its `replies:` names), whose count the trie keeps
+(`Routes::path_places`); the HTTP component starts a webhook's path once
+its address is counted, and a reply's action restarts it at its own
+place, as its root, before it runs (`webhooks::replies`). The plan's
+`flow_routes` gives the same table to the manifest. The OTLP writer puts
+the request's path on `http.server.request.duration` beside its root
+span. `jadpo_graph::production` reads production path counts as
+untrusted data and places each counted key against a build's `Tables`
+(its control flow, and `jadpo dev`'s and each deployable's route
+tables), trying each number a key was counted under until one gives its
+key. `jadpo test --production` compares the placed paths with
+`Run::paths`; `jadpo approval` keeps the before side's tables and query
+report in `build/before/<commit>/` and `jadpo_check::approval::evidence`
+works out what a change touches, by the digests of what each path ran,
+and what it adds to each route's queries. Proved by
+`crates/jadpo-cli/tests/production_counts.rs`, `webhooks.rs`,
+`webhook_replies.rs` and `telemetry.rs`, the last from `jadpo dev` and a
+native deployable alike.
 
 **The request guarantees,** in the same component. A body
 over `BODY_LIMIT` (1 MB) is 413 before routing; the native host stops
@@ -3469,6 +3765,29 @@ line names roles held in a record gets a start gate
 `Source::Arg`, which `policy::admit_with` binds from the action's own
 arguments (`ActionBody::args`). `crates/jadpo-cli/tests/lookup_by_email.rs`
 runs the helpdesk's add-a-member-by-email both ways.
+
+**Joining by an invitation** (area 9, "Joining by an invitation"; chunk
+F3). `policy::invitations` reads an entity's `invitation:` section
+(`invitation_read`) into an `Invitation`: its scope, token, role and
+expires fields, and the role enum and tenant it joins. It reports
+`policy.invitation_invalid` and, for a D1 or Redis store,
+`policy.invitation_store_unsupported`. The schema keys the token
+across the application, not within the tenant (`data::table_of`). The
+checker types `<Entity>.redeem(text)` in `Body::entity_redeem` as the
+entity, failing with its not-found failure, and refuses it outside an
+action (`type.redeem_context`). Its fact, `Fact::Redeems`, writes the
+entity's store but reaches no grant, and the flow walk gives the
+redeemed record every field as its caller's own. The plan writes each
+redeem as a query keyed `<Entity>.redeem` (`queries::redeem_plans`): a
+`DELETE ... RETURNING` matching `sha256(convert_to($1, 'UTF8'))` and
+an expiry after the clock's now, behind a signed-in caller condition,
+`Cardinality::One` and `ReadPlan::writes`, so the runtime runs it in the
+action's transaction. `writes::joins` marks a membership create whose
+scope and role are fields of a variable holding a redeem of a matching
+invitation (`Row::New { joins }`), and `policy::in_tenant` lets its
+caller in when the membership names them as its member.
+`crates/jadpo-cli/tests/invitations.rs` runs the guide's project, and
+`compiled.rs` runs it compiled.
 
 **Provisioned external JWT subjects** (area 8).
 `Identity::external_token` reads the issuer's `Url` setting and audience's
@@ -3588,6 +3907,119 @@ through `LocalIssuer::authorize`; the workers redeem it from the same
 nothing gives get stand-ins. The module is in the `testing` feature, which
 `tools/checks/deployable.py` holds out of a deployable.
 
+**OAuth grants** (area 11, "OAuth grants" to "Whether an owner is connected"; chunks K12 and K12c).
+`jadpo_check::connections` reads a provider's `oauth:` into `Reach::oauth`
+and a connection's `credential: OAuthGrant { }` into `WrittenGrant`
+(`packages::oauth` checks the addresses and the bearer scheme,
+`providers` each operation's `scope:`); `jadpo_check::grants` holds each
+to the app (an owner in a database, `grants: { encryption_key: }`, the
+browser session's `origin:`) as `Grants`, which the routes
+(`Generating::Grant`, in `served::grants_api`, the first API taking browser
+sessions), the API record, OpenAPI, `jadpo routes`, the schema
+(`jadpo_grants`, `jadpo_grant_starts` and `jadpo_grant_revocations` beside
+the owner's records), the network report (the token and revocation
+origins) and the personal-data report (`personal_held::oauth_grants`, the
+review's `grants <connection>` headings) read. A call through a grant
+connection is `body::provider::grant_call`: the operation's scope against
+`scopes:`, then `on_behalf_of:`, checked as the owner's `id`. The plan's `IdentityPlan::grants` (`GrantsPlan`) holds each
+connection's addresses, scopes, client settings by name and `may_update`,
+`SELECT 1 WHERE $1::uuid IN (...)` with the owner entity's `update` policy
+(`Planner::gated`), and the key's setting number, given once
+`routes.identity` is set; `Run::Grant(at, GrantStep)` routes reach
+`http::grants`, which both executors share. The start runs `may_update`
+as the caller and keeps the start (the `state`'s digest, the owner, the
+caller's session and the PKCE verifier sealed under a key derived from
+the setting); the callback takes it once, checks its time and session,
+exchanges the code through `Outbound::post_form_with` (native `Outward`
+and Workers' fetch, HTTP Basic for the client, never repeated), and keeps
+the grant with `KEEP`; the disconnection moves it to
+`jadpo_grant_revocations` with `END_REVOKING` and sends the revocation at
+once. `grants::revoke_due` sends the rest on the tick
+(`schedules::tick`, `Ticked::revoked`), claiming each for five minutes and
+waiting longer after each refusal. An erasure's statement deletes the
+grants of each record it deletes and moves the revocable ones
+(`jadpo_sql::statement::Granted`, from `writes::grant_owners`, only in a
+store whose latest migration holds the tables). Any other deletion of an
+owner's record does the same in its own statement (chunk K12c):
+`purge::signing_out` wraps an action's `delete`, a retention's and a
+lifecycle `purge:`'s statement in `jadpo_sql::statement::with_removed_granted`,
+which follows the cascades from the deleted records to every one owning
+grants (`purge::grants_reached`, from `writes::granting_entities`) and
+deletes and moves their grants with a `Now` parameter, so the tick revokes
+them. `GrantStep::Status` is `GET /connections/<name>/status`: the plan's
+`may_read`, the owner entity's `read` policy as `may_update` is its
+`update`, then `http::grants::STATUS`, which selects only `scopes` and
+`connected_at`, answered as `GrantStatus`. Tokens are sealed bound to
+their connection, owner and column, never logged, and held unsealed only
+while sent. `crates/jadpo-cli/tests/oauth_grants.rs` connects, lists and
+disconnects a grant against a fake provider on the interpreter and on
+compiled code from the plan's bytes, and erases an owner;
+`crates/jadpo-cli/tests/grant_owners.rs` reads an organisation's status
+on both, as its owner, a caller who may only read it and one who may
+not, and deletes an organisation whose team cascades with it.
+
+**Calling with a grant** (area 11, "Calling with a grant",
+"Disconnecting" and "In development and tests"; area 13, "OAuth grants";
+area 17, "Fake OAuth grants"; chunk K12b). The checker records each call
+naming its owner in `Facts::grant_calls`, which lowering gives the owner
+as its last argument, and `provider_arms` takes `grant_missing:` and
+`grant_revoked:` (the plan's `CallSite::grant`). A grant connection's
+`CredentialPlan` has `CredentialSource::Grant { grant }`, its place among
+`GrantsPlan::connections`. `calls::provider` takes the owner off the
+arguments for such a connection (`calls::owner_taken`), a package action's
+call through one hands it to `Ctx::enter_package_for`, and
+`provider::call_for` reads the token through `grant_calls::token`: the
+grant read from `jadpo_grants` outside the action's transaction, renewed
+within a minute of expiring, or once a `401` (read as `grant_revoked` by
+`classify` under `Rejected::Grant`) refuses it, holding the row with `FOR
+UPDATE` in a transaction of its own while the token address answers, so
+racing calls renew once, the new tokens sealed and written in that
+transaction. A grant that can act no longer is ended there
+(`grant_calls::end`): deleted, moved for revocation, and `GrantRevoked`
+written by `sign_in_events::commit_with`, the call failing
+`provider::grant_revoked`, or faulting where its `attempt` maps neither
+condition. `Callee::GrantDisconnect` runs `grant_calls::disconnect` in
+the action's transaction; `Callee::FakeGrant`, which lowering wraps round
+each test call of a fixture `grants:` names, runs `grant_calls::fake`;
+`jadpo dev grants add` (`crates/jadpo-cli/src/dev_grants.rs`) writes
+`grant_calls::fake_row`. `crates/jadpo-cli/tests/grant_calls.rs` calls a
+fake API and token address over real PostgreSQL: renewal under racing
+calls, a rotated refresh token kept, a `401` renewed once, a revoked grant
+ended with its event, the token sent to the connection's own address and
+never through a redirect, and never in a log, an answer or a stored row
+but sealed.
+
+**Calling with a grant** (area 11, "Calling with a grant",
+"Disconnecting" and "In development and tests"; area 13, "OAuth grants";
+area 17, "Fake OAuth grants"; chunk K12b). The checker records each call
+naming its owner in `Facts::grant_calls`, which lowering gives the owner
+as its last argument, and `provider_arms` takes `grant_missing:` and
+`grant_revoked:` (the plan's `CallSite::grant`). A grant connection's
+`CredentialPlan` has `CredentialSource::Grant { grant }`, its place among
+`GrantsPlan::connections`. `calls::provider` takes the owner off the
+arguments for such a connection (`calls::owner_taken`), a package action's
+call through one hands it to `Ctx::enter_package_for`, and
+`provider::call_for` reads the token through `grant_calls::token`: the
+grant read from `jadpo_grants` outside the action's transaction, renewed
+within a minute of expiring, or once a `401` (read as `grant_revoked` by
+`classify` under `Rejected::Grant`) refuses it, holding the row with `FOR
+UPDATE` in a transaction of its own while the token address answers, so
+racing calls renew once, the new tokens sealed and written in that
+transaction. A grant that can act no longer is ended there
+(`grant_calls::end`): deleted, moved for revocation, and `GrantRevoked`
+written by `sign_in_events::commit_with`, the call failing
+`provider::grant_revoked`, or faulting where its `attempt` maps neither
+condition. `Callee::GrantDisconnect` runs `grant_calls::disconnect` in
+the action's transaction; `Callee::FakeGrant`, which lowering wraps round
+each test call of a fixture `grants:` names, runs `grant_calls::fake`;
+`jadpo dev grants add` (`crates/jadpo-cli/src/dev_grants.rs`) writes
+`grant_calls::fake_row`. `crates/jadpo-cli/tests/grant_calls.rs` calls a
+fake API and token address over real PostgreSQL: renewal under racing
+calls, a rotated refresh token kept, a `401` renewed once, a revoked grant
+ended with its event, the token sent to the connection's own address and
+never through a redirect, and never in a log, an answer or a stored row
+but sealed.
+
 **Roles that need a way in** (area 9, "Roles that need a way in"; area
 8, "How a session started" and "Company accounts"; chunk A10). The
 checker reads a membership's `requires:` in `policy::requires` into
@@ -3653,6 +4085,168 @@ every declared scope. The report, the access record
 `PolicyChange.scopes_loosened` read the same models, and the graph has an
 `oauth_scope` node per declared scope with a `scopes` edge to each grant
 that needs it.
+
+**Acting as an OAuth provider** (area 8, "Acting as an OAuth
+provider"). The checker reads `oauth_provider:` into
+`identity::OAuthProvider` (issuer setting, consent path, scopes with
+descriptions), `Identity::oauth` filtering it to an app whose sessions have
+a store, and adds `AuthenticationMethod.oauth_token` to the methods, signed
+with the browser session's key; its scopes merge into `Identity::scopes`
+by `merge_scopes`, one scope-token per name, and `Identity::narrows`
+includes it. The schema adds `client_id` to `jadpo_sessions` and the
+`jadpo_oauth_clients`, `jadpo_oauth_requests`,
+`jadpo_oauth_refresh_tokens` and `jadpo_oauth_keys` system tables only
+when it is declared, and `sealed::any_sealed` holds so
+the field key is kept. `oauth.request`, `.approve`, `.deny` and
+`OAuthClient.register`, `.list`, `.revoke` are `SessionOp`s typed by
+`oauth_call` and run by `http::session`, as `magic_links.*` are; the
+client operations are `Act::KeepsClients`, which `policy::reach` refuses
+to a route unless the action has its own root `actions:` line. The plan
+appends a `RoutePlan` with `Run::OAuth(OAuthStep)` for each endpoint in the
+first API that takes browser sessions, and `IdentityPlan::oauth`
+(`jadpo_std::oauth::OAuthProviderPlan`) carries the issuer's setting name,
+which `RuntimePlan::setting_names` keeps in a deployable, the consent path
+and the scopes. `http::oauth_provider` answers the endpoints with no
+idempotency key: `/oauth/authorize` keeps the request, its state, S256
+challenge and nonce in `jadpo_oauth_requests` with the BLAKE3 digest of a
+binding token the `<cookie>_oauth` cookie holds; `oauth.approve` checks the
+caller's own browser session row (`CONSENTING`), the binding cookie
+(`Ctx::oauth_cookie`) and expiry, and stores the code's digest once
+(`APPROVE`); `/oauth/token` reads a form, authenticates the client (Basic
+or form, a secret's digest compared in constant time), takes the code with
+`DELETE … RETURNING` so it works once, checks PKCE, and inserts the access
+token's `jadpo_sessions` row (`ISSUE`) with its client and scopes, and a
+refresh token's `jadpo_oauth_refresh_tokens` row (`PUT_REFRESH`) under a
+new grant id, in one transaction. The `refresh_token` grant marks its row
+used with `UPDATE … RETURNING` for its own client while it is unused and
+unexpired (`USE_REFRESH`), and in the same transaction issues the next
+pair under the same grant id, an asked `scope` only narrowing the access
+token's; when nothing is returned and the token's row is marked used
+(`REPLACED_REFRESH`), the grant's access tokens, found by the `access_id`
+each refresh row keeps, and its refresh rows are deleted
+(`END_GRANT_TOKENS`, `END_GRANT`). `/oauth/revoke` authenticates the client
+as `/oauth/token` does and tells the token's kind by its prefix, refusing
+one given to another client. Refresh rows go with their person through
+`purge::SIGN_IN_STATE` and with their client in `OAuthClient.revoke`.
+`identity::authenticate` takes a `jadpo_oauth_` bearer as `oauth_token`,
+through `user_credential` with that prefix, so `revocation_delay:` and
+scope narrowing hold unchanged; `TOKENS_NO_CLIENT` and
+`REVOKE_TOKEN_NO_CLIENT` keep client tokens out of `sessions.tokens`. ID
+tokens are signed by `jadpo_value::jwt::Es256Key` from a 32-byte secret the
+runtime makes once (`PUT_KEY … ON CONFLICT DO NOTHING`), sealed with the
+field ring's `jadpo oauth key v1` key, its `kid` from the public point.
+Client credentials need `Identity::oauth_service`, the principal's service
+kept in the user entity's store: only then does the schema add
+`jadpo_oauth_service_tokens` (and `jadpo_oauth_clients.service_id`
+always), and `IdentityPlan::oauth.service` (`OAuthServicePlan`) carry the
+token `lookup`, which joins the token's row to the service's record under
+its `active:` and read access, the service `check`, and `register`, the
+gated `INSERT` (`Planner::gated` with `Effect::Update`) that
+`OAuthClient.register(…, service:)`, `SessionOp::RegisterServiceClient`,
+runs through `identity::policed`, as `issue_key` does; `policy::reach`
+adds the service's `update` act to `Act::KeepsClients`. The
+`client_credentials` grant checks the client is confidential and tied to
+an active service, inserts the token (`PUT_SERVICE_TOKEN`) and sweeps
+ended ones. `identity::authenticate` falls back to `service_token` when a
+`jadpo_oauth_` bearer with no signed part matches no session row, making a
+`PrincipalKind::Service` caller whose `SignedInBy::scopes` are the ones
+asked for, so policy narrows it as any token. Service tokens go with their
+service through `purge::SIGN_IN_STATE`, with their client in
+`OAuthClient.revoke` (`REVOKE_SERVICE_TOKENS`), and one at a time at
+`/oauth/revoke` (`SERVICE_ACCESS_OF`, `REVOKE_SERVICE_ACCESS`).
+`crates/jadpo-cli/tests/oauth_provider.rs` signs a test client in through
+a copy of the golden todo with PKCE, refreshes and revokes its tokens, and
+has a client tied to a service file and list that service's reports,
+refused beyond its scopes and once revoked, on the interpreter and on a
+native deployable `jadpo build` compiles.
+
+**Actions as tools for agents** (area 7, "Actions as tools for agents").
+`tools <Name> { actions: [...], api: <name> }` is a `ToolsDecl`, the
+contextual keyword `tools` before a name and a brace, `ItemKind::Tools`
+in `Folder::Tools` (`domains/<d>/tools/`); `imports` gives a name in its
+`actions:` list `Role::Call`, so it needs its `use` line as a route's
+`run:` does. `tools::tools_read` reads each declaration into a `ToolSet`
+of `Tool`s: the action or query, its parameters (a `Principal` one marked
+as the caller, refused when it names a service), each held to what an
+`Input` field may hold, its result to an `Output`, a list or page of one,
+or nothing; `tools::tools_problems` runs `policy::reach::route_reach` for
+each tool as for a route, labelled `tool <name>`, and
+`tools::table_problems` refuses a tool an API serves twice and tools
+without `oauth_provider:`. `tools::listing` writes an API's `tools/list`
+array once, at check time: each tool's name, description (the `///`
+comment, then each declared failure's code and kind), `inputSchema` from
+`ai::object_schema` over the wire's JSON Schema with its types under
+`$defs`, and `readOnlyHint` for a query. `routes::generated` adds
+`Generating::Mcp(prefix)` for each API that serves tools and
+`OAuthStep::Register` to the provider's routes; the record, `jadpo
+routes`, OpenAPI's registration operation and `route.path_overlap` read
+the same. The plan appends, per API, `RouteTable::mcp`'s `McpPlan` (the
+endpoint, the server's name and instructions, the listing, and each tool's
+route number), a `Run::Mcp` route at `<prefix>/mcp` and a
+`Run::McpMetadata` one at `/.well-known/oauth-protected-resource<prefix>/mcp`,
+and one `RoutePlan` per tool keyed `tool <api> <name>`: `POST`, its input
+an object codec of its parameters (`Codecs::arguments`, `absent: none` for
+an optional one), its args `ArgRoot::Input` by name and `ArgRoot::Caller`,
+`caller: User`, and `rate_limit` from `tools::tool_limit` (the fewest
+requests a minute among the action's routes' own limits, else the API's,
+else the default, counted by caller). `RouteTable::is_tool` keeps those
+routes out of the trie and out of the API's required `Idempotency-Key`.
+`http::mcp` answers the endpoint: an `Origin` check; the bearer through
+`identity::mcp_caller`, which accepts only `jadpo_mcp_` and 64 hex digits
+whose `jadpo_sessions` row has a `resource` equal to the endpoint's
+address (`MCP_TOKEN`), then reads the person as `user_credential` does,
+with no signed part; the caller's key extended with `client <id>` so every
+count is the pair's; JSON-RPC over the 2026-07-28 revision (headers held
+to the body, `server/discover`, `resultType`) and the `initialize` ones; and
+`tools/call`, which admits the caller through `Ctx::admit` and runs the
+tool's route through `route_request` with the arguments as a JSON body,
+turning its response into a `CallToolResult`, carrying its deferred work,
+calls and failure code on, and writing `logging::tool_called`
+(`mcp.tool_called`, long-kept, never an argument). `http::oauth_provider`
+takes `resource` on `/oauth/authorize` (kept in `jadpo_oauth_requests`)
+and the token requests, issues `jadpo_mcp_` access tokens with the
+resource in `jadpo_sessions` and `jadpo_oauth_refresh_tokens`, refuses
+another `invalid_target`, revokes either prefix, names
+`registration_endpoint` while the app serves tools, and answers
+`POST /oauth/register` (RFC 7591, public clients only, a `client_id` and
+no secret, `REGISTER_LIMIT` by address). Because a token's verifier is the
+digest of its whole text, prefix and all, a route token can't sign in at
+the endpoint, nor an endpoint token at a route. `crates/jadpo-cli/tests/mcp_tools.rs`
+has an agent register, sign in for the endpoint and call the golden
+todo's `add_todo`, `edit_todo` and `todos_page` on both eras, under policy
+and a narrower token's scopes, on the interpreter and on a native
+deployable, whose log records each call.
+
+**Clients named by a metadata document** (area 8, "Clients named by a
+metadata document"). While the app serves tools, `Site::asking` takes a
+`client_id` that `http::client_metadata::is_address` accepts (`https`, a
+path, no userinfo, query, fragment or dot segment, not the issuer's
+origin) as a document's address. `Site::document` finds its row by
+`metadata_address` (`CLIENT_AT`) and uses it while `fresh_until` is
+ahead; otherwise it counts the read under the registration route's own
+key (`route POST /oauth/register address <ip>`, `REGISTER_LIMIT`), and
+reads it through `Outbound::get_document`: natively `fetch::Outward`'s
+guarded client (HTTPS, public addresses only, checked per connection on
+the resolved address, no redirect), on Workers `WorkersOutbound`, with
+`global_fetch_strictly_public` in the Wrangler file while the plan has an
+MCP endpoint; `client_metadata::FETCH_MS` and `MOST_BYTES` bound it.
+`client_metadata::described` checks the document, `fresh_for` reads
+`Cache-Control` and `Age` into a duration held between five minutes and a
+day, and `KEEP_DOCUMENT` (`INSERT … ON CONFLICT ("metadata_address") DO
+UPDATE … RETURNING "id"`) keeps it as a public client whose `name` carries
+the host. A document read that no longer checks, or `404`/`410`, ends the
+client through `forget`, the statements `OAuthClient.revoke` runs; a read
+that fails otherwise keeps the row. `Site::client` finds such a client at
+the token and revocation endpoints by its address, never reading it, and
+`Client::named` is what an ID token's `aud` says. `jadpo_oauth_clients`
+gains `metadata_address` (unique) and `fresh_until`.
+`crates/jadpo-cli/tests/client_metadata.rs` has an agent named by its
+document sign in, call the golden todo's tools, refresh and sign in again
+on one read, on the interpreter through `Outward::reaching` (the native
+guard with one stand-in host), with each refusal and a document that
+changes ending its client; and on a native deployable for a document it
+holds, refusing loopback addresses without connecting and counting reads
+against the address.
 
 **Signed sessions** (area 8). The identity reads
 `revocation_delay:`, each method's `signing_key:` (a `SigningKey`
@@ -3787,6 +4381,93 @@ its output joined unescaped; `emails::include_cycles` refuses a cycle.
 `Body::sent_emails` and lowered to `Expr::SentEmails`, which
 `Effect::SentEmails` answers from the email connection's
 `Capability::caught()` as `SentEmail` records (`email::sent_email`).
+
+**Documents rendered to HTML** (area 16, "Documents"; chunk C6). A
+document (`Base::Document`, `FieldsBase::Document`) sits in a domain's
+`Folder::Documents`, its `.html` read as a record
+(`jadpo_db::is_document_template`); `documents::analysis` pairs each with
+its template and picks the layout (`documents: { layout: }`'s, or
+`shared/documents/layout.html`), and `documents::template_host` gives a
+document's template its `locale` and fields under the email template
+checks, with a `DocumentShape`. Its callable, keyed `document
+<domain>.<Type>`, takes the document and the locale: `lower_template`
+binds each field from the document with a `Var` of a `Field` read, and
+returns what it writes through the layout's callable, `document layout
+html`, given `content` and `locale`. `documents.html(document, locale:)`
+is `Body::document_html`, `Reach::Document`, lowered to a plain
+`Callee::Function` call of that callable, so both executors run it as
+any function and deployables reach it through `reachable_bodies`;
+nothing in the runtime is new.
+
+**Documents as PDFs** (area 16, "Documents"; area 11, "How a package
+provides a capability"; chunk C6b). `documents_mapping::mappings` reads
+each package's `provide documents { pdf: { call: input: pdf: } }` against
+its operations and settings, and `documents::connection` is the one
+`documents: { connection: }` names once its package's mapping reads
+(`documents.settings_invalid` otherwise, the connection needing no
+`domains:`). `documents.pdf(document, locale:)` is `Body::document_pdf`,
+`Reach::Pdf`, an effect typed `Bytes` whose one condition is
+`timed_out`, mapped as an `ai` call's are; lowering makes its one
+argument a `Callee::Function` call of the document's template, so each
+executor renders the HTML as `documents.html` does, and the site is
+`Callee::Pdf { connection }`. `documents::route_problems` follows each
+route's `Runs` and `Calls` edges and reports every `documents.pdf` it
+reaches (`documents.pdf_in_route`); personal data leaves through
+`Through::Document`. The plan's `DocumentsPlan` holds the connection,
+the mapped operation's number, its input mapping (`PdfInput`) and where
+the PDF is in the answer; `calls::documents_pdf`, which the interpreter's
+`Target::Pdf` and compiled code's `rt::documents_pdf` call, builds the
+input and calls the operation through `provider::call`, so the call is
+logged, retried, timed and held to `max_concurrent:`, its answer's
+`Bytes` read where `pdf:` says. A test's host and `jadpo dev` give the
+connection `PlaceholderDocuments`, whose `renders_placeholder_documents` sends the
+render through `effects::call` as the capability's own `pdf` operation
+and answers `jadpo_std::documents::placeholder()`. `jadpo package
+conform <package> documents` runs *render* and *unavailable*.
+
+**PDFs answered whole** (area 11, "Decoding"; area 16, "PDFs"; chunk
+C6c). `providers::reads_whole` marks an operation whose `output:` is
+`Bytes`, or a type built on it, and the plan carries it as
+`OperationPlan::whole`; the operation may give no `output_at:`,
+`failed_when:`, `wire_output:` or `decode:`, and `Bytes?` is refused
+(`package.operation_invalid`). Its request asks `Accept: */*`, and
+`provider::classify` reads a success's body whole as `whole_answer`, the
+JSON text of its Base64, so the step record, the development call log,
+`jadpo package record` (which keeps it as sent, not as a placeholder),
+recordings and fakes all carry it as any answer and the contract's
+`Bytes` codec decodes it. An answer longer than `MOST_ANSWER` (10 MB, the
+whole-read limit `store.read` has) is `Answer::TooLong`: the hosts'
+`whole` stops at the limit with `package::TOO_LONG`, the package driver
+maps that to `TooLong` for a whole read, and the call's site faults
+naming the operation, never trying again. A mapping's `pdf: response` is
+the whole answer (an empty `DocumentsPlan::pdf`), and `document.html`
+given to a `Bytes` field is `PdfInput::HtmlBytes`, its UTF-8, sent as a
+file part. In `jadpo dev` a documents connection to a running service
+isn't given `PlaceholderDocuments`, so the render goes to the service;
+`--fake` keeps the placeholder. Gotenberg's package is the test fixture
+`crates/jadpo-cli/tests/fixtures/packages/gotenberg`.
+
+**Bulk mail** (area 16, "Bulk mail"; chunk L2e). `BulkEmailMessage` is
+read as `Base::EmailMessage` everywhere but the graph, whose
+`Base::BulkEmailMessage` keeps the kind in a type's identity;
+`emails::EmailFacts::bulk` says which an email is, and a bulk email's
+template host gives `unsubscribe_link` after its fields.
+`emails::settings` reads `email: { bulk: }` into `emails::Bulk`, and the
+plan carries it as `EmailsPlan::bulk` (`BulkPlan`: connection, sender,
+package, store, key and origin settings, page), each bulk email's
+subscriber targeting its connection; `EmailsPlan::package_of` picks a
+connection's package and `connections()` both, which a test's host, `jadpo
+dev` and a seed catch. `email::message` checks `jadpo_unsubscribes` in the
+bulk store, mints the token (`http::unsubscribe::token`: the address
+digest and its HMAC under the key ring), renders with the link and adds
+`list_unsubscribe` and `list_unsubscribe_post` to the message, which the
+SMTP driver writes as headers and a mapping gives as message parts.
+`Run::Unsubscribe` answers `POST /email/unsubscribe`
+(`http::unsubscribe::answer`) in the first API that accepts browser
+sessions. `bulk_sends::sent_in_bulk` walks each body for an emit of a
+transactional email in a loop, or in an action a batch's `each:` calls,
+whose fields read nothing that varies by item. The health score's
+`Check::Unsubscribe` reads the headers the dev inbox keeps.
 
 **The app's own magic-link routes.** `MagicLink::
 generate_routes` is read, and `Identity::magic_link_routes` is what the
@@ -4339,7 +5020,8 @@ the tenant's id), which actions emit through what they call
 (`emitting`, from a `Fact::Emits` in each body's facts) and where each
 keeps its outbox (`outbox_store`: the store it writes, else
 `events: { store: }`, else `event.store_required`; nothing defaults to a
-store called `main`, §2.10); a subscriber whose
+store called `main`, §2.10; the schema gives that store its outbox
+tables even when it holds no entity); a subscriber whose
 action reaches a list that doesn't name `Access.system` is
 `policy.system_grant_missing` (`policy::reach::system_refused`). The
 plan holds the subscriber table (`jadpo_std::subscriber::EventsPlan`,
@@ -5191,8 +5873,9 @@ tests read for what a module links; and thin link-time optimisation,
 above.
 
 **Route tests on workerd.**
-`jadpo_test::workerd::differential_all` runs a project's route tests and
-its generated tests, a route's and a person's (§2.5, "Generated tests"),
+`jadpo_test::workerd::differential_all` runs a project's route tests, its
+schedule tests (chunk Q20c) and its generated tests, a route's and a
+person's (§2.5, "Generated tests"),
 on its compiled program inside workerd and compares each test's record
 with the interpreter's, as `jadpo_test::compiled` compares compiled code's run
 natively (§2.5, "Differential test"). It writes each project as a module
@@ -5254,8 +5937,10 @@ write after an outside call (1 and 3 generated), teaching example 27's
 guest house (5, a passkey registered and signed in with, lost, and
 replaced after a magic link, and 7 generated), the golden todo (a route
 test of the harness's own, a todo added, edited, read and listed by its
-owner, and 18 generated) and a person no test erases
-(the test generated for them), every test passing with the interpreter's
+owner, and 18 generated), the golden todo with its `main` store on D1
+(its schedule run and its subscribers' deliveries made between the
+test's steps, on the local D1, among its tests) and a person no test
+erases (the test generated for them), every test passing with the interpreter's
 records, statements, events and rows among them. Nearly
 all of the step's time is building and binding the module, which is kept
 warm between runs.
@@ -5287,6 +5972,24 @@ seconds unoptimised; one target folder with
 the native harness, whose builds would then wait on each other's lock;
 and a test Worker's run of its own beside `jadpo test`'s, which would be
 a second copy of what a test runs under.
+
+*A route's stack, natively.* Unoptimised, each future an async function
+makes takes room of its own in that function's frame for as long as
+anything below it runs, so a function with many awaits, such as a
+delivery's attempt with a branch per kind of work, would have a frame of
+a third of a megabyte. The route path, from `serve_request` through
+`run_route` and `settle:`'s deliveries to the interpreter's body and the
+store, makes each large future it awaits in a frame of its own and boxes
+it (`jadpo_runtime::boxed`, and `runner::cut_short` for work raced
+against a delivery's limit); `Box::pin(f(..))` in an async function
+doesn't do it, as `f(..)`'s future is made in the caller's frame first.
+`crates/jadpo-cli/tests/settle.rs` serves its shop, a route waiting for
+two deliveries, on a thread with 1 MiB of stack, half of a test
+thread's, so growth on that path fails a test; it takes about 0.41 MB of
+it in the dev profile. A native deployable's HTTP workers
+have `STACK_BYTES` (64 MiB) each; its `tick` runs on the process's main
+thread, with the stack the system gives it (`ulimit -s`, commonly 8 MiB
+on Linux and macOS).
 
 **The cron on Workers** (area 12, "The tick"; area 14, "A
 Workers deployable"). `jadpo check` refuses, for a Workers deployable
@@ -5465,6 +6168,165 @@ pooler by its name's `.hyperdrive.local` suffix, which natively is an
 mDNS name like any other; and the binding's own `connect()`, which the
 transport would have to hold the binding for when the host's name
 reaches it already.
+
+**D1** (area 5, "Actions on D1"; area 14, "The Wrangler file"). A
+connection with `driver: Driver.d1` is `ConnectionDriver::D1`, holding
+the store's `jadpo_std::sqlite::Tables` (each table's columns with the
+type each is read as, its unique constraints and its foreign keys, from
+`jadpo_graph::sqlite::tables`), since SQLite's rows don't say their types.
+Every statement Jadpo writes, `jadpo-sql`'s and the runtime's own, is
+PostgreSQL text; `jadpo_std::sqlite::translate` rewrites it for SQLite in
+one place (`$n` as `?n`, `xmin` as the `jadpo_version` column every
+entity's table keeps and every `UPDATE` moves on, an array parameter read
+through `json_each`, PostgreSQL's functions as SQLite's, `jsonb_set` as
+`json_set` and `#-` as `json_remove`, `cardinality` as
+`json_array_length`, `session_user` as `'d1'` since D1 has no roles, a
+lateral join as a plain one), and refuses what it can't
+(`Untranslatable`). The D1 driver
+(`jadpo_drivers::d1`) translates each statement once and caches it, binds
+each value as SQLite keeps it (`jadpo_std::sqlite::value`: a boolean 0 or
+1, a uuid its text, an instant ISO text to the millisecond, a list JSON
+text) and reads each column back by the type the translation gave it. It
+talks to a `Client`: on Workers the D1 binding named after the connection
+(`jadpo_host_workers::d1`, through `prepare().bind().raw()` and
+`batch()`), off Cloudflare an HTTP client posting what D1's own binding
+posts (`Http`). It names a refusal as PostgreSQL's driver does, a unique
+constraint by its columns, a check by its name and a reference by the one
+the statement could break, and a busy or unreachable database as
+unavailable. D1 has no interactive transaction, so a transaction sends
+each read as it runs and holds each write for its commit, which sends them
+all, the runtime's own among them (the outbox, its deliveries, the
+response kept for an idempotency key), as one `batch()` (chunk Q20b).
+`translate` gives each write its `Preview` (`jadpo_std::sqlite::preview`):
+a `SELECT` worked out from the write's own text that gives the rows it
+would change, each column of its `RETURNING` as the write would give it,
+each row's `id` and version, a flag per unique rule, reference or
+restricted delete it would break, and a fingerprint of it all
+(`json_group_array` of each column's `quote`). The driver runs it as the
+write comes: a flag is the refusal PostgreSQL would give, a version that
+isn't the one the row was loaded at is a concurrent change, and the rows
+are what the write gives back. In the batch each write follows its guard,
+the preview again compared with its fingerprint, which names an invalid
+JSON path when they differ, so SQLite fails the batch and rolls it back;
+the driver reads the preview again on its own to tell another request's
+change (a concurrent change) from one by the action's own earlier write (a
+fault). A reference's flag counts as there the rows the transaction's
+held inserts add, whose ids the preview and its guard take as one more
+parameter (`Preview::held`), so a delivery record refers to its event's
+in the same batch (chunk Q20c). A row's version is read with the read that loads it
+(`Transaction::query_loading`) and kept for its writes and for an outside
+call (`Transaction::version_read`). A read of a table a held write
+changes, or a second write to one row, is a fault that `data.batch_write_order`
+rules out before it runs. A fixture's transaction (`Database::begin_each_alone`)
+sends each write as it comes. On a store that
+`speaks_sqlite`, which runs no write inside a `WITH`, an idempotency key
+is claimed by its upsert alone (`CLAIM_ALONE`) and, only for a key another
+request holds, a read of what it is kept with (`KEPT`), where
+PostgreSQL's claim is one statement. Delivery, the tick and the circuit
+breaker do the same (chunk Q20c): a delivery that calls through
+connections is claimed (`outbox::CLAIM`) and then its breakers read
+(`breaker::READ`), where `outbox::claim_breakers_sql` does both; a call
+its provider answered closes the breaker (`breaker::CLOSE`) and then
+releases what it held (`breaker::release_held_sql`), where
+`succeeded_sql` does both, the sweep's `wake_sql` releasing what a crash
+between them leaves; the tick's settled events are read
+(`schedules::SETTLED_FOUND`), deleted with the condition checked again
+(`SETTLED_EVENTS`) and their handled records with them (`HANDLED`), in
+one transaction, so one guarded D1 batch, as are an operator's settled
+deliveries (`BY_HAND_DELIVERIES`); the record of an action's changing
+calls is taken over (`steps::TAKE_TO_SEND`, `TAKE`) and then its step
+written only while the run's generation still holds it (`SEND_TAKEN`,
+`ANSWER_TAKEN`, `NEW_KEY_TAKEN`), where `SEND`, `ANSWER` and `NEW_KEY`
+do both; and the unfinished-records alert is counted
+(`unfinished::MARKED_BEFORE`) and then marked (`MARK`). The rest of the
+runtime does the same (chunk Q20d), each change and its log row in one
+transaction through `apart::in_one`, which commits what its steps give
+and makes a concurrent change found at the commit no change: an
+operator's command on a delivery reads its event (`DELIVERY_EVENT`),
+moves it (`MOVE_DELIVERY`), retries or abandons its record
+(`unfinished::change_in`) and logs it (`LOG_ITEM`), where
+`ACT_DELIVERY` and its `_WITH_RECORD` forms are one statement, as a
+message (`MOVE_MESSAGE`), a schedule's run (`WITHDRAW_REQUEST`), a
+request's record (`ABANDON_TAKEN`) and a batch run's cancel
+(`RUNNING_RUN`, `ASK_CANCEL`) are logged; a flag's change and its row of
+`jadpo_flag_changes` (`INSERT_ALONE`, `UPDATE_ALONE`, `DELETE_ALONE`,
+`LOG_CHANGE`); a batch's start reads a keyed run first (`STARTED`), then
+inserts (`START_ALONE`) in the action's transaction, and the sweep
+deletes ended runs and then their cancels (`ENDED_RUNS`,
+`ENDED_CANCELS`); a grant ended for revoking is deleted and then kept
+(`ENDED_ALONE`, `KEEP_REVOKING`); and an AI call's windows are taken by
+one upsert that writes only while neither is over its limit
+(`TAKE_SQLITE`), since D1 runs one statement at a time. A schedule's
+metrics read its records (`watch::METRICS_ROWS`) and work the medians out
+as `percentile_cont` does. The rest
+of those paths is one text for both engines: `wake_sql` and
+`watch::latest_runs_sql` take each breaker's earliest held delivery and
+each schedule's latest run by a subquery that orders and takes one, not
+`DISTINCT ON`; `outbox::DUE` and `HANDED_ON` give the milliseconds a
+breaker held a delivery as their last column, which `runner::deliveries`
+adds, not an interval; and `translate` writes `extract(epoch FROM x)` as
+`((julianday(x) - 2440587.5) * 86400.0)` and the epoch of a difference
+as the difference of two `julianday`s, rounded to the millisecond where
+`HELD_MS` makes it whole, and a write's `RETURNING` with the written
+table's name in place of its alias, the only name SQLite reads there. A
+unit test holds every system statement to a translation, but those
+written for PostgreSQL alone, each listed with the statements a D1 store
+sends in its place, and each one a D1 transaction holds to a preview
+(`statements::on_d1`). Migrations are
+written per store engine (`jadpo_graph::sqlite::migration_sql`, the
+section `sqlite.sql` holds). A table SQLite's `ALTER TABLE` can't change
+is made again (`rebuild`): `PRAGMA defer_foreign_keys`, the table created
+as `<table>__new` with every table whose references reach it, each row
+copied with its version, the old ones dropped and the new renamed, then
+their indexes. A D1 store's backfill is always worked out in Jadpo
+(`jadpo_check::data::migrations` gives it `Decided::InJadpo`), written
+as a `-- fill` part: the rows read with their versions and the `UPDATE`
+each new value goes through. A check is held where SQLite compares
+exactly (`check_condition`), a decimal's bounds and a rule reading a
+decimal left to the application, and a table is made again only when
+what SQLite holds changes. `jadpo_runtime::migrate` applies each migration
+to a store that `speaks_sqlite` as one D1 batch with its row in
+`jadpo_migrations`, a fill's values worked out before it is sent and
+written as literals after guards holding each row read to its version
+(`fill_sqlite`), the batch made again on a concurrent change at most
+three times; with `--remote`, through Cloudflare's D1 HTTP API
+(`jadpo_drivers::d1::Cloudflare`, posting to the database's `raw`
+endpoint with the API token, a batch as one `sql` text). What a D1
+store's queries and writes would send is translated by `jadpo check`
+once the project has no other error (`data.sqlite_unsupported`), from the
+plan. Off Cloudflare D1 runs on workerd's local D1
+(`jadpo_test::local_d1`): a workerd with `local_d1.mjs`, each database a
+SQLite-backed Durable Object answering D1's HTTP protocol, kept under
+`.jadpo/d1/` for `jadpo dev` and `jadpo migrate`, and for a run of tests
+in a folder of its own, removed when it ends, each test's database made
+and migrated for it (a Durable Object keeps SQLite only on disk). On
+D1 every refit is worked out in Jadpo (`Needed::in_jadpo`, chunk Q20e),
+since SQLite keeps a decimal as text and holds no pattern: its `-- fill`
+part is `rewritten in Jadpo` (`Work::Rewrite`), each stored value read
+with its version, checked with the rules now through
+`Backfills::unreadable`, and only those refused worked out and written; a
+structured field that may not read with no decision is `checked in Jadpo`
+(`Work::Check`), a read alone that refuses the migration while a value
+doesn't read (`MigrateError::Unreadable`). A delete that goes with a
+principal's sign-in state and grants, one statement writing inside a
+`WITH` on PostgreSQL (`with_removed_granted`), is taken apart by
+`translate` (`sqlite::Apart`): the delete, then each removal reading the
+deleted `id`s, and those a recursive read finds it reaches, from JSON
+array parameters after the statement's own, a grant's revocation before
+the grant's delete; the D1 transaction sends them after the delete in
+the action's batch, behind its guard. `string_to_array(x, ' ')`, a
+narrowed token's scopes, is the JSON array of `x`'s words. A keyed batch
+start in an action that already holds a write to `jadpo_batch_runs` finds
+a run the action started itself in the boundary (`KeyedRun`, undone with
+a failed call's savepoint), and otherwise reads committed runs through
+`Transaction::query_beside_held`, a read the D1 transaction lets past its
+reads-first check. The operator's commands resolve a D1 store's database
+through `migrate::operated_d1`: the local D1, or with `--remote` the
+database on Cloudflare, where a batch goes as one `sql` text with each
+parameter written in as a SQLite literal. *Rejected:* SQLite linked
+into Jadpo for the local form, which would be a second engine beside the
+one D1 runs; and a second set of SQL written for SQLite by `jadpo-sql`,
+which every query and write would have to keep in step with PostgreSQL's.
 
 **After the response on Workers** (area 12, "Running
 background work"; area 7, "Streaming a model's answer"). Work an
@@ -5872,7 +6734,37 @@ position, committed with its writes. A query's run is then at the item's
 cursor; once a page of one finds none, the run is `read_all`. A
 `finished:` whose action makes outside calls runs the same way
 (`calling::finished`), keyed `finished`, the run's end committed with its
-writes, for a query's, a file's and an export's run alike.
+writes, for a query's, a file's and an export's run alike. A provider's
+list's items (`batches::listed::item`; chunk J6) are taken from the page
+the runner asked for once with no transaction open and holds across its
+items (`listed::InHand`), each item's `id` read as its canonical text
+by `jadpo_value::standard::from` (the checker holds the item type to a
+required `id` of text, a whole number or a `Uuid`,
+`Checked::unkeyed_lists` keeping a list without one for
+`file_run_problems`, which knows whether `each:` calls out). The run's
+position is the JSON triple of the cursor the page in hand was asked
+with, the `id`s of its items done so far and the item started and not
+committed, `[cursor, [id, ...], started]`; each item's calls are keyed
+`id <id>`. The item is the started one if there is one, from the page
+while it lists it and otherwise from its copy, read by the item type's
+JSON codec (`Listed::item`); else the page's first whose `id` isn't
+among those done (`listed::left`). A new item's first outside call
+writes `started`, its `id` and its copy as that codec writes it, in a
+statement of its own held to the position the item was read at
+(`ctx::ItemStart`, from `outside::exchange`), and the item's commit is
+then held to that position. An item started before writes nothing, and
+the same seam refuses its changing calls with no key
+(`Repeat::Unkeyed`) as `outcome_unknown` without sending them. Once no
+other item is left, the commit moves the position to the next page's
+cursor with no `id`s, or sets `read_all`. A runner that doesn't hold the
+page asks for it again and does what is left of it the same way; a page
+with an item lacking its `id`, or one `id` twice, ends the run
+`failed`. Such an item's commit is `Step::Item`,
+which a test's runner, stopping after a page (`run_a_batch`), doesn't
+count, so a page's scripted answer is asked for once. The plan adds
+`item by id` to such a run's shape, so a deploy that makes `each:` start
+or stop calling out ends a run started the other way rather than reading
+its position as the other kind.
 
 **Provider calls** (area 11). A
 provider operation's call is `Callee::Provider` (its connection and
@@ -5908,7 +6800,10 @@ its host ("A pooled HTTP client" below).
 and "Acting for each user: OAuth grants"). A connection's credential in
 the plan is a `CredentialPlan`: the scheme its package sends it with
 (`CredentialScheme`: bearer, basic, a named header, AWS Signature
-Version 4) and its source (`CredentialSource`). The one source built is
+Version 4, or a form field, `FormField`, which `provider::request` adds
+last to the form-encoded body that goes out and to nothing it shows, so
+the call log, a recording and a step's fingerprint never hold it; chunk
+C5b) and its source (`CredentialSource`). The one source built is
 `Setting { secret, key_id }`, one credential for the whole connection:
 the secret setting's number, and an AWS key's id beside it, so the
 scheme says only how a credential is sent and the source every setting
@@ -5927,10 +6822,10 @@ a provider rejecting it means: the request's `Reading::rejected`, which
 `provider::classify` reads for a `401` and a `403` alike, is
 `Rejected::Misconfigured` for a setting's credential and for a call that
 sends none, since the connection's configuration is what is wrong. A
-grant owned by one of the app's records is another source when it is
-built, resolved in the same caller from its owner's store and renewed
-there, with its own meaning for a rejection (`grant_revoked`); nothing
-of it is built yet.
+grant owned by one of the app's records, `CredentialSource::Grant`, is
+resolved in the same caller from its owner's store and renewed there, a
+`401` meaning `grant_revoked` (`Rejected::Grant`; "Calling with a grant"
+above).
 
 **A pooled HTTP client.** Natively
 every request that leaves the process, a provider's call
@@ -6124,10 +7019,21 @@ carries `AiPlan::keep`. After an `ai.generate` call a model answered,
 `jadpo_runtime::ai_keep::keep` writes one row with `KEEP`, its messages
 and answer sealed with `Started::field_ring` under
 `KEPT_MESSAGES_BOUND` and `KEPT_ANSWER_BOUND`, and the caller's record by
-its principal's `id`. The table is one of `purge::SIGN_IN_STATE`, so
+its principal's `id`. An `ai.stream` call seals its messages as it opens
+(`ai_keep::pending`, drawing the answer's nonce then, since the rest runs
+with no invocation) and its `stream::Reply` adds up the pieces it reads;
+the reply writes the row (`Pending::write`) before its last event, or,
+given up, through `Events::abandon`, with `partial` set. A stream is
+given up by the native host's `pump` once the client has gone, by
+`EventStream`'s drop in the host's deferred work (`waitUntil` on
+Workers), and by `stream::abandon_left` for one its action opened and
+never returned; `EventStream::next_on` puts the reply back when a read
+is dropped unfinished, so a client leaving mid-read loses nothing. The
+`partial` column (`SystemColumn::default`, `false`) is added `NOT NULL
+DEFAULT false` to a table that already holds rows. The table is one of `purge::SIGN_IN_STATE`, so
 erasure and retention delete it with the caller's sessions; the export
 plan reads it as an `AiContent` part (`export::kept_part`, two
-`Column::Sealed` columns); `purge::reseals` re-seals both columns; the
+`Column::Sealed` columns and `partial`); `purge::reseals` re-seals both columns; the
 tick deletes rows past `keep:` (`SchedulesPlan::ai_content`,
 `ai_keep::OLD_CONTENT`); and `personal_held::kept_prompts` adds the
 report's section. `crates/jadpo-cli/tests/kept_ai_calls.rs` runs it
@@ -6232,23 +7138,78 @@ runs subscribers reaches the connection (`Via::Publishing`) and keeps
 each published event's codec. Each API's OpenAPI document carries
 `x-jadpo-events` (`openapi::published_events`).
 
-**Addresses customers register** (area 16, "Outgoing webhooks"; chunk
-C1b). `jadpo_check::outgoing::webhooks` reads the one entity whose
-`webhooks:` lists events (`EntityModel::webhooks`), each read by
-`published::Reader` as `publishing:`'s are and given the one field typed
-`<Entity>.id` that names its record (`WebhookEvent::holder`). The
-generated operations are `SessionOp::RegisterWebhook`, `Webhooks` and
-`RemoveWebhook`, typed by `types::body::identity::webhook_call` and
-reaching the entity's store (`stores::Reach::Addresses`) and its
-`update` or `read` grant (`policy::reach`); `register_webhook`'s response
-is never kept for a repeat (`unkept_responses`). The plan's
-`jadpo_std::outgoing::WebhooksPlan` (in `EventsPlan::webhooks`) holds
-the statements of `jadpo_sql::outgoing`, gated by the entity's grants as
-a service's keys are (`Planner::gated`): `register_webhook` first holds
-the record `FOR NO KEY UPDATE` and counts its addresses, and each event
-has a subscriber `webhooks <Entity> <event>` whose target is
-`Target::Webhooks`. Both executors reach `jadpo_runtime::outgoing`
-through `http::session`: an address `address_problem` refuses is
+**Publishing to Cloudflare Queues** (area 12, "Publishing events
+outward"; area 11, "The Cloudflare Queues driver"; chunk J5). A
+`Driver.cloudflare_queues` connection `publishing:` names is read by
+`receiving::cloudflare_queues` with no dead-letter queue
+(`CloudflareQueueModel::dead_letter_queue` is `None`), and planned as
+`ConnectionDriver::CloudflareQueueProducer(QueueProducer)`: its queue and
+its producer binding, the connection's name in capitals
+(`publishing::producer_binding`). `jadpo build` writes each into the
+Wrangler file under `queues: { producers }`
+(`publishing::wrangler_producers`), beside the consumers. The delivery
+is the webhook's, `Target::Publish`; the factory builds
+`jadpo_drivers::cloudflare_queues::Producer` over `Supplies::queues`,
+which only the Workers host gives (`queues::WorkersQueues`, the Worker's
+`env`): it sends `publishing::queue_message`, the body with the
+delivery's `traceparent` as a member for a trusted app (chunk O9), through the binding's
+`send(body, { contentType: "json" })`, bounded by the webhook's 15
+seconds, and reads the result as `Value` when it settles,
+`Misconfigured` without the binding, `Unavailable` when refused and
+`TimedOut` unsettled. A test's host and `jadpo dev` catch it as any
+published event (`connections::publishers`). Live under workerd in
+`crates/jadpo-cli/tests/workers/publishing.rs`, the producer binding a
+queue binding to the test's own Worker.
+
+**Publishing through a package** (area 12, "Publishing events
+outward"; area 11, "How a package provides a capability"; chunk J5b).
+`jadpo_check::publish_mapping::mappings` reads each package's
+`provides/publishing.jadpo` against its operation (`Mapped`: an event
+part with its `Form`, a setting, a value, an object or a list's one
+item), and `published::publishing` accepts a connection to a package
+whose mapping reads, giving each setting as the connection does
+(`Published::package`). The plan puts the mapping on the delivery's
+target, `Target::Publish { package: Some(PackagePublish) }`, its
+operation numbered as every provider operation is. The runner asks the
+host's driver for the connection whether it `catches_published` (a
+test's `Caught` and `jadpo dev`'s `PublishLog` do, so the connection is
+left out of the package fakes, as a mail package's is); otherwise
+`publishing::send_package` builds the input from the event, with
+`event.message` as `jadpo_std::publishing::queue_message` and a `Bytes`
+field given its Base64, reads it with the operation's codec and calls
+it through `provider::call` with `CallSite::again`, which sends an
+unkeyed operation as safe to repeat. The answer delivers it, and a
+failure settles the delivery as a subscriber's call's does
+(`outbox::after`). `jadpo package conform <package> publishing`
+(`conform_suites::publishing`) runs its three cases against the local
+fake. Live against a local SQS in
+`crates/jadpo-cli/tests/publishing_packages.rs`, interpreted and as a
+native deployable.
+
+**Addresses customers register** (area 16, "Outgoing webhooks"; chunks
+C1b and C1c). `jadpo_check::outgoing::webhooks` reads every entity whose
+`webhooks:` lists events (`EntityModel::webhooks`), in name order, each
+event read by `published::Reader` as `publishing:`'s are and given the
+one field typed `<Entity>.id` that names its record
+(`WebhookEvent::holder`); `Webhooks::of_event` gives each entity an event
+goes to. The generated operations are `SessionOp::RegisterWebhook`,
+`Webhooks` and `RemoveWebhook`, typed by
+`types::body::identity::webhook_call` and lowered to
+`Callee::Webhooks { entity, op }` (`Fact::Webhooks`), reaching that
+entity's store (`stores::Reach::Addresses`) and its `update` or `read`
+grant (`policy::reach`); `register_webhook`'s response is never kept for
+a repeat (`unkept_responses`). The plan's
+`jadpo_std::outgoing::WebhooksPlan`s (`EventsPlan::webhooks`, one an
+entity) hold the statements of `jadpo_sql::outgoing`, gated by the
+entity's grants as a service's keys are (`Planner::gated`), and those
+without policy scoped to the entity's own records
+(`jadpo_sql::outgoing::own`), since the entities of one store share its
+`jadpo_webhook_addresses`: `register_webhook` first holds the record
+`FOR NO KEY UPDATE` and counts its addresses, and each event has a
+subscriber `webhooks <Entity> <event>` whose target is
+`Target::Webhooks` naming the entity. Both executors reach
+`jadpo_runtime::outgoing` through `http::webhooks`, given the entity
+from the call's site: an address `address_problem` refuses is
 `webhook_address_invalid`, an eleventh `webhook_addresses_full`, and a
 kept one is sealed with `Started::field_ring` bound to
 `jadpo_webhook_addresses.secret` and its `id`, the secret made from the
@@ -6267,9 +7228,33 @@ connects only to a public address the name resolves to at that
 connection; on Workers `WorkersOutbound`'s, with
 `global_fetch_strictly_public` in the generated Wrangler file. `jadpo
 dev` logs it (`PublishLog`), a test's host catches it
-(`Plan::publishing_connections`), and the secrets are re-sealed with the
-sealed fields (`purge::reseals`). The network report's row and
-`network.jadpo_record`'s entry come from `connections::Row::registered`.
+(`Plan::publishing_connections`), and each entity's secrets are
+re-sealed and counted with the sealed fields (`purge::reseals`). The
+network report's row and `network.jadpo_record`'s host, one an entity,
+come from `connections::Row::registered`.
+
+**Bot checks** (area 16, "Bot protection"; chunk C5).
+`jadpo_check::bot_check` reads `application { bot_check: }` and each
+package's `provides/bot_check.jadpo`, and `model` resolves the mapping for
+the connection; `jadpo_plan` makes it the route table's
+`bot_check: Option<BotCheckPlan>` (each setting and the operation by
+number) once a route checks, and sets `RoutePlan::bot_check` on routes with
+`bot_check: true` and on the generated magic-link and data requests. The
+runtime's HTTP component checks before dispatch in `run_route`, raced with
+the deadline: `jadpo_runtime::bot_check::check` asks the host's driver for
+the connection, and where it `checks_bots()`, the local driver of tests and
+`jadpo dev` (`LocalBotChecks`, which a test's `fakes: { bot_check: }`
+scripts through `calls::fake`), answers there; otherwise the package's
+operation is called as `provider::call` calls any, its input built from the
+token, `Ctx::client` and settings and read back through its codec, and the
+verdict and score read from the answer. Both executors share it, the
+compiled corpus's "bot checks" project proving the same records.
+`jadpo package conform <package> bot_check` (`conform_suites::bot_check`,
+chunk C5b) calls `bot_check::check` in a scratch app with a checked
+route, against the local fake answering the package's recording with
+the verdict and score put where the mapping reads them; Jadpo's Turnstile,
+hCaptcha and reCAPTCHA packages, in `crates/jadpo-cli/tests/fixtures/packages/`,
+pass it.
 
 **Files and a file's run** (area 16; area 12, "How a file's run is kept"). The `files` capability's
 first part is on the seam: `jadpo_runtime::files` sends a store's `put`
@@ -6842,6 +7827,27 @@ stubs and names list are scanned too. Tests, including inline
 `#[cfg(test)] mod` blocks (the attribute itself, not a comment mentioning
 it), may use them.
 
+**The roadmap covers what isn't built** (decided by Richard, who accepted
+Claude's recommendation, 2026-12-01). `tools/checks/roadmap_coverage.py`,
+in the `docs` group with its tests, reads each area page's "What is built"
+table, the first table under that heading, as the status page and the
+primer do. Every row whose status starts Not built or Partly built must be
+named by an open chunk of `docs/roadmap.md`, a list item starting `[ ]`
+and its bold id, on the `Rows:` line that ends it: `area <n>, "<the start
+of the row's first cell>"`, more rows of one area as more quoted starts,
+entries separated by `;`. Backticks, links and line breaks are ignored,
+and a start names the row it matches whole or the one row it begins. It
+also fails when an open chunk names a row that says Built, a row its table
+lacks, a start two rows share, or an area with no table, so a chunk that
+finishes a row takes it off its `Rows:` as the row turns Built. Each
+failure names the page, the row, what the row says is missing and the
+entry to add. Coverage is by row, not by each thing a row lists: a row
+several chunks build is named by each, and stays Partly built, saying what
+is left, until the last of them. *Rejected:* matching a chunk's area
+sections to the rows, since a section and a row don't map one to one and a
+renamed heading would pass unseen; a marker on the area pages, which say
+only what is true of the language now, never which chunk builds it.
+
 | What | `tools/verify.py` runs |
 |---|---|
 | Code | `cargo fmt --check`, `clippy -D warnings`, `cargo test`, the dependency test, the name ban, docs `check` blocks, format idempotence over every example, wasm32 build of the runtime crates |
@@ -7016,8 +8022,11 @@ release-please's and dist's workflows make releases
   an id. `jadpo check` writes each deployable's target and build id, with
   the commit and whether the tree was modified, in the manifest. `jadpo
   incident` therefore needs only `check` of the stamped commit with the
-  stamped compiler, not rustc: it keeps each commit's build ids and
-  placed declarations in `build/incident/<commit>.json` (chunk E0e).
+  stamped compiler, not rustc, fetching that release when it isn't the
+  one running: it keeps each commit's build ids, placed declarations and
+  decoded paths in `build/incident/<commit>.json` (chunks E0e and E4),
+  taken again only by the compiler that kept them: this binary (its
+  version, size and modification time), or the fetched release.
 - **Toolchain pinning.** Each Jadpo release pins one Rust toolchain and
   ships the runtime crates' `Cargo.lock`. `jadpo build` writes a
   `rust-toolchain.toml` into the generated crate, builds `--locked` and

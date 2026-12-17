@@ -132,47 +132,85 @@ pub struct FlowRoute {
     pub runs: Option<String>,
 }
 
+/// A route table as the manifest protocol writes it.
+pub fn routes_value(routes: &[FlowRoute]) -> Value {
+    Value::Array(
+        routes
+            .iter()
+            .map(|route| {
+                let mut entry = Value::object();
+                entry.set("id", route.id.as_str());
+                entry.set("file", route.file.as_str());
+                entry.set("line", route.line);
+                entry.set_some("runs", route.runs.as_deref());
+                entry
+            })
+            .collect(),
+    )
+}
+
+/// A route table read back from [`routes_value`]'s JSON: `None` when it
+/// isn't one.
+pub fn routes_read(value: &Value) -> Option<Vec<FlowRoute>> {
+    value
+        .as_array()?
+        .iter()
+        .map(|route| {
+            Some(FlowRoute {
+                id: route.get("id")?.as_str()?.to_string(),
+                file: route.get("file")?.as_str()?.to_string(),
+                line: match route.get("line")? {
+                    Value::Int(line) => u32::try_from(*line).ok()?,
+                    _ => return None,
+                },
+                runs: route
+                    .get("runs")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            })
+        })
+        .collect()
+}
+
 impl ControlFlow {
     /// As the manifest protocol writes the routes.
     fn routes_json(&self) -> Value {
-        Value::Array(
-            self.routes
-                .iter()
-                .map(|route| {
-                    let mut entry = Value::object();
-                    entry.set("id", route.id.as_str());
-                    entry.set("file", route.file.as_str());
-                    entry.set("line", route.line);
-                    entry.set_some("runs", route.runs.as_deref());
-                    entry
-                })
-                .collect(),
-        )
+        routes_value(&self.routes)
+    }
+
+    /// As a manifest holds it, routes and each callable's flow on a node
+    /// of its own, so [`ControlFlow::read`] reads it back: what `jadpo
+    /// approval` keeps of its before side (chunk E1c).
+    pub fn to_value(&self) -> Value {
+        let mut out = Value::object();
+        out.set("routes", self.routes_json());
+        out.set(
+            "nodes",
+            Value::Array(
+                self.flows
+                    .iter()
+                    .map(|(id, flow)| {
+                        let mut node = Value::object();
+                        node.set("id", id.as_str());
+                        node.set("flow", flow.json());
+                        node
+                    })
+                    .collect(),
+            ),
+        );
+        out
     }
 
     /// Reads the control flow back from a manifest the protocol wrote:
     /// `None` when its routes or a node's flow aren't the protocol's.
     pub fn read(manifest: &Value) -> Option<ControlFlow> {
-        let routes = manifest
+        let routes = match manifest
             .get("routes")
-            .and_then(Value::as_array)
-            .unwrap_or(&[])
-            .iter()
-            .map(|route| {
-                Some(FlowRoute {
-                    id: route.get("id")?.as_str()?.to_string(),
-                    file: route.get("file")?.as_str()?.to_string(),
-                    line: match route.get("line")? {
-                        Value::Int(line) => u32::try_from(*line).ok()?,
-                        _ => return None,
-                    },
-                    runs: route
-                        .get("runs")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
+            .filter(|routes| routes.as_array().is_some())
+        {
+            Some(routes) => routes_read(routes)?,
+            None => Vec::new(),
+        };
         let mut flows = BTreeMap::new();
         for node in manifest
             .get("nodes")

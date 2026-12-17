@@ -248,6 +248,22 @@ A hosted provider's address often ends in settings such as
 itself, since its connection decides, and it always uses TLS to a database
 on another machine. Use the provider's direct address, not its pooled one.
 
+On Workers, settings are kept by Cloudflare, as the Worker's secrets.
+`jadpo config push` stores them. It asks Cloudflare which settings the
+Worker already has, then asks you, at a prompt, for each one it lacks:
+
+```sh
+jadpo config push --workers web
+```
+
+The database's address is the Hyperdrive binding, so this app has nothing
+else to store and the command says so. An app with more settings is asked
+for each one without a default. A secret is typed where it isn't shown, and
+each value is checked before anything is stored. A setting with a default
+keeps it; name it with `--set <setting>` to give it another value. Run
+`jadpo config push --workers web --dry-run` to see how each setting stands
+without being asked anything.
+
 Then deploy from the Worker's folder:
 
 ```sh
@@ -255,14 +271,8 @@ cd build/target/web
 npx wrangler deploy
 ```
 
-On Workers, settings are the Worker's variables and secrets, which
-Cloudflare keeps. Store a secret with `npx wrangler secret put <NAME>`,
-which asks for the value at a prompt, and give other settings as
-`--var NAME:value` to `npx wrangler deploy`. Any setting with no `default:`
-is listed as a secret the Worker needs, even one that isn't secret, so
-store it with `secret put` too. Wrangler prints the
-Worker's address, which answers the same routes and health check as
-the server program.
+Wrangler prints the Worker's address, which answers the same routes and
+health check as the server program.
 
 ## Read more
 

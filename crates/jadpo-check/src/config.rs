@@ -844,6 +844,7 @@ impl Reader<'_> {
             | Prim::ApiToken
             | Prim::ServiceKey
             | Prim::WebhookSecret
+            | Prim::ClientSecret
             | Prim::SignInCode
             | Prim::SignInToken
             | Prim::PresentationText
@@ -982,8 +983,9 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
         .and_then(|key| key.names().last())
         .and_then(|name| name_text(&name));
     // An SMTP server's `credential: { username: password: }` (area 16;
-    // chunk 7.3), and telemetry's `credential: { value: }` (chunk O1):
-    // their parts are the credential's.
+    // chunk 7.3), telemetry's `credential: { value: }` (chunk O1) and an
+    // OAuth grant's `credential: OAuthGrant { client_secret: }` (area 11;
+    // chunk K12): their parts are the credential's.
     let in_credential = || {
         member
             .syntax()
@@ -997,7 +999,8 @@ fn is_sink(expr: &ast::FieldExpr) -> bool {
     };
     let sink = key.as_deref().is_some_and(|key| {
         SECRET_SINKS.contains(&key)
-            || (matches!(key, "username" | "password" | "value") && in_credential())
+            || (matches!(key, "username" | "password" | "value" | "client_secret")
+                && in_credential())
     });
     if !sink {
         return false;
@@ -1645,7 +1648,7 @@ pub fn test_settings<'db>(
 
 /// The settings a test writes at the top of its body (area 13, "Test
 /// settings").
-const TEST_SETTINGS: [&str; 4] = ["clock", "config", "fakes", "flags"];
+const TEST_SETTINGS: [&str; 5] = ["clock", "config", "fakes", "flags", "grants"];
 
 /// A test's `clock:`: an instant written out, `"2026-01-15T12:00:00Z"`.
 fn test_clock(path: &str, value: &ast::Expr) -> Result<i64, Box<Diagnostic>> {

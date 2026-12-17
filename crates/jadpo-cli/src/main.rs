@@ -48,6 +48,10 @@ fn main() -> ExitCode {
         Some(Session::ConfigSet(args)) => {
             ExitCode::from(jadpo_cli::config::set(&args, &Environment::from_process()))
         }
+        Some(Session::ConfigPush(args)) => ExitCode::from(jadpo_cli::config_push::serve(
+            &args,
+            &Environment::from_process(),
+        )),
         Some(Session::PackageNew(args)) => ExitCode::from(jadpo_cli::package_new::serve(
             &args,
             &Environment::from_process(),
@@ -74,7 +78,19 @@ fn main() -> ExitCode {
             &args,
             &Environment::from_process(),
         )),
+        Some(Session::WatchCode(args)) => ExitCode::from(jadpo_cli::watching::serve(
+            &args,
+            &Environment::from_process(),
+        )),
         Some(Session::Follow(args)) => ExitCode::from(jadpo_cli::telemetry::follow(
+            &args,
+            &Environment::from_process(),
+        )),
+        Some(Session::ServiceLogs(args)) => ExitCode::from(jadpo_cli::services::follow(
+            &args,
+            &Environment::from_process(),
+        )),
+        Some(Session::ServiceShell(args)) => ExitCode::from(jadpo_cli::services::open_shell(
             &args,
             &Environment::from_process(),
         )),

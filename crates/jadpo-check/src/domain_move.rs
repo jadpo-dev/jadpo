@@ -22,7 +22,13 @@
 //!   refusal names each one that does and, when what they reach together
 //!   leaves something behind, the command that moves all of it. Calls
 //!   into what moved name the new domain, and a setting that lists the
-//!   domain lists the new one beside it.
+//!   domain lists the new one beside it. The domain's own files go with
+//!   what they name: each threshold in its `monitoring.jadpo` watching
+//!   what moves, and the wording of each message, email, enum and failure
+//!   that moves, with its lines of `sources.jadpo_record`, so a split
+//!   leaves no threshold watching another domain's code and no wording in
+//!   a domain that doesn't declare what it words. A file every part of
+//!   which moves goes whole.
 //! - **Imports** are left to [`crate::fix_imports`], which moves each name
 //!   to the folder it is in now and drops a `use` line nothing needs, so
 //!   the moved code imports as if it had been written where it now is.
@@ -32,8 +38,8 @@
 //!   `jadpo check` judges whether the change needs an acceptance:
 //!   `DomainChange.renamed` for a rename, `DomainChange.created` for the
 //!   domain a split makes.
-//! - **Stopped**: a result with an error the project didn't have, such as
-//!   a threshold left watching an action that moved, is undone and shown.
+//! - **Stopped**: a result with an error the project didn't have is undone
+//!   and shown.
 //!
 //! [`plan`] reads and decides, editing nothing; [`apply`] edits the loaded
 //! project and checks the result; the command writes what it gives back.
@@ -44,7 +50,7 @@ use jadpo_db::{Db, Loaded, Project, Symbol};
 use jadpo_diag::{Diagnostic, nearest, rule};
 use jadpo_graph::{Graph, Key, Kind, Node, Registry};
 use jadpo_syntax::SyntaxKind::{DOT, IDENT, USE_DECL};
-use jadpo_syntax::ast::AstNode;
+use jadpo_syntax::ast::{AstNode, MemberItem};
 
 use crate::case::is_lower_snake;
 use crate::graph::{Found, lookup, node_references};
@@ -137,6 +143,14 @@ pub struct Plan {
     /// For a split: the declarations that move, and how many stay.
     pub moved: Vec<String>,
     pub stayed: usize,
+    /// For a split: each record written again with what moves of it, by
+    /// path, `None` to remove it.
+    records: BTreeMap<String, Option<String>>,
+    /// For a split: each threshold or wording that leaves a file that
+    /// stays, as the file's path, its name and what it is.
+    parts: Vec<(String, String, &'static str)>,
+    /// For a split: the new domain's files made from those parts.
+    made: BTreeSet<String>,
 }
 
 /// What [`apply`] did.
@@ -382,6 +396,43 @@ fn carried_lines(
     }
 }
 
+/// The registry's lines after the `kind` called `now` is called `after`,
+/// keeping the key it was born with; with the row that says so.
+fn named_line(
+    lines: &mut BTreeMap<String, String>,
+    kind: Kind,
+    now: &str,
+    after: &str,
+    rows: &mut Vec<Row>,
+) {
+    let word = kind.word();
+    let born = Registry::from_lines(&*lines).born(kind, now, None);
+    let had = lines.remove(&format!("{word} {now}"));
+    let needed = born != after;
+    if needed {
+        lines.insert(format!("{word} {after}"), born.clone());
+    }
+    let subject = format!("{word} {born}");
+    rows.push(match (had.is_some(), needed) {
+        (false, true) => Row {
+            mark: Mark::Added,
+            subject,
+            note: format!("now {after}"),
+        },
+        (true, true) => Row {
+            mark: Mark::Changed,
+            subject,
+            note: format!("now {after}, was {now}"),
+        },
+        (true, false) => Row {
+            mark: Mark::Removed,
+            subject,
+            note: "back to its born name".to_string(),
+        },
+        (false, false) => return,
+    });
+}
+
 /// One place a domain is written, read from its file's tree.
 struct Site {
     path: String,
@@ -529,6 +580,9 @@ pub fn plan(db: &dyn Db, project: Project, what: &Move) -> Result<Plan, Box<Diag
         kept: Vec::new(),
         moved: Vec::new(),
         stayed: 0,
+        records: BTreeMap::new(),
+        parts: Vec::new(),
+        made: BTreeSet::new(),
     };
     match what {
         Move::Rename { .. } => rename(db, project, graph, registry, &domain, &to, &mut plan)?,
@@ -1133,6 +1187,12 @@ fn split(
         add(plan, &site.path.clone(), edit);
     }
 
+    // The domain's own files: its thresholds that watch what moves, and
+    // the wording of what moves.
+    let thresholds = split_thresholds(db, project, domain, to, &moved_keys, plan);
+    let wordings = split_wording(db, project, domain, to, &chosen, plan);
+    plan.moves.sort();
+
     let moving: Vec<&Node> = all
         .iter()
         .copied()
@@ -1152,6 +1212,26 @@ fn split(
         .collect();
     let mut rows = Vec::new();
     carried_lines(&mut plan.lines, &carrying, domain, to, &mut rows);
+    // A threshold and a wording are known by their domain's name and
+    // their own, so each that moves keeps the key it was born with.
+    let wordings: Vec<String> = wordings.into_iter().collect();
+    for (kind, names) in [
+        (Kind::Threshold, &thresholds),
+        (Kind::TranslationKey, &wordings),
+    ] {
+        for name in names {
+            let now = format!("{domain}.{name}");
+            if graph.get(&registry.key(kind, &now, None)).is_some() {
+                named_line(
+                    &mut plan.lines,
+                    kind,
+                    &now,
+                    &format!("{to}.{name}"),
+                    &mut rows,
+                );
+            }
+        }
+    }
     plan.line_rows = rows;
     plan.kept = kept(db, project, &moving);
     let mut moved: Vec<String> = moving.iter().map(|node| node.name.clone()).collect();
@@ -1159,6 +1239,204 @@ fn split(
     plan.moved = moved;
     plan.stayed = all.len() - moving.len();
     Ok(())
+}
+
+/// A text edit with no row of its own: the parts a split takes say what
+/// it did.
+fn quiet(start: u32, end: u32, replacement: String) -> Edit {
+    Edit {
+        start,
+        end,
+        replacement,
+        line: 0,
+        note: None,
+    }
+}
+
+/// Each threshold of `domain` watching one of `moved` goes to domain
+/// `to`'s `monitoring.jadpo`, with the `use` lines it needs: the file
+/// whole when each of its thresholds goes.
+fn split_thresholds(
+    db: &dyn Db,
+    project: Project,
+    domain: &str,
+    to: &str,
+    moved: &BTreeSet<&Key>,
+    plan: &mut Plan,
+) -> Vec<String> {
+    use crate::thresholds::{FILE, THRESHOLDS, thresholds};
+    let path = format!("{}{FILE}", folder(domain));
+    let all = thresholds(db, project);
+    // Moving whole already, for a metric it declares that was named.
+    if plan.moves.iter().any(|(from, _, _)| *from == path) {
+        return all
+            .thresholds
+            .iter()
+            .filter(|threshold| threshold.path == path)
+            .map(|threshold| threshold.name.clone())
+            .collect();
+    }
+    let going: BTreeSet<&str> = all
+        .thresholds
+        .iter()
+        .filter(|threshold| threshold.path == path && moved.contains(&threshold.target.key))
+        .map(|threshold| threshold.name.as_str())
+        .collect();
+    let names: Vec<String> = going.iter().map(|name| name.to_string()).collect();
+    if going.is_empty() {
+        return names;
+    }
+    let Some(found) = crate::config::singletons(db, project, THRESHOLDS)
+        .into_iter()
+        .find(|found| found.path == path)
+    else {
+        return Vec::new();
+    };
+    let Some(file) = project
+        .files(db)
+        .iter()
+        .copied()
+        .find(|file| *file.path(db) == path)
+    else {
+        return Vec::new();
+    };
+    let text = file.text(db);
+    let mut every = 0;
+    let mut whole_block = false;
+    let mut cuts: Vec<(String, u32, u32)> = Vec::new();
+    for item in found.list.iter().flat_map(|list| list.member_items()) {
+        let MemberItem::Member(member) = item else {
+            continue;
+        };
+        every += 1;
+        let Some(name) = member
+            .member_key()
+            .and_then(|key| key.names().next())
+            .and_then(|name| crate::tree::name_text(&name))
+        else {
+            continue;
+        };
+        if going.contains(name.as_str()) {
+            let range = member.syntax().text_range();
+            let (start, end) = crate::translations::moving::cut(
+                text,
+                u32::from(range.start()),
+                u32::from(range.end()),
+            );
+            cuts.push((name, start, end));
+        }
+    }
+    let after = format!("{}{FILE}", folder(to));
+    // Holding nothing but thresholds that all go, it goes whole; holding a
+    // metric too, its `thresholds { }` goes and the metric stays.
+    let others = jadpo_db::item_tree(db, file)
+        .items
+        .iter()
+        .filter(|item| !(item.kind == jadpo_db::ItemKind::Singleton && item.name == THRESHOLDS))
+        .count();
+    if cuts.len() == every {
+        if others == 0 {
+            plan.moves.push((path, after, Held::Source));
+            return names;
+        }
+        let block = crate::tree::source(db, file).and_then(|source| {
+            source
+                .syntax()
+                .children()
+                .find(|child| child.text_range().contains(found.keyword.start.into()))
+                .map(|child| child.text_range())
+        });
+        if let Some(range) = block {
+            let (start, end) = crate::translations::moving::cut(
+                text,
+                u32::from(range.start()),
+                u32::from(range.end()),
+            );
+            add(plan, &path, quiet(start, end, String::new()));
+            whole_block = true;
+        }
+    }
+    let uses: Vec<String> = crate::tree::source(db, file)
+        .map(|source| {
+            source
+                .syntax()
+                .children()
+                .filter(|child| child.kind() == USE_DECL)
+                .map(|child| child.text().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut made = String::new();
+    for line in &uses {
+        made.push_str(line.trim_end());
+        made.push('\n');
+    }
+    if !uses.is_empty() {
+        made.push('\n');
+    }
+    made.push_str(&format!("{THRESHOLDS} {{\n"));
+    for (at, (name, start, end)) in cuts.iter().enumerate() {
+        if at > 0 {
+            made.push('\n');
+        }
+        made.push_str(text[*start as usize..*end as usize].trim_matches('\n'));
+        made.push('\n');
+        if !whole_block {
+            add(plan, &path, quiet(*start, *end, String::new()));
+        }
+        plan.parts.push((path.clone(), name.clone(), "threshold"));
+    }
+    made.push_str("}\n");
+    add(plan, &after, quiet(0, 0, made));
+    plan.made.insert(after);
+    names
+}
+
+/// The wording of each message, email, enum and failure declared in
+/// `chosen` goes to domain `to`'s language files, with its lines of the
+/// domain's `sources.jadpo_record` and each call of it.
+fn split_wording(
+    db: &dyn Db,
+    project: Project,
+    domain: &str,
+    to: &str,
+    chosen: &BTreeSet<String>,
+    plan: &mut Plan,
+) -> BTreeSet<String> {
+    let split = crate::translations::moving::split(db, project, domain, to, chosen);
+    let from = folder(domain);
+    for path in split.whole {
+        let after = format!("{}{}", folder(to), &path[from.len()..]);
+        plan.moves.push((path, after, Held::Source));
+    }
+    for (span, replacement) in split.edits {
+        let text = project
+            .files(db)
+            .iter()
+            .find(|file| *file.path(db) == span.path)
+            .map(|file| file.text(db).clone());
+        let edit = match &text {
+            // A call of what moves: said as the domain's other calls are.
+            Some(text) if replacement == to => Edit {
+                start: span.start,
+                end: span.end,
+                replacement,
+                line: text[..span.start as usize].matches('\n').count() as u32 + 1,
+                note: Some(format!("{to}, was {domain}")),
+            },
+            Some(_) => quiet(span.start, span.end, replacement),
+            None => {
+                plan.made.insert(span.path.clone());
+                quiet(span.start, span.end, replacement)
+            }
+        };
+        add(plan, &span.path, edit);
+    }
+    plan.records.extend(split.records);
+    for (path, member) in split.parts {
+        plan.parts.push((path, member, "wording"));
+    }
+    split.keys
 }
 
 /// Makes the plan's edits and moves in `loaded`, writes the registry and
@@ -1199,6 +1477,9 @@ pub fn apply(loaded: &mut Loaded, plan: &Plan) -> Result<Moved, Stopped> {
     for path in &plan.dropped {
         records_before.insert(path.clone(), loaded.record(path));
     }
+    for path in plan.records.keys() {
+        records_before.insert(path.clone(), loaded.record(path));
+    }
     let others_before: Vec<String> = loaded.project.other_files(&loaded.db).clone();
 
     // 1. Every place the domain is written.
@@ -1209,6 +1490,9 @@ pub fn apply(loaded: &mut Loaded, plan: &Plan) -> Result<Moved, Stopped> {
             .map(|edit| (edit.start, edit.end, edit.replacement.clone()))
             .collect();
         loaded.set_text(path, crate::apply_edits(&text, replacements));
+    }
+    for (path, text) in &plan.records {
+        loaded.set_record(path, text.clone());
     }
 
     // 2. The files that move.
@@ -1451,12 +1735,30 @@ fn groups(
                     })
                     .collect(),
             ));
+            // Each threshold and wording that leaves a file that stays.
+            let mut parts: Vec<(String, Vec<Row>)> = Vec::new();
+            for (path, name, what) in &plan.parts {
+                let row = Row {
+                    mark: Mark::Removed,
+                    subject: name.clone(),
+                    note: format!("{what}, moved to {to}"),
+                };
+                match parts.iter_mut().find(|(shown, _)| shown == path) {
+                    Some((_, rows)) => rows.push(row),
+                    None => parts.push((path.clone(), vec![row])),
+                }
+            }
+            parts.sort_by(|a, b| a.0.cmp(&b.0));
+            out.extend(parts);
             out.push((
                 path_of(to),
                 vec![Row {
                     mark: Mark::Added,
                     subject: to.to_string(),
-                    note: format!("new domain, {} from {domain}", files(plan.moves.len())),
+                    note: format!(
+                        "new domain, {} from {domain}",
+                        files(plan.moves.len() + plan.made.len())
+                    ),
                 }],
             ));
         }

@@ -837,12 +837,31 @@ pub fn with_removed_giving(
     removed: &[(usize, &str, &str)],
     giving: &[String],
 ) -> String {
+    with_removed_granted(delete, cascades, removed, giving, &[])
+}
+
+/// [`with_removed_giving`] that also takes the OAuth grants of each record
+/// of `granted` it deletes or reaches through `cascades` (area 11, "A
+/// grant follows its owner's record"; chunk K12c): deleted from
+/// `jadpo_grants` in the same statement, and those of a connection whose
+/// provider takes a revocation moved, still sealed, to
+/// `jadpo_grant_revocations` for the tick, as an erasure's are
+/// ([`erase`]), so no sealed token outlives its owner's record.
+pub fn with_removed_granted(
+    delete: &str,
+    cascades: &[Cascade<'_>],
+    removed: &[(usize, &str, &str)],
+    giving: &[String],
+    granted: &[Granted<'_>],
+) -> String {
     let mut parts = vec![format!(
         "{} AS (\n{}\n)",
         ident("expired"),
         indented(delete, "  ")
     )];
-    let reaching = removed.iter().any(|(entity, ..)| *entity > 0) && !cascades.is_empty();
+    let reaching = (removed.iter().any(|(entity, ..)| *entity > 0)
+        || granted.iter().any(|granted| granted.entity > 0))
+        && !cascades.is_empty();
     if reaching {
         let edges: Vec<String> = cascades
             .iter()
@@ -869,8 +888,8 @@ pub fn with_removed_giving(
             edges.join("\n    UNION ALL\n    ")
         ));
     }
-    for (i, (entity, table, column)) in removed.iter().enumerate() {
-        let whose = if reaching {
+    let whose = |entity: usize| {
+        if reaching {
             format!(
                 "SELECT {} FROM {} WHERE {} = {entity}",
                 ident("id"),
@@ -879,13 +898,19 @@ pub fn with_removed_giving(
             )
         } else {
             format!("SELECT {} FROM {}", ident("id"), ident("expired"))
-        };
+        }
+    };
+    for (i, (entity, table, column)) in removed.iter().enumerate() {
         parts.push(format!(
-            "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({whose})\n)",
+            "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({})\n)",
             ident(&format!("removed{}", i + 1)),
             ident(table),
             ident(column),
+            whose(*entity),
         ));
+    }
+    for (i, granted) in granted.iter().enumerate() {
+        parts.extend(grants_ended(i, granted, &whose(granted.entity)));
     }
     let mut given = vec![ident("id")];
     given.extend(giving.iter().map(|column| ident(column)));
@@ -1261,6 +1286,68 @@ fn change_of(field: &str) -> String {
 /// read as `none` and nothing counts its copy's time again.
 const BLANKED: &str = "jsonb_build_object('field', \"c\"->'field')";
 
+/// `json ->> since`, the time at `since` (a parameter naming a field) in
+/// the JSON object `json`, before `cutoff`: a value that doesn't read as a
+/// time is never before it, so its row stays as it is.
+fn json_time_before(json: &str, since: &str, cutoff: &str) -> String {
+    format!(
+        "(CASE WHEN pg_input_is_valid({json} ->> {since}::text, 'timestamptz') THEN ({json} ->> {since}::text)::timestamptz END) < {cutoff}"
+    )
+}
+
+/// One batch of an event's or an email's field retention in the outbox
+/// `outbox` (area 15, "On an event's or an email's field"; chunk P13):
+/// each row of the event `event`, a parameter, whose payload holds a
+/// value at `field` and whose `since` reads as a time before `cutoff`, at
+/// most `batch` of them, oldest first, with the value replaced by JSON
+/// `null`, each returning its `id`.
+pub fn outbox_field_expiry(
+    outbox: &str,
+    event: &str,
+    field: &str,
+    since: &str,
+    cutoff: &str,
+    batch: u32,
+) -> String {
+    let payload = ident("payload");
+    format!(
+        "UPDATE {table}\nSET {payload} = jsonb_set({payload}, ARRAY[{field}::text], 'null'::jsonb)\nWHERE {id} IN (\n  SELECT {id}\n  FROM {table}\n  WHERE {event_column} = {event} AND jsonb_typeof({payload} -> {field}::text) <> 'null' AND {due}\n  ORDER BY {emitted}, {id}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING {id}",
+        table = ident(outbox),
+        id = ident("id"),
+        event_column = ident("event"),
+        emitted = ident("emitted_at"),
+        due = json_time_before(&payload, since, cutoff),
+    )
+}
+
+/// `outbox_field_expiry` over the parked queue messages `parked`: each
+/// parked as the event `event` whose body reads as a JSON object holding
+/// a value at `field`, with the value replaced by JSON `null` in its
+/// body's text; a body that isn't JSON stays as it is.
+pub fn parked_field_expiry(
+    parked: &str,
+    event: &str,
+    field: &str,
+    since: &str,
+    cutoff: &str,
+    batch: u32,
+) -> String {
+    let body = ident("body");
+    let json = format!("{}.{}", ident("b"), ident("j"));
+    let id = format!("{}.{}", ident("m"), ident("id"));
+    format!(
+        "UPDATE {table}\nSET {body} = jsonb_set({body}::jsonb, ARRAY[{field}::text], 'null'::jsonb)::text\nWHERE {plain_id} IN (\n  SELECT {id}\n  FROM {table} AS {m}\n  CROSS JOIN LATERAL (SELECT CASE WHEN pg_input_is_valid({m}.{body}, 'jsonb') THEN {m}.{body}::jsonb END AS {j}) AS {b}\n  WHERE {m}.{event_column} = {event} AND jsonb_typeof({json}) = 'object' AND jsonb_typeof({json} -> {field}::text) <> 'null' AND {due}\n  ORDER BY {m}.{parked_at}, {id}\n  LIMIT {batch}\n  FOR UPDATE OF {m} SKIP LOCKED\n)\nRETURNING {plain_id}",
+        table = ident(parked),
+        plain_id = ident("id"),
+        m = ident("m"),
+        b = ident("b"),
+        j = ident("j"),
+        event_column = ident("event"),
+        parked_at = ident("parked_at"),
+        due = json_time_before(&json, since, cutoff),
+    )
+}
+
 /// One batch of a field's retention in an audited entity's history (area
 /// 16, "A field with its own retention"; chunk B16): each entry of the
 /// entity whose born name is `entity`, a parameter, holding a copy of
@@ -1538,6 +1625,79 @@ pub struct Erase<'a> {
     /// two tables are in this store: each person it erases leaves them
     /// (area 16, "The log").
     pub flags: Option<&'a str>,
+    /// The records it deletes that own OAuth grants (area 11, "OAuth
+    /// grants"; chunk K12), whose grants go with them.
+    pub grants: &'a [Granted<'a>],
+}
+
+/// The records of the entity numbered `entity` own grants through
+/// `connections` (chunk K12): an erasure deletes them, and moves those of
+/// `revocable`, whose provider takes a revocation, to
+/// `jadpo_grant_revocations` at `now`, their tokens as they were sealed, for
+/// the runtime to revoke once it commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Granted<'a> {
+    pub entity: usize,
+    pub connections: &'a [String],
+    pub revocable: &'a [String],
+    pub now: &'a str,
+}
+
+/// The parts of a statement that end the OAuth grants of the records
+/// `whose` selects, the `i`th such: each grant of `granted`'s connections
+/// deleted, and those of its revocable ones moved, as they were sealed, to
+/// `jadpo_grant_revocations` from `now` (chunks K12 and K12c).
+fn grants_ended(i: usize, granted: &Granted<'_>, whose: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let ended = format!("grants_ended{}", i + 1);
+    parts.push(format!(
+        "{} AS (\n  DELETE FROM {}\n  WHERE {} IN ({}) AND {} IN ({})\n  RETURNING {}, {}, {}, {}, {}\n)",
+        ident(&ended),
+        ident(jadpo_std::system::GRANTS.table),
+        ident("owner"),
+        whose,
+        ident("connection"),
+        text_list(granted.connections),
+        ident("id"),
+        ident("connection"),
+        ident("owner"),
+        ident("access_token"),
+        ident("refresh_token"),
+    ));
+    if !granted.revocable.is_empty() {
+        let now = granted.now;
+        parts.push(format!(
+            "{} AS (\n  INSERT INTO {} ({}, {}, {}, {}, {}, {}, {}, {})\n  SELECT {}, {}, {}, {}, {}, {now}, 0, {now} FROM {}\n  WHERE {} IN ({})\n)",
+            ident(&format!("grants_revoking{}", i + 1)),
+            ident(jadpo_std::system::GRANT_REVOCATIONS.table),
+            ident("id"),
+            ident("connection"),
+            ident("owner"),
+            ident("access_token"),
+            ident("refresh_token"),
+            ident("since"),
+            ident("attempts"),
+            ident("next_at"),
+            ident("id"),
+            ident("connection"),
+            ident("owner"),
+            ident("access_token"),
+            ident("refresh_token"),
+            ident(&ended),
+            ident("connection"),
+            text_list(granted.revocable),
+        ));
+    }
+    parts
+}
+
+/// `values` as a list of SQL text literals, each escaped: `'a', 'b'`.
+fn text_list(values: &[String]) -> String {
+    values
+        .iter()
+        .map(|value| format!("'{}'", value.replace('\'', "''")))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// One person's erasure in one store (area 15, "Erasure"; chunks P3 and
@@ -1572,6 +1732,7 @@ pub fn erase(erasure: Erase<'_>) -> String {
         people,
         keys,
         flags,
+        grants,
     } = erasure;
     let mut parts = vec![walk(root, tables, follows)];
     for (i, keep) in keeps.iter().enumerate() {
@@ -1717,6 +1878,12 @@ pub fn erase(erasure: Erase<'_>) -> String {
             ident(column),
             erased(*entity)
         ));
+    }
+    // Each record's OAuth grants go with it, those a provider revokes
+    // kept to be revoked once it commits (area 15, "What erasure reaches";
+    // chunk K12).
+    for (i, granted) in grants.iter().enumerate() {
+        parts.extend(grants_ended(i, granted, &erased(granted.entity)));
     }
     // An audited record's history goes with it (area 16, "Audit trail";
     // chunk B11): each of `audited`, the number of an entity and its born

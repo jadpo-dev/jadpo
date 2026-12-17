@@ -588,6 +588,8 @@ async fn generated(
                 input: sent_tokens,
             }),
             log: Some(logged),
+            // A model's provider is never sent trace context.
+            trace_context: false,
         };
         let (answer, source) =
             match crate::outside::send(ctx, &call.with_request(request), sending).await {
@@ -608,7 +610,7 @@ async fn generated(
         // connection (area 21, "Tests"), and so does its generated
         // default: an answer of the call's type, made as the model would
         // send it.
-        let faked = !matches!(source, Source::Live | Source::Sandbox);
+        let faked = !matches!(source, Source::Live | Source::Sandbox | Source::Service);
         let (answer, faked) = match answer {
             #[cfg(feature = "testing")]
             Answer::Generated => (Answer::Wire(generated_answer(ctx, ai, site, &asked)), true),
@@ -689,6 +691,16 @@ async fn generated(
                 )
                 .await;
             }
+            // Only an answer read whole is too long (chunk C6c).
+            Answer::TooLong => {
+                return crate::ai_budget::debited(
+                    ctx,
+                    taken,
+                    used,
+                    defect("an answer to `ai.generate` read whole"),
+                )
+                .await;
+            }
             Answer::Value(_) => {
                 return crate::ai_budget::debited(
                     ctx,
@@ -764,9 +776,8 @@ async fn generated(
             prompt: &site.prompt,
             model: &asked.model,
             messages: &messages,
-            answer: answer.as_deref(),
         };
-        match crate::ai_keep::keep(ctx, keep, call).await {
+        match crate::ai_keep::keep(ctx, keep, call, answer.as_deref()).await {
             Ok(()) => {}
             Err(crate::ai_keep::Unkept::Unavailable) => {
                 return Done::Failed(Box::new(crate::unavailable()));

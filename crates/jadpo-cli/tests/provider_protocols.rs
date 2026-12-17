@@ -94,6 +94,14 @@ provider {{
         changes: false
         source: PackageSource.written
     }
+    scan: {
+        method: HttpMethod.get
+        path: "/v1/scans"
+        input: FilingSearch
+        output: Scan
+        changes: false
+        source: PackageSource.written
+    }
 }
 "#,
         ),
@@ -173,6 +181,20 @@ action file_one(title: AcmeForms.Title, scan: AcmeForms.Scan?) -> AcmeForms.Fili
             .into(),
         ),
         (
+            "domains/filing/actions/scan_one.jadpo".into(),
+            r#"use app { forms }
+use shared/providers/acme_forms
+
+/// A filing's scan, the provider's whole answer.
+action scan_one(title: AcmeForms.Title) -> AcmeForms.Scan {
+    return forms.filings.scan(AcmeForms.FilingSearch {
+        title: title
+    })
+}
+"#
+            .into(),
+        ),
+        (
             "domains/filing/actions/find_one.jadpo".into(),
             r#"use app { forms }
 use shared/providers/acme_forms
@@ -220,6 +242,40 @@ fn program(root: &Path, files: Vec<(String, String)>, octet: &str) -> Program {
         )
         .unwrap_or_else(|problems| panic!("the settings read: {problems:?}"));
     Program::new(prepared).with_config(&values)
+}
+
+/// Runs `action` with `args` in the project `files` makes of the fake
+/// provider's address, the provider set to answer by `answering`: what it
+/// was sent, and how the action ended.
+fn called_answering(
+    name: &str,
+    answering: &dyn Fn(&FakeProvider),
+    action: &str,
+    args: Vec<Value>,
+) -> (Vec<Request>, String) {
+    let provider = FakeProvider::start();
+    answering(&provider);
+    let root = std::env::temp_dir().join(format!(
+        "jadpo-provider-protocols-{name}-{}",
+        std::process::id()
+    ));
+    let program = program(&root, files("json_http", &provider.url, "", ""), "1");
+    let runtime = Runtime::new().expect("a runtime");
+    let driver: Rc<dyn Capability> = Rc::new(JsonHttp::new(NativeFetch::new()));
+    let host = Faked::new(MemoryHost::new()).with("forms", driver);
+    let mut ctx = Ctx::of(
+        &program,
+        &host,
+        Env {
+            seed: Some(7),
+            clock: Clock::TEST,
+        },
+    );
+    let id = program.plan().find(action).expect("the action");
+    let outcome = runtime.block_on(program.run(&mut ctx, id, args));
+    let sent = provider.requests();
+    let _ = std::fs::remove_dir_all(&root);
+    (sent, format!("{outcome:?}"))
 }
 
 /// Runs `action` with `args` in the project `files` makes of the fake
@@ -407,4 +463,53 @@ fn a_hosts_placeholder_is_filled_from_its_setting() {
         vec![Value::text("Q3")],
     );
     assert_eq!(sent.len(), 1, "{outcome}");
+}
+
+/// An operation whose `output:` is `Bytes` reads its answer's whole body
+/// (area 11, "Decoding"; chunk C6c): every byte as sent, whatever its type,
+/// asked for with `Accept: */*`; a refusal is read as any is; and an
+/// answer longer than the 10 MB an answer read whole may hold is a fault
+/// naming the operation, never tried again.
+#[test]
+fn an_answer_read_whole_is_its_bytes() {
+    const SCAN: &[u8] = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n%%EOF\n";
+    let (sent, outcome) = called_answering(
+        "whole",
+        &|provider| {
+            provider.respond_bytes(std::sync::Arc::new(|_| {
+                (200, "application/pdf".to_string(), SCAN.to_vec())
+            }));
+        },
+        "scan_one",
+        vec![Value::text("Q3")],
+    );
+    let [request] = sent.as_slice() else {
+        panic!("one request: {sent:?}");
+    };
+    assert_eq!(request.path, "/v1/scans?title=Q3");
+    assert_eq!(request.header("accept"), Some("*/*"));
+    let expected = format!("{:?}", Value::Bytes(SCAN.into()));
+    assert!(outcome.contains(&expected), "{outcome}");
+
+    let (sent, outcome) = called_answering(
+        "whole-too-long",
+        &|provider| {
+            provider.respond_bytes(std::sync::Arc::new(|_| {
+                (
+                    200,
+                    "application/pdf".to_string(),
+                    vec![b'%'; (10 << 20) + 1],
+                )
+            }));
+        },
+        "scan_one",
+        vec![Value::text("Q3")],
+    );
+    assert_eq!(sent.len(), 1, "never tried again: {sent:?}");
+    assert!(
+        outcome.contains(
+            "`forms.filings.scan` answered more than the 10 MB an answer read whole may hold, so it wasn't read"
+        ),
+        "{outcome}"
+    );
 }

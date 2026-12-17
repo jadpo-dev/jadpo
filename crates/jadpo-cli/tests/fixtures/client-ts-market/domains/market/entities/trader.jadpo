@@ -1,0 +1,7 @@
+/// Someone who keeps a stall.
+entity Trader {
+    id: Uuid
+    email: Email {
+        unique: true
+    }
+}

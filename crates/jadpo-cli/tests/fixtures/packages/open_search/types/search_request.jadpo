@@ -1,0 +1,25 @@
+/// A search of the index: what was asked, how many of the best to pass
+/// over and to give, and only their ids.
+public type SearchRequest = Object {
+    index: Text {
+        personal: none
+    }
+    from: Int {
+        min: 0
+        personal: none
+    }
+    size: Int {
+        min: 0
+        personal: none
+    }
+    source: Bool {
+        wire_name: "_source"
+        personal: none
+    }
+    asked: SearchAsked {
+        wire_name: "query"
+        decode: open_search.read_query
+        encode: open_search.written_query
+        personal: PersonalData.identifying
+    }
+}

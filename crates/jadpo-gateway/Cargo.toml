@@ -1,0 +1,22 @@
+[package]
+name = "jadpo-gateway"
+description = "The egress gateway a service run by Jadpo reaches its granted hosts through: DNS for the granted names, and their TCP 80 and 443 passed through by name"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# A tooling crate (docs/compiler-runtime.md §2.1; roadmap chunk K11c): the
+# one program in the gateway's container image (deploy/gateway/). It has no
+# dependencies, so its image compiles it with `rustc` alone, and nothing it
+# runs comes from anywhere but this crate and the standard library.
+[dependencies]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "jadpo-gateway"
+path = "src/main.rs"

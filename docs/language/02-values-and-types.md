@@ -487,6 +487,8 @@ function catalogue_name(name: ShortProductName) -> ProductName {
 | `format` | `Text` | `email` | The text must be an email address |
 | `dimensions` | a type built on `Vector` | whole number, 1 to 16,000 | Exactly that many items ([AI types](19-standard-library.md#ai-types)) |
 | `distance` | a type built on `Vector` | a `VectorDistance`: `cosine` (the default), `euclidean` or `inner_product` | How its vectors are compared: `ai.distance` and its index follow it ([Storing a vector](21-ai.md#storing-a-vector)) |
+| `countries` | a type built on `PhoneNumber` | a list of one or more `Country` values | The regions its numbers may be from, as `phones.region` gives them ([A number's country and kind](19-standard-library.md#a-numbers-country-and-kind)) |
+| `kinds` | a type built on `PhoneNumber` | a list of one or more `PhoneKind` values | The kinds its numbers may be, as `phones.kind` gives them |
 
 Each constraint is written `name: value`, one per line. There are no other
 constraints and no custom validation functions.
@@ -673,7 +675,8 @@ function from_count(n: Count) fails OrderEmpty, OrderTooLarge -> CakeCount {
 - **The keys are rules.** Each key names a rule of the type, or of a type it
   builds on, that neither the declared ranges nor a condition proves holds: `min`, `max`,
   `min_length`, `max_length`, `pattern`, `format`, `version`, a `Money`
-  type's `currency`, or, for an object literal, a rule the object's type
+  type's `currency`, a `PhoneNumber` type's `countries` and `kinds`, or,
+  for an object literal, a rule the object's type
   names ([Rules across fields](#rules-across-fields)). Each such rule needs
   exactly one arm.
 - **`invalid:` is the catch-all.** It covers every rule that can break and
@@ -2470,9 +2473,9 @@ hovering over the `_` in the editor shows the same.
 | Feature | Status |
 |---|---|
 | Everything else on this page | Built. |
-| `OAuthGrant` and the `Document` base | Not built yet: each comes with the features that use it. |
+| `OAuthGrant` and the `Document` base | Built: `OAuthGrant`, written only in a connection's `credential:` ([OAuth grants](11-integrations.md#oauth-grants)); and the `Document` base, `type X = Document { ... }` in a domain's `documents/`, rendered by `documents.html` ([Documents](16-built-in-services.md#documents)). |
 | `FileUpload` and `UploadSlot` | Built: only the runtime makes an `UploadSlot`, which an action gives a client and a program reads as `token` and `max_size`, and as optional `url` on a plain slot or `part_size` and `parts_url` on one in parts. A `FileUpload` is text on the wire, sent in an `Input` and set on a `File` field by a write ([Uploading](16-built-in-services.md#uploading)). |
-| `BatchRun`, `BatchProgress`, `RowProblem`, `ImportSummary`, `ExportSummary`, `File` and `FileContents` | Partly built: only the runtime builds one. A program reads the batch types' fields, and an entity field keeps a `BatchRun` or a `File` as its JSON; a program reads no part of a `File` or a `FileContents`, which is `type.field_on_non_record`, and a `File` a route sends goes out as a signed link ([Downloading](16-built-in-services.md#downloading)). |
+| `BatchRun`, `BatchProgress`, `RowProblem`, `ImportSummary`, `ExportSummary`, `File` and `FileContents` | Built: only the runtime builds one. A program reads the batch types' fields, and an entity field keeps a `BatchRun` or a `File` as its JSON; a program reads no part of a `File` or a `FileContents`, which is `type.field_on_non_record`, and a `File` a route sends goes out as a signed link ([Downloading](16-built-in-services.md#downloading)). |
 
 ## Errors
 

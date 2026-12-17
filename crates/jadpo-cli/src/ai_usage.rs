@@ -30,9 +30,9 @@ use std::path::PathBuf;
 use jadpo_diag::{Diagnostic, rule};
 use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Table};
 
-use crate::database::Address;
+use crate::migrate::Where;
 use crate::run::{Call, Reply};
-use crate::schedules::{now, unreadable, url_of};
+use crate::schedules::{now, unreadable, where_of};
 
 fn arguments(message: impl Into<String>, reason: impl Into<String>, next: &str) -> Reply {
     Reply::failed(
@@ -148,12 +148,12 @@ pub fn usage(call: &Call) -> Reply {
             "Run `jadpo check`, fix what it reports, then run this again",
         );
     };
-    let url = match url_of(call, &root, &loaded, store) {
+    let url = match where_of(call, &root, &loaded, store) {
         Ok(Some(url)) => url,
         Ok(None) => {
             return arguments(
                 format!("`jadpo ai usage` needs the address of the database `{store}`"),
-                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (area 10), and `--url` names a database directly.",
+                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (Configuration), and `--url` names a database directly.",
                 "Run `jadpo config set <the connection's setting>`, or add `--url postgresql://…`",
             );
         }
@@ -171,7 +171,7 @@ pub fn usage(call: &Call) -> Reply {
 }
 
 /// Every count from day `first` on in the database at `url`.
-fn read(store: &str, url: &Address, first: i32) -> Result<Vec<Row>, Reply> {
+fn read(store: &str, url: &Where, first: i32) -> Result<Vec<Row>, Reply> {
     let failed = |error: jadpo_runtime::StoreError| {
         Reply::failed(unreadable(
             &rule::AI_USAGE_UNAVAILABLE,
@@ -182,13 +182,14 @@ fn read(store: &str, url: &Address, first: i32) -> Result<Vec<Row>, Reply> {
     };
     let runtime = jadpo_host_native::Runtime::new()
         .map_err(|error| failed(jadpo_runtime::StoreError::Fault(error.to_string())))?;
-    let database = url.open().map_err(failed)?;
-    use jadpo_runtime::Database;
-    let rows = runtime
-        .block_on(database.query_once(
-            jadpo_runtime::ai_budget::READ,
-            &[jadpo_runtime::SqlValue::Date(first)],
-        ))
+    let rows = url
+        .with(store, |database| {
+            runtime.block_on(database.query_once(
+                jadpo_runtime::ai_budget::READ,
+                &[jadpo_runtime::SqlValue::Date(first)],
+            ))
+        })
+        .and_then(|rows| rows)
         .map_err(failed)?;
     Ok(rows.iter().filter_map(|values| row(values)).collect())
 }

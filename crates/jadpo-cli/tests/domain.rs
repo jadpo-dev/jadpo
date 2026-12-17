@@ -186,12 +186,23 @@ const APP: &[(&str, &str)] = &[
 /// committed on `main`, then on a branch of its own, so `jadpo check`
 /// judges the move against the commit before it.
 fn app(name: &str) -> PathBuf {
+    app_with(name, &[])
+}
+
+/// [`app`] with `extra` written over it before its first commit.
+fn app_with(name: &str, extra: &[(&str, &str)]) -> PathBuf {
     let root = folder(name);
-    for (path, text) in APP {
+    for (path, text) in APP.iter().chain(extra) {
         write(&root, path, text);
     }
     ok(&jadpo(&root, &["migrate", "new", "initial"]));
     ok(&jadpo(&root, &["records", "update"]));
+    if extra
+        .iter()
+        .any(|(path, _)| path.contains("/translations/"))
+    {
+        ok(&jadpo(&root, &["translations", "update"]));
+    }
     ok(&jadpo(&root, &["check"]));
     git(&root, &["init", "-q"]);
     git(&root, &["add", "-A"]);
@@ -205,6 +216,16 @@ fn app(name: &str) -> PathBuf {
 /// nothing to migrate; its formatting; and its tests passing on a live
 /// database.
 fn unchanged(root: &Path, before: &BTreeSet<String>, domain: Option<(char, &str)>) {
+    unchanged_with(root, before, domain, "4 passed");
+}
+
+/// [`unchanged`], for an app whose tests say `passed` when they pass.
+fn unchanged_with(
+    root: &Path,
+    before: &BTreeSet<String>,
+    domain: Option<(char, &str)>,
+    passed: &str,
+) {
     let mut expected = before.clone();
     match domain {
         Some(('+', name)) => {
@@ -227,7 +248,7 @@ fn unchanged(root: &Path, before: &BTreeSet<String>, domain: Option<(char, &str)
     if jadpo_test::live() {
         let tested = jadpo(root, &["test"]);
         ok(&tested);
-        assert!(tested.stdout.contains("4 passed"), "{}", tested.stdout);
+        assert!(tested.stdout.contains(passed), "{}", tested.stdout);
     }
 }
 
@@ -637,32 +658,199 @@ fn a_merge_whose_private_names_clash_is_refused() {
     assert_eq!(tree(&root), before, "a refused merge changes nothing");
 }
 
+/// Planning's own files, beside [`APP`]: two languages, a message for
+/// todos and one for notes, which the notes' test calls, worded in each;
+/// and two thresholds, one watching what a split of the notes takes.
+const OWN_FILES: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        "application {}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb, Locale.de_de]\n}\n",
+    ),
+    (
+        "domains/planning/translations/note_saved.jadpo",
+        "/// Said when a note is kept.\ntype NoteSaved = Message {\n    body: Text\n}\n",
+    ),
+    (
+        "domains/planning/translations/todo_saved.jadpo",
+        "/// Said when a todo is added.\ntype TodoSaved = Message {\n    title: Text\n}\n",
+    ),
+    (
+        "domains/planning/translations/en_gb.jadpo",
+        "translations {\n    note_saved: \"Kept your note: {body}\"\n    todo_saved: \"Added {title}\"\n}\n",
+    ),
+    (
+        "domains/planning/translations/de_de.jadpo",
+        "translations {\n    note_saved: \"Notiz gespeichert: {body}\"\n    todo_saved: \"{title} hinzugefügt\"\n}\n",
+    ),
+    (
+        "domains/planning/monitoring.jadpo",
+        "use planning/actions { add_note, add_todo }\n\nthresholds {\n    /// Adding a todo stays quick.\n    adding_todos: {\n        watches: add_todo\n        p99: 50ms\n    }\n\n    /// Keeping a note stays quick.\n    keeping_notes: {\n        watches: add_note\n        p99: 50ms\n    }\n}\n",
+    ),
+    (
+        "domains/planning/actions/add_note.test.jadpo",
+        "use planning/entities { Note }\nuse planning/queries { all_notes }\n\ntest \"a note keeps its body\" {\n    var note: Note = add_note(\"Buy string\")\n    assert note.body == \"Buy string\"\n    var kept: List<Note> = all_notes()\n    assert list.count(kept) == 1\n}\n\ntest \"keeping a note says so\" {\n    assert translations.planning.note_saved(\n        body: \"Buy string\",\n        locale: Locale.en_gb\n    ) == \"Kept your note: Buy string\"\n}\n",
+    ),
+];
+
+const NOTES: &[&str] = &[
+    "domain",
+    "split",
+    "planning",
+    "notes",
+    "Note",
+    "add_note",
+    "all_notes",
+    "list_notes",
+];
+
+#[test]
+fn a_split_takes_the_thresholds_and_wording_of_what_moves() {
+    let root = app_with("own-files", OWN_FILES);
+    let before = keys(&root);
+    let args: Vec<&str> = NOTES.iter().copied().chain(["NoteSaved"]).collect();
+    let output = jadpo(&root, &args);
+    assert_eq!(output.stderr, "");
+    assert_eq!(
+        output.stdout,
+        "  domains/planning
+    - actions/add_note.jadpo               moved to notes
+    - actions/add_note.test.jadpo          moved to notes
+    - actions/list_notes.jadpo             moved to notes
+    - entities/note.jadpo                  moved to notes
+    - queries/all_notes.jadpo              moved to notes
+    - translations/note_saved.jadpo        moved to notes
+
+  domains/planning/monitoring.jadpo
+    - keeping_notes                        threshold, moved to notes
+
+  domains/planning/translations/de_de.jadpo
+    - note_saved                           wording, moved to notes
+
+  domains/planning/translations/en_gb.jadpo
+    - note_saved                           wording, moved to notes
+
+  domains/notes
+    + notes                                new domain, 9 files from planning
+
+  domains/notes/actions/add_note.test.jadpo
+    ~ line 12                              notes, was planning
+
+  access.jadpo_record
+    ~ record                               brought up to date
+
+  database/identities.jadpo_record
+    + type planning.NoteNotFound           now notes.NoteNotFound
+    + type planning.NoteSaved              now notes.NoteSaved
+    + threshold planning.keeping_notes     now notes.keeping_notes
+    + translation_key planning.note_saved  now notes.note_saved
+
+Split notes from planning
+    moved   5 declarations
+    stayed  6, with no reference across
+    kept    table note
+
+next: jadpo check  lists the acceptance a new domain needs
+"
+    );
+    ok(&output);
+    // Each threshold is with what it watches, importing only that.
+    assert_eq!(
+        read(&root, "domains/planning/monitoring.jadpo"),
+        "use planning/actions { add_todo }\n\nthresholds {\n    /// Adding a todo stays quick.\n    adding_todos: {\n        watches: add_todo\n        p99: 50ms\n    }\n}\n"
+    );
+    assert_eq!(
+        read(&root, "domains/notes/monitoring.jadpo"),
+        "use notes/actions { add_note }\n\nthresholds {\n    /// Keeping a note stays quick.\n    keeping_notes: {\n        watches: add_note\n        p99: 50ms\n    }\n}\n"
+    );
+    // Each wording is beside its message, in each language, keeping what
+    // its translation was made from; and its call names the new domain.
+    assert_eq!(
+        read(&root, "domains/planning/translations/en_gb.jadpo"),
+        "translations {\n    todo_saved: \"Added {title}\"\n}\n"
+    );
+    assert_eq!(
+        read(&root, "domains/notes/translations/en_gb.jadpo"),
+        "translations {\n    note_saved: \"Kept your note: {body}\"\n}\n"
+    );
+    assert_eq!(
+        read(&root, "domains/notes/translations/de_de.jadpo"),
+        "translations {\n    note_saved: \"Notiz gespeichert: {body}\"\n}\n"
+    );
+    let planning = read(&root, "domains/planning/translations/sources.jadpo_record");
+    let notes = read(&root, "domains/notes/translations/sources.jadpo_record");
+    assert!(
+        planning.contains("translation de_de.todo_saved from ") && !planning.contains("note_saved"),
+        "{planning}"
+    );
+    assert!(
+        notes.contains("translation de_de.note_saved from ") && !notes.contains("todo_saved"),
+        "{notes}"
+    );
+    assert!(
+        read(&root, "domains/notes/actions/add_note.test.jadpo")
+            .contains("translations.notes.note_saved(")
+    );
+    // Nothing is out of date, and the threshold reads as kept: the only
+    // acceptance asked for is the new domain's.
+    let missing = jadpo(&root, &["translations", "missing"]);
+    ok(&missing);
+    unchanged_with(&root, &before, Some(('+', "notes")), "5 passed");
+    accept(&root, "split_notes", &["notes: DomainChange.created"]);
+}
+
+#[test]
+fn a_monitoring_file_every_threshold_of_which_moves_goes_whole() {
+    let root = app_with(
+        "whole-monitoring",
+        &[(
+            "domains/planning/monitoring.jadpo",
+            "use planning/actions { add_note }\n\nthresholds {\n    /// Keeping a note stays quick.\n    keeping_notes: {\n        watches: add_note\n        p99: 50ms\n    }\n}\n",
+        )],
+    );
+    let before = keys(&root);
+    let output = jadpo(&root, NOTES);
+    ok(&output);
+    assert!(
+        output
+            .stdout
+            .contains("    - monitoring.jadpo                  moved to notes\n"),
+        "{}",
+        output.stdout
+    );
+    assert!(!root.join("domains/planning/monitoring.jadpo").exists());
+    assert_eq!(
+        read(&root, "domains/notes/monitoring.jadpo"),
+        "use notes/actions { add_note }\n\nthresholds {\n    /// Keeping a note stays quick.\n    keeping_notes: {\n        watches: add_note\n        p99: 50ms\n    }\n}\n"
+    );
+    unchanged(&root, &before, Some(('+', "notes")));
+    accept(&root, "split_notes", &["notes: DomainChange.created"]);
+}
+
 #[test]
 fn a_move_whose_result_has_a_new_error_changes_nothing() {
-    let root = app("stopped");
-    // A threshold in planning's monitoring file watches `add_note`, which
-    // the split would take to another domain.
-    write(
-        &root,
-        "domains/planning/monitoring.jadpo",
-        "use planning/actions { add_note }\n\nthresholds {\n    /// Keeping a note stays quick.\n    keeping_notes: {\n        watches: add_note\n        p99: 50ms\n    }\n}\n",
-    );
-    ok(&jadpo(&root, &["check"]));
-    let before = tree(&root);
-    let output = jadpo(
-        &root,
+    // `add_note` records a metric planning's monitoring file declares,
+    // which stays with planning when the split takes `add_note`.
+    let root = app_with(
+        "stopped",
         &[
-            "domain",
-            "split",
-            "planning",
-            "notes",
-            "Note",
-            "add_note",
-            "all_notes",
-            "list_notes",
+            (
+                "domains/planning/monitoring.jadpo",
+                "/// Notes kept.\nmetric notes_kept = Counter {\n    by: []\n}\n",
+            ),
+            (
+                "domains/planning/actions/add_note.jadpo",
+                "use planning/entities { Note }\n\n/// Keeps a note.\naction add_note(body: Note.body) -> Note {\n    telemetry.notes_kept.add(1)\n    return Note.create {\n        set: {\n            body: body\n        }\n    }\n}\n",
+            ),
         ],
     );
+    let before = tree(&root);
+    let output = jadpo(&root, NOTES);
     assert_eq!(output.code, 1, "{}", output.stdout);
+    assert!(
+        output.stdout.contains("rule: telemetry.record_invalid"),
+        "{}",
+        output.stdout
+    );
     assert!(
         output
             .stdout

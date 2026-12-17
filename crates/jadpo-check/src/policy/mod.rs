@@ -6,6 +6,12 @@
 //!   `TeamRole.lead(from_team_id)` naming the reference it applies
 //!   through), or `Access.authenticated`, `Access.public` and
 //!   `Access.system`. Anything not listed is refused.
+//! - Any entry may hold only while the record's own fields say so,
+//!   `Access.authenticated(when: sharing == Sharing.household)`, and an
+//!   entry may name another record's grant, `ShoppingList.read(list_id)`
+//!   through a reference the record holds or
+//!   `ShoppingList.read(ListEntry.item_id)` through a link entity that
+//!   refers to it, one hop and no more (chunk F6).
 //! - A membership entity's `membership:` says where a role is held
 //!   (`scope:`, a reference or `MembershipScope.application`), who holds it
 //!   (`member:`) and which field holds it (`role:`).
@@ -39,6 +45,7 @@
 
 pub mod calls;
 pub mod flow;
+pub mod invitations;
 pub mod lookups;
 pub mod outputs;
 pub mod proof;
@@ -110,6 +117,103 @@ pub enum Grant {
     Public,
     /// `Access.system`: schedules and subscribers (area 12).
     System,
+    /// `<entry>(when: <condition>)` (chunk F6): whoever `grant` lets in,
+    /// only while the record's own fields meet `condition`.
+    When {
+        grant: Box<Grant>,
+        condition: crate::data::queries::Condition,
+        /// The whole entry as written, its spaces as one:
+        /// `Access.authenticated(when: sharing == Sharing.household)`.
+        written: String,
+        /// The condition as written: `sharing == Sharing.household`.
+        test: String,
+    },
+    /// `ShoppingList.read(list_id)` (chunk F6): whoever may do `effect`
+    /// to the record of `entity` that `hop` reaches from this one. The
+    /// far entity's own grants hold no such entry, so it is one hop.
+    Through {
+        entity: String,
+        effect: Effect,
+        hop: Hop,
+    },
+}
+
+/// Who `grants` could ever let in, whatever a `when:` says, another
+/// record's grant as the list of that record's it names, each entity's
+/// policy read by `entity` (chunk F6).
+pub fn reaching<'a>(
+    grants: &[Grant],
+    entity: impl Fn(&str) -> Option<&'a EntityPolicy>,
+) -> Vec<Grant> {
+    let mut out: Vec<Grant> = Vec::new();
+    let mut push = |grant: &Grant| {
+        if !out.contains(grant) {
+            out.push(grant.clone());
+        }
+    };
+    for grant in grants {
+        match grant.unconditional() {
+            Grant::Through {
+                entity: far,
+                effect,
+                ..
+            } => {
+                for theirs in entity(far).map_or(&[][..], |p| p.grants(*effect)) {
+                    let theirs = theirs.unconditional();
+                    if theirs.through().is_none() {
+                        push(theirs);
+                    }
+                }
+            }
+            grant => push(grant),
+        }
+    }
+    out
+}
+
+/// How another record's grant reaches a record (chunk F6).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Hop {
+    /// The record's own reference to the other: `list_id`.
+    Reference(String),
+    /// The records of a link entity that refer to this record through
+    /// `this` and to the other through `far`, its one reference to it:
+    /// `ListEntry.item_id`.
+    Link {
+        entity: String,
+        this: String,
+        far: String,
+    },
+}
+
+impl Grant {
+    /// The grant without its condition: who it lets in while its `when:`
+    /// holds.
+    pub fn unconditional(&self) -> &Grant {
+        match self {
+            Grant::When { grant, .. } => grant.unconditional(),
+            other => other,
+        }
+    }
+
+    /// The other record's grant it names, whether or not it holds only
+    /// while a condition does: its entity, effect and hop.
+    pub fn through(&self) -> Option<(&str, Effect, &Hop)> {
+        match self.unconditional() {
+            Grant::Through {
+                entity,
+                effect,
+                hop,
+            } => Some((entity, *effect, hop)),
+            _ => None,
+        }
+    }
+
+    /// Whether it depends on more than the caller and the record's own
+    /// references to them: a condition, or another record's grant.
+    pub fn record_dependent(&self) -> bool {
+        matches!(self, Grant::When { .. } | Grant::Through { .. })
+    }
 }
 
 /// One effect's list, as written and resolved.
@@ -147,6 +251,10 @@ pub struct EntityPolicy {
     /// `scope:` and `member:` (area 9: handing a record to someone else is
     /// a named action).
     pub fixed: Vec<String>,
+    /// Of `fixed`, those only a grant's `when:` tests or another record's
+    /// grant goes through (chunk F6): they decide who may reach the record
+    /// rather than naming the caller.
+    pub decides: Vec<String>,
     /// The fields whose own `policy:` narrows these grants, in declared
     /// order.
     pub fields: Vec<FieldPolicy>,
@@ -177,6 +285,14 @@ impl EntityPolicy {
         self.lists
             .get(&effect)
             .map_or(&[], |list| list.grants.as_slice())
+    }
+
+    /// Every grant it holds, its records' lists' and its fields' own.
+    pub fn every_grant(&self) -> impl Iterator<Item = &Grant> {
+        self.lists
+            .values()
+            .chain(self.fields.iter().flat_map(|field| field.lists.values()))
+            .flat_map(|list| list.grants.iter())
     }
 
     /// The field called `name`'s own policy, when it has one.
@@ -488,6 +604,8 @@ impl RootPolicy {
 pub struct Access {
     pub root: RootPolicy,
     pub memberships: Vec<Membership>,
+    /// Each invitation entity's `invitation:` (chunk F3).
+    pub invitations: Vec<invitations::Invitation>,
     /// Each entity's policy, by entity name; an entity without `policy:`
     /// has one whose every list is empty.
     pub entities: BTreeMap<String, EntityPolicy>,
@@ -501,8 +619,38 @@ impl Access {
         self.entities.get(name)
     }
 
+    /// See [`reaching`].
+    pub fn reaching(&self, grants: &[Grant]) -> Vec<Grant> {
+        reaching(grants, |name| self.entity(name))
+    }
+
+    /// The records a new record of the link entity `link` joins to
+    /// another's grant (chunk F6): each entity whose grants go through
+    /// `link`, with `link`'s reference to it, once each. Creating a link
+    /// record needs the caller's `update` on the record it links.
+    pub fn links(&self, link: &str) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (name, policy) in &self.entities {
+            for grant in policy.every_grant() {
+                if let Some((_, _, Hop::Link { entity, this, .. })) = grant.through()
+                    && entity == link
+                    && !out.iter().any(|(e, f)| e == name && f == this)
+                {
+                    out.push((name.clone(), this.clone()));
+                }
+            }
+        }
+        out
+    }
+
     pub fn membership(&self, entity: &str) -> Option<&Membership> {
         self.memberships.iter().find(|m| m.entity == entity)
+    }
+
+    /// The `invitation:` of `entity`, when it declares one that reads
+    /// cleanly (chunk F3).
+    pub fn invitation(&self, entity: &str) -> Option<&invitations::Invitation> {
+        self.invitations.iter().find(|i| i.entity == entity)
     }
 
     /// When a reference from a record of `from` to one of `to` stays
@@ -538,6 +686,11 @@ pub struct PolicyRead {
     /// its word, `tenant`, and each field's own policy by the field's name
     /// after `field `.
     pub places: Vec<(String, Span)>,
+    /// Each entry that depends on more than who the caller is, a `when:`
+    /// or another record's grant (chunk F6), resolved, with its list's
+    /// effect and where it is written: what is checked against other
+    /// entities' policies, which reading this one never reads.
+    pub dependent: Vec<(Effect, Grant, Span)>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -935,11 +1088,26 @@ enum Written {
     Field(String),
     /// `Access.public`.
     Access(String),
-    /// `CompanyRole.editor`, or `TeamRole.lead(from_team_id)`.
+    /// `CompanyRole.editor`, or `TeamRole.lead(from_team_id)`; also
+    /// `ShoppingList.read(list_id)`, another record's grant through a
+    /// reference, when `roles` names an entity.
     Role {
         roles: String,
         role: String,
         via: Option<String>,
+    },
+    /// `ShoppingList.read(ListEntry.item_id)`: another record's grant
+    /// through a link entity's reference to this record (chunk F6).
+    Linked {
+        entity: String,
+        effect: String,
+        link: String,
+        field: String,
+    },
+    /// `<entry>(when: <condition>)` (chunk F6).
+    When {
+        entry: Box<Written>,
+        condition: Expr,
     },
     /// Anything else.
     Other,
@@ -958,28 +1126,93 @@ fn written_who(expr: &Expr) -> Written {
             None => Written::Other,
         },
         Expr::CallExpr(call) => {
-            let Some((roles, role)) = call.expr().as_ref().and_then(pair) else {
+            let Some(callee) = call.expr() else {
                 return Written::Other;
             };
-            let args: Vec<Expr> = call
+            let args: Vec<ast::Arg> = call
                 .arg_list()
                 .into_iter()
                 .flat_map(|list| list.args())
-                .filter_map(|arg| arg.expr())
                 .collect();
-            match args.as_slice() {
-                [Expr::NameRef(name)] => match tree::name_ref_text(name) {
-                    Some(via) => Written::Role {
-                        roles,
-                        role,
-                        via: Some(via),
+            let (named, positional): (Vec<ast::Arg>, Vec<ast::Arg>) =
+                args.into_iter().partition(|arg| arg.name().is_some());
+            // `<entry>(when: <condition>)`: the entry is the call without
+            // its `when:`.
+            if let [when] = named.as_slice() {
+                let is_when =
+                    when.name().as_ref().and_then(tree::name_text).as_deref() == Some("when");
+                let Some(condition) = when.expr().filter(|_| is_when) else {
+                    return Written::Other;
+                };
+                let entry = match positional.as_slice() {
+                    [] => written_who(&callee),
+                    [arg] => called(&callee, arg.expr()),
+                    _ => Written::Other,
+                };
+                return match entry {
+                    Written::Other | Written::When { .. } => Written::Other,
+                    entry => Written::When {
+                        entry: Box::new(entry),
+                        condition,
                     },
-                    None => Written::Other,
-                },
+                };
+            }
+            match (named.as_slice(), positional.as_slice()) {
+                ([], [arg]) => called(&callee, arg.expr()),
                 _ => Written::Other,
             }
         }
         _ => Written::Other,
+    }
+}
+
+/// `<callee>(<arg>)`, one argument and no `when:`: a role through a
+/// reference, `TeamRole.lead(from_team_id)`, or another record's grant,
+/// `ShoppingList.read(list_id)` or `ShoppingList.read(ListEntry.item_id)`.
+fn called(callee: &Expr, arg: Option<Expr>) -> Written {
+    let Some((roles, role)) = pair(callee) else {
+        return Written::Other;
+    };
+    match arg {
+        Some(Expr::NameRef(name)) => match tree::name_ref_text(&name) {
+            Some(via) => Written::Role {
+                roles,
+                role,
+                via: Some(via),
+            },
+            None => Written::Other,
+        },
+        Some(arg @ Expr::FieldExpr(_)) => match pair(&arg) {
+            Some((link, field)) => Written::Linked {
+                entity: roles,
+                effect: role,
+                link,
+                field,
+            },
+            None => Written::Other,
+        },
+        _ => Written::Other,
+    }
+}
+
+/// An entry as it is written, its spaces as one: how an entry with a
+/// `when:` is keyed and shown, `Access.authenticated(when: sharing ==
+/// Sharing.household)`. Any other entry is keyed with no spaces at all, as
+/// it always was.
+fn entry_text(expr: &Expr) -> String {
+    if matches!(written_who(expr), Written::When { .. }) {
+        expr.syntax()
+            .text()
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace("( ", "(")
+            .replace(",)", ")")
+            .replace(", )", ")")
+            .replace(" )", ")")
+    } else {
+        tree::written(expr.syntax())
     }
 }
 
@@ -1278,7 +1511,7 @@ pub fn root_read(db: &dyn Db, project: Project) -> Arc<RootRead> {
             let mut who = Vec::new();
             let mut written_who: Vec<String> = Vec::new();
             for expr in items {
-                let text = tree::written(expr.syntax());
+                let text = entry_text(&expr);
                 let at = node_span(&path, expr.syntax());
                 if written_who.contains(&text) {
                     out.problems.push(subject_duplicate(at, &text));
@@ -1329,6 +1562,33 @@ pub fn root_read(db: &dyn Db, project: Project) -> Arc<RootRead> {
                             role: role.clone(),
                         }
                     }),
+                    // A condition on a record, or another record's grant,
+                    // decides per record, which a line doesn't (chunk F6).
+                    Written::When { .. } => Err(binding(
+                        at.clone(),
+                        format!("`{text}` can't stand under `actions:`"),
+                        "a condition on a record",
+                        "An `actions:` line lets its callers run the action whichever records it reaches, so it holds no `when:`; a condition on a record belongs in that entity's `policy:`.",
+                        "Remove `(when: ...)`, or move the entry to the entity's `policy:`",
+                    )),
+                    Written::Linked { .. } => Err(binding(
+                        at.clone(),
+                        format!("`{text}` can't stand under `actions:`"),
+                        "another record's grant",
+                        "An `actions:` line lets its callers run the action whichever records it reaches, so it names no other record's grant; that belongs in the entity's `policy:`.",
+                        "Move the entry to the `policy:` of the entity whose records it lets people reach",
+                    )),
+                    Written::Role {
+                        roles,
+                        via: Some(_),
+                        ..
+                    } if entities.get(&roles).is_some() => Err(binding(
+                        at.clone(),
+                        format!("`{text}` can't stand under `actions:`"),
+                        "another record's grant",
+                        "An `actions:` line lets its callers run the action whichever records it reaches, so it names no other record's grant; that belongs in the entity's `policy:`.",
+                        "Move the entry to the `policy:` of the entity whose records it lets people reach",
+                    )),
                     Written::Field(field) => Err(binding(
                         at.clone(),
                         format!("`{field}` doesn't say whose field it is"),
@@ -1659,11 +1919,13 @@ pub fn policy_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> O
         tenancy: None,
         shared: false,
         fixed: Vec::new(),
+        decides: Vec::new(),
         fields: Vec::new(),
         scopes: BTreeMap::new(),
     };
     let mut tenant_written: Option<(Expr, Span)> = None;
     let mut places: Vec<(String, Span)> = Vec::new();
+    let mut dependent: Vec<(Effect, Grant, Span)> = Vec::new();
     if let Some(section) = found.first() {
         let mut seen: BTreeMap<String, Span> = BTreeMap::new();
         for item in section.block().iter().flat_map(|list| list.member_items()) {
@@ -1734,15 +1996,28 @@ pub fn policy_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> O
             };
             let mut list = GrantList::default();
             for expr in items {
-                let text = tree::written(expr.syntax());
+                let text = entry_text(&expr);
                 let at = node_span(&path, expr.syntax());
                 if list.written.contains(&text) {
                     problems.push(subject_duplicate(at, &text));
                     continue;
                 }
                 list.written.push(text.clone());
-                match resolve_who(db, project, &lookup, entity, memberships, &expr, &text, &at) {
+                match resolve_who(
+                    db,
+                    project,
+                    &lookup,
+                    entity,
+                    memberships,
+                    &expr,
+                    &text,
+                    &at,
+                    effect,
+                ) {
                     Ok(grant) => {
+                        if grant.record_dependent() {
+                            dependent.push((effect, grant.clone(), at.clone()));
+                        }
                         if !list.grants.contains(&grant) {
                             list.grants.push(grant);
                         }
@@ -1887,16 +2162,32 @@ pub fn policy_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> O
             &field,
             &member,
             &mut problems,
+            &mut dependent,
         ) {
             policy.fields.push(read);
         }
     }
     // The fields only a listed action changes.
     let mut fixed: Vec<String> = Vec::new();
+    // Of them, those a `when:` tests or another record's grant goes
+    // through, which decide who may reach the record (chunk F6).
+    let mut decides: Vec<String> = Vec::new();
     let field_lists = policy.fields.iter().flat_map(|field| field.lists.values());
     for list in policy.lists.values().chain(field_lists) {
         for grant in &list.grants {
-            let field = match grant {
+            let mut tested = std::collections::BTreeSet::new();
+            if let Grant::When { condition, .. } = grant {
+                condition.fields(&mut tested);
+            }
+            if let Some((_, _, Hop::Reference(via))) = grant.through() {
+                tested.insert(via.clone());
+            }
+            for field in tested {
+                if !decides.contains(&field) {
+                    decides.push(field);
+                }
+            }
+            let field = match grant.unconditional() {
                 Grant::Caller { field, .. } => Some(field),
                 Grant::Role { via: Some(via), .. } => Some(via),
                 _ => None,
@@ -1909,6 +2200,8 @@ pub fn policy_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> O
             }
         }
     }
+    decides.retain(|field| field != "id" && !fixed.contains(field));
+    fixed.extend(decides.iter().cloned());
     if let Some(tenancy) = &policy.tenancy
         && tenancy.via != "id"
         && !fixed.contains(&tenancy.via)
@@ -1923,11 +2216,14 @@ pub fn policy_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> O
         }
     }
     fixed.sort_by_key(|name| entity.fields.iter().position(|f| f.name == *name));
+    decides.sort_by_key(|name| entity.fields.iter().position(|f| f.name == *name));
     policy.fixed = fixed;
+    policy.decides = decides;
     Some(PolicyRead {
         model: Arc::new(policy),
         path,
         places,
+        dependent,
         problems,
     })
 }
@@ -2101,7 +2397,8 @@ fn effect_unknown(path: &str, node: &jadpo_syntax::SyntaxNode, word: &str) -> Di
     }
 }
 
-/// One entry of an entity's grant list, resolved against the entity.
+/// One entry of an entity's grant list for `effect`, resolved against the
+/// entity.
 #[allow(clippy::too_many_arguments, clippy::result_large_err)]
 fn resolve_who(
     db: &dyn Db,
@@ -2112,8 +2409,106 @@ fn resolve_who(
     expr: &Expr,
     text: &str,
     at: &Span,
+    effect: Effect,
 ) -> Result<Grant, Diagnostic> {
-    match written_who(expr) {
+    resolve_written(
+        db,
+        project,
+        lookup,
+        entity,
+        memberships,
+        written_who(expr),
+        text,
+        at,
+        effect,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::result_large_err)]
+fn resolve_written(
+    db: &dyn Db,
+    project: Project,
+    lookup: &Lookup<'_>,
+    entity: &EntityModel,
+    memberships: &[Membership],
+    written: Written,
+    text: &str,
+    at: &Span,
+    effect: Effect,
+) -> Result<Grant, Diagnostic> {
+    match written {
+        Written::When { entry, condition } => {
+            let grant = resolve_written(
+                db,
+                project,
+                lookup,
+                entity,
+                memberships,
+                *entry,
+                text,
+                at,
+                effect,
+            )?;
+            let mut problems = Vec::new();
+            let found = crate::data::lifecycle::grant_condition(
+                lookup,
+                &at.path,
+                entity,
+                &condition,
+                &mut problems,
+            );
+            if !problems.is_empty() {
+                return Err(problems.remove(0));
+            }
+            let Some(condition_model) = found else {
+                return Err(binding(
+                    at.clone(),
+                    format!("`{text}` isn't someone a grant can name"),
+                    "not a condition on the record",
+                    "A grant's `when:` is a condition on the record's own fields, as a lifecycle's `visible:` is.",
+                    "Write `when: <field> == <value>`",
+                ));
+            };
+            let test = condition
+                .syntax()
+                .text()
+                .to_string()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            Ok(Grant::When {
+                grant: Box::new(grant),
+                condition: condition_model,
+                written: text.to_string(),
+                test,
+            })
+        }
+        Written::Linked {
+            entity: far,
+            effect: word,
+            link,
+            field,
+        } => resolve_link(
+            db, project, lookup, entity, &far, &word, &link, &field, text, at, effect,
+        ),
+        Written::Role { roles, role, via }
+            if crate::data::Entities::new(db, project)
+                .get(&roles)
+                .is_some() =>
+        {
+            let Some(via) = via else {
+                return Err(binding(
+                    at.clone(),
+                    format!("`{text}` doesn't say which `{roles}`"),
+                    "names no record",
+                    &format!(
+                        "An entry naming `{roles}`'s grant lets in whoever may {role} the `{roles}` this record reaches, so it names how: a reference this record holds, `{roles}.{role}(<reference>)`, or a link entity's reference to it, `{roles}.{role}(<Link>.<reference>)`."
+                    ),
+                    &format!("Write `{roles}.{role}(<reference to {roles}>)`"),
+                ));
+            };
+            resolve_hop(db, project, lookup, entity, &roles, &role, &via, text, at)
+        }
         Written::Field(field) => {
             if let Some(kind) = caller_kind(db, project, entity, &field) {
                 return Ok(Grant::Caller { field, kind });
@@ -2240,6 +2635,286 @@ fn resolve_who(
     }
 }
 
+/// The domain the entity called `name` belongs to, when it belongs to one.
+fn domain_of(lookup: &Lookup<'_>, name: &str) -> Option<String> {
+    lookup
+        .declared(name)
+        .iter()
+        .find(|s| s.kind == ItemKind::Entity)
+        .and_then(|s| match &s.ownership {
+            Ownership::Domain(domain) => Some(domain.clone()),
+            _ => None,
+        })
+}
+
+/// The effect another record's grant names (chunk F6): `read`, `update`
+/// or `delete`, never `create`, since the far record already exists.
+#[allow(clippy::result_large_err)]
+fn far_effect(far: &str, word: &str, text: &str, at: &Span) -> Result<Effect, Diagnostic> {
+    match Effect::from_word(word) {
+        Some(Effect::Create) => Err(binding(
+            at.clone(),
+            format!("`{text}` names `{far}`'s `create:`"),
+            "a record that already exists",
+            &format!(
+                "An entry naming another record's grant lets in whoever may read, update or delete that `{far}`, which already exists, so it names `{far}.read`, `{far}.update` or `{far}.delete`."
+            ),
+            &format!("Name `{far}.read`, `{far}.update` or `{far}.delete`"),
+        )),
+        Some(effect) => Ok(effect),
+        None => {
+            let near = nearest(word, ["read", "update", "delete"]);
+            Err(binding(
+                at.clone(),
+                format!("`{word}` isn't one of `{far}`'s grants"),
+                "not `read`, `update` or `delete`",
+                &format!(
+                    "An entry naming another record's grant lets in whoever may do one thing to that `{far}`: `{far}.read`, `{far}.update` or `{far}.delete`."
+                ),
+                &match near {
+                    Some(near) => format!("Write `{far}.{near}`"),
+                    None => format!("Name `{far}.read`, `{far}.update` or `{far}.delete`"),
+                },
+            ))
+        }
+    }
+}
+
+/// Whether the record of `far` (and of `link`, when the hop goes through
+/// one) may be reached from `entity`'s grants: kept in the same store,
+/// not in Redis, and in the same domain (chunk F6).
+#[allow(clippy::result_large_err)]
+fn reachable(
+    lookup: &Lookup<'_>,
+    entity: &EntityModel,
+    other: &EntityModel,
+    text: &str,
+    at: &Span,
+) -> Result<(), Diagnostic> {
+    let (theirs, ours) = (
+        domain_of(lookup, &other.name),
+        domain_of(lookup, &entity.name),
+    );
+    if theirs != ours {
+        return Err(binding(
+            at.clone(),
+            format!("`{text}` goes into another domain"),
+            &format!("`{}` belongs to another domain", other.name),
+            &format!(
+                "An entry naming another record's grant is checked in the same statement as `{}`'s own, so it reaches only records of `{}`'s domain; another domain's records are reached through its actions.",
+                entity.name, entity.name
+            ),
+            &format!("Name a record of `{}`'s own domain", entity.name),
+        ));
+    }
+    if other.redis || other.store != entity.store {
+        let (label, why) = if other.redis {
+            (
+                "kept in Redis",
+                format!(
+                    "`{}` is kept in Redis, which a statement can't read",
+                    other.name
+                ),
+            )
+        } else {
+            (
+                "kept in another store",
+                format!(
+                    "`{}` is kept in another store, which a statement on `{}`'s can't read",
+                    other.name, entity.name
+                ),
+            )
+        };
+        return Err(binding(
+            at.clone(),
+            format!("`{text}` goes into another store"),
+            label,
+            &format!(
+                "An entry naming another record's grant is checked in the same statement as `{}`'s own, and {why}.",
+                entity.name
+            ),
+            &format!(
+                "Keep `{}` beside `{}`, or name someone else",
+                other.name, entity.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// `ShoppingList.read(list_id)`: another record's grant through a reference
+/// `entity` holds (chunk F6).
+#[allow(clippy::too_many_arguments, clippy::result_large_err)]
+fn resolve_hop(
+    db: &dyn Db,
+    project: Project,
+    lookup: &Lookup<'_>,
+    entity: &EntityModel,
+    far: &str,
+    word: &str,
+    via: &str,
+    text: &str,
+    at: &Span,
+) -> Result<Grant, Diagnostic> {
+    let effect = far_effect(far, word, text, at)?;
+    let refers = entity
+        .fields
+        .iter()
+        .any(|f| f.name == via && f.reference.as_ref().is_some_and(|r| r.target == far));
+    if !refers {
+        let refs = references_to(entity, far);
+        return Err(binding(
+            at.clone(),
+            format!("`{via}` isn't a reference to `{far}`"),
+            &format!("not one of `{}`'s references to `{far}`", entity.name),
+            &format!(
+                "`{text}` lets in whoever may {word} the `{far}` this record reaches, so it names `{}`'s reference to `{far}`, or a link entity's reference to `{}`: `{far}.{word}(<Link>.<reference>)`.",
+                entity.name, entity.name
+            ),
+            &match refs.first() {
+                Some(one) => format!("Write `{far}.{word}({one})`"),
+                None => format!("Name a field of `{}` typed `{far}.id`", entity.name),
+            },
+        ));
+    }
+    let entities = crate::data::Entities::new(db, project);
+    if let Some(other) = entities.get(far) {
+        reachable(lookup, entity, other, text, at)?;
+    }
+    Ok(Grant::Through {
+        entity: far.to_string(),
+        effect,
+        hop: Hop::Reference(via.to_string()),
+    })
+}
+
+/// `ShoppingList.read(ListEntry.item_id)`: another record's grant through
+/// the records of a link entity that refer to `entity` (chunk F6).
+#[allow(clippy::too_many_arguments, clippy::result_large_err)]
+fn resolve_link(
+    db: &dyn Db,
+    project: Project,
+    lookup: &Lookup<'_>,
+    entity: &EntityModel,
+    far: &str,
+    word: &str,
+    link: &str,
+    field: &str,
+    text: &str,
+    at: &Span,
+    list: Effect,
+) -> Result<Grant, Diagnostic> {
+    let entities = crate::data::Entities::new(db, project);
+    let Some(far_model) = entities.get(far) else {
+        return Err(binding(
+            at.clone(),
+            format!("`{text}` isn't someone a grant can name"),
+            "not a user field, a role or `Access`",
+            "A grant names a field of the record that points at the caller, a membership role (`<Role>.<value>`), `Access.authenticated`, `Access.public` or `Access.system`, or another record's grant, `<Entity>.read(<reference>)`.",
+            "Name one of these",
+        ));
+    };
+    let effect = far_effect(far, word, text, at)?;
+    let Some(link_model) = entities
+        .get(link)
+        .filter(|_| link != entity.name && link != far)
+    else {
+        return Err(binding(
+            at.clone(),
+            format!("`{link}.{field}` isn't a link to `{}`", entity.name),
+            "not a link entity's reference",
+            &format!(
+                "`{far}.{word}(<Link>.<reference>)` names an entity that joins a `{}` to a `{far}`, and its reference to `{}`.",
+                entity.name, entity.name
+            ),
+            &format!(
+                "Name a link entity's reference to `{}`, or `{}`'s own reference to `{far}`",
+                entity.name, entity.name
+            ),
+        ));
+    };
+    let refers = link_model.fields.iter().any(|f| {
+        f.name == field
+            && f.reference
+                .as_ref()
+                .is_some_and(|r| r.target == entity.name)
+    });
+    if !refers {
+        return Err(binding(
+            at.clone(),
+            format!("`{link}.{field}` isn't a reference to `{}`", entity.name),
+            &format!("not `{link}`'s reference to `{}`", entity.name),
+            &format!(
+                "`{text}` lets in whoever may {word} a `{far}` that a `{link}` joins to this `{}`, so it names `{link}`'s reference to `{}`.",
+                entity.name, entity.name
+            ),
+            &match references_to(link_model, &entity.name).first() {
+                Some(one) => format!("Write `{far}.{word}({link}.{one})`"),
+                None => format!("Name a field of `{link}` typed `{}.id`", entity.name),
+            },
+        ));
+    }
+    if list == Effect::Create {
+        return Err(binding(
+            at.clone(),
+            format!("`{text}` can't decide who creates a `{}`", entity.name),
+            "no link refers to a new record",
+            &format!(
+                "A new `{}` has no `{link}` referring to it yet, so no `{far}` is joined to it and the entry could let nobody in.",
+                entity.name
+            ),
+            &format!(
+                "Name who may create a `{}` some other way, such as a user field",
+                entity.name
+            ),
+        ));
+    }
+    let ours = references_to(link_model, &entity.name);
+    let theirs = references_to(link_model, far);
+    if ours.len() > 1 || theirs.len() > 1 {
+        let (target, refs) = if theirs.len() > 1 {
+            (far, &theirs)
+        } else {
+            (entity.name.as_str(), &ours)
+        };
+        return Err(Diagnostic::new(
+            &rule::POLICY_SCOPE_AMBIGUOUS,
+            format!("`{link}` refers to `{target}` more than once"),
+        )
+        .at(at.clone(), "through which reference?")
+        .reason(format!(
+            "A link entity joins one `{}` to one `{far}`, and `{link}` has {} references to `{target}` ({}), so which records it joins is unclear.",
+            entity.name,
+            refs.len(),
+            crate::and_list(&refs.iter().map(|r| format!("`{r}`")).collect::<Vec<_>>())
+        ))
+        .next(format!("Give `{link}` one reference to `{target}`, or name `{far}`'s grant another way")));
+    }
+    let Some(far_ref) = theirs.first().cloned() else {
+        return Err(Diagnostic::new(
+            &rule::POLICY_SCOPE_MISSING,
+            format!("`{link}` has no reference to `{far}`"),
+        )
+        .at(at.clone(), format!("joins no `{far}`"))
+        .reason(format!(
+            "`{text}` lets in whoever may {word} a `{far}` that a `{link}` joins to this `{}`, so `{link}` needs a field typed `{far}.id`.",
+            entity.name
+        ))
+        .next(format!("Add a reference to `{far}` to `{link}`, or name someone else")));
+    };
+    reachable(lookup, entity, link_model, text, at)?;
+    reachable(lookup, entity, far_model, text, at)?;
+    Ok(Grant::Through {
+        entity: far.to_string(),
+        effect,
+        hop: Hop::Link {
+            entity: link.to_string(),
+            this: field.to_string(),
+            far: far_ref,
+        },
+    })
+}
+
 /// Each field of `decl` with a `policy:` in its block, with that member.
 fn field_policies(decl: &ast::EntityDecl, entity: &EntityModel) -> Vec<(String, ast::Member)> {
     let mut out = Vec::new();
@@ -2274,6 +2949,12 @@ pub fn admits(entity: &[Grant], grant: &Grant) -> bool {
                 grant,
                 Grant::Caller { .. } | Grant::Role { .. } | Grant::Signed
             ))
+        // A grant that holds only while a condition does lets in no more
+        // than the grant itself (chunk F6).
+        || match grant {
+            Grant::When { grant, .. } => admits(entity, grant),
+            _ => false,
+        }
 }
 
 /// A grant as a list writes it: `owner_id`, `CompanyRole.editor`,
@@ -2290,6 +2971,19 @@ pub fn written_grant(memberships: &[Membership], grant: &Grant) -> String {
         Grant::Signed => format!("{}.{}", AccessWord::NAME, AccessWord::Authenticated.name()),
         Grant::Public => format!("{}.{}", AccessWord::NAME, AccessWord::Public.name()),
         Grant::System => format!("{}.{}", AccessWord::NAME, AccessWord::System.name()),
+        Grant::When { written, .. } => written.clone(),
+        Grant::Through {
+            entity,
+            effect,
+            hop,
+        } => match hop {
+            Hop::Reference(via) => format!("{entity}.{}({via})", effect.word()),
+            Hop::Link {
+                entity: link, this, ..
+            } => {
+                format!("{entity}.{}({link}.{this})", effect.word())
+            }
+        },
     }
 }
 
@@ -2307,6 +3001,7 @@ fn field_policy(
     field: &str,
     member: &ast::Member,
     problems: &mut Vec<Diagnostic>,
+    dependent: &mut Vec<(Effect, Grant, Span)>,
 ) -> Option<FieldPolicy> {
     let mut out = FieldPolicy {
         field: field.to_string(),
@@ -2393,18 +3088,31 @@ fn field_policy(
         let record = policy.grants(effect);
         let mut list = GrantList::default();
         for expr in items {
-            let text = tree::written(expr.syntax());
+            let text = entry_text(&expr);
             let at = node_span(path, expr.syntax());
             if list.written.contains(&text) {
                 problems.push(subject_duplicate(at, &text));
                 continue;
             }
             list.written.push(text.clone());
-            match resolve_who(db, project, lookup, entity, memberships, &expr, &text, &at) {
+            match resolve_who(
+                db,
+                project,
+                lookup,
+                entity,
+                memberships,
+                &expr,
+                &text,
+                &at,
+                effect,
+            ) {
                 Ok(grant) if !admits(record, &grant) => {
                     problems.push(widens(entity, field, effect, &text, at, policy));
                 }
                 Ok(grant) => {
+                    if grant.record_dependent() {
+                        dependent.push((effect, grant.clone(), at.clone()));
+                    }
                     if !list.grants.contains(&grant) {
                         list.grants.push(grant);
                     }
@@ -2493,6 +3201,7 @@ pub fn access(db: &dyn Db, project: Project) -> Arc<Access> {
     Arc::new(Access {
         root: root_read(db, project).model.clone(),
         memberships: (**memberships(db, project)).clone(),
+        invitations: (**invitations::invitations(db, project)).clone(),
         entities,
         narrows: crate::identity::identity(db, project).narrows(),
     })
@@ -2569,6 +3278,21 @@ impl<'db> Policies<'db> {
         self.memberships().iter().find(|m| m.entity == entity)
     }
 
+    /// Who `grants` could ever let in, for what a statement may reach:
+    /// each grant whatever its `when:` says, and in place of another
+    /// record's grant, the list of that record's it names, which holds no
+    /// such grant itself (chunk F6). What decides whether background work
+    /// or a route anyone may call can ever pass.
+    pub fn reaching(&self, grants: &[Grant]) -> Vec<Grant> {
+        reaching(grants, |name| self.entity(name))
+    }
+
+    /// The records a new record of `link` joins to another's grant: see
+    /// [`Access::links`], read by name ([`linked_records`]).
+    pub fn links(&self, link: &str) -> Vec<(String, String)> {
+        linked_records(self.db, self.project, Name::new(self.db, link.to_string())).clone()
+    }
+
     /// See [`Access::kept_in_tenant`].
     pub fn kept_in_tenant(&self, from: &str, to: &str) -> Option<(&'db Tenancy, &'db Tenancy)> {
         let from = self.entity(from)?.tenancy.as_ref()?;
@@ -2583,12 +3307,108 @@ pub fn listed(db: &dyn Db, project: Project, name: &str) -> bool {
     root_policy(db, project).action(name).is_some()
 }
 
-/// The fields of `entity` only a listed action changes.
+/// The fields of `entity` only a listed action changes: its own policy's,
+/// and its references another entity's grants go through when it is their
+/// link entity (chunk F6).
 pub fn fixed_fields(db: &dyn Db, project: Project, entity: &str) -> Vec<String> {
-    entity_policy(db, project, Name::new(db, entity.to_string()))
+    let mut out = entity_policy(db, project, Name::new(db, entity.to_string()))
         .as_ref()
         .map(|model| model.fixed.clone())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    for field in linking_fields(db, project, Name::new(db, entity.to_string())) {
+        if !out.contains(field) {
+            out.push(field.clone());
+        }
+    }
+    out
+}
+
+/// Of [`fixed_fields`], those that decide who may reach a record rather
+/// than naming the caller (chunk F6).
+pub fn deciding_fields(db: &dyn Db, project: Project, entity: &str) -> Vec<String> {
+    let mut out = entity_policy(db, project, Name::new(db, entity.to_string()))
+        .as_ref()
+        .map(|model| model.decides.clone())
+        .unwrap_or_default();
+    for field in linking_fields(db, project, Name::new(db, entity.to_string())) {
+        if !out.contains(field) {
+            out.push(field.clone());
+        }
+    }
+    out
+}
+
+/// The references of the link entity `link` that another entity's grants
+/// go through (chunk F6): its reference to the record it links and to the
+/// record whose grant it passes on.
+#[salsa::tracked(returns(ref))]
+pub fn linking_fields<'db>(db: &'db dyn Db, project: Project, link: Name<'db>) -> Vec<String> {
+    let link = link.text(db);
+    let mut out: Vec<String> = Vec::new();
+    for policy in access(db, project).entities.values() {
+        for grant in policy.every_grant() {
+            if let Some((_, _, Hop::Link { entity, this, far })) = grant.through()
+                && entity == link
+            {
+                for field in [this, far] {
+                    if !out.contains(field) {
+                        out.push(field.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// [`Access::links`] for the link entity `link`, read by name: it reads
+/// every entity's policy, but a check asking it runs again only when its
+/// answer changes, not whenever any policy does (chunk F6).
+#[salsa::tracked(returns(ref))]
+pub fn linked_records<'db>(
+    db: &'db dyn Db,
+    project: Project,
+    link: Name<'db>,
+) -> Vec<(String, String)> {
+    access(db, project).links(link.text(db))
+}
+
+/// One `when:` entry of a policy (chunk F6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantCondition {
+    pub condition: crate::data::queries::Condition,
+    /// The condition as written: `sharing == Sharing.household`.
+    pub test: String,
+    /// Where the entry is written.
+    pub at: Span,
+}
+
+/// The `when:` entries of the entity called `name`'s policy, with the
+/// file the policy is read from: read apart from the rest of the policy,
+/// so what checks them runs again only when one of them changes (chunk
+/// F6).
+#[salsa::tracked(returns(ref))]
+pub fn grant_conditions<'db>(
+    db: &'db dyn Db,
+    project: Project,
+    name: Name<'db>,
+) -> Option<(String, Vec<GrantCondition>)> {
+    let read = policy_read(db, project, name).as_ref()?;
+    let conditions = read
+        .dependent
+        .iter()
+        .filter_map(|(_, grant, at)| match grant {
+            Grant::When {
+                condition, test, ..
+            } => Some(GrantCondition {
+                condition: condition.clone(),
+                test: test.clone(),
+                at: at.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+    Some((read.path.clone(), conditions))
 }
 
 /// Area 9's problems in one file: its entities' memberships and policies,
@@ -2611,10 +3431,19 @@ pub fn policy_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnos
         {
             out.extend(read.problems.iter().cloned());
         }
+        if let Some(read) = invitations::invitation_read(db, project, name)
+            && read
+                .problems
+                .iter()
+                .all(|p| p.primary.as_ref().is_none_or(|l| l.span.path == *path))
+        {
+            out.extend(read.problems.iter().cloned());
+        }
         if let Some(read) = policy_read(db, project, name)
             && read.path == *path
         {
             out.extend(read.problems.iter().cloned());
+            out.extend(hop_problems(db, project, name).iter().cloned());
         }
     }
     let root = root_read(db, project);
@@ -2636,8 +3465,73 @@ pub fn policy_clean(db: &dyn Db, project: Project) -> bool {
         membership_read(db, project, name)
             .as_ref()
             .is_none_or(|read| read.problems.is_empty())
+            && invitations::invitation_read(db, project, name)
+                .as_ref()
+                .is_none_or(|read| read.problems.is_empty())
             && policy_read(db, project, name)
                 .as_ref()
                 .is_none_or(|read| read.problems.is_empty())
+            && hop_problems(db, project, name).is_empty()
     })
+}
+
+/// What an entity's entries naming another record's grant break, read
+/// against that record's policy (chunk F6): a grant goes one hop, so the
+/// entity it names may hold no such entry itself (`policy.grant_chained`).
+/// Read apart from [`policy_read`], which never reads another entity's
+/// policy, so two entities naming each other's grants are each reported
+/// rather than read in a circle.
+#[salsa::tracked(returns(ref))]
+pub fn hop_problems<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let Some(read) = policy_read(db, project, name) else {
+        return out;
+    };
+    let entity = name.text(db);
+    let memberships = memberships(db, project);
+    for (_, grant, at) in &read.dependent {
+        let Some((far, effect, _)) = grant.through() else {
+            continue;
+        };
+        let Some(theirs) = entity_policy(db, project, Name::new(db, far.to_string())) else {
+            continue;
+        };
+        let Some(next) = theirs.every_grant().find(|g| g.through().is_some()) else {
+            continue;
+        };
+        let written = written_grant(memberships, grant);
+        if far == entity {
+            out.push(
+                Diagnostic::new(
+                    &rule::POLICY_GRANT_CHAINED,
+                    format!("`{written}` names `{entity}`'s own grants"),
+                )
+                .at(at.clone(), "a hop to the same entity")
+                .reason(format!(
+                    "An entry naming another record's grant goes one hop. Naming `{entity}`'s own grants follows the reference again from the record it reaches, and again from that one, so who may reach a `{entity}` would depend on records any number of steps away."
+                ))
+                .next(format!(
+                    "Name who may {} a `{entity}` directly, such as a user field or a role",
+                    effect.word()
+                )),
+            );
+            continue;
+        }
+        let next_written = written_grant(memberships, next);
+        out.push(
+            Diagnostic::new(
+                &rule::POLICY_GRANT_CHAINED,
+                format!("`{written}` goes through `{far}`, whose own grants go through another record"),
+            )
+            .at(at.clone(), "a second hop")
+            .reason(format!(
+                "An entry naming another record's grant goes one hop: whoever may {} the `{far}` `{entity}` reaches. `{far}`'s policy names `{next_written}`, a hop of its own, and following both would make who may reach a `{entity}` depend on records two steps away, which a reader of `{entity}`'s policy can't see.",
+                effect.word()
+            ))
+            .next(format!(
+                "Name the people `{far}`'s grant names directly in `{entity}`'s policy, or give `{entity}` its own reference to the record `{far}` goes through"
+            )),
+        );
+    }
+    out
 }

@@ -34,7 +34,7 @@ it.
 | Identity registry | What each renamed thing was born as | `database/identities.jadpo_record` | Yes | `jadpo fmt --layout`, `jadpo rename` and `jadpo domain …` | the compiler, `migrate`, `incident` |
 | Translation sources | For each locale and message, a hash of the default wording it was translated from, and each acceptance ([Translations as messages](10-configuration-and-time.md#translations-as-messages)) | `translations/sources.jadpo_record` in each translations folder | Yes | `jadpo translations update`, `import`, `accept` | `check`, `translations missing`, `approval` |
 | Package surface | An installed package's public surface, each entry pointing at its file ([External services](11-integrations.md)) | `packages/<name>/<version>/surface.jadpo_record` | Yes, with the package | `jadpo package check`; verified by `jadpo package add` and `update` | `check`, `package show`, reviewers, the registry |
-| Lock | Each installed package's version, digest and source: `registry`, `git` (repository, tag and commit), `path` or `link`; and the Jadpo release the project runs with, when it is pinned | `jadpo.lock` | Yes | `jadpo package add`, `update`, `remove`, `link`, `unlink`; `jadpo toolchain pin`, `unpin` | `check`, `build`, and every command, to choose the Jadpo that runs it |
+| Lock | Each installed package's version, digest and source: `registry`, `git` (repository, tag and commit), `path`, `app` (another Jadpo app's folder or address) or `link`; and the Jadpo release the project runs with, when it is pinned | `jadpo.lock` | Yes | `jadpo package add`, `update`, `remove`, `link`, `unlink`; `jadpo toolchain pin`, `unpin` | `check`, `build`, and every command, to choose the Jadpo that runs it |
 | Suggestions kept quiet and taught | The suggestions a team ignored, and the patterns it taught `jadpo suggest` ([Suggestions](14-tooling.md#suggestions)) | `ignored_suggestions.jadpo_record`, `taught_suggestions.jadpo_record` | Yes | `jadpo suggest ignore`, `jadpo suggest found` | `suggest` |
 | Acceptances | A person's decision to allow listed changes | `acceptances/` | Yes | drafted by `jadpo acceptance new`; the reason by a person | `check`, `approval` |
 | Manifest | The application graph: every node with its source place, edges, routes, schedules, hosts, policy, thresholds | `build/manifest.json` | No | `check` | every report, `approval`, `incident`, `inspect`, console, MCP |
@@ -208,14 +208,34 @@ from its lines: sorted, with the header in the newest format.
   package locked twice, are `record.edited` naming both lines, and are
   left for a person to settle.
 
-Checking that each line added since the base is one its command could
-write needs the base commit's build.
+**Each line added since the base is one its command could write.** A
+line written by hand reads like any other, so the base commit tells them
+apart. Only lines the base doesn't hold are judged:
+
+- **The identity registry**, against the base commit's build, as
+  `jadpo approval` builds the before side. A rename keeps what it renames
+  born as it was, so a new line's born name is something the base held by
+  that key, or something born since. A line naming a thing by a name the
+  base knew it by while it was born another (a second rename changes the
+  first one's line), giving something the base held another born name, or
+  naming nothing the base had or the project has now is `record.edited`.
+- **The lock.** A release never changes once it is installed, so a line
+  for a registry or git release the base locked, at the same version from
+  the same source, with another digest is `record.edited`: an installed
+  package's file changed and its new digest copied into the lock. A
+  package installed from a folder is installed again from what the folder
+  holds now, so its digest may move.
+
+Each names the line to remove or the files to restore. The translation
+sources and the suggestion records hold hashes and people's reasons, which
+no build can tell from a command's, so they are judged by their shape, as
+every ledger is in `jadpo lsp`.
 
 **`jadpo records update` brings every record up to date at once.** It
 writes each view from the source, rewrites each ledger, and moves a
 record under its old name. It is the command an error's `next:` line
-names for a ledger, because a ledger's own commands (`jadpo rename`, not
-built yet, `jadpo translations update`, `jadpo suggest ignore`) need
+names for a ledger, because a ledger's own commands (`jadpo rename`,
+`jadpo translations update`, `jadpo suggest ignore`) need
 arguments.
 
 **Old names are moved, not read forever.** `api/<api>.api` and
@@ -255,8 +275,10 @@ What some entries hold:
   tag's commit: `package AcmeCouriers.v1 version 1.4.0 git
   github.com/acme/acme-couriers tag v1.4.0 commit <40 hex> digest
   sha256:<64 hex>`. A `registry` source is
-  `version <v> registry @<publisher>/<name> digest <d>`, and a `path` source is
-  `version <v> path <folder> digest <d>`. A `link` is a live folder, so
+  `version <v> registry @<publisher>/<name> digest <d>`, a `path` source is
+  `version <v> path <folder> digest <d>`, and an `app` source is `version <v> app <folder or
+  address> digest <d>`, with `api <name>` before `digest` when `--api`
+  named one. A `link` is a live folder, so
   it has no version or digest: `package AcmePricing.v2 link
   ../acme-pricing`. Versions are written like `1.4.0`, with an optional
   pre-release. A commit is 40 or 64 lower-case hex digits. Lines sort by
@@ -839,6 +861,7 @@ file (below).
 | A column or table dropped, an entity removed, an entity moved to another store | `DataChange` | [Removing data](05-data.md#removing-data) |
 | Any widening of who can do what, however it arises | `PolicyChange` | [Policy](09-policy.md) |
 | A sign-in setting loosened past its limit | `PolicyChange` | [Magic links](08-identity.md#settings) |
+| A bot check that lets requests through while its provider is down | `PolicyChange` | [Bot protection](16-built-in-services.md#bot-protection) |
 | Any change to how a role must be signed in to, tighter or looser, or a role's line added or removed | `PolicyChange` | [Roles that need a way in](09-policy.md#roles-that-need-a-way-in) |
 | A git location added to, or widened in, `packages:`'s `own_sources:` | `PolicyChange` | [Installing safely](11-integrations.md#installing-safely) |
 | A domain created or renamed | `DomainChange` | [Domains](01-project-layout-and-modules.md#domains) |
@@ -884,6 +907,7 @@ Each change the compiler reports, and the subject it names:
 | `PolicyChange.field_copied` | `"desk.Macro.body -> desk.Reply.body"`, a guard's `"desk.Customer.blocked -> desk.CustomerBlocked"`, or a total's `"news.Cheer.story_id -> news.Story.cheers"` | An acceptance approves storing the first field in the second, which people may read who may not read the first, letting every caller learn whether a guard on the field raises the failure ([What else shows a field](09-policy.md#what-else-shows-a-field)), or a total showing the records its reference counts, or a field it tests or sums ([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)); a new `copy` line in the access record |
 | `PolicyChange.call_ungranted_declined` | `lending.borrow` | A new `decline policy.call_ungranted:`, on the declaration it sits above |
 | `PolicyChange.sign_in_loosened` | `magic_link.expires_after` | A setting past its limit and looser than before |
+| `PolicyChange.bot_check_loosened` | `bot_check.pass_when_unreachable` | `bot_check:` now lets requests through while its provider can't be reached, which `access.jadpo_record`'s `bot_check <connection>` entry says |
 | `PolicyChange.scopes_loosened` | `external_token`, `OAuthScope.notes_read`, `notes.Note.read` | `external_token:`'s `scopes:` removed, a declared scope reading another scope-token, or an effect naming a scope it didn't, or another ([Scopes](09-policy.md#scopes)) |
 | `PolicyChange.role_requirements_changed` | `desk.StaffRole.admin` | A role's `requires:` line changed, tighter or looser, or a role's line added or removed |
 | `PolicyChange.own_source_added` | `"github.com/acme/"` | An entry in `packages:`'s `own_sources:` that wasn't there, or one that now covers more; not one below an entry already there, which lets nothing new in |
@@ -891,6 +915,7 @@ Each change the compiler reports, and the subject it names:
 | `DomainChange.renamed` | `payments` | A folder under `domains/` that wasn't there, whose born name, read through the identity registry, is a domain's on the before side |
 | `NetworkChange.host_added` | `couriers` | A connection reaches a host it didn't, a new connection's included; one entry covers every new host of the connection |
 | `PackageChange.git_source` | `AcmeCouriers.v1` | A package locked from git that wasn't, or locked from another repository than it was, from a repository under none of `packages:`'s `own_sources:` |
+| `PackageChange.service_image` | `pdfs` | A connection's `service` line in `network.jadpo_record` is new, or names another image: a service Jadpo runs from an image the before side didn't, a new connection's included. A host granted to it is `NetworkChange.host_added` beside it |
 | `DataChange.column_dropped` | `Todo.legacy_flag` | A migration this change adds drops a retired column, by the field's born name, as `changes.jadpo` names it |
 | `DataChange.table_dropped` | `Todo` | A migration this change adds drops a retired table, by its entity's born name |
 | `DataChange.entity_removed` | `Todo` | A migration this change adds retires an entity's table, since the entity is gone |
@@ -957,7 +982,16 @@ connection couriers
 connection main
     for database
     host config.database_url
+
+connection pdfs
+    for Gotenberg.v9
+    service gotenberg/gotenberg:9.12.0-chromium@sha256:…
+    host fonts.googleapis.com
 ```
+
+A connection to a package Jadpo runs has a `service` line with its image
+and a `host` line for each host its `outbound:` grants the service; the
+service itself is no outside host.
 
 A field's own list that lets nobody in is written `read nobody`, so it
 reads apart from a field that follows its record's list. A field only the
@@ -1073,11 +1107,13 @@ events already show `.jadpo` frames
 - **The manifest is rebuilt, not shipped.** Builds are deterministic
   ([Tools](14-tooling.md)), so `jadpo incident` builds the event's
   commit, checks that the build id matches, and caches the result in
-  `build/incident/<commit>.json`. Nothing is archived. `jadpo` is to fetch
-  and run the exact compiler version the stamp names, as `rustup`
-  installs a pinned toolchain, so an old build can always be rebuilt;
-  until then a build another version made is rebuilt with this one, and
-  the command says its id can't be checked.
+  `build/incident/<commit>.json`. Nothing is archived. A build another
+  release made is rebuilt with that release, which `jadpo incident`
+  fetches and checks as the launcher fetches a pinned release
+  ([Fetching a release](14-tooling.md#fetching-a-release)), so an old
+  build can always be rebuilt. When that release can't be fetched, the
+  build is rebuilt with this one to follow its line, and the command says
+  its id can't be checked, and why.
 - **A monitoring product is given it.** `jadpo manifest send`, run as you
   deploy, gives the product your telemetry goes to the part of each
   build's manifest that decodes it, through [the manifest
@@ -1208,17 +1244,24 @@ $ jadpo incident
   now       domains/ordering/actions/line_price.jadpo:9
             changed in 2 commits since 8d113e6
             renamed from `price_line`
-  path      POST /orders → place_order → price_line
+  path      POST /orders  path 682 · pk_cd259c91f08f6bb1
+    route     domains/ordering/routes/orders.jadpo:8
+    action    place_order             domains/ordering/actions/place_order.jadpo:10
+      action    price_line              domains/ordering/actions/price_line.jadpo:4
+        stopped   :6  arithmetic
+      stopped   :11  action price_line
   request   req_0b1e5c
 
 → jadpo test new --from-event <file>  captures it, saved to a file, as a test
 ```
 
 "Now" comes from the registry and the current manifest: the declaration
-`price_line` was born as is `line_price` now. If the local compiler is a
-different version, the build id can't match. The frames and names are
-still exact, because they are in the event, and the output says that the
-id can't be checked.
+`price_line` was born as is `line_price` now. "Path" is the event's path
+number read against the rebuilt build's manifest. If another release of
+Jadpo made the build, that release is fetched and rebuilds it
+(`rebuilt with jadpo 0.5.2 and it matches`). If it can't be fetched, the
+frames and names are still exact, because they are in the event, and the
+output says that the id can't be checked, and why.
 
 ## What is built
 <!-- topic: records-and-manifest-built -->
@@ -1226,21 +1269,21 @@ id can't be checked.
 | Feature | Status |
 |---|---|
 | Manifest | Built: `jadpo check` writes `build/manifest.json` at `format` 2, with nodes for [project layout and modules](01-project-layout-and-modules.md), [values and types](02-values-and-types.md), [logic](03-logic.md) and [failures](04-failures.md) and their `calls`, `uses` and `raises` edges, policy's grants, field restrictions, tenancies and listed actions with `grants` and `scopes` edges, prompts, and the connections, packages, operations, hosts, lock lines, principals, sign-in, generated routes, settings, locale set, rate limits, schedules and subscribers of [Sign-in and identity](08-identity.md), [Configuration](10-configuration-and-time.md), [External services](11-integrations.md) and [Background work](12-jobs-and-events.md), and the build stamp, a `person` node for each [person entity](15-personal-data.md#the-person), listing the references its records belong through and the fields erasure keeps of their record, a `retention` node for each [retention](15-personal-data.md#retention), under its field or entity, with its period and `since:` field, and a `cache` node for each [record cache](05-data.md#a-record-cache), under its entity, with its store and `keep:` and a `uses` edge to its connection. The graph's diff classifies their changes as [Package upgrades](#package-upgrades) and the [acceptances](#acceptances) table say (`PackageChange`, `PolicyChange`). Each threshold is a `threshold` node with what it watches and its limits, and each disk store's floor one too ([What Jadpo generates from thresholds](16-built-in-services.md#what-jadpo-generates-from-thresholds)). Personal fields join as their part of the language is built. |
-| Views of it | Partly built: the library and failure catalogues are built, one OpenAPI document per API in `build/openapi/`, and the monitoring rules in `build/monitoring/`; the other reports come with their parts of the language. |
+| Views of it | Built: the library and failure catalogues, one OpenAPI document per API in `build/openapi/`, the monitoring rules in `build/monitoring/`, and the permissions, network, provider, personal-data, schema and query reports in `build/report/` ([The `build/` folder](14-tooling.md#the-build-folder)). |
 | Migrations | Built: `jadpo migrate new` writes each folder, and `jadpo check` fails while the entities and the latest snapshot disagree. Each folder is a `migration_snapshot` node in the manifest. |
 | Stable identity | Built: a key is the kind and the born name, a function or type declared in a domain carries its domain, and a test's key is the file it sits beside and its sentence. `jadpo check` reads the registry, and `jadpo rename`, the `jadpo domain` commands and promotion with `jadpo fmt --layout` write it ([Tools](14-tooling.md#jadpo-rename)); a domain's line carries the keys named after it. |
 | API record | Built: `jadpo api update` writes `api/<api>.jadpo_record` for each API with routes; `jadpo check` writes one that disagrees with the routes itself, and with `CI` set fails with `record.out_of_date`, naming what changed; a breaking change needs an [acceptance](#acceptances). |
-| `.jadpo_record` files | Partly built: `jadpo check` writing each view that is missing, out of date or under its old name, and the next migration that needs no decision, outside CI; every record in the record format, the API record without `version:`, the registry as `database/identities.jadpo_record`, the header check, `record.out_of_date`, `record.edited` and `record.format_newer`, a view Jadpo could have written judged out of date rather than edited, `jadpo records` and `jadpo records update`, the `.gitattributes` lines `jadpo new` writes, the record grammar in the VS Code extension, and `jadpo lsp` serving a record's errors, outline, folding and file links. Not built yet: checking that each ledger line added since the base is one its command could write. |
+| `.jadpo_record` files | Built: `jadpo check` writing each view that is missing, out of date or under its old name, and the next migration that needs no decision, outside CI; every record in the record format, the API record without `version:`, the registry as `database/identities.jadpo_record`, the header check, `record.out_of_date`, `record.edited` and `record.format_newer`, a view Jadpo could have written judged out of date rather than edited, `jadpo records` and `jadpo records update`, the `.gitattributes` lines `jadpo new` writes, the record grammar in the VS Code extension, `jadpo lsp` serving a record's errors, outline, folding and file links, and each ledger line added since the base checked to be one its command could write: a registry line against the base commit's build, a lock line against the release the base locked ([Checking a record](#checking-a-record)). |
 | Event records | Built: one view per domain with events, `domains/<domain>/events/events.jadpo_record`, written by `jadpo records update` and checked as the API record is; what [The event record](12-jobs-and-events.md#the-event-record) records, and its breaking changes need an [acceptance](#acceptances). |
 | Access and network records | Built: `access.jadpo_record` and `network.jadpo_record` at the root, written by `jadpo records update` and checked as the API record is ([Acceptances](#acceptances)). |
-| Acceptances | Partly built: `jadpo acceptance new <purpose>`, the before side read from git (`--before` on `jadpo check`), matching, the `///` reason and history, for `ApiChange` (the API and event records), `PolicyChange` (widenings, routes made public, security declines, sign-in settings past their limit), `PolicyChange.field_copied` (a field copy approved), `DomainChange.created` and `.renamed`, `NetworkChange.host_added`, `PackageChange.git_source`, an upgrade's `PackageChange`s ([Package upgrades](#package-upgrades)), `ThresholdChange` (each domain's `monitoring.jadpo` and `app.jadpo`'s disk floors read from git) and `DataChange` (read from the migrations a change adds, [Removing data](05-data.md#removing-data)). And `ErasureNotPossible`, which says how things stand rather than what changed, read from [where personal data goes](15-personal-data.md#where-personal-data-goes). The before side's records are read in today's names, so a domain renamed, split or merged keeps its events, grants and thresholds. Not built yet: `PackageChange.service_image`, which comes with services. |
+| Acceptances | Built: `jadpo acceptance new <purpose>`, the before side read from git (`--before` on `jadpo check`), matching, the `///` reason and history, for `ApiChange` (the API and event records), `PolicyChange` (widenings, routes made public, security declines, sign-in settings past their limit), `PolicyChange.field_copied` (a field copy approved), `DomainChange.created` and `.renamed`, `NetworkChange.host_added`, `PackageChange.git_source`, an upgrade's `PackageChange`s ([Package upgrades](#package-upgrades)), `ThresholdChange` (each domain's `monitoring.jadpo` and `app.jadpo`'s disk floors read from git) and `DataChange` (read from the migrations a change adds, [Removing data](05-data.md#removing-data)). And `ErasureNotPossible`, which says how things stand rather than what changed, read from [where personal data goes](15-personal-data.md#where-personal-data-goes). The before side's records are read in today's names, so a domain renamed, split or merged keeps its events, grants and thresholds. A service's image new or changed is `PackageChange.service_image`, read from `network.jadpo_record`'s `service` lines. |
 | Lock and package surfaces | Built. The lock is a ledger read and checked like the others, and `jadpo check` holds each installed package to its line and digest ([External services](11-integrations.md) gives the digest), and its `jadpo version` pin to the line `app.jadpo` names. `jadpo toolchain pin` and `unpin` write the pin, and the package commands and `jadpo records update` keep it. `jadpo package add`, `update`, `remove`, `link` and `unlink` write it, each line through the ledger's writer, sorted; `git` lines record the repository as written, the tag and the tag's commit, `path` lines a folder relative to the root, and a `link` line replaces the package's line while the replaced one waits in `.jadpo/links` (git-ignored, in the lock's own format) for `unlink`. Two versions of one package are locked side by side, each on its own line, and `update` names the version while two are held. A package surface is `record surface 1`, a view written by `jadpo package check` in a package's own repository, verified at install against its package's code, and read by `jadpo package show`; installed, a surface is held by its package's digest rather than regenerated, so `jadpo records` doesn't list it, and an own integration's is written to `build/providers/` ([External services](11-integrations.md)). `jadpo package update` prints the surface's changes, each entry the app uses marked `used by the app`, and this page's review under `Needs a person`, the same list `jadpo check` asks an acceptance for; a package installed from git needs `PackageChange.git_source`. |
 | Build stamp | Built for native and Workers deployables: `jadpo build` writes the build id (`b_` and twelve hex digits of a SHA-256 over the deployable's program digest, the compiler, the target and `jadpo.lock`), the commit, whether the tree was modified, the compiler, the deployable and the target into the binary or module as a constant, and every event it logs carries them ([A native deployable](14-tooling.md#a-native-deployable), [A Workers deployable](14-tooling.md#a-workers-deployable)). `jadpo check` writes the manifest's `source` (`commit`, left out when git doesn't track the project, and `modified`) and `deployables`, each deployable's target, build id and the disk stores that keep it on one server (`one_server`), which digests a declared deployable's declaration too, so two deployables of one app never share one ([Declared deployables](14-tooling.md#declared-deployables)); a project with errors has none. |
 | Approval | Built: `jadpo approval` builds the before side, keeps its manifest and writes [the report](17-debugging-and-review.md#reviewing-a-change) to `build/review/`. |
 | `jadpo inspect` | Built: the manifest from the graph `jadpo check` builds, or one node and its fields ([Tools](14-tooling.md#jadpo-inspect)). |
 | Package upgrade plans | Built: `jadpo package update <name> --plan`, with `--to <version>` for a chosen release, an older one included ([Package upgrades](#package-upgrades)). |
 | `jadpo package outdated` | Built: every installed package's newer releases and advisories, listed from the registry and git tags alone ([Which packages have a newer release](#which-packages-have-a-newer-release-jadpo-package-outdated)). |
-| `jadpo incident` | Partly built: the event's commit rebuilt from git, its build id checked and the result kept in `build/incident/<commit>.json`, and the line followed to where it is now by its key ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)). Not built yet: fetching the version of Jadpo a build names. |
+| `jadpo incident` | Built: the event's commit rebuilt from git, with the release of Jadpo its stamp names, fetched as a pinned release is when it isn't this one, its build id checked and the result kept in `build/incident/<commit>.json`, the line followed to where it is now by its key, and the event's path drawn against the build ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)). |
 
 ## Errors
 

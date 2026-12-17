@@ -107,11 +107,11 @@ const EXEMPT: &[(&str, &str)] = &[
     // Typed body parts later areas build.
     (
         "body operator in",
-        "a query's condition (area 6); area 3's operators don't include it",
+        "a query's condition (Reads and writes); Logic's operators don't include it",
     ),
     (
         "body operator matches",
-        "a query's condition (area 6); area 3's operators don't include it",
+        "a query's condition (Reads and writes); Logic's operators don't include it",
     ),
     (
         "body fallible unknown",
@@ -129,14 +129,17 @@ const EXEMPT: &[(&str, &str)] = &[
     ),
     (
         "setting AuthenticationMethod.external_token",
-        "provisioned external-provider authentication; teaching examples are updated in the phase 9 examples chunk (area 8)",
+        "provisioned external-provider authentication; teaching examples are updated in the phase 9 examples chunk (Sign-in and identity)",
     ),
     (
         "setting AuthenticationMethod.oauth_token",
-        "not built: acting as an OAuth provider, after the first build (area 8)",
+        "declared by `oauth_provider:`, never written; teaching examples are brought up to date in the phase's examples chunk (Sign-in and identity)",
     ),
     // Layout places later areas fill.
-    ("root file flags.jadpo", "not built: flags (area 16)"),
+    (
+        "root file flags.jadpo",
+        "not built: flags (Built-in services)",
+    ),
 ];
 
 fn root() -> PathBuf {
@@ -533,7 +536,14 @@ const BODY: &[&str] = &[
     "call files put",
     "call files read",
     "call provider operation",
+    // A document rendered to a PDF through its connection (area 16;
+    // chunk C6b).
+    "render a document to a PDF",
     "call package action",
+    // A grant ended from code, and a test's fake grants (area 11,
+    // "Disconnecting"; area 13, "OAuth grants"; chunk K12b).
+    "disconnect an OAuth grant",
+    "give a fixture's record a fake grant",
     "script a provider's fake",
     // A test's store of files told to fail, and its fixture files (area
     // 13, "Files").
@@ -714,6 +724,8 @@ fn rules(rules: &Rules, used: &mut BTreeSet<String>) {
         rate_to,
         dimensions,
         distance,
+        countries,
+        kinds,
         // Set only by the standard library, never written in a block.
         standard: _,
         double: _,
@@ -733,6 +745,8 @@ fn rules(rules: &Rules, used: &mut BTreeSet<String>) {
         ("to", rate_to.is_some()),
         ("dimensions", dimensions.is_some()),
         ("distance", distance.is_some()),
+        ("countries", countries.is_some()),
+        ("kinds", kinds.is_some()),
     ];
     for (rule, present) in set {
         if present {
@@ -907,7 +921,7 @@ fn body_features(
                         Callee::Construct(_) => "call construct",
                         Callee::Entity { .. } => "call entity operation",
                         Callee::Caller(_) => "call caller from a record",
-                        Callee::Session(_) => "call session",
+                        Callee::Session(_) | Callee::Webhooks { .. } => "call session",
                         Callee::Batch(op) => match op {
                             BatchOp::Each => {
                                 // `each`'s arguments: `from:`, `each:`,
@@ -932,6 +946,9 @@ fn body_features(
                             jadpo_std::files::FilesOp::Read => "call files read",
                         },
                         Callee::Provider { .. } => "call provider operation",
+                        Callee::GrantDisconnect { .. } => "disconnect an OAuth grant",
+                        Callee::FakeGrant { .. } => "give a fixture's record a fake grant",
+                        Callee::Pdf { .. } => "render a document to a PDF",
                         Callee::PackageAction { .. } => "call package action",
                         Callee::Fake { operation, .. }
                             if operation == jadpo_std::files::WHOLE_STORE =>
@@ -1255,7 +1272,10 @@ fn used_by(project_dir: &Path) -> BTreeSet<String> {
         }
     }
     // Each email template's syntax and typed body (area 16, chunk 7.3).
-    for path in jadpo_check::emails::template_paths(db, project) {
+    for path in jadpo_check::emails::template_paths(db, project)
+        .into_iter()
+        .chain(jadpo_check::documents::template_paths(db, project))
+    {
         let Some(text) = project
             .records(db)
             .iter()

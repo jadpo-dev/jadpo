@@ -72,6 +72,9 @@ pub enum Through {
     Prompt(String),
     /// A text sent for an embedding.
     Embedding,
+    /// A document's HTML sent to be made a PDF (area 16, "Documents";
+    /// chunk C6b).
+    Document,
     /// An email, by its type's name.
     Email(String),
     /// A webhook's reply, by the action that answers it.
@@ -92,6 +95,7 @@ impl Through {
             Through::File => "a file".to_string(),
             Through::Prompt(name) => format!("prompt {name}"),
             Through::Embedding => "an embedding".to_string(),
+            Through::Document => "a document's PDF".to_string(),
             Through::Email(name) => format!("email {name}"),
             Through::Reply(name) => format!("reply {name}"),
             Through::Published(name) => format!("published {name}"),
@@ -107,6 +111,7 @@ impl Through {
             Through::File => "file",
             Through::Prompt(_) => "prompt",
             Through::Embedding => "embedding",
+            Through::Document => "document",
             Through::Email(_) => "email",
             Through::Reply(_) => "reply",
             Through::Published(_) => "published",
@@ -516,6 +521,18 @@ impl Walk<'_> {
                     &declared,
                 );
             }
+            // A document's HTML, sent to be made a PDF (chunk C6b).
+            Callee::Pdf { connection } => {
+                self.sends(
+                    flow,
+                    &Exit {
+                        connection: connection.clone(),
+                        through: Through::Document,
+                    },
+                    &all,
+                    &[],
+                );
+            }
             Callee::Embed { .. } => {
                 if let Some(connection) = &crate::ai::settings(flow.db, flow.project).connection {
                     self.sends(
@@ -562,7 +579,8 @@ impl Walk<'_> {
         if flow.lookup.base(event.name()) != Some(FieldsBase::EmailMessage) {
             return;
         }
-        if let Some(connection) = &crate::emails::settings(flow.db, flow.project).connection {
+        // Bulk mail goes out through `bulk:`'s connection (chunk L2e).
+        if let Some(connection) = &crate::emails::connection_of(flow.db, flow.project, event) {
             let prov = self.with_pc(prov.clone());
             let name = event.name().rsplit('.').next().unwrap_or_default();
             self.sends(
@@ -591,6 +609,7 @@ impl Walk<'_> {
         // can't be asked to erase either.
         if crate::outgoing::webhooks(flow.db, flow.project)
             .of_event(event.as_str())
+            .next()
             .is_some()
         {
             connections.push(jadpo_std::outgoing::CONNECTION.to_string());

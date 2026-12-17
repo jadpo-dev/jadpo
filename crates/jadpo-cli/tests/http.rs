@@ -335,6 +335,28 @@ impl Dev {
         Dev::launch_with(root, None, Vec::new(), Vec::new(), true)
     }
 
+    /// As [`Dev::start_with_providers`], in `env`: a container engine
+    /// `DOCKER_HOST` names for the services it starts (chunk K11).
+    pub(super) fn start_in(root: &Path, env: Environment, fake: Vec<String>) -> Dev {
+        Dev::launch_in(root, None, fake, Vec::new(), false, env)
+    }
+
+    /// As [`Dev::start_in`], serving a database (chunk C6c).
+    pub(super) fn start_in_with_database(root: &Path, env: Environment) -> Dev {
+        Dev::start_in_with_database_faking(root, env, Vec::new())
+    }
+
+    /// The same, with `--fake` naming `fake`.
+    pub(super) fn start_in_with_database_faking(
+        root: &Path,
+        env: Environment,
+        fake: Vec<String>,
+    ) -> Dev {
+        let server = jadpo_test::database::server().expect("a PostgreSQL server");
+        let url = server.create_database("http").expect("a database");
+        Dev::launch_in(root, Some(url), fake, Vec::new(), false, env)
+    }
+
     fn launch(root: &Path, url: Option<String>, fake: Vec<String>, sandbox: Vec<String>) -> Dev {
         Dev::launch_with(root, url, fake, sandbox, false)
     }
@@ -345,6 +367,24 @@ impl Dev {
         fake: Vec<String>,
         sandbox: Vec<String>,
         export_telemetry: bool,
+    ) -> Dev {
+        Dev::launch_in(
+            root,
+            url,
+            fake,
+            sandbox,
+            export_telemetry,
+            Environment::empty(),
+        )
+    }
+
+    fn launch_in(
+        root: &Path,
+        url: Option<String>,
+        fake: Vec<String>,
+        sandbox: Vec<String>,
+        export_telemetry: bool,
+        env: Environment,
     ) -> Dev {
         let out = Buffer::default();
         let stop = Arc::new(AtomicBool::new(false));
@@ -364,7 +404,7 @@ impl Dev {
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 let mut err = Buffer::default();
-                serve_to(&args, &Environment::empty(), &mut out, &mut err, &|| {
+                serve_to(&args, &env, &mut out, &mut err, &|| {
                     stop.load(Ordering::SeqCst)
                 })
             })
@@ -969,7 +1009,11 @@ fn uuid(text: &str) -> [u8; 16] {
 }
 
 /// Runs `sql` with `params` on a connection of its own, giving the rows.
-fn query(url: &str, sql: &str, params: Vec<jadpo_runtime::SqlValue>) -> Vec<jadpo_runtime::Row> {
+pub(super) fn query(
+    url: &str,
+    sql: &str,
+    params: Vec<jadpo_runtime::SqlValue>,
+) -> Vec<jadpo_runtime::Row> {
     use jadpo_runtime::Database as _;
     let runtime = jadpo_host_native::Runtime::new().expect("a runtime");
     let store = jadpo_host_native::postgres(url).expect("a store");

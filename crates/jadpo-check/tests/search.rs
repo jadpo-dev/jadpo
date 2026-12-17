@@ -3,8 +3,9 @@
 //! GIN index, the fields listed first weighted most; a query finds its
 //! records with `where: Entity matches phrase`, a `SearchText`, and with
 //! no `order:` gives the best matches first. Each search field must be one
-//! every caller may read, as a condition's must (area 9). What isn't
-//! built is refused where it is written: an engine's `store:`.
+//! every caller may read, as a condition's must (area 9). An engine's
+//! `store:` must name a connection to a package that provides `search`
+//! (`search_engines.rs`).
 
 use jadpo_db::{Database, Layout};
 
@@ -205,7 +206,7 @@ fn search_settings_are_checked() {
         ),
         (
             "    search: {\n        fields: [title]\n        language: SearchLanguage.english\n        store: products_index\n    }\n",
-            "toolchain.not_built_yet: `Todo`'s search in an engine isn't built yet",
+            "search.settings_invalid: `Todo`'s search names `products_index`, which is no connection to a package",
         ),
         (
             "    jadpo_search: TodoNotes?\n\n    search: {\n        fields: [title]\n        language: SearchLanguage.english\n    }\n",

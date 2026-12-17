@@ -180,7 +180,8 @@ pub(crate) fn sign_in_refused(base: FieldsBase, failure: bool, held: jadpo_std::
             FieldsBase::EmailMessage
             | FieldsBase::EmailPartial
             | FieldsBase::Message
-            | FieldsBase::Prompt => held == jadpo_std::Builtin::SignInToken,
+            | FieldsBase::Prompt
+            | FieldsBase::Document => held == jadpo_std::Builtin::SignInToken,
             FieldsBase::Object | FieldsBase::Input | FieldsBase::Entity => false,
         }
 }
@@ -211,10 +212,13 @@ pub(crate) fn sign_in_code_field(
             "in an email",
             "An email is kept in the outbox until it is sent.",
         )
-    } else if matches!(base, FieldsBase::Message | FieldsBase::Prompt) {
+    } else if matches!(
+        base,
+        FieldsBase::Message | FieldsBase::Prompt | FieldsBase::Document
+    ) {
         (
             "written out",
-            "A message or a prompt is text written for someone else to read.",
+            "A message, a prompt or a document is text written for someone else to read.",
         )
     } else {
         (

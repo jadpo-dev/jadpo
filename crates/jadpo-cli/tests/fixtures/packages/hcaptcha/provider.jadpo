@@ -1,0 +1,13 @@
+/// hCaptcha's server-side verification, each request carrying the
+/// account's secret key as the form field `secret`. The connection gives
+/// its address, `https://api.hcaptcha.com`, in `host:`, and the site key
+/// its widget shows in `site_key:`, which each token is checked against.
+provider {
+    protocol: Protocol.form_http
+    credential: CredentialScheme.form_field
+    credential_field: "secret"
+    reviewed: [TokenVerdict, VerifyRequest]
+    settings: {
+        site_key: Text
+    }
+}

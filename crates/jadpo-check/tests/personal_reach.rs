@@ -878,7 +878,7 @@ fn a_package_type_s_mark_is_checked_where_it_is_written() {
     assert_eq!(
         problems(&db, project),
         [
-            "shared/providers/acme_pay/v1/types/customer_request.jadpo type.setting_value: `personal` takes one of area 15's categories"
+            "shared/providers/acme_pay/v1/types/customer_request.jadpo type.setting_value: `personal` takes one of the personal-data categories"
         ]
     );
     let card = (

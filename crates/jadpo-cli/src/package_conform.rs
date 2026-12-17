@@ -266,6 +266,10 @@ fn conformed(call: &Call) -> Reply {
         AI => {}
         jadpo_std::email::NAMESPACE => return crate::conform_suites::email(&found),
         "receiving" => return crate::conform_suites::receiving(&found),
+        jadpo_std::search::CAPABILITY => return crate::conform_suites::search(&found),
+        "publishing" => return crate::conform_suites::publishing(&found),
+        jadpo_std::documents::CAPABILITY => return crate::conform_suites::documents(&found),
+        jadpo_std::bot_check::CAPABILITY => return crate::conform_suites::bot_check(&found),
         _ => {
             return Reply::failed(
                 Diagnostic::new(
@@ -273,7 +277,7 @@ fn conformed(call: &Call) -> Reply {
                     format!("`jadpo package conform` has no suite for `{capability}` yet"),
                 )
                 .reason(format!(
-                    "A package fills `{capability}` once its mapping is read, and its suite comes with it; the suites built are `ai`'s, `email`'s and `receiving`'s."
+                    "A package fills `{capability}` once its mapping is read, and its suite comes with it; the suites built are `ai`'s, `email`'s, `receiving`'s, `search`'s, `publishing`'s, `documents`' and `bot_check`'s."
                 ))
                 .next(format!(
                     "Run `jadpo package conform {} <capability>` for a capability whose suite is built",
@@ -570,7 +574,15 @@ pub(crate) fn supplies(against: &Against) -> jadpo_drivers::factory::Supplies {
 }
 
 /// The capabilities whose suites are built.
-pub(crate) const SUITES: [&str; 3] = [AI, jadpo_std::email::NAMESPACE, "receiving"];
+pub(crate) const SUITES: [&str; 7] = [
+    AI,
+    jadpo_std::email::NAMESPACE,
+    "receiving",
+    jadpo_std::search::CAPABILITY,
+    "publishing",
+    jadpo_std::documents::CAPABILITY,
+    jadpo_std::bot_check::CAPABILITY,
+];
 
 /// One suite's run against a package as a release holds it (chunk K4b):
 /// what `jadpo package check` shows and the verifier's answer pins to the
@@ -861,6 +873,14 @@ pub(crate) fn live_reach<'c>(
                 ));
             }
         },
+        // A grant acts for one owner at a time, and the suite names none.
+        Some(CredentialSource::Grant { .. }) => {
+            return Err(refused(
+                format!("`{name}` acts with each owner's grant"),
+                "`--live` sends the suite with the connection's own credential, and a connection whose credential is an OAuth grant has none: each call uses the grant of the owner it names.".to_string(),
+                "Run the suite without `--live`, against the package's fake (human)".to_string(),
+            ));
+        }
         None => None,
     };
     let (host, environment) = match &chosen.address {
@@ -878,7 +898,7 @@ pub(crate) fn live_reach<'c>(
             };
             (host, chosen)
         }
-        Address::Unknown => (None, None),
+        Address::Service | Address::Unknown => (None, None),
     };
     let Some(host) = host.filter(|host| !host.is_empty()) else {
         return Err(refused(
@@ -957,7 +977,8 @@ pub(crate) fn place(
         Some(
             jadpo_db::Source::Registry { version, .. }
             | jadpo_db::Source::Git { version, .. }
-            | jadpo_db::Source::Path { version, .. },
+            | jadpo_db::Source::Path { version, .. }
+            | jadpo_db::Source::App { version, .. },
         ) => version.clone(),
         _ => "0.0.0".to_string(),
     };
@@ -1193,6 +1214,8 @@ pub(crate) struct Log(pub RefCell<Vec<Exchange>>);
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Exchange {
+    /// Where it went, its path and query among it.
+    pub url: String,
     pub body: Option<String>,
     pub answer: Option<String>,
 }
@@ -1200,6 +1223,7 @@ pub(crate) struct Exchange {
 impl CallLog for Log {
     fn seen(&self, seen: &Seen<'_>) {
         self.0.borrow_mut().push(Exchange {
+            url: seen.url.to_string(),
             body: seen.body.map(str::to_string),
             answer: seen.answer.map(str::to_string),
         });

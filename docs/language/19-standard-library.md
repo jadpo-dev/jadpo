@@ -725,7 +725,7 @@ The encodings each release writes, as its release notes list them:
 | Encoding | Release | What it changed |
 |---|---|---|
 | 1 | 0.1.0 | The first: every standard type's forms as its golden file holds them |
-| 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there |
+| 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there; `PhoneKind` is new, written as its variant's name |
 
 - **What a golden file pins.** For each valid example of the type: its
   canonical text (`none` for a type with no single text form, or for a
@@ -853,6 +853,16 @@ gives: the fix ends by naming `jadpo acceptance new swap_<name>`.
   nothing to decide: each part of the standard type is read from the
   member the swap renamed, by the part's own reader, then kept and checked
   by the field's rules. `changes.jadpo` says so in a comment.
+- **Inside a value kept as JSON.** A swapped type held inside a
+  structured value, as in a `List<Slot>` or an object holding a `Slot`,
+  is converted where it is: the value stays in its column, each such
+  object in it is read as above, and the whole value is then read by the
+  field's type now, as a request's body is, and written back in place.
+  A value its type already reads is left as it is.
+- **Held as text.** A type that held text in a column of its own, as a
+  `type.standard_clash` on a `Text` does, moves to the standard type's
+  columns, each stored text read whole by the standard type's own reader,
+  the one every boundary reads it with.
 - **A value that doesn't convert** stops the migration at its record,
   naming the record's key and the rule, never the value, as any backfill
   that faults does. A `backfill:` written for the field replaces the
@@ -1000,12 +1010,14 @@ acceptances a person gives
 
 Each standard type records the release it ships in, as
 `major.minor.patch`. Every type built before Jadpo's first release
-carries `0.1.0`, the workspace's version. The names each release adds,
-as its release notes list them:
+carries `0.1.0`, the workspace's version. A type added since the last
+release carries the next minor release, the one that will ship it. The
+names each release adds, as its release notes list them:
 
 | Release | Standard types it adds |
 |---|---|
 | 0.1.0 | `AbaRoutingNumber`, `Allergen`, `AltText`, `Angle`, `ApiKey`, `Area`, `AspectRatio`, `AudioCodec`, `BankAccount`, `Barcode`, `BasisPoints`, `BearerToken`, `Bearing`, `Bic`, `Bitrate`, `BloodGlucose`, `BloodPressure`, `BloodType`, `BookingReference`, `BoundingBox`, `CabinClass`, `CalendarDate`, `CalendarEvent`, `CalendarPeriod`, `CallingCode`, `CardBin`, `CardBrand`, `CardExpiry`, `Carrier`, `CefrLevel`, `Certificate`, `ChatMessage`, `ChatRole`, `Cidr`, `Circle`, `ClothingSize`, `ClothingSizeSystem`, `Colour`, `Concentration`, `ContainerImage`, `ContainerNumber`, `ContentRating`, `ContentRatingScheme`, `Continent`, `Cookie`, `Country`, `CountrySubdivision`, `Crs`, `Currency`, `Current`, `Cve`, `DataSize`, `DateRange`, `Digest`, `Dimensions`, `Discount`, `Doi`, `DomainName`, `DosageInstruction`, `Dose`, `DrivingLicenceNumber`, `Duration`, `Ean13`, `EastingNorthing`, `Email`, `EmailWithName`, `Embedding`, `Emoji`, `EncryptedValue`, `Energy`, `EpcRating`, `ExchangeRate`, `ExifOrientation`, `FamilyName`, `Feature`, `FeatureCollection`, `FileName`, `FilePath`, `FileType`, `FlightNumber`, `Fraction`, `FrameRate`, `Frequency`, `Geohash`, `Geometry`, `GitRef`, `GivenName`, `H3Cell`, `Hash`, `HeartRate`, `Hmac`, `Hostname`, `HsCode`, `Html`, `HttpHeaderName`, `HttpMethod`, `HttpStatus`, `IataAirline`, `IataAirport`, `Iban`, `IcaoAirport`, `Icd10Code`, `IdempotencyKey`, `IdentityDocument`, `IdentityDocumentKind`, `Illuminance`, `ImageDimensions`, `Imei`, `Incoterm`, `Insets`, `Instant`, `InstantRange`, `InterestRate`, `InterestRateBasis`, `InvoiceNumber`, `IpAddress`, `Isbn`, `Isin`, `IsoWeek`, `JsonPointer`, `Jurisdiction`, `Jwk`, `Jwt`, `JwtClaims`, `Language`, `Latitude`, `LawfulBasis`, `Lei`, `Length`, `LineString`, `LocalDateTime`, `LocalTime`, `Locale`, `LocalisedText`, `LogLevel`, `Longitude`, `LotNumber`, `MacAddress`, `MapTile`, `Markdown`, `MaskedCardNumber`, `Mass`, `ModelId`, `Money`, `Month`, `Mpan`, `Mprn`, `MultiLineString`, `MultiPoint`, `MultiPolygon`, `Nationality`, `NetworkPort`, `NhsNumber`, `OAuthScope`, `OidcClaims`, `OneTimeCode`, `OpeningHours`, `Orcid`, `PackageUrl`, `PaperSize`, `PassportNumber`, `Password`, `PasswordCheck`, `PasswordHash`, `PasswordPolicy`, `PaymentCardNumber`, `PaymentReference`, `Percentage`, `PersonName`, `PhoneExtension`, `PhoneNumber`, `Point`, `Polygon`, `PostalAddress`, `PostalCode`, `Power`, `Pressure`, `Price`, `ProblemDetails`, `PublicKey`, `PushToken`, `Quarter`, `Range`, `Rating`, `Ratio`, `Rect`, `RecurrenceRule`, `RegularExpression`, `RelativeUrl`, `RichText`, `RichTextBlock`, `RichTextMark`, `RichTextSpan`, `RouteOfAdministration`, `SecretText`, `SemanticVersion`, `SerialNumber`, `ShoeSize`, `ShoeSizeSystem`, `Sku`, `Slug`, `SnomedConcept`, `SoundLevel`, `SpanId`, `SpdxLicence`, `Speed`, `Sscc`, `SubtitleCue`, `TaxId`, `TaxRate`, `Temperature`, `TemperatureDifference`, `Tenure`, `TextDirection`, `Timecode`, `TokenCount`, `TokenUsage`, `TotpSecret`, `TraceId`, `TraceParent`, `TrackingNumber`, `UkAccountNumber`, `UkCompanyNumber`, `UkNationalInsuranceNumber`, `UkSortCode`, `UkUtr`, `Ulid`, `UnLocode`, `UnNumber`, `UnitPrice`, `UnitQuantity`, `UpcA`, `Uprn`, `Url`, `UrlPath`, `UsEin`, `UsSsn`, `UserAgent`, `Username`, `UtcOffset`, `UtmParameters`, `Uuid`, `VatNumber`, `Vector`, `VehicleRegistration`, `VersionRange`, `VideoCodec`, `VideoResolution`, `Vin`, `Voltage`, `Volume`, `WebAuthnCredential`, `WebOrigin`, `Weekday`, `WritingScript`, `Year`, `YearMonth`, `Zone`, `ZonedTime` |
+| 0.8.0 | `PhoneKind` |
 
 The example of `type.standard_clash` is under [Errors](#errors). The
 editor's quick fix is titled "Swap for the standard ...". It is
@@ -1046,6 +1058,22 @@ test "calls through the standard library" {
   the error `semantic.standard_operation_moved` where it is resolved,
   with an edit to the new name. Meanwhile it is checked as the operation
   it moved to.
+- **One name for each operation, and a name from another language says
+  which.** The library never adds a second name for an operation, so
+  `list.length(items)` is [`semantic.unknown_callee`](../errors/semantic.unknown_callee.md),
+  and since `length` is what other languages call `list.count`, the error
+  says so and its edit writes `list.count`. A short list of the names
+  other languages use for the operations `list`, `set`, `map` and `text`
+  have is kept beside the library (`jadpo_std::other_names`), and a name
+  on it is never callable. Where the operation takes more than the call
+  has, as `list.sort_by` takes the key to sort by, the error names the
+  operation and offers no edit. The same name in another case or with its
+  underscores moved (`groupBy` for `group_by`) is the operation itself.
+  A bare name several namespaces answer to, such as `length` (`text.length`,
+  `geo.length`, and `list.count` in other languages), is
+  [`semantic.standard_operation_qualification`](../errors/semantic.standard_operation_qualification.md),
+  and the operation it points to is the one that fits the call's first
+  value; where the value's type isn't known, the error names each.
 - **Pure, with one named exception.** Each operation gives the same
   result for the same arguments, in the interpreter and on every compiled
   target, and may be called in a function. The exception is randomness:
@@ -3318,6 +3346,69 @@ A type that fixes the currency also adds a check constraint,
 `<table>_<column>_currency_check`, holding the currency column to that
 code. A migration adds or drops it as the type changes.
 
+A new required amount of money is filled by a computed backfill, as any
+new required field is filled
+([Computed backfills](05-data.md#computed-backfills)). Money has no
+literal, so `0` alone is refused (`` an amount of money has no literal,
+so work one out, such as `CakePrice(money.from_minor(0, Currency.gbp))` ``),
+and `jadpo migrate new` suggests that amount where the type fixes the
+currency, the one nearest zero its bounds allow. Here the orders taken
+before delivery was offered are recorded as delivered free:
+
+```jadpo check project=money-backfill file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=money-backfill file=domains/bakery/types/cake_price.jadpo hidden
+/// What a cake costs, in pounds.
+type CakePrice = Money {
+    currency: Currency.gbp
+    min: 0
+}
+```
+
+```jadpo check project=money-backfill file=domains/bakery/entities/order.jadpo hidden migrate=initial
+use bakery/types { CakePrice }
+
+/// A cake ordered for collection.
+entity Order {
+    id: Uuid
+    total: CakePrice
+}
+```
+
+```jadpo check project=money-backfill file=domains/bakery/entities/order.jadpo migrate=delivery
+use bakery/types { CakePrice }
+
+/// A cake ordered for collection or delivery.
+entity Order {
+    id: Uuid
+    total: CakePrice
+    delivery: CakePrice  // columns `delivery_amount` and `delivery_currency`
+}
+```
+
+database/migrations/20261020T1401_delivery/changes.jadpo:
+
+```jadpo check project=money-backfill file=database/migrations/20261020T1401_delivery/changes.jadpo migrate=finish
+// changes.jadpo
+/// Records the orders taken before delivery as delivered free.
+migration {
+    Order.delivery: {
+        backfill: CakePrice(money.from_minor(0, Currency.gbp))
+    }
+}
+```
+
+The amount is worked out in Jadpo, since it is held in two columns, and
+each batch fills both from arrays of their own (`UPDATE "order" SET
+"delivery_amount" = …, "delivery_currency" = …`) before either is made
+required. Each keeps every minor unit as code keeps it: one worked out
+from a stored total, such as `CakePrice(Order.total * 2.5%)`, is rounded
+to a whole minor unit by the type's `rounding:`, half to even where it
+declares none, so 2.5% of £11.00, 27.5p, is kept as 28p, exactly as code
+works it out.
+
 ### Money in JSON
 
 Money is sent in one fixed shape, the amount in integer minor units as
@@ -3502,9 +3593,6 @@ A query compares an amount by both its columns, so £10 and €10 are
 unequal, and orders amounts by their minor units only where the field's
 type fixes its currency
 ([Values kept in several columns or as JSON](06-reads-and-writes.md#values-kept-in-several-columns-or-as-json)).
-
-Not built yet: a backfill of a new required money field, reported as
-`toolchain.not_built_yet`.
 
 ## Prices, discounts and rates
 <!-- topic: prices-discounts-and-rates -->
@@ -7843,7 +7931,7 @@ secret, and that order always agrees with `==`.
 Wherever Jadpo shows a value, it shows a secret as `<redacted ApiKey>`,
 naming its type: a failed test's values, `jadpo test`'s output and its
 `--json`, a failure's report, a fault, and anything a debugger shows, as
-`jadpo watch` will once it is built. Every one of them writes a value the same way.
+`jadpo watch` does. Every one of them writes a value the same way.
 
 A test that fails over a secret shows it redacted wherever it shows a
 value, and its diff still says which field differs:
@@ -12116,7 +12204,8 @@ region uses.
 
 Its data is libphonenumber's `PhoneNumberMetadata.xml`, release v9.0.41
 (2026-10-08, Apache-2.0), generated once into
-`jadpo_std::standard::phones_data`. A range a regulator opens later is
+`jadpo_std::standard::phones_data` with each pattern's number type, which
+`phones.kind` reads. A range a regulator opens later is
 refused until a release brings newer data, as a new currency is. A phone
 number is `contact` personal data.
 
@@ -12148,6 +12237,201 @@ A **`CallingCode`** is a code ITU-T assigned, with its `+`: `+44`, `+1`
 for the whole North American plan, `+800` and the other non-geographic
 codes. The list is the one libphonenumber's data holds. It isn't
 personal data.
+
+### A number's country and kind
+
+What a phone number is comes from the same libphonenumber data that
+checks it, and a type built on `PhoneNumber` can take only some numbers.
+Here a shop texts its customers only on UK mobiles, and calls any UK
+number:
+
+```jadpo check project=phone-kinds
+type TypedText = Text {}
+
+/// Any number in the UK and the Crown Dependencies.
+type UkPhone = PhoneNumber {
+    countries: [Country.gb, Country.je, Country.gg, Country.im]
+}
+
+/// A mobile in Great Britain and Northern Ireland, the only numbers the
+/// shop texts.
+type UkMobile = PhoneNumber {
+    countries: [Country.gb]
+    kinds: [PhoneKind.mobile]
+}
+
+type PhoneUnreadable = Failure {
+    kind: FailureKind.invalid_value
+}
+
+type NotAUkMobile = Failure {
+    kind: FailureKind.invalid_value
+}
+
+type NotAUkNumber = Failure {
+    kind: FailureKind.invalid_value
+}
+
+/// A mobile number as a customer typed it in the UK.
+function typed_mobile(raw: TypedText) fails PhoneUnreadable, NotAUkMobile -> UkMobile {
+    var texted: UkMobile = attempt text.parse(raw, as: UkMobile, country: Country.gb) {
+        malformed: PhoneUnreadable
+        countries: NotAUkMobile
+        kinds: NotAUkMobile
+    }
+    return texted
+}
+
+/// A number the shop already holds, as one it may call.
+function uk_number_of(number: PhoneNumber) fails NotAUkNumber -> UkPhone {
+    var uk: UkPhone = attempt UkPhone(number) {
+        countries: NotAUkNumber
+    }
+    return uk
+}
+```
+
+```jadpo check project=phone-kinds file=main.test.jadpo
+test "a number's calling code, country and kind" {
+    var island_number: PhoneNumber = PhoneNumber("+447797712345")
+    assert phones.calling_code(island_number) == CallingCode("+44")
+    assert phones.region(island_number) == Country.je
+    assert phones.kind(island_number) == PhoneKind.mobile
+    assert phones.region(PhoneNumber("+80012345678")) == none
+    assert phones.kind(PhoneNumber("+80012345678")) == PhoneKind.toll_free
+    assert phones.kind(PhoneNumber("+12015550123")) == PhoneKind.fixed_line_or_mobile
+}
+
+test "a narrowed type takes only its numbers" {
+    var texted: UkMobile = attempt typed_mobile("07400 123456")
+    assert texted == UkMobile("+447400123456")
+    assert typed_mobile("0121 234 5678") fails NotAUkMobile
+    assert typed_mobile("07797 712345") fails NotAUkMobile
+    assert typed_mobile("07400 12345") fails PhoneUnreadable
+    var island_number: UkPhone = attempt uk_number_of(PhoneNumber("+447797712345"))
+    assert island_number == UkPhone("+447797712345")
+    assert uk_number_of(PhoneNumber("+33612345678")) fails NotAUkNumber
+}
+```
+
+Three `phones` operations say what a number is. None fails, since a
+`PhoneNumber` is always valid:
+
+- **`phones.calling_code(number)`** gives its `CallingCode`, `+44`.
+- **`phones.region(number)`** gives the `Country?` libphonenumber assigns
+  it, as its `getRegionCodeForNumber` does: a Jersey number is
+  `Country.je`, though `+44` is the UK's. A number of a type every region
+  sharing a code uses is the code's main region's, so `+1 800 ...` is
+  `Country.us`. A non-geographic number, of `+800` or another code no
+  country has, is `none`. Ascension's and Tristan da Cunha's numbers are
+  `Country.sh`, the ISO 3166-1 country they belong to, and Kosovo's are
+  `none`, since `Country` has no variant for it.
+- **`phones.kind(number)`** gives its `PhoneKind`, as libphonenumber's
+  `getNumberType` does.
+
+A **`PhoneKind`** is one of libphonenumber's number types:
+`fixed_line`, `mobile`, `fixed_line_or_mobile`, `toll_free`,
+`premium_rate`, `shared_cost`, `voip`, `personal_number`, `pager`,
+`universal_access`, libphonenumber's UAN, a number a business uses across
+a country, and `voicemail`. A number is `fixed_line_or_mobile` where its
+region's patterns can't tell the two apart, as for every US and Canadian
+number, or where it fits both. It is a kind of its own, never also
+`mobile` or `fixed_line`. A `PhoneKind` is shown by its English name,
+"Toll-free", and isn't personal data.
+
+**A type built on `PhoneNumber` narrows which numbers it takes** with
+two constraints, as a `Money` type fixes its currency:
+
+- **`countries:`** lists one or more `Country` values, and holds a number
+  whose `phones.region` is one of them. No territory is implied: a
+  Jersey, Guernsey or Isle of Man number needs `Country.je`, `Country.gg`
+  or `Country.im` listed beside `Country.gb`. A non-geographic number has
+  no region, so no `countries:` holds it.
+- **`kinds:`** lists one or more `PhoneKind` values, and holds a number
+  whose `phones.kind` is one of them. A type for US mobiles lists
+  `PhoneKind.fixed_line_or_mobile`, since libphonenumber can't tell a US
+  mobile from a fixed line.
+
+Both are optional. An empty list, a value listed twice and a country
+libphonenumber has no numbers for, such as `Country.aq`, are
+`type.setting_value`. On a type not built on `PhoneNumber` they are
+`type.constraint_base`. A type built on one that lists countries or kinds
+lists only values it lists, or it is `type.constraint_loosened`.
+
+They are checked as every rule is:
+
+- **A literal is checked while compiling.** `UkMobile("+441212345678")`,
+  a fixed line, is `type.invalid_literal`.
+- **A value is checked as it is built.** From a request, `json.read` or
+  `text.parse(raw, as: UkMobile, country: Country.gb)`, which reads the
+  number and then checks the type, a number that breaks one fails the
+  type's usual `invalid_value`, naming the rule, `countries` or `kinds`,
+  and never the number, which is personal data.
+- **A wider number is narrowed by construction.** `UkPhone(number)` from a
+  plain `PhoneNumber` takes `attempt` with an arm for `countries` and for
+  `kinds` ([Construction failures by rule](02-values-and-types.md#construction-failures-by-rule)),
+  as `CakePrice(amount)` takes one for `currency`. Neither can break when
+  the number's own type lists no more than the target does. Unlike a
+  currency, a condition on `phones.region` or `phones.kind` isn't proof.
+- **OpenAPI and JSON Schema** say them in the field's description, "A
+  phone number whose region is GB, JE, GG or IM, as libphonenumber's data
+  says.", since no pattern can, and the API record writes them as the
+  type does.
+
+A literal that breaks a constraint:
+
+```jadpo check project=e-phone-literal expect=type.invalid_literal
+type UkMobile = PhoneNumber {
+    countries: [Country.gb]
+    kinds: [PhoneKind.mobile]
+}
+
+/// The shop's own number, which is a landline.
+function shop_number() -> UkMobile {
+    return UkMobile("+441212345678")
+}
+```
+
+```text output
+error: `"+441212345678"` isn't a valid `UkMobile`
+ --> main.jadpo:8:21
+  |
+8 |     return UkMobile("+441212345678")
+  |                     ^^^^^^^^^^^^^^^ breaks `kinds: [PhoneKind.mobile]`
+  reason: `UkMobile` declares `kinds: [PhoneKind.mobile]`, and the value is of a kind its type's `kinds:` doesn't list. A literal is checked against every rule while compiling.
+  next: Use a value that `UkMobile` allows (agent)
+  rule: type.invalid_literal
+  help: https://jadpo.dev/docs/errors/type.invalid_literal
+
+check failed: 1 error, 1 file
+```
+
+A country listed twice:
+
+```jadpo check project=e-phone-twice expect=type.setting_value
+type UkPhone = PhoneNumber {
+    countries: [Country.gb, Country.je, Country.gb]
+}
+```
+
+```text output
+error: `countries` takes each `Country` once; `Country.gb` is listed twice
+ --> main.jadpo:2:16
+  |
+2 |     countries: [Country.gb, Country.je, Country.gb]
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ a list here
+  reason: `countries` is a constraint, and its value must be each `Country` once; `Country.gb` is listed twice.
+  next: Write `[Country.gb, Country.je]` (agent)
+  fix:
+    2 - countries: [Country.gb, Country.je, Country.gb]
+    2 + countries: [Country.gb, Country.je]
+  rule: type.setting_value
+  help: https://jadpo.dev/docs/errors/type.setting_value
+
+check failed: 1 error, 1 file
+
+next: jadpo fix  fixes this error for you, then checks again
+```
 
 ### Postal codes
 
@@ -13633,10 +13917,10 @@ what Jadpo took from each, is in the
 |---|---|
 | Everything on this page not listed below | Built |
 | What keys held as data allow: `crypto.verify_totp` and HS256 in `crypto.verify_jwt` | Not built yet |
-| A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Not built yet: the migration checks those values and refuses while one is stored |
-| Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Not built yet: its migration asks for the `backfill:` any column changing type takes |
-| A backfill of a new required amount of money | Not built yet: `toolchain.not_built_yet` names it |
-| What [Personal data](15-personal-data.md) does with each standard type's personal data category | Partly built: a field of such a type is hashed in logs and histories, and its reads are recorded when its category is sensitive ([What is built: Personal data](15-personal-data.md#what-is-built)). Not built yet: keeping it out of caches, which wait on the Redis driver |
+| A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built: the migration converts each one where it is and rewrites the value in place ([Swap to the standard type](#swap-to-the-standard-type)) |
+| Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
+| A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |
+| What [Personal data](15-personal-data.md) does with each standard type's personal data category | Built: a field of such a type is hashed in logs and histories, and when its category is sensitive it is kept out of caches and its reads are recorded ([What is built: Personal data](15-personal-data.md#what-is-built)) |
 | The rest of geospatial and AI | Partly built: [What is built: Geospatial](20-geospatial.md#what-is-built) and [What is built: AI](21-ai.md#what-is-built) say which parts |
 
 ## Errors

@@ -46,7 +46,7 @@ impl Body<'_> {
                 Some(entry) => Contract::Standard(entry),
                 None => match self.table.def(&name) {
                     Some(Def::Enum { .. }) => Contract::Neither(
-                        "an enum the application declares, which has no text of its own (area 2): showing one is a `match`".to_string(),
+                        "an enum the application declares, which has no text of its own (Values and types): showing one is a `match`".to_string(),
                     ),
                     _ => Contract::Neither("an object, which has no single text form".to_string()),
                 },

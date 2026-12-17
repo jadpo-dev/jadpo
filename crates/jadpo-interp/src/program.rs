@@ -605,6 +605,8 @@ impl Program {
                 refits: plan.refits.clone(),
                 stored: plan.stored.clone(),
                 swap: plan.swap.clone(),
+                params: plan.params as usize,
+                rules: plan.rules.clone(),
             })
             .collect()
     }

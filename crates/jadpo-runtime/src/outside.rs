@@ -18,7 +18,10 @@
 //!   nothing or takes its key. A wait never runs past what is left of the
 //!   call's window nor of the invocation's time (a route's deadline,
 //!   background work's budget): one that wouldn't end within both ends the
-//!   sending, the last answer standing.
+//!   sending, the last answer standing. A provider's call through a
+//!   connection `telemetry: { trusted_apps: }` lists carries the work's
+//!   trace context as `traceparent`, naming its own span (chunk O8); no
+//!   other call carries any.
 //! - [`exchange`] is one send through the capability seam, whole or as it
 //!   comes: refused inside an open transaction, a replayed run's recorded
 //!   answer given back from its tape (area 17), otherwise one of its
@@ -37,6 +40,11 @@ use crate::effects::Unanswered;
 use crate::steps::{Answered, Proposed, StepAt, Stepped};
 use crate::stream::Streamed;
 use crate::{Ctx, FaultKind, Host};
+
+/// The W3C Trace Context header a call to a trusted host carries (chunk
+/// O8). `tracestate` is never sent: what vendors keep in it isn't Jadpo's
+/// to pass on.
+pub const TRACEPARENT: &str = "traceparent";
 
 // --- where an answer comes from ---------------------------------------------
 
@@ -247,6 +255,10 @@ pub(crate) struct Sending<'s> {
     /// `ai` call's, which keeps each in full (area 21, "Prompts and
     /// answers in logs").
     pub log: Option<Log<'s>>,
+    /// Whether it carries the work's trace context as `traceparent`, its
+    /// connection being one `telemetry: { trusted_apps: }` lists (area
+    /// 16; chunk O8).
+    pub trace_context: bool,
 }
 
 /// What hands a send, once answered, to the development call log.
@@ -262,11 +274,13 @@ impl Sending<'static> {
             max_concurrent: None,
             resend: None,
             log: None,
+            trace_context: false,
         }
     }
 
     /// A provider operation's call through `plan`: its `retry:` from now,
-    /// under its `max_concurrent:`.
+    /// under its `max_concurrent:`, with the work's trace context when its
+    /// connection is trusted with it.
     pub(crate) fn provider(plan: &ConnectionPlan, host: &dyn Host) -> Sending<'static> {
         Sending {
             retry: Retry::of(plan.retry, host),
@@ -274,6 +288,7 @@ impl Sending<'static> {
             max_concurrent: plan.max_concurrent,
             resend: None,
             log: None,
+            trace_context: plan.trace_context,
         }
     }
 }
@@ -320,7 +335,44 @@ pub(crate) async fn send(
     };
     let frame = ctx.span_frame_here();
     let begun = ctx.span_begin(kind, frame);
+    if ctx.watching() {
+        ctx.timeline_input(begun, std::slice::from_ref(&call.input));
+    }
+    // To a host trusted with it, the work's trace context, naming this
+    // call's span, which its trace is sent under, so the host's own spans
+    // nest beneath it (area 16; chunk O8). Every other host is sent none.
+    let traced;
+    let call = match (sending.trace_context, ctx.trace()) {
+        (true, Some(trace)) if call.request.is_some() => {
+            let span = ctx.new_span(trace);
+            ctx.span_sent_as(begun, span.span_id);
+            let mut with = call.clone();
+            if let Some(request) = with.request.as_mut() {
+                request
+                    .headers
+                    .retain(|(name, _)| !name.eq_ignore_ascii_case(TRACEPARENT));
+                request
+                    .headers
+                    .push((TRACEPARENT.to_string(), span.header()));
+            }
+            traced = with;
+            &traced
+        }
+        _ => call,
+    };
     let sent = sent(ctx, call, sending).await;
+    if ctx.watching()
+        && let Ok(Sent {
+            answer: Streamed::Whole(answer),
+            ..
+        }) = &sent
+    {
+        match answer {
+            Answer::Value(value) => ctx.timeline_output(begun, value),
+            Answer::Wire(text) => ctx.timeline_output_text(begun, text),
+            _ => {}
+        }
+    }
     let ended = match &sent {
         Ok(Sent {
             answer: Streamed::Whole(answer),
@@ -490,6 +542,19 @@ pub(crate) async fn exchange(
         ctx.capabilities_mut().refused(call, now);
         return Err(Unanswered::Failure(Box::new(crate::misconfigured())));
     };
+    // A batch item started before may have sent a changing call with no
+    // key: never sent again blindly, it is `outcome_unknown` for an
+    // operator (area 12, "Items that make outside calls"; chunk J6).
+    if call.repeat == Repeat::Unkeyed && ctx.unkeyed_in_doubt() {
+        ctx.capabilities_mut().refused(call, now);
+        return Err(Unanswered::Failure(Box::new(crate::outcome_unknown())));
+    }
+    // A batch item's first call writes its start, its copy kept with the
+    // run's place, before it goes out (chunk J6).
+    if ctx.item_starting().await.is_err() {
+        ctx.capabilities_mut().refused(call, now);
+        return Err(Unanswered::Failure(Box::new(crate::unavailable())));
+    }
     // On Workers the slot is looked for in this invocation and said to be
     // held while the call is out (chunk 8.2j, `slots::wait`).
     let slot = match max_concurrent {

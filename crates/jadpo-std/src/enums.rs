@@ -408,6 +408,9 @@ std_enum! {
     Driver: "Driver" {
         /// PostgreSQL, the `database` capability.
         Postgres: "postgres",
+        /// Cloudflare's D1, SQLite, the `database` capability on Workers
+        /// (area 5, "Actions on D1"; chunk Q20).
+        D1: "d1",
         /// Redis, the `cache` capability.
         Redis: "redis",
         /// Each server's own memory, a cache's store on the native target

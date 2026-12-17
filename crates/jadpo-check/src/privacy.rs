@@ -827,7 +827,10 @@ fn erasure_log(
     );
     let connections = crate::data::connections(db, project);
     let kind = connections.kind(&written);
-    if !matches!(kind, Some(ConnectionKind::Postgres | ConnectionKind::Files)) {
+    if !matches!(
+        kind,
+        Some(ConnectionKind::Postgres | ConnectionKind::D1 | ConnectionKind::Files)
+    ) {
         let mut stores = connections.databases();
         stores.extend(connections.files());
         let mut problem = Diagnostic::new(
@@ -852,7 +855,7 @@ fn erasure_log(
         out.problems.push(problem);
         return;
     }
-    if kind == Some(ConnectionKind::Postgres) {
+    if kind.is_some_and(ConnectionKind::is_database) {
         let holding = holds_a_persons_records(db, project, &written);
         if let Some(entity) = holding {
             out.problems.push(
@@ -911,7 +914,7 @@ fn reader(
         problems.push(
             Diagnostic::new(&rule::DATA_ERASURE_LOG_READER_INVALID, message)
                 .at(span, label)
-                .reason("A backup service reads the erasure log with a key of its own, which comes only from secret configuration (area 10): a `SigningKey` setting, read as `config.<name>`.")
+                .reason("A backup service reads the erasure log with a key of its own, which comes only from secret configuration (Configuration): a `SigningKey` setting, read as `config.<name>`.")
                 .next(declare),
         );
         return None;
@@ -926,7 +929,7 @@ fn reader(
                     format!("`reader:` reads `{read}`, which isn't a `SigningKey`"),
                 )
                 .at(span, format!("`{read}` is `{}`", setting.ty))
-                .reason("A backup service's key is a `SigningKey` setting: secret, at least 32 characters, and replaced by moving the old value to the variable with `_PREVIOUS` after its name (area 10).")
+                .reason("A backup service's key is a `SigningKey` setting: secret, at least 32 characters, and replaced by moving the old value to the variable with `_PREVIOUS` after its name (Configuration).")
                 .next(format!("Declare `{read}: SigningKey` in `config.jadpo`")),
             );
             return None;

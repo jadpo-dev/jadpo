@@ -58,6 +58,13 @@ pub(crate) enum Reach {
     Caller(jadpo_std::http::PrincipalKind),
     /// `sessions.start(user_id)` or `sessions.end()` (area 8).
     Session(jadpo_std::http::SessionOp),
+    /// `Entity.register_webhook(id, url)`, `Entity.webhooks(id)` or
+    /// `Entity.remove_webhook(webhook_id)` on an entity whose `webhooks:`
+    /// lists events (area 16; chunks C1b and C1c).
+    Webhooks {
+        entity: String,
+        op: jadpo_std::http::SessionOp,
+    },
     /// `batches.each(...)`, `batches.status(run)` or `batches.cancel(run)`
     /// (area 12).
     Batch(jadpo_std::batch::BatchOp),
@@ -87,6 +94,10 @@ pub(crate) enum Reach {
         /// tables know it by (chunk 7.6); `None` for an operation.
         action: Option<String>,
     },
+    /// `connection.disconnect(on_behalf_of: id)` through a connection whose
+    /// credential is an OAuth grant (area 11, "Disconnecting"; chunk
+    /// K12b), by the connection's name.
+    GrantDisconnect(String),
     /// `clock.advance(duration)` in a test (area 13).
     AdvanceClock,
     /// `telemetry.<metric>.add(...)` and its kin, or `telemetry.note(...)`
@@ -118,6 +129,16 @@ pub(crate) enum Reach {
     },
     /// `prompts.render(prompt)` (area 21): the prompt's name.
     Prompt(String),
+    /// `documents.html(document, locale:)` (area 16, "Documents"; chunk
+    /// C6): the key of the document's template's callable.
+    Document(jadpo_graph::Key),
+    /// `documents.pdf(document, locale:)` (area 16, "Documents"; chunk
+    /// C6b): the key of the document's template's callable and the
+    /// connection `documents:` names.
+    Pdf {
+        key: jadpo_graph::Key,
+        connection: String,
+    },
     /// `flags.<name>(<tenant id>)`, a flag decided by tenant read for the
     /// tenant named (area 16, "A flag for each tenant"; chunk B17): the
     /// flag's name.
@@ -205,6 +226,15 @@ pub(crate) struct Facts {
     pub reads: BTreeMap<NodeKey, usize>,
     /// What each call reaches.
     pub reaches: BTreeMap<NodeKey, Reach>,
+    /// Each call through a connection whose credential is an OAuth grant
+    /// that names its owner with `on_behalf_of:` (area 11, "Calling with a
+    /// grant"; chunk K12b): lowered with the owner as its last argument.
+    pub grant_calls: BTreeSet<NodeKey>,
+    /// A test's `grants:` (area 13, "OAuth grants"; chunk K12b): each
+    /// fixture named, by the name the test calls it by, with the grant
+    /// connections whose fake grant the owner its value names is given at
+    /// each of the test's calls of it.
+    pub fake_grants: BTreeMap<String, Vec<String>>,
     /// Each value of a key type going where a key may go: a `crypto` call's
     /// `key:`, or a key-type field (area 19, "A key is never a value").
     pub key_sinks: BTreeSet<NodeKey>,

@@ -1,0 +1,29 @@
+use accounts/entities { User }
+use planning/entities { StaffMember }
+use planning/types { StaffRole }
+
+test "an admin reads the staff note only signed in with a second factor" {
+    var carol: User = make.User {
+        subject: "carol"
+    }
+    var staff: StaffMember = make.StaffMember {
+        user_id: carol.id
+        role: StaffRole.admin
+    }
+    assert staff.role == StaffRole.admin
+    var by_link: Response = request {
+        method: HttpMethod.post
+        path: "/staff/note"
+        as: Principal.user(carol)
+    }
+    assert by_link.status == 403
+    assert by_link.code == "not_permitted"
+    var by_token: Response = request {
+        method: HttpMethod.post
+        path: "/staff/note"
+        as: Principal.user(carol)
+        sign_in: SignInMethod.external_token
+        strength: AuthenticationStrength.multi_factor
+    }
+    assert by_token.status == 200
+}

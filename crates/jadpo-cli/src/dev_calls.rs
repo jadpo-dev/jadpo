@@ -53,6 +53,10 @@ pub(crate) struct Setup {
     /// faked with a generated value of the call's type, or a condition
     /// `jadpo calls script` scripted.
     pub prompts: Vec<String>,
+    /// The connections to a service Jadpo runs that `--fake` doesn't name
+    /// (chunk K11): every call goes to the service, at the address its
+    /// host hands over, and none to a fake.
+    pub services: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +76,11 @@ impl Setup {
         self.connections.iter().any(|connection| {
             connection.name == call.connection && connection.sandbox.contains(&call.operation)
         })
+    }
+
+    /// Whether `call` goes to a service Jadpo runs.
+    fn served(&self, call: &Call) -> bool {
+        self.services.contains(&call.connection)
     }
 
     /// Whether `call`'s operation keeps a recording to answer from.
@@ -185,6 +194,9 @@ pub(crate) fn setup(
         ..Setup::default()
     };
     for (_, name, connection) in prepared.plan().package_connections() {
+        if connection.service.is_some() && !session.fake.iter().any(|faked| faked == name) {
+            out.services.push(name.to_string());
+        }
         let mut sandbox: Vec<String> = Vec::new();
         if !session.fake.iter().any(|faked| faked == name) {
             sandbox.extend(connection.sandbox.iter().cloned());
@@ -310,6 +322,13 @@ impl DevProviders {
         }
     }
 
+    fn served(&self, call: &Call) -> bool {
+        match self.setup.lock() {
+            Ok(setup) => setup.served(call),
+            Err(poisoned) => poisoned.into_inner().served(call),
+        }
+    }
+
     fn recorded(&self, call: &Call) -> bool {
         match self.setup.lock() {
             Ok(setup) => setup.recorded(call),
@@ -327,7 +346,7 @@ impl DevProviders {
 
 impl Capability for DevProviders {
     fn call<'a>(&'a self, call: &'a Call) -> LocalFuture<'a, Answer> {
-        if self.lets_through(call) {
+        if self.lets_through(call) || self.served(call) {
             return self.sandbox.call(call);
         }
         if let Some((answer, _)) = self.keys.given(call) {
@@ -358,7 +377,9 @@ impl Capability for DevProviders {
     }
 
     fn source_of(&self, call: &Call) -> Source {
-        if self.lets_through(call) {
+        if self.served(call) {
+            Source::Service
+        } else if self.lets_through(call) {
             Source::Sandbox
         } else if let Some(source) = self.keys.source_of(call) {
             source

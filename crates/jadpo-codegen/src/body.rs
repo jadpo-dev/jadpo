@@ -1166,6 +1166,17 @@ impl Emitter<'_> {
                     false,
                 )
             }
+            Callee::Webhooks { entity, op } => {
+                let (lets, names) = self.arguments(args, id);
+                let op = format_ident!("{}", format!("{op:?}"));
+                let (entity, at) = (text(entity.name()), number(id.0));
+                self.waited(
+                    id,
+                    lets,
+                    quote!(rt::webhooks(cx, p, #entity, jadpo_std::http::SessionOp::#op, &[#(#names),*], #at).await),
+                    false,
+                )
+            }
             Callee::Batch(op) => self.batch(id, *op, args),
             Callee::AdvanceClock => {
                 let [Some(arg)] = args else {
@@ -1196,19 +1207,43 @@ impl Emitter<'_> {
                     false,
                 )
             }
-            Callee::Provider { .. } => {
+            // A PDF made from the HTML its one value is (area 16, chunk
+            // C6b).
+            Callee::Pdf { .. } => {
                 let (lets, names) = self.arguments(args, id);
-                let input = match names.first() {
-                    Some(input) => quote!(Some(#input)),
-                    None => quote!(None),
+                let Some(html) = names.first() else {
+                    let defect = self.defect("a PDF rendered from no HTML", id);
+                    return quote!({ #defect });
                 };
+                let at = number(id.0);
+                self.waited(
+                    id,
+                    lets,
+                    quote!(rt::documents_pdf(cx, p, &#html, #at).await),
+                    false,
+                )
+            }
+            Callee::Provider { .. } => {
+                // Its input, and through a grant its owner last (chunk K12b).
+                let (lets, names) = self.arguments(args, id);
                 let (call, at) = (self.call_number(id), number(id.0));
                 self.waited(
                     id,
                     lets,
-                    quote!(rt::provider(cx, p, #call, #input, #at).await),
+                    quote!(rt::provider(cx, p, #call, vec![#(#names),*], #at).await),
                     false,
                 )
+            }
+            // A grant ended from code, or a test's fake grant (chunk K12b).
+            Callee::GrantDisconnect { connection } | Callee::FakeGrant { connection } => {
+                let (lets, names) = self.arguments(args, id);
+                let (connection, at) = (text(connection), number(id.0));
+                let made = if matches!(callee, Callee::FakeGrant { .. }) {
+                    quote!(rt::fake_grant(cx, p, #connection, &[#(#names),*], #at).await)
+                } else {
+                    quote!(rt::disconnect(cx, p, #connection, &[#(#names),*], #at).await)
+                };
+                self.waited(id, lets, made, false)
             }
             Callee::Fake {
                 connection,

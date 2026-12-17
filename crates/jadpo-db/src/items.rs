@@ -29,6 +29,9 @@ pub enum ItemKind {
     Package,
     Resource,
     Provide,
+    /// `tools Name { actions: [...] }`: the actions an API serves as MCP
+    /// tools (area 7, "Actions as tools for agents").
+    Tools,
     /// `metric name = Counter { }` in a domain's `monitoring.jadpo` (area
     /// 16, "Custom metrics").
     Metric,
@@ -47,6 +50,7 @@ impl ItemKind {
             ItemKind::Type(Base::EmailPartial) => "email partial",
             ItemKind::Type(Base::Message) => "message",
             ItemKind::Type(Base::Prompt) => "prompt",
+            ItemKind::Type(Base::Document) => "document",
             ItemKind::Type(_) => "type",
             ItemKind::Function => "function",
             ItemKind::Constant => "constant",
@@ -63,6 +67,7 @@ impl ItemKind {
             ItemKind::Package => "package",
             ItemKind::Resource => "resource",
             ItemKind::Provide => "provider mapping",
+            ItemKind::Tools => "tools declaration",
             ItemKind::Metric => "metric",
             ItemKind::Singleton => "setting block",
         }
@@ -82,7 +87,11 @@ impl ItemKind {
     pub fn upper_camel(&self) -> bool {
         matches!(
             self,
-            ItemKind::Type(_) | ItemKind::Entity | ItemKind::Routes | ItemKind::Package
+            ItemKind::Type(_)
+                | ItemKind::Entity
+                | ItemKind::Routes
+                | ItemKind::Tools
+                | ItemKind::Package
         )
     }
 
@@ -111,6 +120,10 @@ pub enum Base {
     /// `type X = Prompt { ... }` (area 21, "Prompts as files"): what a
     /// model is asked, its fields the placeholders of its `.prompt` file.
     Prompt,
+    /// `type X = Document { ... }` (area 16, "Documents"): something the
+    /// app renders for people to keep, its fields what its `.html`
+    /// template reads.
+    Document,
     /// A built-in representation or another named type, as written.
     Named(String),
 }
@@ -125,10 +138,13 @@ impl Base {
             "Output" => Base::Output,
             "Failure" => Base::Failure,
             "Event" => Base::Event,
-            "EmailMessage" => Base::EmailMessage,
+            // A bulk email is an email (area 16, "Bulk mail"; chunk L2e):
+            // which kind it is is read from what it is written on.
+            "EmailMessage" | "BulkEmailMessage" => Base::EmailMessage,
             "EmailPartial" => Base::EmailPartial,
             "Message" => Base::Message,
             "Prompt" => Base::Prompt,
+            "Document" => Base::Document,
             other => Base::Named(other.to_string()),
         }
     }
@@ -145,6 +161,7 @@ impl Base {
                 | Base::EmailPartial
                 | Base::Message
                 | Base::Prompt
+                | Base::Document
         )
     }
 }
@@ -454,6 +471,7 @@ fn lower(decl: &Decl, index: u32) -> Option<Item> {
             index,
         ),
         Decl::ProvideDecl(decl) => item(ItemKind::Provide, name_of(decl.name())?, false, index),
+        Decl::ToolsDecl(decl) => item(ItemKind::Tools, name_of(decl.name())?, false, index),
         Decl::MetricDecl(decl) => item(ItemKind::Metric, name_of(decl.name())?, false, index),
         Decl::SingletonDecl(decl) => {
             let keyword = decl.keyword()?.text().to_string();

@@ -13,6 +13,32 @@ pub fn holder() -> String {
     ident("principal_id")
 }
 
+/// The owner a grant's statement is asked about (area 11, "Who may
+/// connect"; chunk K12): its first parameter, an `id`.
+pub fn grant_owner() -> String {
+    format!("{}::uuid", crate::placeholder(0))
+}
+
+/// A row when the caller may `update` the owner `held` names, none when
+/// it may not or there is no such record (chunk K12).
+pub fn may_update(held: &str) -> String {
+    format!("SELECT 1 WHERE {held}")
+}
+
+/// A row when the caller may `read` the owner `held` names, none when it
+/// may not or there is no such record (chunk K12c).
+pub fn may_read(held: &str) -> String {
+    format!("SELECT 1 WHERE {held}")
+}
+
+/// `held`, for a credential that isn't an OAuth client's access token
+/// (area 8, "Acting as an OAuth provider"): what an API token's listing
+/// and revocation add where the app acts as an OAuth provider, whose
+/// sessions have a `client_id`.
+pub fn no_client(held: &str) -> String {
+    format!("\"client_id\" IS NULL AND {held}")
+}
+
 /// A user's API tokens that haven't ended, oldest first, whose user the
 /// caller may read: `$1` the user, `$2` the time now.
 pub fn tokens(held: &str) -> String {
@@ -51,6 +77,16 @@ pub fn revoke_browser_session(held: &str) -> String {
 pub fn issue_key(held: &str) -> String {
     format!(
         "INSERT INTO \"jadpo_service_keys\" (\"id\", \"principal_id\", \"verifier\", \"started_at\", \"ends_at\") SELECT $1, $2, $3, $4, $5 WHERE {held}"
+    )
+}
+
+/// Keeps a new OAuth client tied to a service the caller may update
+/// (area 8, "Client credentials"), as [`issue_key`] keeps a key: `$1` to
+/// `$6` its `id`, name, redirect URIs, secret's verifier, when it was
+/// registered and the service.
+pub fn register_service_client(held: &str) -> String {
+    format!(
+        "INSERT INTO \"jadpo_oauth_clients\" (\"id\", \"name\", \"redirect_uris\", \"secret_verifier\", \"registered_at\", \"service_id\") SELECT $1, $2, $3, $4, $5, $6 WHERE {held}"
     )
 }
 
@@ -183,6 +219,33 @@ pub fn caller_lookup(
         subject_names = subject_names("u", subject.len()),
         active_name = ident("active"),
         table = ident(table),
+        subject = subject_columns(subject),
+        entity_table = ident(entity_table),
+        wheres = wheres.join(" AND "),
+        verifier = ident("verifier"),
+        ends = ident("ends_at"),
+    )
+}
+
+/// How a `client_credentials` token finds the service it acts as (area
+/// 8, "Client credentials"): `$1` its verifier, `$2` the time now, read
+/// from `jadpo_oauth_service_tokens` beside `entity_table`'s record where
+/// `wheres` hold: the token's `id`, the service's `id`, its `active`
+/// worked out as given, when the token ends, its scope-tokens, and last
+/// the subject's columns ([`subject_columns`]).
+pub fn service_token_lookup(
+    entity_table: &str,
+    subject: &[String],
+    active: &str,
+    wheres: &[String],
+) -> String {
+    format!(
+        "SELECT s.{id}, u.{id}, u.{active_name}, s.{ends}, s.{scopes}, {subject_names} FROM {table} AS s CROSS JOIN LATERAL (SELECT {id}, {active} AS {active_name}, {subject} FROM {entity_table} WHERE {wheres}) AS u WHERE s.{verifier} = $1 AND s.{ends} > $2",
+        id = ident("id"),
+        subject_names = subject_names("u", subject.len()),
+        active_name = ident("active"),
+        table = ident(jadpo_std::system::OAUTH_SERVICE_TOKENS.table),
+        scopes = ident("scopes"),
         subject = subject_columns(subject),
         entity_table = ident(entity_table),
         wheres = wheres.join(" AND "),

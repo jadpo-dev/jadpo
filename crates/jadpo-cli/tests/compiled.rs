@@ -70,7 +70,7 @@ fn copy_folder(from: &Path, to: &Path) {
         let path = entry.path();
         let target = to.join(entry.file_name());
         if path.is_dir() {
-            if entry.file_name() != ".jadpo" {
+            if ![".jadpo", "node_modules"].contains(&entry.file_name().to_string_lossy().as_ref()) {
                 copy_folder(&path, &target);
             }
         } else {
@@ -292,6 +292,74 @@ test "a failed assertion shows its values" {
     assert picked([1, 2]) == [2, 1]
 }
 "#;
+
+/// Work that only emits, writing no record (area 12, "Events"): a
+/// schedule's action, a subscriber's and a route's, each emitting an
+/// event and nothing else, in the store `events: { store: }` names, which
+/// holds no entity. Its event reaches the outbox there compiled as
+/// interpreted, and the subscriber's delivery runs.
+pub(crate) const EMIT_ONLY: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n    }\n    events: {\n        store: main\n    }\n}\n",
+    ),
+    (
+        "policy.jadpo",
+        "use home\n\npolicy {\n    actions: {\n        home.call_now: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/home/events/chore_due.jadpo",
+        "/// A chore came due.\ntype ChoreDue = Event {\n    chore: Text {\n        max_length: 40\n    }\n}\n",
+    ),
+    (
+        "domains/home/events/reminder_sent.jadpo",
+        "/// Someone was reminded of a chore.\ntype ReminderSent = Event {\n    chore: Text {\n        max_length: 40\n    }\n}\n",
+    ),
+    (
+        "domains/home/types/round_called.jadpo",
+        "/// What calling round answers.\ntype RoundCalled = Output {\n    called: Bool\n}\n",
+    ),
+    (
+        "domains/home/actions/call_round.jadpo",
+        "use home/events { ChoreDue }\n\n/// Says the sweeping is due, and writes nothing.\naction call_round() -> Unit {\n    emit ChoreDue {\n        chore: \"sweep\"\n    }\n}\n",
+    ),
+    (
+        "domains/home/actions/remind.jadpo",
+        "use home/events { ChoreDue, ReminderSent }\n\n/// Reminds someone of a chore, and writes nothing.\naction remind(event: ChoreDue) -> Unit {\n    emit ReminderSent {\n        chore: event.chore\n    }\n}\n",
+    ),
+    (
+        "domains/home/actions/call_now.jadpo",
+        "use home/events { ChoreDue }\nuse home/types { RoundCalled }\n\n/// Says the dusting is due, and writes nothing.\naction call_now() -> RoundCalled {\n    emit ChoreDue {\n        chore: \"dust\"\n    }\n    return RoundCalled {\n        called: true\n    }\n}\n",
+    ),
+    (
+        "domains/home/schedules/round.jadpo",
+        "use home/actions { call_round }\n\n/// Calls round every minute.\nschedule round {\n    every: 1m\n    run: call_round()\n}\n",
+    ),
+    (
+        "domains/home/subscribers/reminders.jadpo",
+        "use home/actions { remind }\nuse home/events { ChoreDue }\n\n/// Reminds whoever each chore is due for.\nsubscriber reminders {\n    on: ChoreDue\n    run: remind(event)\n}\n",
+    ),
+    (
+        "domains/home/routes/rounds.jadpo",
+        "use home/actions { call_now }\nuse home/types { RoundCalled }\n\n/// Calling round by hand.\nroutes Rounds {\n    prefix: /rounds\n\n    /// Calls round now.\n    POST / {\n        authentication: RouteAuthentication.none\n        output: RoundCalled\n        run: call_now()\n    }\n}\n",
+    ),
+    (
+        "domains/home/schedules/round.test.jadpo",
+        "use home/events { ChoreDue, ReminderSent }\n\ntest \"a round that writes nothing says the sweeping is due\" {\n    round.run()\n    assert emitted ChoreDue {\n        chore: \"sweep\"\n    }\n    assert emitted ReminderSent {\n        chore: \"sweep\"\n    }\n}\n",
+    ),
+    (
+        "domains/home/routes/rounds.test.jadpo",
+        "use home/events { ChoreDue, ReminderSent }\n\ntest \"a round called by hand says the dusting is due\" {\n    var response: Response = request {\n        method: HttpMethod.post\n        path: \"/rounds\"\n    }\n    assert response.code == none\n    assert emitted ChoreDue {\n        chore: \"dust\"\n    }\n    assert emitted ReminderSent {\n        chore: \"dust\"\n    }\n}\n",
+    ),
+];
+
+/// [`EMIT_ONLY`]'s files, owned.
+pub(crate) fn emit_only() -> Vec<(String, String)> {
+    EMIT_ONLY
+        .iter()
+        .map(|(path, text)| (path.to_string(), text.to_string()))
+        .collect()
+}
 
 /// A package's action whose failure the calling action handles with an
 /// outcome `match` after reading a plan, so its snapshot is open: the call
@@ -777,12 +845,29 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
             corpus_project(&recursion, "compiled-recursion").expect("it checks"),
         ),
         (
+            "work that only emits".into(),
+            corpus_project(&emit_only(), "compiled-emit-only").expect("it checks"),
+        ),
+        (
             "data builders without policy".into(),
             corpus_project(&crate::policy::builders(), "compiled-builders").expect("it checks"),
         ),
         (
             "a file held to its field".into(),
             corpus_project(&file_held(), "compiled-file-held").expect("it checks"),
+        ),
+        (
+            "bulk mail".into(),
+            corpus_project(&crate::bulk_mail::files(), "compiled-bulk-mail").expect("it checks"),
+        ),
+        (
+            "documents rendered to HTML".into(),
+            corpus_project(&crate::documents::files(), "compiled-documents").expect("it checks"),
+        ),
+        (
+            "documents as PDFs".into(),
+            corpus_project(&crate::documents_pdf::files(), "compiled-documents-pdf")
+                .expect("it checks"),
         ),
         (
             "an erasure".into(),
@@ -865,6 +950,11 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
                 .expect("it checks"),
         ),
         (
+            "a search in an engine".into(),
+            corpus_project(&crate::search_engines::files(), "compiled-search-engines")
+                .expect("it checks"),
+        ),
+        (
             "ai calls kept".into(),
             corpus_project(&crate::kept_ai_calls::files(), "compiled-kept-ai-calls")
                 .expect("it checks"),
@@ -880,6 +970,26 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
         (
             "an event published outward".into(),
             corpus_project(&crate::publishing::files(), "compiled-publishing").expect("it checks"),
+        ),
+        (
+            "bot checks".into(),
+            corpus_project(&crate::bot_checks::files(), "compiled-bot-checks").expect("it checks"),
+        ),
+        (
+            "an event published to a Cloudflare queue".into(),
+            corpus_project(
+                &crate::publishing::queue_files(),
+                "compiled-queue-publishing",
+            )
+            .expect("it checks"),
+        ),
+        (
+            "an event published through a package".into(),
+            corpus_project(
+                &crate::publishing_packages::files(),
+                "compiled-package-publishing",
+            )
+            .expect("it checks"),
         ),
         (
             "addresses customers register".into(),
@@ -973,6 +1083,11 @@ fn parity_projects() -> Vec<(String, PathBuf)> {
                 .expect("it checks"),
         ),
         (
+            "a company joined by an invitation".into(),
+            corpus_project(&crate::invitations::files(), "compiled-invitations")
+                .expect("it checks"),
+        ),
+        (
             "a member who left signs in again".into(),
             corpus_project(
                 &crate::signing_out_on_delete::files(),
@@ -1048,6 +1163,82 @@ fn export_project() -> PathBuf {
     corpus_project(&files, "compiled-export").expect("it checks")
 }
 
+/// A route test of area 7's todos that fails after its action wrote and
+/// its query read, so its compiled run's trace has both (chunk E5): added
+/// to the routes' own test file, whose `use` lines it reads.
+const KEPT_TRACE_TEST: &str = r#"
+test "a todo read back is not found" {
+    var basil: TodoView = create_todo(
+        CreateTodo {
+            title: "Water the basil"
+        }
+    )
+    var response: Response = request {
+        method: HttpMethod.get
+        path: "/todos/{todo_id}"
+        params: {
+            todo_id: basil.id
+        }
+    }
+    assert response.status == 404
+}
+"#;
+
+/// Area 7's todos with [`KEPT_TRACE_TEST`] among its own route tests,
+/// written into a folder of its own, `folder`.
+fn kept_trace_project(folder: &str) -> PathBuf {
+    let mut files = examples::projects()
+        .into_iter()
+        .find(|(name, _)| name == "docs/language/07-http.md todos")
+        .map(|(_, files)| files)
+        .expect("area 7's todos");
+    let (_, tests) = files
+        .iter_mut()
+        .find(|(path, _)| path == "domains/planning/routes/todos.test.jadpo")
+        .expect("its route tests");
+    tests.push_str(KEPT_TRACE_TEST);
+    corpus_project(&files, folder).expect("it checks")
+}
+
+/// The trace the differential run kept in the project at `folder` for
+/// [`KEPT_TRACE_TEST`] run `ran` (`compiled` or `workerd`), as `jadpo
+/// trace` shows it (area 13, "Keeping a failed test's database:
+/// `--keep-failed`"; chunk E5).
+fn kept_trace_shown(folder: &Path, ran: &str) -> String {
+    let kept: Vec<serde_json::Value> = fs::read_dir(folder.join("build/test/traces"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| fs::read_to_string(entry.path()).ok())
+                .filter_map(|text| serde_json::from_str(&text).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let document = kept
+        .iter()
+        .find(|document| {
+            document["test"]["name"] == "a todo read back is not found"
+                && document["test"]["ran"] == ran
+        })
+        .unwrap_or_else(|| panic!("no {ran} trace kept: {kept:?}"));
+    let id = document["traceId"].as_str().expect("its id");
+    let shown = jadpo(folder, &["trace", id]);
+    assert_eq!(shown.code, 0, "{}{}", shown.stdout, shown.stderr);
+    let shown = shown.stdout;
+    assert!(
+        shown.starts_with("test \"a todo read back is not found\""),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("  test      domains/planning/routes/todos.test.jadpo:"),
+        "{shown}"
+    );
+    assert!(shown.contains("create_todo"), "{shown}");
+    assert!(shown.contains("Todo.create"), "{shown}");
+    assert!(shown.contains("TodoView.get"), "{shown}");
+    shown
+}
+
 /// Every project of the specification corpus, the pages' and the
 /// teaching examples', built as modules of one crate (chunk 8.1j) and
 /// compared (chunks 8.1f to 8.1i): every one compiles (since chunk 8.1i,
@@ -1092,6 +1283,10 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
         "a key kept without key_ops".into(),
         corpus_project(&key_ops, "compiled-jwk-key-ops").expect("it checks"),
     ));
+    // A route test that fails, whose compiled run keeps its trace (chunk
+    // E5).
+    let kept_trace = kept_trace_project("compiled-kept-trace");
+    projects.push(("a failed test's kept trace".into(), kept_trace.clone()));
     let fuzzed = fuzzed_projects();
     projects.extend(fuzzed.iter().cloned());
     let (done, skipped) = compared(&projects, "corpus");
@@ -1131,6 +1326,14 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
         // A flag decided by tenant read for an invoice's company, in a
         // route and in a subscriber with no caller (chunk B17).
         "docs/language/16-built-in-services.md feature-flags-tenant",
+        // An invoice rendered to HTML in its layout, its values escaped
+        // and its `Html` sanitised (chunk C6).
+        "docs/language/16-built-in-services.md documents-invoice",
+        "documents rendered to HTML",
+        // An invoice rendered to a PDF by a subscriber through a package's
+        // fake and kept with `put` (chunk C6b).
+        "docs/language/16-built-in-services.md documents-pdf",
+        "documents as PDFs",
         "docs/language/21-ai.md ai-embed",
         "a key kept without key_ops",
         "an erasure",
@@ -1193,10 +1396,21 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
     // Its three route tests and the five generated for its routes (area
     // 13, "Tests generated for each route").
     assert_eq!(counted("docs/language/07-http.md todos"), Some((8, 8)));
+    // Bulk mail (chunk L2e): sent through its own connection, a reader's
+    // unsubscribe posted and honoured as the next issue is sent, and a link
+    // the app didn't sign refused, compiled as interpreted.
+    let bulk = counted("bulk mail");
+    assert!(
+        bulk.is_some_and(|(tests, passed)| tests >= 3 && tests == passed),
+        "{bulk:?}"
+    );
     assert_eq!(counted("a return inside an inline function"), Some((2, 1)));
     assert_eq!(counted("an export run to its end"), Some((1, 1)));
     assert_eq!(counted("a package's action caught"), Some((2, 2)));
     assert_eq!(counted("a recursion to the limits"), Some((4, 2)));
+    // A schedule's, a subscriber's and a route's action that only emit,
+    // in a store that holds no entity, their events kept and delivered.
+    assert_eq!(counted("work that only emits"), Some((4, 4)));
     // A data builder in a test runs without policy, on an entity whose
     // `create:` grants no one, and a route after it with policy (chunk
     // 10.4d).
@@ -1226,6 +1440,11 @@ fn the_corpus_passes_compiled_with_the_interpreters_records() {
     // run over a provider's list kept in the other store (chunk J2).
     assert_eq!(counted("runs kept in several stores"), Some((2, 2)));
     assert_eq!(counted("each kind of choice's paths"), Some((2, 2)));
+    // Area 7's tests and the one that fails, whose natively compiled run
+    // kept its trace for `jadpo trace` (chunk E5).
+    assert_eq!(counted("a failed test's kept trace"), Some((9, 8)));
+    let shown = kept_trace_shown(&kept_trace, "compiled");
+    assert!(shown.contains("  ran       natively compiled"), "{shown}");
     // A fixture file read, and a store told to fail a read and a write
     // (area 13, "Files").
     assert_eq!(
@@ -1458,6 +1677,19 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             "a person no test erases",
             corpus_project(&crate::generated_erasure::files(), "workerd-person"),
         ),
+        // A route test that fails, whose run inside workerd keeps its
+        // trace (chunk E5).
+        (
+            "a failed test's kept trace",
+            Some(kept_trace_project("workerd-kept-trace")),
+        ),
+        // The golden todo with its `main` store on D1, each test's
+        // database its own on the local D1 (chunk Q20), its schedule's run
+        // and its subscribers' deliveries among them (chunk Q20c).
+        (
+            "the golden todo on D1",
+            Some(crate::d1::golden_todo_on_d1("workerd-golden-d1")),
+        ),
     ];
     let folders: Vec<PathBuf> = projects
         .iter()
@@ -1511,7 +1743,8 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
         measured("the golden todo") > 0,
         "the golden todo's stack wasn't measured"
     );
-    // Each project's route tests and the tests generated for it.
+    // Each project's route and schedule tests and the tests generated for
+    // it.
     assert_eq!(
         counts,
         [
@@ -1526,12 +1759,22 @@ fn route_tests_on_workerd_give_the_interpreters_records() {
             (5, 5),
             (3, 3),
             (6, 6),
-            (3, 3),
-            (1, 1)
+            (4, 4),
+            (1, 1),
+            (9, 8),
+            (21, 21)
         ]
     );
+    // Its run inside workerd kept its trace for `jadpo trace` (chunk E5).
+    let kept_trace = projects
+        .iter()
+        .find(|(name, _)| *name == "a failed test's kept trace")
+        .and_then(|(_, folder)| folder.clone())
+        .expect("its folder");
+    let shown = kept_trace_shown(&kept_trace, "workerd");
+    assert!(shown.contains("  ran       inside workerd"), "{shown}");
     println!(
-        "compared on workerd: {} route and generated tests of {} projects with the interpreter's records, every one passing, in {:.0?}",
+        "compared on workerd: {} route, schedule and generated tests of {} projects with the interpreter's records, every one passing but the one meant to fail, in {:.0?}",
         counts.iter().map(|(tests, _)| tests).sum::<usize>(),
         counts.len(),
         started.elapsed()

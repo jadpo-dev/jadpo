@@ -173,3 +173,19 @@ jobs:
     steps:
       - name: Build, test and publish the image for the tag
         run: gh workflow run verifier-image.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG"
+
+  # The egress gateway's image at the release's version, as the
+  # verifier's is: services run by this release's `jadpo` reach their
+  # granted hosts through it.
+  gateway-image:
+    needs: [release-please, installers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Build, test and publish the image for the tag
+        run: gh workflow run gateway-image.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG"

@@ -93,7 +93,7 @@ jadpo-host-native = { workspace = true, features = ["test-outbound"] }
 # L2g).
 jadpo-drivers = { workspace = true, features = ["redis-testing", "kafka-testing"] }
 regex.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true

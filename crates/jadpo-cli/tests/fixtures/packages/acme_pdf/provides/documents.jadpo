@@ -1,0 +1,12 @@
+/// Prints each document's HTML as one PDF on the connection's paper, the
+/// PDF's bytes read from the answer.
+provide documents {
+    pdf: {
+        call: pdfs.render
+        input: {
+            html: document.html
+            paper: settings.paper
+        }
+        pdf: response.pdf
+    }
+}

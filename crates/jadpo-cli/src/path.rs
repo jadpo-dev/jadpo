@@ -23,7 +23,7 @@
 //! why, and so is a build this source isn't.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use jadpo_diag::{Decider, Diagnostic, rule};
 use jadpo_graph::flow::{self, Drawn, DrawnFrame, Went};
@@ -63,13 +63,13 @@ pub fn path(call: &Call) -> Reply {
             "Run `jadpo path <build> <path>` with the two a request carries".to_string(),
         ));
     };
-    let Some(parsed) = Number::parse(number) else {
+    if Number::parse(number).is_none() {
         return Reply::failed(arguments(
             format!("`{number}` isn't a path"),
             "A path is a whole number, written in decimal, as `jadpo.path` carries it.".to_string(),
             format!("Give the path a request carries, `jadpo path {build} <path>`"),
         ));
-    };
+    }
     let started = std::time::Instant::now();
     say("Checking");
     let checked = match checked_before(call, &root, JudgedOn::Commit) {
@@ -89,43 +89,24 @@ pub fn path(call: &Call) -> Reply {
     let db = &loaded.db;
     let project = loaded.project;
     let graph = jadpo_check::graph::graph(db, project);
-    let manifest = match manifest_of(db, project, graph, &root, build) {
-        Ok(manifest) => manifest,
-        Err(diagnostic) => return Reply::failed(*diagnostic),
-    };
-    // Read back from the JSON the protocol sends, as a product reads it.
-    let text = manifest.to_text();
-    let read = jadpo_graph::json::parse(&text)
-        .ok()
-        .and_then(|value| ControlFlow::read(&value).map(|flow| (value, flow)));
-    let Some((value, control)) = read else {
-        return Reply::failed(arguments(
-            format!("`{build}`'s manifest couldn't be read back"),
-            "Its control flow isn't the manifest protocol's. This is Jadpo's own mistake."
-                .to_string(),
-            "Report it with the project that shows it".to_string(),
-        ));
-    };
-    let routes: Vec<(String, Option<String>)> = control
-        .routes
-        .iter()
-        .map(|route| (route.id.clone(), route.runs.clone()))
-        .collect();
-    let decoded = match flow::read(&parsed, &routes, &control) {
-        Ok(decoded) => decoded,
-        Err(unread) => {
-            let reason = match unread {
-                Unread::Route => format!(
-                    "It names a route `{build}` doesn't have: the build has {}.",
-                    plural(control.routes.len(), "route", "routes")
-                ),
-                Unread::Callable => format!(
-                    "It names a frame of a callable `{build}` doesn't hold, so it was recorded by another build."
-                ),
-                Unread::TooLarge => format!(
-                    "It is past every path through `{build}`, so it was recorded by another build."
-                ),
+    let lock = std::fs::read(root.join(jadpo_db::LOCK)).unwrap_or_default();
+    let data = match decode(db, project, graph, &lock, build, number) {
+        Ok(data) => data,
+        Err(Undecoded::NotBuild(builds)) => {
+            let builds = if builds.is_empty() {
+                String::new()
+            } else {
+                format!(" This source builds {}.", builds.join(", "))
             };
+            return Reply::failed(arguments(
+                format!("`{build}` isn't a build of this source"),
+                format!(
+                    "A path is read against the build that recorded it, and `{DEV}` is `jadpo dev`'s.{builds}"
+                ),
+                format!("Check out the commit `{build}` was built from, then run this again"),
+            ));
+        }
+        Err(Undecoded::Unread(reason)) => {
             return Reply::failed(arguments(
                 format!("`{number}` isn't a path of `{build}`"),
                 reason,
@@ -133,44 +114,99 @@ pub fn path(call: &Call) -> Reply {
                     .to_string(),
             ));
         }
+        Err(Undecoded::Unreadable) => return Reply::failed(unreadable(build)),
     };
+    let root_for = root.clone();
+    let mut sources =
+        Sources::new(move |file: &str| std::fs::read_to_string(root_for.join(file)).ok());
+    let Some(drawn) = drawing(&data, &mut sources, 2) else {
+        return Reply::failed(unreadable(build));
+    };
+    let mut lines = vec![vec![
+        Bit::Bold(drawn.route.clone()),
+        Bit::Painted(
+            Token::Muted,
+            format!("  path {number} · {} · build {build}", drawn.key),
+        ),
+    ]];
+    lines.extend(drawn.lines);
+    Reply::screen(
+        Screen::new().with(Block::Lines(lines)),
+        crate::telemetry::to_json(&data),
+    )
+}
+
+fn unreadable(build: &str) -> Diagnostic {
+    arguments(
+        format!("`{build}`'s manifest couldn't be read back"),
+        "Its control flow isn't the manifest protocol's. This is Jadpo's own mistake.".to_string(),
+        "Report it with the project that shows it".to_string(),
+    )
+}
+
+/// Why a number couldn't be decoded against a build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Undecoded {
+    /// The build isn't one this source makes: the builds it makes,
+    /// `` `api` as `b_…` ``.
+    NotBuild(Vec<String>),
+    /// The number isn't a path of the build, and why.
+    Unread(String),
+    /// The build's manifest couldn't be read back, which is Jadpo's own
+    /// mistake.
+    Unreadable,
+}
+
+/// The way the path `number` went through `build`, one of the builds
+/// `project` makes with `lock` (`dev` for `jadpo dev`'s), as `jadpo path
+/// --json` gives it: `build`, `path`, `key`, `route` and the action's
+/// `frame` as a tree. The control flow is read back from the JSON the
+/// manifest protocol sends, so it decodes exactly what a monitoring
+/// product would. `jadpo incident` decodes an event's path with it, against
+/// the build its commit makes.
+pub(crate) fn decode(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    graph: &jadpo_graph::Graph,
+    lock: &[u8],
+    build: &str,
+    number: &str,
+) -> Result<Value, Undecoded> {
+    let parsed = Number::parse(number)
+        .ok_or_else(|| Undecoded::Unread("It isn't a whole number.".to_string()))?;
+    let manifest = manifest_of(db, project, graph, lock, build)?;
+    // Read back from the JSON the protocol sends, as a product reads it.
+    let text = manifest.to_text();
+    let (value, control) = jadpo_graph::json::parse(&text)
+        .ok()
+        .and_then(|value| ControlFlow::read(&value).map(|flow| (value, flow)))
+        .ok_or(Undecoded::Unreadable)?;
+    let routes: Vec<(String, Option<String>)> = control
+        .routes
+        .iter()
+        .map(|route| (route.id.clone(), route.runs.clone()))
+        .collect();
+    let decoded = flow::read(&parsed, &routes, &control).map_err(|unread| {
+        Undecoded::Unread(match unread {
+            Unread::Route => format!(
+                "It names a route `{build}` doesn't have: the build has {}.",
+                plural(control.routes.len(), "route", "routes")
+            ),
+            Unread::Callable => format!(
+                "It names a frame of a callable `{build}` doesn't hold, so it was recorded by another build."
+            ),
+            Unread::TooLarge => format!(
+                "It is past every path through `{build}`, so it was recorded by another build."
+            ),
+        })
+    })?;
     let nodes = Nodes::of(&value);
     let route = control.routes.get(decoded.route as usize);
     let drawn = decoded
         .root
         .as_ref()
         .map(|frame| flow::draw(frame, &control));
-    let mut sources = Sources::new(&root);
-    let mut lines = Vec::new();
-    let label_of = route.map_or("", |route| {
-        route.id.strip_prefix("route ").unwrap_or(&route.id)
-    });
-    lines.push(vec![
-        Bit::Bold(label_of.to_string()),
-        Bit::Painted(
-            Token::Muted,
-            format!("  path {number} · {} · build {build}", decoded.key),
-        ),
-    ]);
-    if let Some(route) = route {
-        let mut line = label(2, "route", None);
-        line.push(Bit::Text(format!("{}:{}", route.file, route.line)));
-        lines.push(line);
-    }
-    match &drawn {
-        Some(frame) => frame_lines(frame, 2, &nodes, &mut sources, &mut lines),
-        None => {
-            let mut line = label(2, "ran", None);
-            line.push(Bit::Text(
-                match route.and_then(|route| route.runs.as_ref()) {
-                    Some(_) => "nothing: the request stopped before its action".to_string(),
-                    None => "the runtime's own answer".to_string(),
-                },
-            ));
-            lines.push(line);
-        }
-    }
-    let data = json!({
+    Ok(json!({
         "build": build,
         "path": number,
         "key": decoded.key,
@@ -178,25 +214,78 @@ pub fn path(call: &Call) -> Reply {
             "id": route.id,
             "file": route.file,
             "line": route.line,
+            "runs": route.runs,
         })),
         "frame": drawn.as_ref().map(|frame| frame_json(frame, &nodes)),
-    });
-    Reply::screen(
-        Screen::new().with(Block::Lines(lines)),
-        crate::telemetry::to_json(&data),
-    )
+    }))
+}
+
+/// A path drawn: the route it came in by, its key, and its lines.
+pub(crate) struct Drawing {
+    /// `POST /lobby`.
+    pub route: String,
+    pub key: String,
+    /// The route's place, then each frame and what it took, at the indent
+    /// given.
+    pub lines: Vec<Vec<Bit>>,
+}
+
+/// The lines `jadpo path` draws for `data`, what [`decode`] gives (or a
+/// release's `jadpo path --json`), at `indent`, each line's source read
+/// from `sources`: `None` when `data` isn't a decoded path.
+pub(crate) fn drawing(data: &Value, sources: &mut Sources<'_>, indent: usize) -> Option<Drawing> {
+    let key = data.get("key")?.as_str()?.to_string();
+    let route = data.get("route").filter(|route| !route.is_null());
+    let mut nodes = Nodes(BTreeMap::new());
+    let frame = match data.get("frame") {
+        None | Some(Value::Null) => None,
+        Some(frame) => Some(frame_read(frame, &mut nodes, 0)?),
+    };
+    let mut lines = Vec::new();
+    let label_of = match route {
+        Some(route) => {
+            let id = route.get("id")?.as_str()?;
+            let file = route.get("file")?.as_str()?;
+            let line = route.get("line")?.as_u64()?;
+            let mut row = label(indent, "route", None);
+            row.push(Bit::Text(format!("{file}:{line}")));
+            lines.push(row);
+            id.strip_prefix("route ").unwrap_or(id).to_string()
+        }
+        None => String::new(),
+    };
+    match &frame {
+        Some(frame) => frame_lines(frame, indent, &nodes, sources, &mut lines),
+        None => {
+            let mut row = label(indent, "ran", None);
+            let runs = route.and_then(|route| route.get("runs"));
+            row.push(Bit::Text(match runs {
+                Some(Value::String(_)) => {
+                    "nothing: the request stopped before its action".to_string()
+                }
+                Some(Value::Null) => "the runtime's own answer".to_string(),
+                _ => "none of the app's code".to_string(),
+            }));
+            lines.push(row);
+        }
+    }
+    Some(Drawing {
+        route: label_of,
+        key,
+        lines,
+    })
 }
 
 /// The manifest of `build`, as the protocol sends it: `dev`'s is the
 /// whole project's, as `jadpo dev` runs it, and any other is one of the
-/// deployables' as this source builds them.
+/// deployables' as this source builds them with `lock`.
 fn manifest_of(
     db: &dyn jadpo_db::Db,
     project: jadpo_db::Project,
     graph: &jadpo_graph::Graph,
-    root: &Path,
+    lock: &[u8],
     build: &str,
-) -> Result<jadpo_graph::json::Value, Box<Diagnostic>> {
+) -> Result<jadpo_graph::json::Value, Undecoded> {
     if build == DEV {
         let plan = jadpo_plan::Plan::build(db, project);
         let reached = plan
@@ -217,12 +306,11 @@ fn manifest_of(
             &plan.control_flow(),
         ));
     }
-    let lock = std::fs::read(root.join(jadpo_db::LOCK)).unwrap_or_default();
     let stores = stamp::stores(db, project);
     let declared = jadpo_check::deployables::deployables(db, project);
     let mut builds = Vec::new();
     for deployable in &declared.list {
-        let Ok(program) = stamp::program(db, project, deployable, VERSION, &lock, &stores) else {
+        let Ok(program) = stamp::program(db, project, deployable, VERSION, lock, &stores) else {
             continue;
         };
         if program.build == build {
@@ -232,18 +320,128 @@ fn manifest_of(
         }
         builds.push(format!("`{}` as `{}`", deployable.name, program.build));
     }
-    let builds = if builds.is_empty() {
-        String::new()
-    } else {
-        format!(" This source builds {}.", builds.join(", "))
-    };
-    Err(Box::new(arguments(
-        format!("`{build}` isn't a build of this source"),
-        format!(
-            "A path is read against the build that recorded it, and `{DEV}` is `jadpo dev`'s.{builds}"
+    Err(Undecoded::NotBuild(builds))
+}
+
+/// The deepest a drawn frame is read.
+const MOST_NESTED: usize = 256;
+
+/// A frame of [`frame_json`]'s tree read back, each frame's callable
+/// placed in `nodes`.
+fn frame_read(value: &Value, nodes: &mut Nodes, depth: usize) -> Option<DrawnFrame> {
+    if depth > MOST_NESTED {
+        return None;
+    }
+    let text = |name: &str| value.get(name).and_then(Value::as_str).map(str::to_string);
+    let callable = text("callable")?;
+    let line = value
+        .get("line")
+        .and_then(Value::as_u64)
+        .and_then(|line| u32::try_from(line).ok())
+        .unwrap_or(0);
+    nodes.0.insert(
+        callable.clone(),
+        (
+            text("kind").unwrap_or_default(),
+            text("name").unwrap_or_default(),
+            text("file").unwrap_or_default(),
+            line,
         ),
-        format!("Check out the commit `{build}` was built from, then run this again"),
-    )))
+    );
+    let lines = steps_read(value.get("steps")?, nodes, depth)?;
+    Some(DrawnFrame { callable, lines })
+}
+
+/// A choice's kind as [`Drawn::Choice`] holds it.
+fn choice_word(text: &str) -> Option<&'static str> {
+    ["if", "match", "and", "or"]
+        .into_iter()
+        .find(|word| *word == text)
+}
+
+fn steps_read(value: &Value, nodes: &mut Nodes, depth: usize) -> Option<Vec<Drawn>> {
+    let line_of = |step: &Value| {
+        step.get("line")
+            .and_then(Value::as_u64)
+            .and_then(|line| u32::try_from(line).ok())
+    };
+    let mut out = Vec::new();
+    for step in value.as_array()? {
+        let word = step.get("step")?.as_str()?;
+        let names = step
+            .get("names")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let drawn = if let Some(callee) = step.get("callable").and_then(Value::as_str) {
+            Drawn::Called {
+                line: line_of(step)?,
+                kind: jadpo_graph::flow::kind_word(step.get("kind")?.as_str()?)?,
+                callee: callee.to_string(),
+                frame: match step.get("frame") {
+                    None | Some(Value::Null) => None,
+                    Some(frame) => Some(Box::new(frame_read(frame, nodes, depth + 1)?)),
+                },
+            }
+        } else if let Some(kind) = choice_word(word) {
+            let at = |name: &str| {
+                step.get(name)
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+            };
+            let went = match step.get("went")?.as_str()? {
+                "arm" if kind == "match" => Went::MatchArm(at("arm")? as usize),
+                "arm" => Went::Arm(at("arm")? as usize),
+                "else" => Went::Else,
+                "past" => Went::Past,
+                "worked out" => Went::Right(true),
+                "skipped" => Went::Right(false),
+                _ => return None,
+            };
+            Drawn::Choice {
+                kind,
+                line: line_of(step)?,
+                went,
+                taken: at("taken"),
+                branch: at("branch"),
+            }
+        } else {
+            match word {
+                "return" => Drawn::Returned {
+                    line: line_of(step)?,
+                },
+                "stopped" => Drawn::Stopped {
+                    line: line_of(step),
+                    kind: step
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .and_then(jadpo_graph::flow::kind_word),
+                    names,
+                },
+                "unnumbered" => Drawn::Unnumbered,
+                "each" | "for" => {
+                    let mut turns = Vec::new();
+                    for turn in step.get("turns")?.as_array()? {
+                        turns.push((
+                            turn.get("way").and_then(Value::as_u64),
+                            steps_read(turn.get("steps")?, nodes, depth + 1)?,
+                        ));
+                    }
+                    Drawn::Loop {
+                        line: line_of(step)?,
+                        inline: word == "each",
+                        turns,
+                    }
+                }
+                other => Drawn::Ran {
+                    line: line_of(step)?,
+                    kind: jadpo_graph::flow::kind_word(other)?,
+                    names: names.unwrap_or_default(),
+                },
+            }
+        };
+        out.push(drawn);
+    }
+    Some(out)
 }
 
 /// What the manifest says of each node a frame names.
@@ -285,29 +483,34 @@ impl Nodes {
     }
 }
 
-/// The source files lines are shown from, read once each.
-struct Sources {
-    root: PathBuf,
+/// How a source file's text is read.
+type Read<'r> = dyn Fn(&str) -> Option<String> + 'r;
+
+/// The source files lines are shown from, each read once, by `read`:
+/// from the working tree for `jadpo path`, from the build's commit for
+/// `jadpo incident`.
+pub(crate) struct Sources<'r> {
+    read: Box<Read<'r>>,
     files: BTreeMap<String, Vec<String>>,
 }
 
-impl Sources {
-    fn new(root: &Path) -> Sources {
+impl<'r> Sources<'r> {
+    pub(crate) fn new(read: impl Fn(&str) -> Option<String> + 'r) -> Sources<'r> {
         Sources {
-            root: root.to_path_buf(),
+            read: Box::new(read),
             files: BTreeMap::new(),
         }
     }
 
     /// Line `line` of `file`, trimmed: empty when it can't be read.
     fn line(&mut self, file: &str, line: u32) -> String {
-        let root = &self.root;
-        let lines = self.files.entry(file.to_string()).or_insert_with(|| {
-            std::fs::read_to_string(root.join(file))
+        if !self.files.contains_key(file) {
+            let lines = (self.read)(file)
                 .map(|text| text.lines().map(str::to_string).collect())
-                .unwrap_or_default()
-        });
-        lines
+                .unwrap_or_default();
+            self.files.insert(file.to_string(), lines);
+        }
+        self.files[file]
             .get((line as usize).saturating_sub(1))
             .map(|text| text.trim().to_string())
             .unwrap_or_default()
@@ -341,7 +544,7 @@ fn frame_lines(
     frame: &DrawnFrame,
     indent: usize,
     nodes: &Nodes,
-    sources: &mut Sources,
+    sources: &mut Sources<'_>,
     out: &mut Vec<Vec<Bit>>,
 ) {
     let (kind, name, file, line) = nodes.get(&frame.callable);
@@ -353,7 +556,7 @@ fn frame_lines(
 }
 
 /// A source line as a value: `:6  if (visit.name == "Nemo") {`.
-fn at(line: u32, file: &str, sources: &mut Sources) -> String {
+fn at(line: u32, file: &str, sources: &mut Sources<'_>) -> String {
     let text = sources.line(file, line);
     if text.is_empty() {
         format!(":{line}")
@@ -367,7 +570,7 @@ fn drawn_lines(
     indent: usize,
     file: &str,
     nodes: &Nodes,
-    sources: &mut Sources,
+    sources: &mut Sources<'_>,
     out: &mut Vec<Vec<Bit>>,
 ) {
     for drawn in lines {

@@ -55,6 +55,40 @@ pub const RELEASE: &str = "DELETE FROM \"jadpo_received_events\" WHERE \"source\
 const STILL_ANSWERING: (u16, &str, &str) =
     (409, "conflict", "The webhook is still being answered.");
 
+/// From here on the request's path is the place of the action
+/// answering its event, which it records as its root (area 16, "Path
+/// IDs"; chunk E1c): out of line, so the request's own futures hold
+/// nothing for it.
+#[inline(never)]
+fn record_reply_path(
+    app: &App<'_>,
+    webhooks: &Webhooks<'_>,
+    plan: &WebhookPlan,
+    reply: &WebhookReply,
+    ctx: &mut Ctx<'_>,
+    callable: u32,
+) {
+    let Some(at) = webhooks
+        .plan
+        .iter()
+        .position(|planned| std::ptr::eq(planned, plan))
+    else {
+        return;
+    };
+    let Some(place) =
+        jadpo_std::path_ids::webhook_place(webhooks.plan, at, Some(reply.action.as_str()))
+    else {
+        return;
+    };
+    let routes = u32::try_from(app.table.routes.len()).unwrap_or(u32::MAX);
+    ctx.record_path(
+        routes.saturating_add(place),
+        app.routes.path_places(),
+        &jadpo_std::path_ids::webhook_key(&plan.segments),
+        Some(callable),
+    );
+}
+
 /// How a claim on an event's id went.
 enum Claimed {
     /// This request holds it, made at the time given.
@@ -98,7 +132,11 @@ pub(crate) async fn answer(
         Claimed::Busy => return failure(STILL_ANSWERING, request_id, None),
     }
     ctx.become_system(System::NO_TENANT);
+    record_reply_path(app, webhooks, plan, reply, ctx, callable);
     let outcome = executor.run(ctx, callable, vec![value]).await;
+    // Its action has ended, so its path is written, for its failure's
+    // event among the rest (area 16, "Path IDs"; chunk E1c).
+    ctx.finish_path(executor.path_shapes());
     ctx.set_caller(None);
     let answered = match outcome {
         Outcome::Value(answered) => answered,

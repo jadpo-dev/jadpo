@@ -142,6 +142,12 @@ pub struct Column {
     /// table moves it by each record a statement adds, removes or changes
     /// there.
     pub total: Option<TotalHeld>,
+    /// Whether an engine keeps what it holds (area 16, "An engine instead
+    /// of PostgreSQL"; chunk C4): a searched field's column, or the
+    /// tenancy reference's, of an entity whose search names a `store:`.
+    /// A trigger on the table notes each row whose such columns change in
+    /// `jadpo_search_pending`. A snapshot written before chunk C4 has none.
+    pub searched: bool,
     /// The value a row written without it starts with, as SQL: a total's 0,
     /// and the currency of an amount of money a total holds, so a server
     /// still on the build before can add a record (chunk Q17).
@@ -654,6 +660,7 @@ impl Table {
             entry.set_some("retired", column.retired);
             entry.set_some("sealed", column.sealed);
             entry.set_some("version", column.version);
+            entry.set_some("searched", column.searched);
             if let Some(allows) = &column.allows {
                 entry.set("allows", allows.to_value());
             }
@@ -809,6 +816,7 @@ impl Table {
                     retired: flag(entry, "retired"),
                     sealed: flag(entry, "sealed"),
                     version: flag(entry, "version"),
+                    searched: flag(entry, "searched"),
                     allows: entry
                         .get("allows")
                         .map(Allows::from_value)
@@ -1543,6 +1551,7 @@ mod tests {
                 retired: false,
                 sealed: false,
                 version: false,
+                searched: false,
                 allows: None,
                 comment: None,
                 generated: None,
@@ -1561,6 +1570,7 @@ mod tests {
                     retired: false,
                     sealed: false,
                     version: false,
+                    searched: false,
                     allows: None,
                     comment: None,
                     generated: None,

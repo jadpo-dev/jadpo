@@ -531,7 +531,9 @@ fn background(db: &dyn Db, project: Project) -> (Option<String>, Option<String>)
     if let Some(schedule) = crate::schedules::schedules(db, project).first() {
         schedules = Some(match &schedule.run {
             crate::schedules::ScheduleRun::Action(_) => format!("the schedule `{}`", schedule.name),
-            crate::schedules::ScheduleRun::Purge(entity) => format!("`{entity}`'s purge"),
+            crate::schedules::ScheduleRun::Purge(_) => {
+                format!("`{}`'s purge", schedule.name.trim_end_matches(".purge"))
+            }
             crate::schedules::ScheduleRun::Reseal => format!("`{}`", schedule.name),
         });
     }
@@ -728,6 +730,9 @@ pub enum Via {
     /// It keeps a query's cache there, or clears it as it writes (area 5,
     /// "Caches"; chunk Q9).
     Caches,
+    /// It checks the requests it answers for bots through it, the
+    /// connection `bot_check:` names (area 16, "Bot protection"; chunk C5).
+    BotChecks,
 }
 
 impl Via {
@@ -751,6 +756,7 @@ impl Via {
             Via::Caches => {
                 "by keeping its queries' results there and clearing them as it writes".to_string()
             }
+            Via::BotChecks => "by checking the requests it answers for bots".to_string(),
         }
     }
 }
@@ -789,11 +795,15 @@ pub fn reached(db: &dyn Db, project: Project, deployable: &Deployable) -> Reache
     reach(db, project, deployable, &reachable_bodies(db, project))
 }
 
-/// Every callable's typed body, and each email template's, which a
-/// delivery renders (area 16), by key.
+/// Every callable's typed body, each email template's, which a delivery
+/// renders, and each document template's, which `documents.html` calls
+/// (area 16), by key.
 fn reachable_bodies(db: &dyn Db, project: Project) -> BTreeMap<Key, Arc<Body>> {
     let mut out = bodies(db, project);
-    for path in crate::emails::template_paths(db, project) {
+    for path in crate::emails::template_paths(db, project)
+        .into_iter()
+        .chain(crate::documents::template_paths(db, project))
+    {
         let checked =
             crate::types::template_body(db, project, crate::lookups::Name::new(db, path.clone()));
         if let Some(key) = &checked.key {
@@ -869,6 +879,19 @@ fn reach(
                 .map(|to| graph.node(to).key.clone()),
         );
     }
+    // Each tool an API it serves serves runs its action as a route does
+    // (area 7, "Actions as tools for agents").
+    let lookup = crate::lookups::Lookup::new(db, project);
+    for set in crate::tools::tool_sets(db, project).iter() {
+        if !deployable.serves(&set.api) {
+            continue;
+        }
+        roots.extend(
+            set.tools
+                .iter()
+                .filter_map(|tool| crate::graph::declaration_key(&lookup, &tool.written)),
+        );
+    }
     if deployable.serves(WEBHOOKS) {
         for webhook in &crate::webhooks::webhooks(db, project).routes {
             connection(&mut out, &webhook.connection, Via::Webhooks);
@@ -900,6 +923,13 @@ fn reach(
     {
         connection(&mut out, store, Via::RateLimits);
     }
+    // The requests it answers are checked for bots through the connection
+    // `bot_check:` names (chunk C5).
+    if !deployable.serves.is_empty()
+        && let Some(checking) = &crate::bot_check::settings(db, project).connection
+    {
+        connection(&mut out, checking, Via::BotChecks);
+    }
     let packages = &crate::connections::package_connections(db, project).connections;
     if deployable.runs.subscribers {
         for subscriber in crate::events::subscribers(db, project).iter() {
@@ -929,6 +959,15 @@ fn reach(
         {
             connection(&mut out, &email, Via::Email);
         }
+        // Bulk mail through its own connection (chunk L2e).
+        if crate::emails::analysis(db, project)
+            .emails
+            .iter()
+            .any(|email| email.bulk)
+            && let Some(bulk) = crate::emails::written_bulk_connection(db, project)
+        {
+            connection(&mut out, &bulk, Via::Email);
+        }
         // A delivery of `PersonErased` asks each provider that can erase
         // someone to (area 15, "Erasure at providers").
         for key in crate::provider_erasure::provider_keys(db, project) {
@@ -940,13 +979,15 @@ fn reach(
             connection(&mut out, &published.connection, Via::Publishing);
         }
         // A delivery to the addresses customers register reads them from
-        // the store of the records registering them (area 16; chunk C1b).
-        if let Some(entity) = &crate::outgoing::webhooks(db, project).entity
-            && let Some(store) = crate::data::data_model(db, project)
+        // the store of the records registering them (area 16; chunks C1b
+        // and C1c).
+        for entity in &crate::outgoing::webhooks(db, project).entities {
+            if let Some(store) = crate::data::data_model(db, project)
                 .entity(&entity.entity)
                 .and_then(|model| model.store.clone())
-        {
-            connection(&mut out, &store, Via::Addresses);
+            {
+                connection(&mut out, &store, Via::Addresses);
+            }
         }
     }
     roots.extend(named_by_the_runtime(db, project, deployable));
@@ -1040,6 +1081,9 @@ fn reach(
                 | Callee::Files {
                     connection: through,
                     ..
+                }
+                | Callee::Pdf {
+                    connection: through,
                 } => connection(&mut out, through, Via::Callable(key.clone())),
                 Callee::Generate { .. } | Callee::Stream { .. } | Callee::Embed { .. } => {
                     if let Some(ai) = &ai {
@@ -1223,6 +1267,41 @@ pub fn target_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                         "Reach `{name}` from a `Target.native` deployable, or bring the topic to Workers through a Cloudflare queue"
                     ),
                 }),
+                (DeployTarget::Native, Some(ConnectionKind::D1)) => Some(Refusal {
+                    message: format!(
+                        "`{}` can't keep records in `{name}` natively: a D1 database is only a Worker's",
+                        deployable.name
+                    ),
+                    label: "`Driver.d1`",
+                    reason: format!(
+                        "Cloudflare gives a Worker its D1 database through a binding, and a native server has none; `{}` reaches `{name}` {}. `jadpo dev` and `jadpo test` run `{name}` on workerd's local D1, on this machine.",
+                        deployable.name,
+                        via.words()
+                    ),
+                    next: format!(
+                        "Build `{}` for `Target.wasm`, or keep its records in a connection with `driver: Driver.postgres`",
+                        deployable.name
+                    ),
+                }),
+                (DeployTarget::Native, Some(ConnectionKind::CloudflareQueue))
+                    if matches!(via, Via::Publishing) =>
+                {
+                    Some(Refusal {
+                        message: format!(
+                            "`{}` can't publish to `{name}` natively: a queue's producer binding is only a Worker's",
+                            deployable.name
+                        ),
+                        label: "`Driver.cloudflare_queues`",
+                        reason: format!(
+                            "Cloudflare gives a Worker a binding that sends to a queue, and a native server has none; a deployable that runs `Trigger.subscribers` delivers the app's published events, and `{}` reaches `{name}` {}.",
+                            deployable.name,
+                            via.words()
+                        ),
+                        next: format!(
+                            "Publish to `{name}` from a `Target.wasm` deployable that runs `Trigger.subscribers`, or through a package over Cloudflare's HTTP API"
+                        ),
+                    })
+                }
                 (DeployTarget::Native, Some(ConnectionKind::CloudflareQueue)) => Some(Refusal {
                     message: format!(
                         "`{}` can't receive `{name}` natively: Cloudflare pushes it only to a Worker",

@@ -507,6 +507,7 @@ fn table(keys: Option<&str>, required: bool) -> RouteTable {
                 Idempotency::Optional
             },
             methods: Vec::new(),
+            origins: Vec::new(),
         }],
         routes: vec![RoutePlan {
             cache: None,
@@ -535,6 +536,7 @@ fn table(keys: Option<&str>, required: bool) -> RouteTable {
             authentication: jadpo_std::http::Authentication::Public,
             caller: None,
             confirm: false,
+            bot_check: false,
             rate_limit: None,
             file: "domains/widgets/routes/widgets.jadpo".into(),
             line: 1,
@@ -1748,7 +1750,7 @@ fn traced(
     let program = Traced {
         program: Program::new(Ends::Emits),
         telemetry: jadpo_std::telemetry::TelemetryPlan {
-            trusted_callers: vec!["orders".into()],
+            trusted_apps: vec!["orders".into()],
             ..jadpo_std::telemetry::TelemetryPlan::default()
         },
     };
@@ -1805,7 +1807,7 @@ fn parent(response: &Response) -> Option<[u8; 8]> {
     response.outside.as_ref().and_then(|outside| outside.parent)
 }
 
-/// A service `trusted_callers:` lists has the trace its `traceparent`
+/// A service `trusted_apps:` lists has the trace its `traceparent`
 /// names continued, by what the request answers and by what it emits; a
 /// service the list doesn't name keeps a trace of its own, linked to the
 /// one named, and so does a request whose header doesn't read.

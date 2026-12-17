@@ -332,6 +332,7 @@ topics = [
   "children",
   "lifecycle",
   "stores",
+  "actions-on-d1",
   "structured-values",
   "storage-types",
   "indexes",
@@ -386,7 +387,7 @@ status = [
   "15-personal-data: `privacy:` in",
   "15-personal-data: The personal-data report",
 ]
-missing = "erasing someone whose audited records would be kept, and OAuth grants in the report"
+missing = "OAuth grants in the report"
 topics = [
   "personal-data",
   "marking-personal-fields",
@@ -452,10 +453,13 @@ topics = [
   "generated-routes",
   "health",
   "apis-and-versions",
+  "calls-from-another-origin",
   "openapi",
+  "a-typescript-client",
   "the-public-api-record",
   "write-revisions",
   "webhooks",
+  "actions-as-tools-for-agents",
 ]
 built = [
   "http-built",
@@ -476,6 +480,9 @@ topics = [
   "routes-signed-in-by-default",
   "starting-and-ending-a-session",
   "narrowing-an-api-token-to-scopes",
+  "acting-as-an-oauth-provider",
+  "oauth-client-id-metadata-documents",
+  "oauth-client-credentials",
   "deleting-someone-who-signs-in",
   "service-credentials",
   "the-application-and-revocation",
@@ -498,7 +505,9 @@ topics = [
   "a-user-field-on-the-record",
   "a-membership-role",
   "anyone-signed-in-or-anyone",
+  "readers-chosen-per-record",
   "tenancy",
+  "joining-by-an-invitation",
   "action-permissions",
   "field-restrictions",
   "fields-shown-by-role",
@@ -533,7 +542,6 @@ status = [
   "12-jobs-and-events: Everything else on this page",
   "12-jobs-and-events: `batches.each` and the file helpers' writes over a provider's list operation",
 ]
-missing = "a `batches.each` whose `each:` action makes outside calls"
 topics = [
   "batches-work-over-many-items",
   "batch-work-keeps-its-progress",
@@ -595,6 +603,7 @@ topics = [
   "email-templates-and-sending",
   "email-subjects",
   "built-in-emails",
+  "bulk-mail",
   "the-dev-inbox-and-the-health-score",
   "the-smtp-driver",
 ]
@@ -634,7 +643,7 @@ details = [
 [[group.page]]
 title = "Rate limits"
 status = ["16-built-in-services: Rate limits"]
-missing = "turning a limit off"
+missing = "the rate-limiting binding checked against the real edge"
 topics = [
   "rate-limits",
   "rate-limited-requests",
@@ -647,7 +656,6 @@ details = [
 [[group.page]]
 title = "Search"
 status = ["16-built-in-services: Search"]
-missing = "outside search engines, `jadpo search reindex` and sensitive fields"
 topics = [
   "search",
 ]
@@ -664,10 +672,8 @@ topics = [
 title = "AI"
 status = [
   "21-ai: Everything else on this page",
-  "21-ai: Keeping a streamed prompt's calls",
   "21-ai: `jadpo call`",
 ]
-missing = "keeping a streamed prompt's calls"
 topics = [
   "ai",
   "the-ai-capability",
@@ -705,7 +711,7 @@ status = [
   "16-built-in-services: The `telemetry:` section",
   "16-built-in-services: Path IDs",
 ]
-missing = "a webhook's request's path, production path counts and metrics for each flag value's path"
+missing = "spans of background work, a `traceparent` on Jadpo's own calls, and thresholds from production"
 topics = [
   "monitoring-thresholds",
   "telemetry",
@@ -738,7 +744,8 @@ topics = [
 
 [[group.page]]
 title = "Bot protection"
-status = ["16-built-in-services: Bot protection"]
+status = ["16-built-in-services: Bot protection", "16-built-in-services: The bot-check packages on the registry"]
+missing = "the bot-check packages on the registry"
 topics = [
   "bot-protection",
 ]
@@ -811,6 +818,9 @@ topics = [
   "capabilities",
   "built-in-service-capabilities",
 ]
+details = [
+  "proving-a-package-works",
+]
 
 [[group.page]]
 id = "using-packages"
@@ -869,6 +879,7 @@ details = [
 [[group.page]]
 title = "Running a service in a container"
 status = ["11-integrations: Services"]
+missing = "Granted hosts reached"
 topics = [
   "running-a-service-in-a-container",
 ]
@@ -926,6 +937,7 @@ topics = [
   "controlling-time",
   "configuration-in-tests",
   "fakes-for-integrations",
+  "oauth-grants-in-tests",
   "shared-test-data-fixtures",
   "assertions",
   "running-tests",
@@ -949,7 +961,7 @@ id = "commands"
 title = "Commands"
 summary = "Every jadpo command, what it does and how to run it."
 status = ["14-tooling: Commands"]
-missing = "`services`, `dev grants`, `search reindex` and the debugging commands"
+missing = "`dev grants` and the debugging commands"
 
 [[group.page.section]]
 id = "the-jadpo-command"
@@ -974,7 +986,7 @@ commands = ["migrate", "seed", "call", "config", "translations"]
 [[group.page.section]]
 id = "commands-for-records-findings-and-review"
 title = "Commands for records, findings and review"
-commands = ["api", "records", "acceptance", "approval", "declines", "fix", "suggest"]
+commands = ["api", "client", "records", "acceptance", "approval", "declines", "fix", "suggest"]
 
 [[group.page.section]]
 id = "commands-for-background-work"
@@ -993,12 +1005,22 @@ title = "Commands for making and publishing packages"
 [[group.page.section]]
 id = "commands-for-services-calls-email-and-stored-data"
 title = "Commands for services, calls, email and stored data"
-commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "metrics", "logs", "email", "files", "batches", "runs", "manifest"]
+commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "metrics", "logs", "email", "files", "manifest"]
+
+[[group.page.section]]
+id = "commands-for-batches-deploys-and-search-indexes"
+title = "Commands for batches, deploys and search indexes"
+commands = ["batches", "runs", "search"]
+
+[[group.page.section]]
+id = "commands-for-services-run-beside-the-app"
+title = "Commands for services run beside the app"
+commands = ["services"]
 
 [[group.page.section]]
 id = "commands-for-debugging-editors-and-help"
 title = "Commands for debugging, editors and help"
-commands = ["why", "lsp", "help", "completions", "version", "toolchain"]
+commands = ["why", "watch", "lsp", "help", "completions", "version", "toolchain"]
 
 [[group.page]]
 id = "formatter-and-editors"
@@ -1049,12 +1071,13 @@ status = [
   "17-debugging-and-review: `jadpo calls`",
   "17-debugging-and-review: Mapped `.jadpo` stacks",
   "17-debugging-and-review: The developer console",
+  "17-debugging-and-review: `jadpo incidents`",
   "17-debugging-and-review: `jadpo traces`, `metrics` and `logs`",
   "17-debugging-and-review: Path coverage in `jadpo test`",
   "17-debugging-and-review: Recording failing requests and `jadpo replay`",
   "17-debugging-and-review: `jadpo watch`; production counts in review and query cost",
 ]
-missing = "jadpo incident, trace, watch and mcp"
+missing = "the console, `jadpo incidents`, and parts of `jadpo trace`, `why` and `incident`"
 topics = [
   "debugging-and-review",
   "errors-point-at-the-jadpo-line",
@@ -1067,7 +1090,7 @@ topics = [
   "explain-a-decision",
   "production-incidents-after-the-code-has-changed",
   "breakpoints-and-stepping",
-  "the-developer-console-and-mcp",
+  "the-developer-console",
   "what-the-graph-and-production-evidence-add",
 ]
 built = [
@@ -1115,6 +1138,7 @@ queries-on-entities-in-redis = ["06-reads-and-writes: Entities in Redis"]
 personal-data-export = ["15-personal-data: `User.export(id)`"]
 data-requests = ["15-personal-data: `privacy:` in `application { }`"]
 write-revisions = ["07-http: The `Jadpo-Revision` header"]
+actions-as-tools-for-agents = ["07-http: Actions as tools for agents"]
 the-dev-inbox-and-the-health-score = ["16-built-in-services: The dev inbox and the health score"]
 monitoring-thresholds = ["16-built-in-services: Monitoring thresholds"]
 telemetry = ["16-built-in-services: The `telemetry:` section"]
@@ -1132,8 +1156,8 @@ how-the-registry-commands-work = [
 ]
 watching-code-run-jadpo-watch = ["17-debugging-and-review: `jadpo watch`; production counts in review and query cost"]
 traces-metrics-and-logs-in-development = ["17-debugging-and-review: `jadpo traces`, `metrics` and `logs`"]
-production-incidents-after-the-code-has-changed = ["17-debugging-and-review: Mapped `.jadpo` stacks"]
-the-developer-console-and-mcp = ["17-debugging-and-review: The developer console"]
+production-incidents-after-the-code-has-changed = ["17-debugging-and-review: Mapped `.jadpo` stacks", "17-debugging-and-review: `jadpo incidents`"]
+the-developer-console = ["17-debugging-and-review: The developer console"]
 what-the-graph-and-production-evidence-add = ["17-debugging-and-review: Path coverage in `jadpo test`", "17-debugging-and-review: Recording failing requests and `jadpo replay`", "17-debugging-and-review: `jadpo watch`; production counts in review and query cost"]
 
 # A topic whose first sentence doesn't say what it is, or runs too long for a row.

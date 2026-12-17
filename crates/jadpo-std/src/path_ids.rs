@@ -602,6 +602,109 @@ fn read_frame<S: Shapes>(
     })
 }
 
+/// A webhook's place in a path's table (area 16, "Path IDs"; chunk E1c):
+/// after the routes, each webhook a program receives has one place for
+/// the requests it answers without the app's code, then one for each
+/// action its `replies:` names, in the order its events first name them.
+/// Each is keyed as the route table keys a generated route, `route POST
+/// /webhooks/payments`, so a request's path names the webhook it reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebhookPlace<'a> {
+    /// The webhook, by its place in the program's webhooks.
+    pub webhook: usize,
+    /// `route POST /webhooks/payments`.
+    pub key: String,
+    /// The action answering its event, by identity key, for a reply's
+    /// place.
+    pub action: Option<&'a str>,
+}
+
+/// The key a webhook's places have: `route POST /` and its segments.
+pub fn webhook_key(segments: &[String]) -> String {
+    let mut out = String::from("route POST ");
+    for segment in segments {
+        out.push('/');
+        out.push_str(segment);
+    }
+    if segments.is_empty() {
+        out.push('/');
+    }
+    out
+}
+
+/// Each webhook's places, in order: see [`WebhookPlace`].
+pub fn webhook_places(webhooks: &[crate::provider::WebhookPlan]) -> Vec<WebhookPlace<'_>> {
+    let mut out = Vec::new();
+    for (at, webhook) in webhooks.iter().enumerate() {
+        let key = webhook_key(&webhook.segments);
+        out.push(WebhookPlace {
+            webhook: at,
+            key: key.clone(),
+            action: None,
+        });
+        for action in reply_actions(webhook) {
+            out.push(WebhookPlace {
+                webhook: at,
+                key: key.clone(),
+                action: Some(action),
+            });
+        }
+    }
+    out
+}
+
+/// The actions a webhook's `replies:` names, each once, in the order its
+/// events first name them.
+fn reply_actions(webhook: &crate::provider::WebhookPlan) -> Vec<&str> {
+    let mut actions: Vec<&str> = Vec::new();
+    for event in &webhook.events {
+        if let Some(reply) = &event.reply
+            && !actions.contains(&reply.action.as_str())
+        {
+            actions.push(&reply.action);
+        }
+    }
+    actions
+}
+
+/// How many places [`webhook_places`] gives, counted without keying them,
+/// for each request a route answers.
+pub fn webhook_place_count(webhooks: &[crate::provider::WebhookPlan]) -> u32 {
+    let mut count = 0u32;
+    for webhook in webhooks {
+        let actions = u32::try_from(reply_actions(webhook).len()).unwrap_or(u32::MAX);
+        count = count.saturating_add(1).saturating_add(actions);
+    }
+    count
+}
+
+/// The place, among the webhooks' places, of webhook `at`'s requests
+/// answered by `action`, or without the app's code when `None`.
+pub fn webhook_place(
+    webhooks: &[crate::provider::WebhookPlan],
+    at: usize,
+    action: Option<&str>,
+) -> Option<u32> {
+    let mut place = 0u32;
+    for (index, webhook) in webhooks.iter().enumerate() {
+        let actions = reply_actions(webhook);
+        if index == at {
+            return match action {
+                None => Some(place),
+                Some(action) => actions
+                    .iter()
+                    .position(|named| *named == action)
+                    .and_then(|found| u32::try_from(found + 1).ok())
+                    .map(|found| place + found),
+            };
+        }
+        place = place
+            .saturating_add(1)
+            .saturating_add(u32::try_from(actions.len()).unwrap_or(u32::MAX));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

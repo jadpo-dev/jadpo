@@ -621,12 +621,28 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "writes a captured test's values as Jadpo source, an instant or a date as its text and an id as its quoted text, which the test reads back through the contract, and reads an event's time to use it as the test's clock (chunk E0c)",
     ),
     (
+        "crates/jadpo-graph/src/production.rs",
+        "reads the times production path counts were taken over, a file a monitoring tool exports and never an app's value, and writes the day they end on in a report (chunk E1c)",
+    ),
+    (
+        "crates/jadpo-cli/src/production.rs",
+        "writes the times production path counts were taken over, and when a path was last seen, into `jadpo test`'s report, which is read and never read back as data (chunk E1c)",
+    ),
+    (
+        "crates/jadpo-check/src/approval/evidence.rs",
+        "writes the times production path counts were taken over into the approval report, which is read and never read back as data (chunk E1c)",
+    ),
+    (
         "crates/jadpo-runtime/src/recording.rs",
         "writes a failing request's clock as its recording's `at`, as `jadpo dev` writes a kept request's, which `jadpo replay` reads back as the test's `clock:` (chunk E1b)",
     ),
     (
         "crates/jadpo-cli/src/trace.rs",
         "writes when a request was answered into its timeline, a report read by people and never read back as data (chunk E0)",
+    ),
+    (
+        "crates/jadpo-cli/src/watching.rs",
+        "reads `--timeout` as a duration in milliseconds, by the contract's own reader, and writes when a run was kept into a match, a report read by people and never read back as data (chunk E6)",
     ),
     (
         "crates/jadpo-runtime/src/logging.rs",
@@ -758,7 +774,7 @@ const MAY_ENCODE: &[(&str, &str)] = &[
     ),
     (
         "crates/jadpo-sql/src/form.rs",
-        "chooses each operation's SQL form by the types it takes (area 19, SQL forms)",
+        "chooses each operation's SQL form by the types it takes (Standard library, SQL forms)",
     ),
     (
         "crates/jadpo-plan/src/types.rs",
@@ -829,6 +845,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "answers a backup service with each erasure log entry's time as an `Instant` `Value`, written by the contract's own JSON writer (chunk O5)",
     ),
     (
+        "crates/jadpo-runtime/src/http/grants.rs",
+        "answers a grant's status with when it connected as an `Instant` `Value`, written by the contract's own JSON writer (chunk K12c)",
+    ),
+    (
         "crates/jadpo-runtime/src/http/magic_links.rs",
         "makes the `MagicLinkRequest` the application's own sending is given, a value in memory, never sent by the runtime",
     ),
@@ -838,11 +858,15 @@ const MAY_ENCODE: &[(&str, &str)] = &[
     ),
     (
         "crates/jadpo-runtime/src/email.rs",
-        "fills a privacy email's `Instant` fields, values in memory rendered through the contract's own formatting (area 16, level 5)",
+        "fills a privacy email's `Instant` fields, values in memory rendered through the contract's own formatting (Built-in services, level 5)",
     ),
     (
         "crates/jadpo-cli/src/privacy.rs",
         "shows a data request's date in a list, for an operator to read, never for a program to take back",
+    ),
+    (
+        "crates/jadpo-runtime/src/grant_calls.rs",
+        "reads the owner a call through a grant names from the value code gave, an `id` or a record holding one, in memory; nothing is sent",
     ),
     (
         "crates/jadpo-runtime/src/http/sign_in_events.rs",
@@ -924,6 +948,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
     (
         "crates/jadpo-runtime/src/http/passkeys.rs",
         "stamps a passkey's times with the contract's own writer",
+    ),
+    (
+        "crates/jadpo-runtime/src/http/oauth_provider.rs",
+        "reads an OAuth request's and a client's id from the value code gave, and makes the `IssuedClient` and `OAuthRequest` values an action is given, in memory, written only by the contract's own JSON writer (area 8, \"Acting as an OAuth provider\")",
     ),
     (
         "crates/jadpo-cli/src/migrate.rs",

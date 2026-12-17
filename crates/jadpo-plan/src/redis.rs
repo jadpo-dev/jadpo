@@ -55,6 +55,8 @@ pub(crate) fn redis_read(
         gate: None,
         redis: Some(Box::new(redis)),
         every: None,
+        engine: None,
+        writes: false,
     }
 }
 
@@ -97,7 +99,11 @@ impl Planner<'_> {
                     },
                     // A role reads a membership a database keeps, which the
                     // check refuses on an entity in Redis.
-                    Grant::Role { .. } => return None,
+                    // Nor does it allow a grant's `when:` or another
+                    // record's grant (chunk F6).
+                    Grant::Role { .. } | Grant::When { .. } | Grant::Through { .. } => {
+                        return None;
+                    }
                 })
             })
             .collect();

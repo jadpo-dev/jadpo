@@ -363,6 +363,8 @@ async fn embedded(
                 input: sent_input,
             }),
             log: Some(logged),
+            // A model's provider is never sent trace context.
+            trace_context: false,
         };
         let sent = crate::outside::send(ctx, &call.clone().with_request(request), sending)
             .await
@@ -392,7 +394,7 @@ async fn embedded(
         // the built-in driver's form; a fake answers in that form already.
         let answer = match (answer, &package) {
             (Answer::Wire(text), Some((embed, providers)))
-                if matches!(source, Source::Live | Source::Sandbox) =>
+                if matches!(source, Source::Live | Source::Sandbox | Source::Service) =>
             {
                 match package_vectors(ctx, providers, &ai.plan.connection, embed, &text) {
                     Ok(vectors) => Answer::Wire(vectors),
@@ -454,6 +456,12 @@ async fn embedded(
         }
         Answer::Unavailable | Answer::Unknown => {
             return Done::Failed(Box::new(crate::unavailable()));
+        }
+        // Only an answer read whole is too long (chunk C6c).
+        Answer::TooLong => {
+            return Done::Fault(FaultKind::Defect(
+                "an answer to `ai.embed` read whole".into(),
+            ));
         }
         Answer::Value(_) => {
             return Done::Fault(FaultKind::Defect(

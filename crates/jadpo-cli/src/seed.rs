@@ -320,7 +320,7 @@ pub(crate) fn databases(
         let Some(url) = url else {
             return Err(Reply::failed(arguments(
                 format!("`jadpo {command}` needs the address of the database `{store}`"),
-                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (area 10), and `--url` names a database directly.".to_string(),
+                "No variable gives the address of its connection, and no `jadpo dev` is running with one: a connection reads its address from the setting its `url:` names (Configuration), and `--url` names a database directly.".to_string(),
                 "Run `jadpo config set <the connection's setting>`, start `jadpo dev`, or add `--url postgresql://localhost/…`".to_string(),
             )));
         };
@@ -563,7 +563,7 @@ fn run(
         let program = jadpo_interp::Program::new(Arc::clone(&prepared)).with_config(&config);
         let runtime = jadpo_host_native::Runtime::new().map_err(|error| error.to_string())?;
         let host = dev_host(
-            &root, &program, &prepared, &config, &unset, &addresses, false,
+            &root, &program, &prepared, &config, &unset, &addresses, false, false,
         )?;
         let now = host
             .now_ms()
@@ -590,7 +590,11 @@ fn run(
 /// connection's driver, each store's database at `addresses`, files on
 /// this machine's disk under `.jadpo/files/`, mail caught in the dev
 /// inbox and every provider connection's calls faked; with `ai_fake`,
-/// every `ai` call answered by the `ai` fake, as `jadpo call` answers it.
+/// every `ai` call answered by the `ai` fake, as `jadpo call` answers it;
+/// with `traced`, every invocation's timeline kept and each attempt at a
+/// delivery kept in `build/dev/deliveries.jsonl`, as `jadpo dev` keeps
+/// them, so `jadpo trace` lists what a call set off (chunk E2).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn dev_host(
     root: &Path,
     program: &jadpo_interp::Program,
@@ -599,6 +603,7 @@ pub(crate) fn dev_host(
     unset: &crate::dev_calls::Unset,
     addresses: &BTreeMap<String, Address>,
     ai_fake: bool,
+    traced: bool,
 ) -> Result<jadpo_runtime::capability::Faked<jadpo_host_native::NativeHost>, String> {
     // Each connection's driver, as `jadpo dev` builds them; files on
     // this machine's disk, under `.jadpo/files/`.
@@ -622,6 +627,13 @@ pub(crate) fn dev_host(
             .map_err(|error| crate::schedules::store_error(&error))?;
         native = native.with_store(store.clone(), database);
     }
+    if traced {
+        native = native
+            .keeping_timelines(Rc::new(|_: &str, _| {}))
+            .with_call_log(Rc::new(KeptDeliveries(crate::trace::DevTimelines::new(
+                root,
+            ))));
+    }
     // Mail caught in the dev inbox, and every provider connection's
     // calls faked, as `jadpo dev` does them (chunks 7.2d and 7.3c2).
     let setup = crate::dev_calls::setup(
@@ -643,22 +655,40 @@ pub(crate) fn dev_host(
             spam: Rc::new(crate::spam::SystemSpamAssassin),
         });
     let plan = prepared.plan();
-    let mail = plan.events().emails.connection.clone();
+    let mail: Vec<String> = plan
+        .events()
+        .emails
+        .connections()
+        .map(str::to_string)
+        .collect();
     let mut host = jadpo_runtime::capability::Faked::new(native);
     // With `ai_fake`, every `ai` call answered by the `ai` fake, ahead of
     // a package's, as in a test (area 21, "The fake"; chunk E0d).
     if ai_fake && let Some(ai) = plan.ai() {
         host = host.with(&ai.connection, Rc::new(jadpo_runtime::ai::AiFake::new()));
     }
-    if let Some(mail) = &mail {
+    for mail in &mail {
         host = host.with(mail, Rc::clone(&catcher));
     }
     for (_, connection, _) in jadpo_std::connections::packages(plan.connections()) {
-        if Some(connection) != mail.as_deref() {
+        if !mail.iter().any(|mail| mail == connection) {
             host = host.with(connection, Rc::clone(&fakes));
         }
     }
     Ok(host)
+}
+
+/// Each attempt at a delivery kept for the timeline of what set it off, as
+/// `jadpo dev` keeps them (chunk E2); the calls themselves are logged by
+/// the fakes that answer them.
+struct KeptDeliveries(crate::trace::DevTimelines);
+
+impl jadpo_runtime::call_log::CallLog for KeptDeliveries {
+    fn seen(&self, _: &jadpo_runtime::call_log::Seen<'_>) {}
+
+    fn attempt_ended(&self, attempt: &jadpo_runtime::call_log::DeliveryAttempt<'_>) {
+        self.0.delivery(&crate::trace::delivery_document(attempt));
+    }
 }
 
 /// Why `outcome` stopped the seed, or `None` when it ran to its end.

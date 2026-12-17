@@ -281,7 +281,7 @@ A page not wholly built opens with one line straight under its title, in its
 Markdown as on the site, and a page wholly built has none:
 
 ```markdown
-**Partly built.** Missing: `jadpo search reindex`. See [What is built](built-in-services-built.md).
+**Partly built.** Missing: `bot_check:`. See [What is built](built-in-services-built.md).
 
 **Not built.** This page is the design; Jadpo doesn't do this yet. See [What is built](built-in-services-built.md).
 ```
@@ -510,6 +510,13 @@ needs, or use a local clone with a file-reading coding agent.
     stores, which needs no token: the Marketplace publisher `jadpo` has a
     trusted publishing policy for `vscode-extension.yml`, and the Open VSX
     namespace `jadpo` a trusted publisher for it.
+  - The egress gateway's container image (`deploy/gateway/`), which a
+    service run by Jadpo reaches its granted hosts through, is built for
+    amd64 and arm64 and tested with the release's own `jadpo` on each
+    release and on each pre-release's tag, and pushed to
+    `ghcr.io/jadpo-dev/gateway` at the release's version, the one that
+    `jadpo` runs, while the repository variable `JADPO_GATEWAY_PUBLISH` is
+    `on`, with the workflow's own token.
   - The verifier's container image (`deploy/verifier/`) is built and tested
     on each release and on each pre-release's tag (`v0.5.0-rc.1`), and
     pushed to `ghcr.io/jadpo-dev/verifier` while the repository variable
@@ -536,7 +543,7 @@ fetches its own pinned Rust toolchain into its cache on first use.
 
 Every installed `jadpo` runs the release line a project's `app.jadpo`
 names, from 0.1.0 on, so one install serves projects on different lines
-(area 14, "Which jadpo runs"). In a project on another line, or one whose
+(Tools, "Which jadpo runs"). In a project on another line, or one whose
 `jadpo.lock` pins another release, it runs that release instead: one it
 keeps in `jadpo/releases/` in the user's cache folder, or the newest of
 the line on this repository's Releases, fetched once. It fetches the
@@ -560,7 +567,7 @@ gh attestation verify jadpo-cli-aarch64-apple-darwin.tar.gz --repo jadpo-dev/jad
 
 ## Not decided yet
 
-- How `jadpo` serves the bundle itself: `jadpo docs <id>` and
-  `jadpo docs search`, the `jadpo mcp` tools, or both. Either serves the
-  bundle above, so the site doesn't wait on it.
+- How `jadpo` serves the bundle itself, as `jadpo docs <id>` and
+  `jadpo docs search`. It serves the bundle above, so the site doesn't
+  wait on it.
 

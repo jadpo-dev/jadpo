@@ -19,6 +19,7 @@ pub mod audit;
 pub mod backfill;
 mod columns;
 pub mod entity_rules;
+pub mod event_retention;
 pub mod held;
 
 pub use columns::system_table;
@@ -50,9 +51,10 @@ use crate::types::{Const, Def, FieldsBase, Ty, TypeRef, TypeView, json_form};
 pub use columns::column_type;
 
 /// The sections an entity may hold besides its fields (area 5, "Where
-/// things live"), with area 9's `membership:`. `policy:` and `membership:`
-/// are read by [`crate::policy`]; `caches:` by [`crate::caches`].
-pub const SECTIONS: [&str; 7] = [
+/// things live"), with area 9's `membership:` and `invitation:`. `policy:`,
+/// `membership:` and `invitation:` are read by [`crate::policy`];
+/// `caches:` by [`crate::caches`].
+pub const SECTIONS: [&str; 8] = [
     "store",
     "unique",
     "indexes",
@@ -60,6 +62,7 @@ pub const SECTIONS: [&str; 7] = [
     "caches",
     "policy",
     "membership",
+    "invitation",
 ];
 
 /// What an index's `kind:` might be written as when it means a full-text
@@ -73,6 +76,9 @@ pub const MAIN: &str = "main";
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConnectionKind {
     Postgres,
+    /// Cloudflare's D1, SQLite, `Driver.d1` (area 5, "Actions on D1";
+    /// chunk Q20): a database, as PostgreSQL is.
+    D1,
     Redis,
     /// A cache in each server's own memory, `Driver.memory` (area 16;
     /// chunk Q9).
@@ -107,6 +113,14 @@ pub enum ConnectionKind {
     Other,
 }
 
+impl ConnectionKind {
+    /// Whether it is a database, which keeps entities in tables and the
+    /// runtime's own records: PostgreSQL, or D1 (chunk Q20).
+    pub fn is_database(self) -> bool {
+        matches!(self, ConnectionKind::Postgres | ConnectionKind::D1)
+    }
+}
+
 /// The connections `application { connections: { } }` declares, and
 /// whether `main` on PostgreSQL is implied because none of them is a
 /// database (area 5, "Stores").
@@ -127,12 +141,12 @@ impl Connections {
             .map(|(_, kind)| *kind)
     }
 
-    /// The PostgreSQL stores, by name.
+    /// The databases, PostgreSQL or D1, by name.
     pub fn databases(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .declared
             .iter()
-            .filter(|(_, kind)| *kind == ConnectionKind::Postgres)
+            .filter(|(_, kind)| kind.is_database())
             .map(|(name, _)| name.clone())
             .collect();
         if self.implied_main {
@@ -184,9 +198,7 @@ pub fn connections(db: &dyn Db, project: Project) -> Connections {
             }
         }
     }
-    let implied_main = !declared
-        .iter()
-        .any(|(_, kind)| *kind == ConnectionKind::Postgres);
+    let implied_main = !declared.iter().any(|(_, kind)| kind.is_database());
     Connections {
         declared,
         implied_main,
@@ -281,6 +293,7 @@ pub(crate) fn connection_kind(list: Option<ast::MemberList>) -> ConnectionKind {
                 return match names.as_slice() {
                     [host, variant] if host == Driver::NAME => match Driver::from_name(variant) {
                         Some(Driver::Postgres) => ConnectionKind::Postgres,
+                        Some(Driver::D1) => ConnectionKind::D1,
                         Some(Driver::Redis) => ConnectionKind::Redis,
                         Some(Driver::Memory) => ConnectionKind::Memory,
                         Some(Driver::Disk | Driver::S3) => ConnectionKind::Files,
@@ -390,6 +403,10 @@ pub struct FieldModel {
     pub reference: Option<Reference>,
     /// `immutable: true`: no ordinary update changes it (area 9).
     pub immutable: bool,
+    /// `supplied: true` on an entity's `id` (area 5, "Ids the client
+    /// makes"; chunk F2): a create may give the record's id, a version 7
+    /// UUID; one that doesn't gets a generated one.
+    pub supplied: bool,
     /// What its type allows beyond its column type, which a migration
     /// snapshot records.
     pub allows: physical::Allows,
@@ -706,6 +723,9 @@ pub struct EntitySpans {
     /// Q9b): where its `cache` node is placed and the problems of its
     /// policy are reported.
     pub caches: Option<Span>,
+    /// Its search's `store:` value, when it names an engine's connection
+    /// (area 16, "An engine instead of PostgreSQL"; chunk C4).
+    pub search_store: Option<Span>,
 }
 
 /// Where an entity kept in Redis declares what only a database keeps
@@ -813,6 +833,7 @@ pub fn entity_read<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> O
             audit: None,
             audit_retention: None,
             caches: None,
+            search_store: None,
         },
         retentions: Vec::new(),
         out: Vec::new(),
@@ -1161,7 +1182,7 @@ impl Reader<'_> {
                 "indexes" => indexes = Some(member.clone()),
                 "lifecycle" => lifecycle = Some(member.clone()),
                 // Read by `crate::policy` (area 9).
-                "policy" | "membership" => {}
+                "policy" | "membership" | "invitation" => {}
                 // A record cache (area 5, "A record cache"; chunk Q9b), read
                 // once the store is.
                 "caches" => cached = Some((member.clone(), key_span)),
@@ -1264,7 +1285,7 @@ impl Reader<'_> {
                     format!("`{name}` has no `id` field"),
                 )
                 .at(name_span.clone(), "no `id`")
-                .reason("Every entity's identity is one field, `id`, based on `Uuid`: generated when a record is created and never supplied by callers, so other code can refer to it as `Entity.id`.")
+                .reason("Every entity's identity is one field, `id`, based on `Uuid`, which Jadpo generates when a record is created, so other code can refer to it as `Entity.id`.")
                 .next("Add `id: Uuid` as the entity's first field"),
             ),
             Some(at) => {
@@ -1281,6 +1302,32 @@ impl Reader<'_> {
                 } else {
                     None
                 };
+                // A supplied id is a version 7 UUID (chunk F2), so a type
+                // pinning another version can't be one.
+                let pinned = if problem.is_none() && id.supplied {
+                    let typed = Ty::Field(name.to_string(), vec!["id".to_string()]);
+                    self.lookup
+                        .rule_chain(&typed)
+                        .iter()
+                        .filter_map(|(_, rules)| rules.version)
+                        .find(|version| *version != jadpo_std::UuidVersion::V7)
+                } else {
+                    None
+                };
+                if let Some(version) = pinned {
+                    self.out.push(
+                        Diagnostic::new(
+                            &rule::DATA_IDENTITY_TYPE,
+                            format!("`{name}.id` is supplied, so it must be a version 7 `Uuid`"),
+                        )
+                        .at(
+                            self.spans.fields[at].clone(),
+                            format!("pins version {}", version.digit()),
+                        )
+                        .reason("A supplied `id` is a version 7 UUID, which a client makes from its clock and random bits, so records sort by when they were made; its type can't pin another version.")
+                        .next("Write `id: Uuid { supplied: true }`"),
+                    );
+                }
                 if let Some((label, reason)) = problem {
                     self.out.push(
                         Diagnostic::new(
@@ -1431,6 +1478,7 @@ impl Reader<'_> {
                 &member,
                 &key_span,
                 &mut self.out,
+                &mut self.spans.search_store,
             );
         }
         // Names the database keeps (area 5, "Storage types").
@@ -1621,7 +1669,17 @@ impl Reader<'_> {
             );
         }
         for (field, at) in entity.fields.iter().zip(&self.spans.fields) {
-            if field.file.is_some() {
+            // A supplied id (chunk F2): a create's id that is taken is the
+            // database's own refusal, and Redis keeps none.
+            if field.supplied {
+                refuse(
+                    out,
+                    at,
+                    "a supplied `id`",
+                    "a supplied `id`",
+                    "A create that gives its record's `id` is refused when another record holds it, which a database's primary key says in the create's own statement; a record in Redis is written by its `id`, with nothing to refuse it.",
+                );
+            } else if field.file.is_some() {
                 refuse(
                     out,
                     at,
@@ -1665,6 +1723,7 @@ impl Reader<'_> {
     ) {
         let lookup = self.lookup;
         let settings = |name: &str| lookup.setting(name).cloned();
+        let holder = retention::Holder::entity(entity);
         for (field, key_span, member) in std::mem::take(&mut self.retentions) {
             let Some(at) = entity.fields.iter().position(|f| f.name == field) else {
                 continue;
@@ -1673,7 +1732,7 @@ impl Reader<'_> {
                 lookup,
                 &settings,
                 path,
-                entity,
+                &holder,
                 retention::On::Field(&field),
                 &member,
                 &key_span,
@@ -1696,7 +1755,7 @@ impl Reader<'_> {
                 lookup,
                 &settings,
                 path,
-                entity,
+                &holder,
                 retention::On::Entity,
                 &member,
                 &key_span,
@@ -1802,7 +1861,11 @@ impl Reader<'_> {
     ) -> Option<String> {
         let databases = self.connections.databases();
         let Some((name, span)) = store else {
-            if self.connections.kind(MAIN) == Some(ConnectionKind::Postgres) {
+            if self
+                .connections
+                .kind(MAIN)
+                .is_some_and(ConnectionKind::is_database)
+            {
                 return Some(MAIN.to_string());
             }
             self.out.push(
@@ -1823,7 +1886,7 @@ impl Reader<'_> {
             return None;
         };
         match self.connections.kind(&name) {
-            Some(ConnectionKind::Postgres) => Some(name),
+            Some(ConnectionKind::Postgres | ConnectionKind::D1) => Some(name),
             // A vector needs pgvector, which only PostgreSQL has (area 21,
             // "Without pgvector"): said before Redis entities' own gap,
             // since it stays when they are built.
@@ -1921,6 +1984,7 @@ impl Reader<'_> {
             generated: None,
             reference: None,
             immutable: false,
+            supplied: false,
             allows: physical::Allows::default(),
             compound: None,
             range_item: None,
@@ -2036,6 +2100,9 @@ impl Reader<'_> {
                 jadpo_std::Builtin::WebhookSecret => {
                     ("A webhook's secret", "a webhook's secret", "secret")
                 }
+                jadpo_std::Builtin::ClientSecret => {
+                    ("A client's secret", "an OAuth client's secret", "secret")
+                }
                 jadpo_std::Builtin::SignInCode => ("A sign-in code", "a sign-in code", "code"),
                 jadpo_std::Builtin::SignInToken => {
                     ("A sign-in link's token", "a sign-in link's token", "token")
@@ -2046,6 +2113,8 @@ impl Reader<'_> {
                 "A sign-in code is made as the email carrying it is sent, and the runtime keeps only its verifier, so a copy of the database signs no one in; the application's own email and sending are given it only to send it.".to_string()
             } else if credential == jadpo_std::Builtin::SignInToken {
                 "A sign-in link's token is made as the email carrying it is sent, and the runtime keeps only its verifier, so a copy of the database signs no one in; the application's own route is given it only to redeem it.".to_string()
+            } else if credential == jadpo_std::Builtin::ClientSecret {
+                "An OAuth client's secret is shown once, in the output of the action that registers the client, and the runtime keeps only its verifier, so a copy of the database lets no client in.".to_string()
             } else if credential == jadpo_std::Builtin::WebhookSecret {
                 "A webhook's secret is shown once, in the output of the action that registers its address, and the runtime keeps it sealed with the application's `field_encryption_key:` beside the address, where only its deliveries open it.".to_string()
             } else {
@@ -2062,6 +2131,8 @@ impl Reader<'_> {
                     "Remove `{name}`, and give the {given} in the output of the action that {}",
                     if credential == jadpo_std::Builtin::WebhookSecret {
                         "registers its address"
+                    } else if credential == jadpo_std::Builtin::ClientSecret {
+                        "registers the client"
                     } else {
                         "issues it"
                     }
@@ -2222,7 +2293,7 @@ impl Reader<'_> {
                     )
                     .at(node_span(path, value.syntax()), "no column type yet")
                     .reason(format!(
-                        "Area 5 gives every stored field a column type, and `{what}` has none in this compiler yet."
+                        "Every stored field has a column type (Entities, stores and migrations), and `{what}` has none in this compiler yet."
                     ))
                     .next(format!("Store `{entity}.{name}` as another type for now")),
                 );
@@ -2321,6 +2392,26 @@ impl Reader<'_> {
                     Some(Const::Bool(false)) => {}
                     _ => self.setting_value(value_span, "immutable", "`true` or `false`"),
                 },
+                // A create may give the record's `id` (area 5, "Ids the
+                // client makes"; chunk F2): a setting of `id` alone.
+                "supplied" if name != "id" => {
+                    self.out.push(
+                        Diagnostic::new(
+                            &rule::TYPE_UNKNOWN_SETTING,
+                            "`supplied` is a setting of an entity's `id`",
+                        )
+                        .at(key_span, "not the `id`")
+                        .reason(format!(
+                            "`supplied: true` lets a create give its record's `id`, which a client made; `{entity}.{name}` is another field, which a create gives or Jadpo generates."
+                        ))
+                        .next("Remove `supplied:`"),
+                    );
+                }
+                "supplied" => match member.value().as_ref().map(Const::from_expr) {
+                    Some(Const::Bool(true)) => field.supplied = true,
+                    Some(Const::Bool(false)) => {}
+                    _ => self.setting_value(value_span, "supplied", "`true` or `false`"),
+                },
                 // A field's own grants narrow its entity's (area 9, "Field
                 // restrictions"), read by `crate::policy`.
                 "policy" => {}
@@ -2338,7 +2429,7 @@ impl Reader<'_> {
                         )
                         .at(key_span, "not a `File` field")
                         .reason(format!(
-                            "`store:`, `max_size:` and `types:` say where a `File` field's bytes are kept, how many it holds and which types it takes (area 16); `{entity}.{name}` isn't a `File`."
+                            "`store:`, `max_size:` and `types:` say where a `File` field's bytes are kept, how many it holds and which types it takes (Built-in services); `{entity}.{name}` isn't a `File`."
                         ))
                         .next(format!("Remove `{word}`")),
                     );
@@ -2662,7 +2753,7 @@ impl Reader<'_> {
                     format!("The HNSW index `{rule_name}` isn't on one vector field of fixed length"),
                 )
                 .at(at.clone(), "hnsw")
-                .reason("An HNSW index is pgvector's, on one field whose type is built on `Vector` with `dimensions:`, which `nearest` searches (area 21, \"The index\").")
+                .reason("An HNSW index is pgvector's, on one field whose type is built on `Vector` with `dimensions:`, which `nearest` searches (AI, \"The index\").")
                 .next(format!("List one such field in `{rule_name}`, or leave `kind:` out")),
             );
             return None;
@@ -2916,7 +3007,7 @@ impl Reader<'_> {
                                             "A full-text index is the entity's `search:`",
                                         )
                                         .at(value_span, "not an index kind")
-                                        .reason("Searching records by words is one declaration, the entity's `search:` section, which gives the index, keeps it up to date, writes its migration and lets a query find records with `matches` (area 16, \"Search\"), rather than an index and conditions written by hand.")
+                                        .reason("Searching records by words is one declaration, the entity's `search:` section, which gives the index, keeps it up to date, writes its migration and lets a query find records with `matches` (Built-in services, \"Search\"), rather than an index and conditions written by hand.")
                                         .next(format!("Remove this index, and add `search: {{ fields: [...] language: SearchLanguage.english }}` to `{}`", entity.name)),
                                     );
                                 }
@@ -2928,7 +3019,7 @@ impl Reader<'_> {
                                             "`kind` takes `IndexKind.geographic`, `IndexKind.hnsw` or `IndexKind.json`",
                                         )
                                         .at(value_span, "not an index kind")
-                                        .reason("An index's `kind:` names a special kind of index the store builds: `IndexKind.geographic`, a GiST index on a geometry field (area 20, \"Indexes\"), `IndexKind.hnsw`, pgvector's index on a vector field (area 21, \"The index\"), or `IndexKind.json`, a GIN index on a field kept as JSON (area 5, \"Special kinds of index\"). An index without `kind:` is an ordinary one.")
+                                        .reason("An index's `kind:` names a special kind of index the store builds: `IndexKind.geographic`, a GiST index on a geometry field (Geospatial, \"Indexes\"), `IndexKind.hnsw`, pgvector's index on a vector field (AI, \"The index\"), or `IndexKind.json`, a GIN index on a field kept as JSON (Entities, stores and migrations, \"Special kinds of index\"). An index without `kind:` is an ordinary one.")
                                         .next("Write `kind: IndexKind.geographic`, `kind: IndexKind.hnsw` or `kind: IndexKind.json`, or leave `kind:` out"),
                                     );
                                 }
@@ -2946,7 +3037,7 @@ impl Reader<'_> {
                                     format!("An index has no setting `{other}`"),
                                 )
                                 .at(key_span, "not an index setting")
-                                .reason("An index with options is a block of `fields:`, the list of the entity's fields it covers, and `kind:`, the kind of index (area 5, \"Indexes\"); an HNSW index may add `m:` and `ef_construction:` (area 21, \"The index\").")
+                                .reason("An index with options is a block of `fields:`, the list of the entity's fields it covers, and `kind:`, the kind of index (Entities, stores and migrations, \"Indexes\"); an HNSW index may add `m:` and `ef_construction:` (AI, \"The index\").")
                                 .next(format!("Remove `{other}`")),
                             );
                         }
@@ -2962,7 +3053,7 @@ impl Reader<'_> {
                             )
                             .at(key_span.clone(), "only an HNSW index's")
                             .reason(format!(
-                                "`m:` and `ef_construction:` tune pgvector's HNSW index on a vector field, which `kind: IndexKind.hnsw` asks for (area 21, \"The index\"); `{rule_name}` isn't one."
+                                "`m:` and `ef_construction:` tune pgvector's HNSW index on a vector field, which `kind: IndexKind.hnsw` asks for (AI, \"The index\"); `{rule_name}` isn't one."
                             ))
                             .next(format!("Remove `{setting}`, or add `kind: IndexKind.hnsw` if `{rule_name}` is on a vector field")),
                         );
@@ -3143,7 +3234,7 @@ impl Reader<'_> {
                             format!("The geographic index `{rule_name}` isn't on one geometry field"),
                         )
                         .at(at.clone(), "geographic")
-                        .reason("A geographic index is a GiST index on one field holding a geometry (`Point`, `LineString`, `Polygon`, their multi-part forms, or `Geometry`), which `geo.` conditions search (area 20, \"Indexes\").")
+                        .reason("A geographic index is a GiST index on one field holding a geometry (`Point`, `LineString`, `Polygon`, their multi-part forms, or `Geometry`), which `geo.` conditions search (Geospatial, \"Indexes\").")
                         .next(format!("List one geometry field in `{rule_name}`, or leave `kind:` out")),
                     );
                     continue;
@@ -3167,7 +3258,7 @@ impl Reader<'_> {
                             format!("The JSON index `{rule_name}` isn't on one field kept as JSON"),
                         )
                         .at(at.clone(), "json")
-                        .reason("A JSON index is PostgreSQL's GIN index on one field kept whole as its JSON (an object, an enum with data, a list, a set or a map of yours, or a standard collection), which finds records by what the value holds, for lookups made from outside the application (area 5, \"Special kinds of index\").")
+                        .reason("A JSON index is PostgreSQL's GIN index on one field kept whole as its JSON (an object, an enum with data, a list, a set or a map of yours, or a standard collection), which finds records by what the value holds, for lookups made from outside the application (Entities, stores and migrations, \"Special kinds of index\").")
                         .next(format!("List one field kept as JSON in `{rule_name}`, or leave `kind:` out")),
                     );
                     continue;
@@ -3206,7 +3297,7 @@ impl Reader<'_> {
                     .at(span, "same fields")
                     .also(spans[at].clone(), "first here")
                     .reason(if unique {
-                        "Both cover the same fields, in whatever order, so they are one rule; a write's conflict names one of them (area 6).".to_string()
+                        "Both cover the same fields, in whatever order, so they are one rule; a write's conflict names one of them (Reads and writes).".to_string()
                     } else {
                         "Both list the same fields in the same order, so the database would keep the same index twice.".to_string()
                     })
@@ -3625,6 +3716,7 @@ fn held_credential(
             credential @ (jadpo_std::Builtin::ApiToken
             | jadpo_std::Builtin::ServiceKey
             | jadpo_std::Builtin::WebhookSecret
+            | jadpo_std::Builtin::ClientSecret
             | jadpo_std::Builtin::SignInCode
             | jadpo_std::Builtin::SignInToken),
         ) => Some(credential),
@@ -3740,10 +3832,56 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             })
             .tables;
         let within = crate::policy::unique_within(db, project, &entity.name);
-        tables.insert(
-            entity.table.clone(),
-            table_of(entity, &by_name, within.as_deref(), totals),
+        // An invitation's token is found before its tenant is known, so its
+        // key holds across the whole application (area 9, "Joining by an
+        // invitation"; chunk F3).
+        let token = crate::policy::invitations::invitation(db, project, &entity.name)
+            .map(|invitation| invitation.token);
+        let mut table = table_of(
+            entity,
+            &by_name,
+            within.as_deref(),
+            token.as_deref(),
+            totals,
         );
+        // What an engine keeps of its records, whose changes a trigger
+        // notes for it, and the table it notes them in (area 16, "An
+        // engine instead of PostgreSQL"; chunk C4).
+        if let Some(search) = entity
+            .search
+            .as_ref()
+            .filter(|search| search.store.is_some())
+        {
+            let tenancy = crate::policy::entity_policy(
+                db,
+                project,
+                crate::lookups::Name::new(db, entity.name.clone()),
+            )
+            .as_ref()
+            .and_then(|policy| policy.tenancy.as_ref().map(|tenancy| tenancy.via.clone()))
+            .filter(|via| via != "id");
+            let borns: Vec<String> = search
+                .fields
+                .iter()
+                .chain(tenancy.iter())
+                .filter_map(|name| entity.fields.iter().find(|field| &field.name == name))
+                .map(|field| field.born.clone())
+                .collect();
+            for column in table.columns.values_mut() {
+                if column
+                    .field
+                    .as_ref()
+                    .is_some_and(|born| borns.contains(born))
+                {
+                    column.searched = true;
+                }
+            }
+            tables.insert(
+                system::SEARCH_PENDING.table.to_string(),
+                columns::system_table(&system::SEARCH_PENDING),
+            );
+        }
+        tables.insert(entity.table.clone(), table);
     }
     derived_indexes(db, project, model, &mut schema);
     // Batch runs live in the store each run's query reads, beside the
@@ -3762,6 +3900,27 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             found
                 .tables
                 .insert(system.table.to_string(), columns::system_table(system));
+        }
+    }
+    // The store an action keeps its events in when it writes none, the
+    // one `events: { store: }` names, which may hold no entity (area 12,
+    // "Where the event is kept"): its outbox is there.
+    let databases = connections(db, project);
+    let emitting = crate::events::emitting(db, project);
+    let cancelling = crate::types::cancelling(db, project);
+    for action in emitting.keys().chain(cancelling.iter()) {
+        if let Some(store) = crate::events::outbox_store(db, project, action)
+            && databases
+                .kind(&store)
+                .is_some_and(ConnectionKind::is_database)
+        {
+            schema
+                .stores
+                .entry(store)
+                .or_insert_with(|| physical::Store {
+                    driver: Driver::Postgres.name().to_string(),
+                    tables: BTreeMap::new(),
+                });
         }
     }
     for store in schema.stores.values_mut() {
@@ -3877,10 +4036,46 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
     if let Some(store) = crate::identity::identity(db, project).sessions_store()
         && let Some(found) = schema.stores.get_mut(store)
     {
-        found.tables.insert(
-            SESSIONS.to_string(),
-            columns::system_table(&system::SESSIONS),
-        );
+        let mut sessions = columns::system_table(&system::SESSIONS);
+        // Which OAuth client an access token was given to, only where the
+        // app acts as an OAuth provider (area 8, "Acting as an OAuth
+        // provider").
+        if crate::identity::identity(db, project).oauth().is_none() {
+            for column in system::SESSIONS_OAUTH {
+                sessions.columns.remove(column);
+            }
+        }
+        found.tables.insert(SESSIONS.to_string(), sessions);
+    }
+    // The clients an OAuth provider keeps, the requests a person is asked
+    // to approve, its refresh tokens and the key ID tokens are signed with, beside the
+    // sessions its access tokens are.
+    if let Some(store) = crate::identity::identity(db, project).sessions_store()
+        && crate::identity::identity(db, project).oauth().is_some()
+        && let Some(found) = schema.stores.get_mut(store)
+    {
+        for table in [
+            &system::OAUTH_CLIENTS,
+            &system::OAUTH_REQUESTS,
+            &system::OAUTH_REFRESH_TOKENS,
+            &system::OAUTH_KEYS,
+        ] {
+            found
+                .tables
+                .insert(table.table.to_string(), columns::system_table(table));
+        }
+        // The tokens a client tied to a service gets with the
+        // `client_credentials` grant, beside that service's records (area
+        // 8, "Client credentials").
+        if crate::identity::identity(db, project)
+            .oauth_service()
+            .is_some()
+        {
+            found.tables.insert(
+                system::OAUTH_SERVICE_TOKENS.table.to_string(),
+                columns::system_table(&system::OAUTH_SERVICE_TOKENS),
+            );
+        }
     }
     if let Some(store) = crate::identity::identity(db, project).sessions_store()
         && crate::identity::identity(db, project).passkeys().is_some()
@@ -3914,6 +4109,22 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             PROVIDER_SIGN_INS.to_string(),
             columns::system_table(&system::PROVIDER_SIGN_INS),
         );
+    }
+    // OAuth grants, the connections under way and those waiting to be
+    // revoked live beside the records that own them (area 11, "Where
+    // grants are kept"; chunk K12).
+    for store in crate::grants::grants(db, project).stores() {
+        if let Some(found) = schema.stores.get_mut(&store) {
+            for table in [
+                &system::GRANTS,
+                &system::GRANT_STARTS,
+                &system::GRANT_REVOCATIONS,
+            ] {
+                found
+                    .tables
+                    .insert(table.table.to_string(), columns::system_table(table));
+            }
+        }
     }
     if crate::privacy::privacy(db, project).takes_requests()
         && let Some(user) =
@@ -3999,7 +4210,7 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
     }
     // The erasure log goes in the database `privacy: { erasure_log: }`
     // names, which may hold no entity (area 15; chunk P4c).
-    if let Some((store, crate::data::ConnectionKind::Postgres)) =
+    if let Some((store, crate::data::ConnectionKind::Postgres | crate::data::ConnectionKind::D1)) =
         &crate::privacy::privacy(db, project).log
     {
         schema
@@ -4031,6 +4242,23 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             tables.insert(table.table.to_string(), columns::system_table(table));
         }
     }
+    // The addresses that unsubscribed from bulk mail go in `email: { bulk:
+    // { store: } }`, or the only database (area 16, "Bulk mail"; chunk
+    // L2e).
+    if let Some(store) = crate::emails::bulk_store(db, project) {
+        schema
+            .stores
+            .entry(store)
+            .or_insert_with(|| physical::Store {
+                driver: Driver::Postgres.name().to_string(),
+                tables: BTreeMap::new(),
+            })
+            .tables
+            .insert(
+                system::UNSUBSCRIBES.table.to_string(),
+                columns::system_table(&system::UNSUBSCRIBES),
+            );
+    }
     // With runs kept in several stores, every store keeps the run tables,
     // so a cancel an action keeps beside its events finds its table there,
     // and `batches.status` may look in each (area 12; chunk J2).
@@ -4051,6 +4279,13 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             system::HOUSEKEEPING.table.to_string(),
             columns::system_table(&system::HOUSEKEEPING),
         );
+    }
+    // A store on D1 is SQLite, whose migrations are written for it
+    // (chunk Q20).
+    for (name, store) in &mut schema.stores {
+        if databases.kind(name) == Some(ConnectionKind::D1) {
+            store.driver = Driver::D1.name().to_string();
+        }
     }
     Arc::new(schema)
 }
@@ -4487,6 +4722,7 @@ fn table_of(
     entity: &EntityModel,
     by_name: &BTreeMap<&str, &EntityModel>,
     within: Option<&str>,
+    token: Option<&str>,
     totals: &[totals::Total],
 ) -> physical::Table {
     let table = entity.table.as_str();
@@ -4639,6 +4875,7 @@ fn table_of(
                     retired: false,
                     sealed: field.sealed.is_some(),
                     version: field.version(),
+                    searched: false,
                     allows: Some(allows),
                     comment: match entry {
                         Some(entry) => entry.part_comment(at),
@@ -4669,7 +4906,9 @@ fn table_of(
                 physical::Unique {
                     columns: key_columns(
                         columns.iter().map(|(name, _)| name.clone()).collect(),
-                        tenancy.as_deref(),
+                        tenancy
+                            .as_deref()
+                            .filter(|_| token != Some(field.name.as_str())),
                     ),
                     rule: format!("{}.{}", entity.born, field.born),
                     // A value kept whole as its JSON is keyed by its
@@ -4829,6 +5068,7 @@ fn table_of(
                 retired: false,
                 sealed: false,
                 version: false,
+                searched: false,
                 allows: None,
                 comment: None,
                 generated: Some(jadpo_sql::search::document(search.language, &columns)),
@@ -4878,6 +5118,7 @@ fn table_of(
                 generated: None,
                 sealed: false,
                 version: false,
+                searched: false,
                 total: None,
                 default: None,
             },
@@ -4890,6 +5131,17 @@ impl EntityModel {
     /// Its `RecordVersion` field, when it has one (chunk Q16).
     pub fn version(&self) -> Option<&FieldModel> {
         self.fields.iter().find(|field| field.version())
+    }
+
+    /// Whether a create may give its record's `id`, `supplied: true` (area
+    /// 5, "Ids the client makes"; chunk F2); never in Redis, which refuses
+    /// it.
+    pub fn supplied(&self) -> bool {
+        !self.redis
+            && self
+                .fields
+                .iter()
+                .any(|field| field.name == "id" && field.supplied)
     }
 
     /// Whether erasing one of its records keeps it field by field (area
@@ -4976,8 +5228,13 @@ pub struct WriteRules {
     pub immutable: Vec<String>,
     /// The fields only an action listed in root `policy { actions: }`
     /// changes: those policy reaches the caller or the tenant through
-    /// (area 9, "A user field on the record").
+    /// (area 9, "A user field on the record"), and those that decide who
+    /// may reach a record (`decides`).
     pub fixed: Vec<String>,
+    /// Of `fixed`, those a grant's `when:` tests or another record's grant
+    /// goes through, its own or one a link entity's carries (area 9,
+    /// "Readers chosen per record"; chunk F6).
+    pub decides: Vec<String>,
     /// Whether the entity is a person (`person: true`), whose generated
     /// `erase` deletes their record and decides what happens to every
     /// record of theirs (area 15, "Erasure"; chunk P3).
@@ -5009,6 +5266,10 @@ pub struct WriteRules {
     pub counted_in: Vec<CountedIn>,
     /// Every field of its that holds a total, which no write sets.
     pub totals: Vec<String>,
+    /// Whether its `id` says `supplied: true` (area 5, "Ids the client
+    /// makes"; chunk F2): a create may give it, and one that does can be
+    /// refused by the identity, keyed `Note.id` in `conflict:`.
+    pub supplied: bool,
 }
 
 /// A total with a bound that counts an entity's records (chunk Q17): a
@@ -5092,6 +5353,7 @@ pub fn write_rules<'db>(
     let found = entity_model(db, project, entity).as_deref()?;
     let mut rules = WriteRules {
         fixed: crate::policy::fixed_fields(db, project, &found.name),
+        decides: crate::policy::deciding_fields(db, project, &found.name),
         person: found.person,
         audited: found.audit.is_some(),
         redis: found.redis,
@@ -5110,6 +5372,9 @@ pub fn write_rules<'db>(
     for field in &found.fields {
         if field.immutable {
             rules.immutable.push(field.name.clone());
+        }
+        if field.supplied && field.name == "id" && !found.redis {
+            rules.supplied = true;
         }
         if field.total.is_some() {
             rules.totals.push(field.name.clone());

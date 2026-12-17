@@ -327,7 +327,7 @@ fn run(
         let program = jadpo_interp::Program::new(Arc::clone(&prepared)).with_config(&config);
         let runtime = jadpo_host_native::Runtime::new().map_err(|error| error.to_string())?;
         let host = crate::seed::dev_host(
-            &root, &program, &prepared, &config, &unset, &addresses, true,
+            &root, &program, &prepared, &config, &unset, &addresses, true, true,
         )?;
         let now = host
             .now_ms()
@@ -376,6 +376,10 @@ fn run(
         };
         let mut ctx = Ctx::of(&program, &host, env());
         ctx.keep_timeline();
+        // Its own trace, as a request's, which what it emits carries to
+        // each subscriber's run, so its timeline lists them (chunk E2).
+        let trace = ctx.new_trace();
+        ctx.set_trace(Some(trace));
         let request_id = jadpo_runtime::http::request_id(&ctx, 0);
         let caller_key = caller.as_ref().map(|caller| caller.key.clone());
         let caller_value = caller.as_ref().map(|caller| caller.value.clone());
@@ -472,7 +476,10 @@ fn run(
             if let Some(object) = document.as_object_mut() {
                 for (key, value) in [
                     ("requestId", json!(request_id)),
-                    ("traceId", serde_json::Value::Null),
+                    (
+                        "traceId",
+                        json!(jadpo_runtime::telemetry::otlp::hex(&trace.trace_id)),
+                    ),
                     ("at", json!(jadpo_std::format_instant(now))),
                     (
                         "call",

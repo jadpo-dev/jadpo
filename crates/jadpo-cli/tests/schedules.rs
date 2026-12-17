@@ -1591,6 +1591,24 @@ fn jadpo_dev_prints_each_run_and_each_alert_once() {
     );
     // An alert prints once, when it starts.
     assert_eq!(text.matches(failed_alert).count(), 1, "{text}");
+    // Each run is kept whole for `jadpo watch` (chunk E6).
+    let watched = fs::read_to_string(root.join("build/dev/watched.jsonl")).expect("kept");
+    let runs: Vec<serde_json::Value> = watched
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter(|run: &serde_json::Value| run["kind"] == "schedule")
+        .collect();
+    assert!(
+        runs.iter()
+            .any(|run| run["schedule"] == "heartbeat" && run["state"] == "succeeded"),
+        "{watched}"
+    );
+    assert!(
+        runs.iter().any(|run| run["schedule"] == "missed_beat"
+            && run["state"] == "failed"
+            && run["code"] == "skipped_beat"),
+        "{watched}"
+    );
 }
 
 // --- Running a schedule on a deployment (chunk 6.2d) -------------------------

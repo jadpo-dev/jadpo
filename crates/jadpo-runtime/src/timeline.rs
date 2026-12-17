@@ -23,11 +23,19 @@
 //! on the developer's machine; a `Password` or other secret is never kept,
 //! and its `Debug` shows no value.
 //!
+//! And, for `jadpo watch` alone (chunk E6), each action's, read's, write's
+//! and outside call's input and output, as code writes them
+//! ([`Shown`]): only a host that keeps timelines keeps them, `jadpo dev`'s,
+//! which writes them to a file only its owner can read; a secret is
+//! shown only as `<redacted …>`, as a value's text always shows one.
+//!
 //! A parameter is shown by area 4's rule for a failure's internal fields
-//! in logs: an identifier, a number, a boolean or a time as its value,
-//! text as its keyed hash, so two values can be told apart without either
-//! being seen. A statement's parameters carry no type of their own, so an
-//! enum's variant, held as text, is hashed as text is.
+//! in logs: an identifier, a number, a boolean, a time or an enum's
+//! variant as its value, text as its keyed hash, so two values can be told
+//! apart without either being seen. A statement's parameters carry no type
+//! of their own, so the store that runs it says which hold a variant
+//! ([`crate::Transaction::variants`]; chunk E2), as the name its column
+//! stores; every other text is hashed.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -104,6 +112,13 @@ pub enum Seen {
     /// A route's display read a cache was asked for (area 6, "Where a read
     /// comes from"; chunk E0b).
     Cache(Cached),
+    /// A write made from an old copy refused inside span `span`: the
+    /// version it expected and the one its record holds (chunk E2).
+    Version {
+        span: Option<u32>,
+        expected: i64,
+        found: i64,
+    },
 }
 
 /// What a cache did for a display read.
@@ -173,11 +188,59 @@ pub struct Timeline {
     pub names: BTreeMap<u32, String>,
     /// Who it ran as: `user 0192…`, `service …`.
     pub caller: Option<String>,
+    /// How the caller signed in (area 8, "How a session started"; chunk
+    /// E3): the `SignInMethod` its session recorded, by name, `None` for
+    /// one that recorded none; and whether a second factor was proved. A
+    /// role's `requires:` is judged against these, so `jadpo why` says
+    /// whether it counted.
+    pub sign_in: Option<String>,
+    pub multi_factor: bool,
     pub raised: Option<Raised>,
     /// The path the request took (area 16, "Path IDs"; chunk E1).
     pub path: Option<crate::path_ids::PathId>,
     /// What replaying it needs, for `jadpo test new --from` (chunk E0c).
     pub captured: Captured,
+    /// Each span's input and output as code writes them, by its place in
+    /// the list, for `jadpo watch` (chunk E6); kept only on a host that
+    /// keeps timelines.
+    pub values: BTreeMap<u32, Shown>,
+}
+
+/// A span's values as `jadpo watch` shows them (area 17, "Values in full,
+/// in development only"; chunk E6): each argument, and what it gave, as
+/// code writes a value (area 17, "Values in reports").
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Shown {
+    pub input: Vec<String>,
+    pub output: Option<String>,
+}
+
+impl std::fmt::Debug for Shown {
+    /// Never its values.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shown")
+            .field("input", &self.input.len())
+            .field("output", &self.output.is_some())
+            .finish()
+    }
+}
+
+/// The most of one value [`Shown`] keeps, in bytes: past it, what is kept
+/// ends `…`.
+pub const MOST_SHOWN: usize = 64 * 1024;
+
+/// `value` as code writes it, at most [`MOST_SHOWN`] bytes.
+fn written(value: &jadpo_value::Value) -> String {
+    let mut text = value.to_string();
+    if text.len() > MOST_SHOWN {
+        let mut end = MOST_SHOWN;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push('…');
+    }
+    text
 }
 
 /// A timeline being kept, shared with the transactions it watches.
@@ -189,6 +252,9 @@ struct Kept {
     current: Cell<Option<u32>>,
     timeline: RefCell<Timeline>,
     hasher: Hasher,
+    /// Whether it keeps values for `jadpo watch`: only on a host that
+    /// keeps timelines (chunk E6).
+    values: bool,
 }
 
 /// The key a timeline's hashes are made with when the host's log has
@@ -227,7 +293,71 @@ impl Watch {
             current: Cell::new(None),
             timeline: RefCell::new(Timeline::default()),
             hasher: Hasher::of(host).or_key(|| key(host)),
+            values: host.keeps_timelines(),
         }))
+    }
+
+    /// Keeps the input of the span at `span`, when values are kept.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn input(&self, span: u32, args: &[jadpo_value::Value]) {
+        if self.0.values {
+            let input = args.iter().map(written).collect();
+            self.0
+                .timeline
+                .borrow_mut()
+                .values
+                .entry(span)
+                .or_default()
+                .input = input;
+        }
+    }
+
+    /// Keeps what the span at `span` gave, when values are kept.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn output(&self, span: u32, value: &jadpo_value::Value) {
+        if self.0.values {
+            let output = written(value);
+            self.0
+                .timeline
+                .borrow_mut()
+                .values
+                .entry(span)
+                .or_default()
+                .output = Some(output);
+        }
+    }
+
+    /// Keeps `text`, what the span at `span` gave as a provider sent it,
+    /// when values are kept.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn output_text(&self, span: u32, text: &str) {
+        if self.0.values {
+            let mut text = text.to_string();
+            if text.len() > MOST_SHOWN {
+                let mut end = MOST_SHOWN;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+                text.push('…');
+            }
+            self.0
+                .timeline
+                .borrow_mut()
+                .values
+                .entry(span)
+                .or_default()
+                .output = Some(text);
+        }
+    }
+
+    /// How many things it has kept in order so far: where a part of the
+    /// invocation that starts now begins ([`run_document`]).
+    pub fn seen_len(&self) -> usize {
+        self.0.timeline.borrow().seen.len()
     }
 
     /// Statements from now on are kept under span `span`.
@@ -239,8 +369,11 @@ impl Watch {
         self.0.timeline.borrow_mut().names.insert(span, name);
     }
 
-    pub(crate) fn set_caller(&self, caller: Option<String>) {
-        self.0.timeline.borrow_mut().caller = caller;
+    pub(crate) fn set_caller(&self, caller: Option<&crate::Caller>) {
+        let mut timeline = self.0.timeline.borrow_mut();
+        timeline.caller = caller.map(|caller| caller.key.clone());
+        timeline.sign_in = caller.and_then(|caller| caller.sign_in.clone());
+        timeline.multi_factor = caller.is_some_and(|caller| caller.multi_factor);
     }
 
     /// Keeps the failure that ended it, unless one already did: the
@@ -322,6 +455,17 @@ impl Watch {
             .push((operation, answer));
     }
 
+    /// Keeps the versions a write made from an old copy was refused for,
+    /// under the span running now.
+    pub(crate) fn version(&self, expected: i64, found: i64) {
+        let span = self.0.current.get();
+        self.0.timeline.borrow_mut().seen.push(Seen::Version {
+            span,
+            expected,
+            found,
+        });
+    }
+
     /// Keeps what a cache did for a display read.
     pub(crate) fn cached(&self, cached: Cached) {
         self.0.timeline.borrow_mut().seen.push(Seen::Cache(cached));
@@ -338,10 +482,11 @@ impl Watch {
             inner: transaction,
             watch: self.clone(),
             wrote: false,
+            variants: Vec::new(),
         })
     }
 
-    fn statement(&self, sql: &str, params: &[SqlValue], rows: Option<u64>) {
+    fn statement(&self, sql: &str, params: &[SqlValue], rows: Option<u64>, variants: &[u32]) {
         let mut timeline = self.0.timeline.borrow_mut();
         if sql == crate::outbox::INSERT_OUTBOX {
             if let Some(SqlValue::Array(_, keys)) = params.get(1) {
@@ -368,7 +513,14 @@ impl Watch {
         }
         let params = params
             .iter()
-            .map(|param| shown(param, &self.0.hasher))
+            .enumerate()
+            .map(|(at, param)| {
+                if variants.contains(&(at as u32)) {
+                    variant(param, &self.0.hasher)
+                } else {
+                    shown(param, &self.0.hasher)
+                }
+            })
             .collect();
         timeline.seen.push(Seen::Statement {
             span: self.0.current.get(),
@@ -427,11 +579,27 @@ fn shown(param: &SqlValue, hasher: &Hasher) -> String {
     }
 }
 
+/// A parameter that holds an enum's variant, as a timeline shows it: the
+/// name its column stores, or each of a list's; anything else as
+/// [`shown`] shows it.
+fn variant(param: &SqlValue, hasher: &Hasher) -> String {
+    match param {
+        SqlValue::Text(name) => name.clone(),
+        SqlValue::Array(_, items) => {
+            let items: Vec<String> = items.iter().map(|item| variant(item, hasher)).collect();
+            format!("[{}]", items.join(", "))
+        }
+        other => shown(other, hasher),
+    }
+}
+
 /// A transaction whose statements a timeline keeps.
 struct Watched {
     inner: Box<dyn Transaction>,
     watch: Watch,
     wrote: bool,
+    /// The parameters of the next statement that hold a variant.
+    variants: Vec<u32>,
 }
 
 /// Whether `sql` changes something.
@@ -453,10 +621,11 @@ impl Transaction for Watched {
         params: &'a [SqlValue],
     ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
         Box::pin(async move {
+            let variants = std::mem::take(&mut self.variants);
             let rows = self.inner.query(sql, params).await;
             self.wrote |= writes(sql) && sql != crate::outbox::INSERT_OUTBOX;
             let count = rows.as_ref().ok().map(|rows| rows.len() as u64);
-            self.watch.statement(sql, params, count);
+            self.watch.statement(sql, params, count, &variants);
             rows
         })
     }
@@ -467,12 +636,47 @@ impl Transaction for Watched {
         params: &'a [SqlValue],
     ) -> LocalFuture<'a, Result<u64, StoreError>> {
         Box::pin(async move {
+            let variants = std::mem::take(&mut self.variants);
             let changed = self.inner.execute(sql, params).await;
             self.wrote |= writes(sql) && sql != crate::outbox::INSERT_OUTBOX;
             self.watch
-                .statement(sql, params, changed.as_ref().ok().copied());
+                .statement(sql, params, changed.as_ref().ok().copied(), &variants);
             changed
         })
+    }
+
+    fn query_loading<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+        table: &'a str,
+        id: u32,
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        Box::pin(async move {
+            let variants = std::mem::take(&mut self.variants);
+            let rows = self.inner.query_loading(sql, params, table, id).await;
+            let count = rows.as_ref().ok().map(|rows| rows.len() as u64);
+            self.watch.statement(sql, params, count, &variants);
+            rows
+        })
+    }
+
+    fn query_beside_held<'a>(
+        &'a mut self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        Box::pin(async move {
+            let variants = std::mem::take(&mut self.variants);
+            let rows = self.inner.query_beside_held(sql, params).await;
+            let count = rows.as_ref().ok().map(|rows| rows.len() as u64);
+            self.watch.statement(sql, params, count, &variants);
+            rows
+        })
+    }
+
+    fn version_read(&self, table: &str, id: &SqlValue) -> Option<String> {
+        self.inner.version_read(table, id)
     }
 
     fn batch<'a>(&'a mut self, sql: &'a str) -> LocalFuture<'a, Result<(), StoreError>> {
@@ -491,11 +695,20 @@ impl Transaction for Watched {
         self.inner.rollback_to_savepoint()
     }
 
+    fn watched(&self) -> bool {
+        true
+    }
+
+    fn variants(&mut self, at: &[u32]) {
+        self.variants = at.to_vec();
+    }
+
     fn commit(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>> {
         let Watched {
             inner,
             watch,
             wrote,
+            ..
         } = *self;
         Box::pin(async move {
             let committed = inner.commit().await;
@@ -509,6 +722,7 @@ impl Transaction for Watched {
             inner,
             watch,
             wrote,
+            ..
         } = *self;
         Box::pin(async move {
             watch.ended(false, wrote);
@@ -598,6 +812,24 @@ fn bare(label: &str) -> &str {
 /// a request or a test, its host adds.
 #[inline(never)]
 pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
+    document_of(spans.as_slice(), 0, spans.dropped(), timeline, 0, places)
+}
+
+/// [`document`] for a part of an invocation: the spans from `from` in the
+/// list, numbered from it, and what it kept in order from `seen_from`, as
+/// a delivery's attempt or a schedule's run that `jadpo watch` shows
+/// (chunk E6).
+#[inline(never)]
+pub fn document_of(
+    all: &[crate::spans::Span],
+    from: usize,
+    dropped: u32,
+    timeline: &Timeline,
+    seen_from: usize,
+    places: &Places,
+) -> Json {
+    let spans = all.get(from..).unwrap_or_default();
+    let offset = from as u32;
     let place = |frame: Option<Frame>| {
         frame
             .and_then(|frame| places.place(frame))
@@ -612,7 +844,8 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
     let mut emitted = Vec::new();
     let mut events = Vec::new();
     let mut caches = Vec::new();
-    for seen in &timeline.seen {
+    let mut versions: BTreeMap<u32, Json> = BTreeMap::new();
+    for seen in timeline.seen.get(seen_from..).unwrap_or_default() {
         match seen {
             Seen::Statement {
                 span,
@@ -632,6 +865,15 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
             Seen::Emitted { event, id } => {
                 emitted.push(Json::from(bare(event)));
                 events.push(json!({ "id": id, "event": bare(event) }));
+            }
+            Seen::Version {
+                span,
+                expected,
+                found,
+            } => {
+                if let Some(span) = span {
+                    versions.insert(*span, json!({ "expected": expected, "found": found }));
+                }
             }
             Seen::Cache(cached) => {
                 let age = match cached.how {
@@ -653,7 +895,7 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
         .iter()
         .enumerate()
         .map(|(at, span)| {
-            let at = at as u32;
+            let at = at as u32 + offset;
             let label = label(places, span.callable);
             let (kind, name) = match &span.kind {
                 Kind::Action => ("action", label.map_or("action", bare).to_string()),
@@ -693,25 +935,34 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
                 .frame()
                 .and_then(|frame| places.site(frame))
                 .map(|(file, site)| json!({ "file": file, "start": site.start, "end": site.end }));
-            json!({
+            let mut one = json!({
                 "kind": kind,
                 "name": name,
                 "place": place(span.frame()),
                 "site": site,
-                "parent": span.parent,
+                "parent": span.parent.and_then(|parent| parent.checked_sub(offset)),
                 "ms": span.ms(),
                 "rows": span.rows,
                 "ended": ended,
                 "code": code,
                 "statements": kept.remove(&at).unwrap_or_default(),
-            })
+            });
+            // Both versions of a write refused for a changed one.
+            if let (Some(version), Some(object)) = (versions.remove(&at), one.as_object_mut()) {
+                object.insert("version".to_string(), version);
+            }
+            one
         })
         .collect();
     json!({
         "schemaVersion": SCHEMA_VERSION,
         "caller": timeline.caller,
+        "signIn": timeline.sign_in,
+        "strength": timeline.caller.as_ref().map(|_| {
+            if timeline.multi_factor { "multi_factor" } else { "primary" }
+        }),
         "spans": list,
-        "spansDropped": spans.dropped(),
+        "spansDropped": dropped,
         "runtimeStatements": outside,
         "transactions": transactions,
         "emitted": emitted,
@@ -726,4 +977,92 @@ pub fn document(spans: &Spans, timeline: &Timeline, places: &Places) -> Json {
         "pathId": timeline.path.as_ref().map(|id| id.path.clone()),
         "pathKey": timeline.path.as_ref().map(|id| id.key.clone()),
     })
+}
+
+/// Puts each span's values in `document`'s spans, numbered from `from` in
+/// the invocation's list, as `jadpo watch` reads them (chunk E6): its
+/// `input`, each argument as code writes it, and its `output`.
+pub fn with_values(document: &mut Json, timeline: &Timeline, from: usize) {
+    let Some(spans) = document.get_mut("spans").and_then(Json::as_array_mut) else {
+        return;
+    };
+    for (at, span) in spans.iter_mut().enumerate() {
+        let Some(shown) = timeline.values.get(&((at + from) as u32)) else {
+            continue;
+        };
+        if let Some(span) = span.as_object_mut() {
+            span.insert("input".to_string(), json!(shown.input));
+            span.insert("output".to_string(), json!(shown.output));
+        }
+    }
+}
+
+/// What one attempt at a delivery did, its spans from `from` on as
+/// [`document`] gives them (area 17, "The request timeline in `jadpo
+/// dev`"; chunk E2): the subscriber's action, its queries and writes with
+/// their statements, and its calls, each parent counted from `from`, so a
+/// request's timeline can list it under the subscriber's `then` line.
+#[inline(never)]
+pub fn attempt_spans(spans: &Spans, timeline: &Timeline, places: &Places, from: usize) -> Json {
+    let whole = document(spans, timeline, places);
+    let list: Vec<Json> = whole
+        .get("spans")
+        .and_then(Json::as_array)
+        .map(|list| list.get(from..).unwrap_or(&[]).to_vec())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut span| {
+            if let Some(object) = span.as_object_mut() {
+                let parent = object
+                    .get("parent")
+                    .and_then(Json::as_u64)
+                    .and_then(|parent| parent.checked_sub(from as u64));
+                object.insert("parent".to_string(), json!(parent));
+            }
+            span
+        })
+        .collect();
+    Json::Array(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Ctx, Env, MemoryHost};
+
+    /// The timeline keeps how its caller signed in, for a role's
+    /// `requires:` (area 9, "Roles that need a way in"; chunk E3).
+    #[test]
+    fn a_timeline_keeps_how_its_caller_signed_in() {
+        let places = Places::new();
+        let host = MemoryHost::new();
+        let mut ctx = Ctx::new(&places, &host, Env::default());
+        ctx.keep_timeline();
+        ctx.set_caller(Some(crate::Caller {
+            value: jadpo_value::Value::Unit,
+            key: "user 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7".to_string(),
+            session: None,
+            sign_in: Some("google".to_string()),
+            multi_factor: true,
+            scopes: None,
+        }));
+        let timeline = ctx.timeline().expect("kept");
+        let kept = document(ctx.spans(), &timeline, &places);
+        assert_eq!(kept["caller"], "user 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7");
+        assert_eq!(kept["signIn"], "google");
+        assert_eq!(kept["strength"], "multi_factor");
+        // A session that recorded no way in, with one factor.
+        ctx.set_caller(Some(crate::Caller {
+            value: jadpo_value::Value::Unit,
+            key: "user 0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1da7".to_string(),
+            session: None,
+            sign_in: None,
+            multi_factor: false,
+            scopes: None,
+        }));
+        let timeline = ctx.timeline().expect("kept");
+        let kept = document(ctx.spans(), &timeline, &places);
+        assert_eq!(kept["signIn"], Json::Null);
+        assert_eq!(kept["strength"], "primary");
+    }
 }

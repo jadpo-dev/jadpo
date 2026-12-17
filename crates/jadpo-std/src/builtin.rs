@@ -59,6 +59,11 @@ pub enum Builtin {
     /// webhooks"; chunk C1b): `whsec_` and its Base64, text an `Output`
     /// can send, which no entity can keep.
     WebhookSecret,
+    /// A confidential OAuth client's secret as `OAuthClient.register`
+    /// gives it, once (area 8, "Acting as an OAuth provider"):
+    /// `jadpo_client_secret_` and 64 hexadecimal digits, text an `Output`
+    /// can send, which no entity can keep.
+    ClientSecret,
     /// A magic link's six-digit code (area 8, "Magic links"), text so a
     /// leading `0` stays: what the application's own sign-in email
     /// writes out and its own sending sends, which no entity can keep.
@@ -131,6 +136,8 @@ static RECORD_VERSION_RULES: crate::Rules = crate::Rules {
     rate_to: None,
     dimensions: None,
     distance: None,
+    countries: None,
+    kinds: None,
     standard: None,
     double: false,
 };
@@ -167,12 +174,14 @@ static PAGE_SIZE_RULES: crate::Rules = crate::Rules {
     rate_to: None,
     dimensions: None,
     distance: None,
+    countries: None,
+    kinds: None,
     standard: None,
     double: false,
 };
 
 impl Builtin {
-    pub const ALL: [Builtin; 51] = [
+    pub const ALL: [Builtin; 52] = [
         Builtin::Bool,
         Builtin::Int,
         Builtin::Decimal,
@@ -214,6 +223,7 @@ impl Builtin {
         Builtin::ApiToken,
         Builtin::ServiceKey,
         Builtin::WebhookSecret,
+        Builtin::ClientSecret,
         Builtin::SignInCode,
         Builtin::SignInToken,
         Builtin::PostgresUrl,
@@ -251,6 +261,7 @@ impl Builtin {
             Builtin::ApiToken => "ApiToken",
             Builtin::ServiceKey => "ServiceKey",
             Builtin::WebhookSecret => "WebhookSecret",
+            Builtin::ClientSecret => "ClientSecret",
             Builtin::SignInCode => "SignInCode",
             Builtin::SignInToken => "SignInToken",
             Builtin::PostgresUrl => "PostgresUrl",
@@ -281,6 +292,7 @@ impl Builtin {
             | Builtin::ApiToken
             | Builtin::ServiceKey
             | Builtin::WebhookSecret
+            | Builtin::ClientSecret
             | Builtin::SignInCode
             | Builtin::SignInToken
             | Builtin::PostgresUrl
@@ -309,6 +321,7 @@ impl Builtin {
                 | Builtin::ApiToken
                 | Builtin::ServiceKey
                 | Builtin::WebhookSecret
+                | Builtin::ClientSecret
                 | Builtin::SignInCode
                 | Builtin::SignInToken
                 | Builtin::PostgresUrl

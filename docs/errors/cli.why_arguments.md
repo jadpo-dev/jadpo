@@ -1,10 +1,10 @@
 # `cli.why_arguments`
 
-A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, or more than one thing.
+A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, a production log that doesn't hold the request, or more than one thing.
 
 ## Why Jadpo refuses it
 
-`jadpo why` explains one decision: for a request, an event or a delivery `jadpo dev` kept, by its id; for a record, by its entity and id; or for a schedule, by its name. An id or a name it doesn't know could be a typo for another, so it names the nearest it has rather than guessing.
+`jadpo why` explains one decision: for a request, an event or a delivery `jadpo dev` kept, by its id; for a request a production log holds, by its id and `--log`; for a record, by its entity and id; or for a schedule, by its name. An id or a name it doesn't know could be a typo for another, so it names the nearest it has rather than guessing.
 
 ## What it looks like
 
@@ -52,6 +52,14 @@ jadpo why <request id>
 ```
 
 `jadpo traces` lists the requests kept, each with its id.
+
+**If you meant a request production logged**, give its id and the log text its event is in. The error names the nearest request the text holds:
+
+```sh
+jadpo why <request id> --log export.txt
+```
+
+It explains the request from the event the log recorded for it.
 
 **If you meant a schedule the project declares**, name it as its declaration does:
 

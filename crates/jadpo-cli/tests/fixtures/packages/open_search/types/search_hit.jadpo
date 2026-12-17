@@ -1,0 +1,6 @@
+/// A document a search found, by its id.
+public type SearchHit = Object {
+    id: Text {
+        wire_name: "_id"
+    }
+}

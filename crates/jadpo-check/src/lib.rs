@@ -10,16 +10,20 @@
 //! position so the same source always gives the same output.
 
 pub mod acceptances;
+pub mod added_lines;
 pub mod ai;
 pub mod ai_keep;
 pub mod ai_limits;
 pub mod ai_mapping;
 pub mod ai_personal;
+pub mod app_breaks;
 pub mod application;
 pub mod approval;
 pub mod assets;
 pub mod batches;
 pub mod born_names;
+pub mod bot_check;
+mod bulk_sends;
 pub mod caches;
 mod case;
 pub mod client_address;
@@ -32,6 +36,8 @@ pub mod databases;
 pub mod declines;
 pub mod deployables;
 pub mod disk;
+pub mod documents;
+pub mod documents_mapping;
 pub mod domain_move;
 pub mod emails;
 pub mod erasure;
@@ -41,6 +47,7 @@ pub mod fixes;
 pub mod flag_remove;
 pub mod flags;
 pub mod formatting;
+pub mod grants;
 pub mod graph;
 pub mod identity;
 pub mod imports;
@@ -71,6 +78,7 @@ pub mod prompts;
 pub mod provider_erasure;
 pub mod providers;
 pub mod provides;
+pub mod publish_mapping;
 pub mod published;
 pub mod publishing;
 pub mod rate_limits;
@@ -84,6 +92,8 @@ pub mod review;
 pub mod routes;
 pub mod s3;
 pub mod schedules;
+pub mod search_engines;
+pub mod search_mapping;
 pub mod setting_move;
 pub mod sign_in_providers;
 mod std_lib;
@@ -91,6 +101,7 @@ pub mod suggest;
 pub mod surface;
 pub mod telemetry;
 pub mod thresholds;
+pub mod tools;
 pub mod translations;
 mod tree;
 pub mod types;
@@ -321,6 +332,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .iter()
                     .cloned(),
             );
+            out.extend(types::d1_order_problems(db, project, file).iter().cloned());
             out.extend(types::step_problems(db, project, file).iter().cloned());
             out.extend(types::read_only_problems(db, project, file).iter().cloned());
             out.extend(types::store_problems(db, project, file).iter().cloned());
@@ -339,6 +351,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             );
             out.extend(
                 data::retention::retention_problems(db, project, file)
+                    .iter()
+                    .cloned(),
+            );
+            out.extend(
+                data::event_retention::event_retention_problems(db, project, file)
                     .iter()
                     .cloned(),
             );
@@ -375,6 +392,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .cloned(),
             );
             out.extend(routes::route_problems(db, project, file).iter().cloned());
+            out.extend(tools::tools_problems(db, project, file).iter().cloned());
             out.extend(
                 events::subscriber_problems(db, project, file)
                     .iter()
@@ -460,6 +478,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         );
         out.extend(prompts::prompt_problems(db, project).iter().cloned());
         out.extend(emails::email_problems(db, project).iter().cloned());
+        out.extend(documents::problems(db, project).iter().cloned());
         out.extend(assets::asset_problems(db, project).iter().cloned());
         out.extend(personal_reads::unread_problems(db, project).iter().cloned());
         out.extend(disk::disk_problems(db, project).iter().cloned());
@@ -484,6 +503,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(privacy::privacy(db, project).problems.iter().cloned());
         out.extend(privacy::request_problems(db, project).iter().cloned());
         out.extend(routes::table_problems(db, project).iter().cloned());
+        out.extend(tools::table_problems(db, project).iter().cloned());
         out.extend(routes::signin_problems(db, project).iter().cloned());
         out.extend(records::record_problems(db, project).iter().cloned());
         out.extend(acceptances::problems(db, project).iter().cloned());
@@ -501,12 +521,39 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .iter()
                 .cloned(),
         );
+        out.extend(grants::grants(db, project).problems.iter().cloned());
         out.extend(webhooks::webhooks(db, project).problems.iter().cloned());
         out.extend(events::system_run_problems(db, project).iter().cloned());
         out.extend(receiving::mappings(db, project).problems.iter().cloned());
         out.extend(mail::mappings(db, project).problems.iter().cloned());
+        out.extend(
+            publish_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
+        out.extend(bot_check::mappings(db, project).problems.iter().cloned());
+        out.extend(bot_check::settings(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
+        out.extend(
+            documents_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            search_mapping::mappings(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            search_engines::engines(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
         out.extend(receiving::receiving(db, project).problems.iter().cloned());
         out.extend(
             published::webhook_connections(db, project)
@@ -520,6 +567,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(polls::polls(db, project).problems.iter().cloned());
         out.extend(rate_limits::rate_limits_problems(db, project));
         out.extend(caches::memory_problems(db, project).iter().cloned());
+        out.extend(connections::asks_problems(db, project).iter().cloned());
         out.extend(
             receiving::cloudflare_queues(db, project)
                 .problems

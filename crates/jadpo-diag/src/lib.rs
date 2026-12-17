@@ -67,7 +67,48 @@ pub struct Rule {
 /// `docs/errors/<id>.md` is this address followed by the rule's ID.
 pub const ERROR_PAGES: &str = "https://jadpo.dev/docs/errors/";
 
+/// Each language area's name, as `docs/language/README.md` lists them:
+/// what a reader sees where the compiler points at an area, since a number
+/// is nothing a reader can follow.
+pub const AREAS: [&str; 21] = [
+    "Project layout and modules",
+    "Values and types",
+    "Logic",
+    "Failures",
+    "Entities, stores and migrations",
+    "Reads and writes",
+    "HTTP",
+    "Sign-in and identity",
+    "Policy",
+    "Configuration",
+    "External services",
+    "Background work",
+    "Testing",
+    "Tools",
+    "Personal data",
+    "Built-in services",
+    "Debugging",
+    "Review and records",
+    "Standard library",
+    "Geospatial",
+    "AI",
+];
+
+/// The name of area `area` (1–21), or `""` for a number outside them.
+pub fn area_name(area: u32) -> &'static str {
+    (area as usize)
+        .checked_sub(1)
+        .and_then(|i| AREAS.get(i))
+        .copied()
+        .unwrap_or("")
+}
+
 impl Rule {
+    /// The name of the area whose page documents the rule.
+    pub fn area_name(&self) -> &'static str {
+        area_name(u32::from(self.area))
+    }
+
     /// The help link printed on the `help` line: the address of the
     /// rule's own error page on the site, which a reader can open
     /// wherever they are, `https://jadpo.dev/docs/errors/<id>`.
@@ -124,10 +165,14 @@ rules! {
         "The application's `ai:` holds a setting it doesn't take, or leaves out one it needs";
     AI_USAGE_UNAVAILABLE: "ai.usage_unavailable", area 14, Error, Human,
         "The app's AI usage couldn't be read from its database, because it can't be reached or has no table for it yet";
+    API_ALLOWED_ORIGINS_INVALID: "api.allowed_origins_invalid", area 7, Error, Agent,
+        "An API's `allowed_origins:` isn't a list of origins, each a `Url` setting or a fixed origin of another scheme written as text";
     API_AUTHENTICATION_INVALID: "api.authentication_invalid", area 7, Error, Agent,
         "An API's `authentication:` isn't a list of sign-in methods the application declares";
     API_IDEMPOTENCY_INVALID: "api.idempotency_invalid", area 7, Error, Agent,
         "An API's `idempotency:` holds something other than `Idempotency.required` or `Idempotency.optional`";
+    API_ORIGIN_COOKIE_ONLY: "api.origin_cookie_only", area 7, Declinable, Agent,
+        "An API lists an origin on another site, but its only way in for people is the browser session, whose cookie a browser never sends there";
     API_PREFIX_OVERLAP: "api.prefix_overlap", area 7, Error, Agent,
         "Two APIs share a prefix";
     API_PREFIX_REQUIRED: "api.prefix_required", area 7, Error, Agent,
@@ -140,6 +185,8 @@ rules! {
         "An API in `apis:` has a setting an API doesn't take";
     BATCHES_UNAVAILABLE: "batches.unavailable", area 14, Error, Human,
         "The app's batch runs couldn't be read or cancelled in their database, because it can't be reached or has no table for them yet";
+    BOT_CHECK_SETTINGS_INVALID: "bot_check.settings_invalid", area 16, Error, Agent,
+        "An application's `bot_check:`, or a route's, is invalid, or a route asks for a check with no connection to make it";
     CALL_PRODUCTION_REFUSED: "call.production_refused", area 14, Error, Human,
         "A query or action was run with `jadpo call` against a database that isn't on this machine, which may be production";
     CALL_UNAVAILABLE: "call.unavailable", area 14, Error, Human,
@@ -164,18 +211,24 @@ rules! {
         "A `jadpo check` command names a path that isn't there or isn't a `.jadpo` file, or a `--before` git doesn't know";
     CLI_CI_ARGUMENTS: "cli.ci_arguments", area 14, Error, Agent,
         "A `jadpo ci` command names an action other than `init`, or `init` names no host or one it doesn't write for";
+    CLI_CLIENT_ARGUMENTS: "cli.client_arguments", area 14, Error, Agent,
+        "A `jadpo client` command names no language or one it doesn't write, no app or API to read, or no `--out` folder, or one holding files no client wrote";
     CLI_COMPLETIONS_ARGUMENTS: "cli.completions_arguments", area 14, Error, Agent,
         "A `jadpo completions` command names no shell, or one Jadpo writes no completions for";
     CLI_CONFIG_ARGUMENTS: "cli.config_arguments", area 14, Error, Agent,
-        "A `jadpo config` command names no action, an action it doesn't have, or a setting `config.jadpo` doesn't declare";
+        "A `jadpo config` command names no action, an action it doesn't have, a setting `config.jadpo` doesn't declare, or a program `config push` can't store values for";
     CLI_CONFIG_GENERATE_REFUSED: "cli.config_generate_refused", area 14, Error, Human,
         "A new key would be written where a person could read it, by `jadpo config generate`, or `--generate` would replace a key already set";
     CLI_CONFIG_PROMPT_FAILED: "cli.config_prompt_failed", area 14, Error, Human,
-        "Nothing was typed at the prompt of `jadpo config set`, or the terminal couldn't hide what you type there";
+        "Nothing was typed at the prompt of `jadpo config set` or `jadpo config push`, or the terminal couldn't hide what you type there";
+    CLI_CONFIG_PUSH_FAILED: "cli.config_push_failed", area 14, Error, Human,
+        "Wrangler couldn't be run for `jadpo config push`, or couldn't list the Worker's secrets or store the values typed";
+    CLI_CONFIG_RESET_REFUSED: "cli.config_reset_refused", area 14, Error, Human,
+        "A `jadpo config push --reset` would replace the key sealed fields are read with while the Worker holds no `_PREVIOUS` key to read them by";
     CLI_CONFIG_ROTATION_UNAVAILABLE: "cli.config_rotation_unavailable", area 14, Error, Human,
         "The sealed rows `jadpo config rotation` counts couldn't be counted, because their database can't be reached or has no table for them yet";
     CLI_CONFIG_TTY_REQUIRED: "cli.config_tty_required", area 14, Error, Human,
-        "You ran `jadpo config set` where there is no terminal to type the value at, such as from a coding agent or a script";
+        "You ran `jadpo config set`, or `jadpo config push` with values to ask for, where there is no terminal to type them at, such as from a coding agent or a script";
     CLI_DECLINES_ARGUMENTS: "cli.declines_arguments", area 14, Error, Agent,
         "A `jadpo declines` command names no action, one it doesn't have, or a rule or path that isn't the project's";
     CLI_DELIVERIES_ARGUMENTS: "cli.deliveries_arguments", area 14, Error, Agent,
@@ -234,6 +287,8 @@ rules! {
         "A `--color` flag holds something other than `auto`, `always` or `never`, or nothing";
     CLI_PRIVACY_ARGUMENTS: "cli.privacy_arguments", area 14, Error, Agent,
         "A `jadpo privacy` command names an action it doesn't have, or a state or page `requests` doesn't list";
+    CLI_PRODUCTION_COUNTS: "cli.production_counts", area 14, Error, Agent,
+        "A `--production` file given to `jadpo test` or `jadpo approval` can't be read, or holds anything but production path counts: aggregate numbers by path key";
     CLI_RECORDS_ARGUMENTS: "cli.records_arguments", area 14, Error, Agent,
         "A `jadpo records` command names an action other than `update`";
     CLI_RENAME_ARGUMENTS: "cli.rename_arguments", area 14, Error, Agent,
@@ -246,8 +301,12 @@ rules! {
         "A `jadpo runs` command names an action other than `unfinished`, or leaves out its `--build`";
     CLI_SCHEDULES_ARGUMENTS: "cli.schedules_arguments", area 14, Error, Agent,
         "A `jadpo schedules` command names an action it doesn't have, or a schedule the project doesn't declare";
+    CLI_SEARCH_ARGUMENTS: "cli.search_arguments", area 14, Error, Agent,
+        "A `jadpo search` command names no action or one it doesn't have, or an entity the project doesn't declare or doesn't search in an engine";
     CLI_SEED_ARGUMENTS: "cli.seed_arguments", area 14, Error, Agent,
         "A `jadpo seed` command names no seed, one the project doesn't have, or more than one";
+    CLI_SERVICES_ARGUMENTS: "cli.services_arguments", area 14, Error, Agent,
+        "A `jadpo services` command names an action it doesn't have, a service the app doesn't run, or an option its action doesn't take";
     CLI_SIGNAL_HANDLER_FAILED: "cli.signal_handler_failed", area 14, Error, Human,
         "SIGTERM and ctrl-c couldn't be watched, so `jadpo dev` runs without them, and a signal ends it at once";
     CLI_SQL_ARGUMENTS: "cli.sql_arguments", area 14, Error, Agent,
@@ -274,8 +333,14 @@ rules! {
         "The verifier won't start, for want of its credential or a sandbox to run packages in, or because it can't listen";
     CLI_VERSION_ARGUMENTS: "cli.version_arguments", area 14, Error, Agent,
         "A `jadpo version` command is given an argument, which it doesn't take";
+    CLI_WATCH_ARGUMENTS: "cli.watch_arguments", area 14, Error, Agent,
+        "A `jadpo watch` command names a kind of code it can't watch, or a route, action, query, subscriber, schedule, provider operation, domain or file the project doesn't have";
+    CLI_WATCH_TIMED_OUT: "cli.watch_timed_out", area 14, Error, Agent,
+        "A `jadpo watch` command's `--timeout` passed before `jadpo dev` ran what it watches as often as it waited for";
     CLI_WHY_ARGUMENTS: "cli.why_arguments", area 14, Error, Agent,
-        "A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, or more than one thing";
+        "A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, a production log that doesn't hold the request, or more than one thing";
+    CLIENT_EDITED: "client.edited", area 7, Error, Agent,
+        "A file of a TypeScript client that `jadpo client ts` writes was changed by hand, or is missing";
     CONFIGURATION_BINDING_EMPTY: "configuration.binding_empty", area 10, Error, Agent,
         "A setting's `binding:` names no environment variable";
     CONFIGURATION_BINDING_INVALID: "configuration.binding_invalid", area 10, Error, Agent,
@@ -339,13 +404,15 @@ rules! {
     CONFIGURATION_URL_TYPE: "configuration.url_type", area 10, Error, Agent,
         "A connection's `url:` isn't a setting of the type its driver needs";
     CONFIGURATION_VALUE_INVALID: "configuration.value_invalid", area 14, Error, Human,
-        "A setting's value on this machine, from the environment or `.env.local`, doesn't fit the type `config.jadpo` gives it";
+        "A setting's value on this machine, from the environment or `.env.local`, or one typed for `jadpo config push`, doesn't fit the type `config.jadpo` gives it";
     CONFIGURATION_VALUE_MISSING: "configuration.value_missing", area 14, Error, Human,
         "A setting `config.jadpo` declares without a `default:` has no value on this machine, in the environment or `.env.local`";
     CONFORM_FAILED: "conform.failed", area 14, Error, Agent,
         "A package's answers to `jadpo package conform` don't fit the capability it fills, or the suite couldn't run";
     CONFORM_REFUSED: "conform.refused", area 14, Error, Human,
-        "The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, which has no live run";
+        "The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, `search`, `publishing` or `bot_check`, which have no live run";
+    CONNECTION_ASKS_NOT_GRANTED: "connection.asks_not_granted", area 11, Declinable, Human,
+        "A package's service asks to reach a host that its connection's `outbound:` doesn't grant";
     CONNECTION_DISK_PATH_INVALID: "connection.disk_path_invalid", area 16, Error, Human,
         "A disk store's `path:` isn't an absolute folder outside the project";
     CONNECTION_DOMAIN_NOT_LISTED: "connection.domain_not_listed", area 11, Error, Human,
@@ -356,8 +423,12 @@ rules! {
         "A connection leaves out a key its package or driver needs";
     CONNECTION_MEMORY_CACHE: "connection.memory_cache", area 16, Declinable, Human,
         "A cache connection keeps its cache in each server's own memory";
+    CONNECTION_ON_BEHALF_OF_MISSING: "connection.on_behalf_of_missing", area 11, Error, Agent,
+        "A call through a connection whose credential is an OAuth grant doesn't say whose grant it uses with `on_behalf_of:`";
     CONNECTION_PACKAGE_UNKNOWN: "connection.package_unknown", area 11, Error, Agent,
         "A connection names a package the app doesn't hold, or a library package, which needs no connection";
+    CONNECTION_SCOPE_NOT_REQUESTED: "connection.scope_not_requested", area 11, Error, Human,
+        "A call through a connection whose credential is an OAuth grant reaches an operation whose scope the connection's `scopes:` doesn't ask for";
     CONNECTION_VALUE_INVALID: "connection.value_invalid", area 11, Error, Agent,
         "A connection's key holds a value it can't take, such as a credential that isn't a secret setting";
     CONSTANT_CYCLE: "constant.cycle", area 3, Error, Agent,
@@ -366,6 +437,8 @@ rules! {
         "A constant has the same type and value as another constant";
     CONSTANT_VALUE_NOT_FIXED: "constant.value_not_fixed", area 3, Error, Agent,
         "A constant's value is only known while the app runs, because it comes from a call, `config` or `clock`";
+    DATA_BATCH_WRITE_ORDER: "data.batch_write_order", area 5, Error, Agent,
+        "An action on D1 reads after a write, uses what an earlier write gave back, or carries on after a write is refused";
     DATA_CACHE_INVALID: "data.cache_invalid", area 5, Error, Agent,
         "An entity's `caches:` names no cache, keeps its records too long or too briefly, or caches records whose policy a cached copy can't be held to";
     DATA_CLEARED_REQUIRED_REFERENCE: "data.cleared_required_reference", area 5, Error, Agent,
@@ -421,7 +494,7 @@ rules! {
     DATA_IDENTITY_MISSING: "data.identity_missing", area 5, Error, Agent,
         "An entity has no `id` field";
     DATA_IDENTITY_TYPE: "data.identity_type", area 5, Error, Agent,
-        "An entity's `id` isn't a required `Uuid`, or has data settings of its own";
+        "An entity's `id` isn't a required `Uuid`, has data settings of its own, or is supplied and pins a version other than 7";
     DATA_LIFECYCLE_CONDITION: "data.lifecycle_condition", area 5, Error, Agent,
         "A lifecycle's `visible:` or `when:` condition isn't a plain test of the record's own fields against fixed values";
     DATA_LIFECYCLE_HARD_DELETE: "data.lifecycle_hard_delete", area 6, Error, Human,
@@ -502,6 +575,8 @@ rules! {
         "A rule across an entity's fields reads a field that erasure or retention clears, so erasing a person could break it";
     DATA_SET_GENERATED_FIELD: "data.set_generated_field", area 6, Error, Agent,
         "A write, a patch or a lifecycle sets `id` or a field the store generates";
+    DATA_SQLITE_UNSUPPORTED: "data.sqlite_unsupported", area 5, Error, Human,
+        "A query or a write of a store on D1 needs a statement SQLite has no form of";
     DATA_STORE_REQUIRED: "data.store_required", area 5, Error, Human,
         "An entity names no database to live in, and the app declares databases but none called `main`";
     DATA_STORE_UNKNOWN: "data.store_unknown", area 5, Error, Agent,
@@ -566,6 +641,10 @@ rules! {
         "A deployable's `runs:` lists something that isn't a trigger";
     DEPLOYABLE_UNSERVED: "deployable.unserved", area 14, Error, Agent,
         "No deployable serves an API the app has, or runs background work the app has";
+    DOCUMENTS_PDF_IN_ROUTE: "documents.pdf_in_route", area 16, Error, Agent,
+        "A route's action renders a PDF, directly or through an action it calls, which only a subscriber may";
+    DOCUMENTS_SETTINGS_INVALID: "documents.settings_invalid", area 16, Error, Agent,
+        "An application's `documents:` holds something it doesn't take, a `layout:` that isn't a document layout, or a `connection:` whose package doesn't provide `documents`";
     EFFECT_CALL_IN_LOOP: "effect.call_in_loop", area 3, Error, Agent,
         "An outside call is made for each item of a `for` loop, directly or through an action the loop calls";
     EFFECT_FUNCTION_CALLS_ACTION: "effect.function_calls_action", area 3, Error, Agent,
@@ -581,21 +660,25 @@ rules! {
     EMAIL_CONNECTION_REQUIRED: "email.connection_required", area 16, Error, Agent,
         "An action emits an email, or a feature sends one, but the application names no email connection";
     EMAIL_FIELD_UNUSED: "email.field_unused", area 16, Declinable, Agent,
-        "An email or partial has a field no template and no subject writes";
+        "An email, partial or document has a field no template and no subject writes";
     EMAIL_HEALTH_PROBLEM: "email.health_problem", area 16, Declinable, Agent,
         "An email's template fails a check of the mail health score";
     EMAIL_PARTIAL_INVALID: "email.partial_invalid", area 16, Error, Agent,
         "An email template includes a partial that doesn't exist, can't be reached from it, or is given the wrong fields";
     EMAIL_SENT_CONTEXT: "email.sent_context", area 16, Error, Agent,
         "Code outside a test reads `email.sent`";
+    EMAIL_SENT_IN_BULK: "email.sent_in_bulk", area 16, Declinable, Agent,
+        "A transactional email is sent to each item of a loop or a batch with the same words for everyone, as bulk mail is, without bulk mail's unsubscribe";
     EMAIL_SETTINGS_INVALID: "email.settings_invalid", area 16, Error, Agent,
         "An application's `email:` or `display_name:` setting is invalid";
     EMAIL_TEMPLATE_MISSING: "email.template_missing", area 16, Error, Agent,
-        "An email has no template, or a template has no email";
+        "An email or a document has no template, or a template has neither";
     EMAIL_TEMPLATE_NOT_ALLOWED: "email.template_not_allowed", area 16, Error, Agent,
-        "An email template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
+        "An email's or a document's template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
     EMAIL_TEMPLATE_VALUE_INVALID: "email.template_value_invalid", area 16, Error, Agent,
-        "An email template writes out a value that isn't text, a number or an enum with wording, such as a date";
+        "An email's or a document's template writes out a value that isn't text, a number or an enum with wording, such as a date";
+    EMAIL_UNSUBSCRIBE_MISSING: "email.unsubscribe_missing", area 16, Error, Agent,
+        "A bulk email's template doesn't write its unsubscribe link";
     EVENT_EMIT_INVALID: "event.emit_invalid", area 12, Error, Agent,
         "Something other than an action emits, or what is emitted isn't an event or an email";
     EVENT_SETTINGS_INVALID: "event.settings_invalid", area 12, Error, Agent,
@@ -702,8 +785,10 @@ rules! {
         "A file imports a name it already sees without a `use` line, such as a built-in or something its test subject declares";
     IMPORT_UNUSED: "import.unused", area 1, Error, Agent,
         "A `use` line brings in something the file doesn't use";
+    INSTALL_CALL_BROKEN: "install.call_broken", area 14, Error, Agent,
+        "A change to the app's API breaks a call another app in the same repository makes through the package it made from that API";
     INSTALL_FETCH_FAILED: "install.fetch_failed", area 14, Error, Human,
-        "Installing a package couldn't read its git repository, or found no release there at the tag you gave";
+        "Installing a package couldn't read its git repository, or found no release there at the tag you gave, or couldn't read another Jadpo app's API";
     INSTALL_IN_USE: "install.in_use", area 14, Error, Agent,
         "A package `jadpo package remove` was asked to remove is still brought in by the app's code";
     INSTALL_LINK_REFUSED: "install.link_refused", area 14, Error, Agent,
@@ -785,7 +870,7 @@ rules! {
     PACKAGE_INDEX_INVALID: "package.index_invalid", area 11, Error, Agent,
         "A package's index is missing, or holds something an index can't";
     PACKAGE_LICENCE_NOT_ALLOWED: "package.licence_not_allowed", area 11, Error, Human,
-        "An installed package says its licence is proprietary, but it wasn't installed from a git repository";
+        "An installed package says its licence is proprietary, but it wasn't installed from a git repository or made from another Jadpo app's API";
     PACKAGE_NAME_MISMATCH: "package.name_mismatch", area 11, Error, Agent,
         "A package's index gives a different name from its folder";
     PACKAGE_NAME_TAKEN: "package.name_taken", area 11, Error, Human,
@@ -840,6 +925,14 @@ rules! {
         "An event or a batch names a tenant its action never reached under its caller's policy";
     POLICY_FIELD_WIDENS_ENTITY: "policy.field_widens_entity", area 9, Error, Agent,
         "A field's own `policy:` lets in someone its record's grants don't";
+    POLICY_GRANT_CHAINED: "policy.grant_chained", area 9, Error, Agent,
+        "A grant goes through another record whose own grants go through a record of their own, a second hop";
+    POLICY_GRANT_CONDITION_INVALID: "policy.grant_condition_invalid", area 9, Error, Agent,
+        "A grant's `when:` tests something other than the record's own fields";
+    POLICY_INVITATION_INVALID: "policy.invitation_invalid", area 9, Error, Agent,
+        "An `invitation:` leaves out one of its four fields, or names one that isn't what it needs: its tenancy reference, a unique `Hash`, a membership's role or an `Instant`";
+    POLICY_INVITATION_STORE_UNSUPPORTED: "policy.invitation_store_unsupported", area 9, Error, Agent,
+        "An entity with `invitation:` is kept in D1 or Redis, where redeeming it and creating the membership it lets in can't run in one transaction";
     POLICY_LOOKUP_UNCHECKED: "policy.lookup_unchecked", area 9, Error, Human,
         "An action looks a person up by email with no permission check of its own before it: it isn't listed under `actions:`, its line names `Access.public`, or its line can't be checked before the lookup";
     POLICY_MEMBERSHIP_DUPLICATE: "policy.membership_duplicate", area 9, Error, Agent,
@@ -1110,6 +1203,8 @@ rules! {
         "A schedule run by hand ended in a failure, or its run on the app never ended";
     SCHEDULES_UNAVAILABLE: "schedules.unavailable", area 14, Error, Human,
         "The app's schedules couldn't be read from their database, because it can't be reached or has no table for them yet";
+    SEARCH_REINDEX_FAILED: "search.reindex_failed", area 14, Error, Human,
+        "An entity's index couldn't be rebuilt in its engine, because nothing sets the engine's settings, the database or the engine can't be reached, or the engine refused a record";
     SEARCH_SETTINGS_INVALID: "search.settings_invalid", area 16, Error, Agent,
         "An entity's `search:` holds something it doesn't take, or leaves out what it needs";
     SEARCH_UNDECLARED: "search.undeclared", area 16, Error, Agent,
@@ -1210,6 +1305,8 @@ rules! {
         "A variable is given a value that nothing ever reads";
     SEMANTIC_WRONG_NAME_KIND: "semantic.wrong_name_kind", area 1, Error, Agent,
         "A name is used as a type or a failure, and it is something else";
+    SERVICES_UNAVAILABLE: "services.unavailable", area 14, Error, Human,
+        "The running app couldn't be asked about its services, because it isn't running on this machine, or couldn't do what was asked of one";
     STEP_CONTEXT: "step.context", area 12, Error, Human,
         "An action makes several changing calls from somewhere a retry can't carry on where it stopped, such as a route whose API doesn't require `Idempotency-Key`";
     STEP_ENCRYPTION_KEY_REQUIRED: "step.encryption_key_required", area 12, Error, Human,
@@ -1426,6 +1523,16 @@ rules! {
         "The project is written for a later Jadpo release line than the `jadpo` checking it, and that `jadpo` can't run the later release instead";
     TOOLCHAIN_VERSION_OLDER: "toolchain.version_older", area 1, Error, Human,
         "The project is written for an earlier Jadpo release line than the `jadpo` checking it, and that `jadpo` can't run the earlier release instead";
+    TOOLS_ACTION_INVALID: "tools.action_invalid", area 7, Error, Agent,
+        "A `tools` declaration lists something that isn't an action or a query, lists one twice, or lists one another `tools` declaration of its API serves";
+    TOOLS_API_INVALID: "tools.api_invalid", area 7, Error, Agent,
+        "A `tools` declaration names an API that isn't declared, or names none while the app declares several";
+    TOOLS_ITEM_INVALID: "tools.item_invalid", area 7, Error, Agent,
+        "A `tools` declaration holds an item it doesn't take or gives one twice, or its `actions:` isn't a list of names";
+    TOOLS_PROVIDER_REQUIRED: "tools.provider_required", area 7, Error, Agent,
+        "An app serves tools but doesn't act as an OAuth provider, which is how an agent signs in";
+    TOOLS_SIGNATURE_INVALID: "tools.signature_invalid", area 7, Error, Agent,
+        "A tool's action takes a parameter an agent can't send, or returns something an agent can't be sent";
     TRANSLATION_EXCHANGE_FILE_INVALID: "translation.exchange_file_invalid", area 14, Error, Human,
         "A file given to `jadpo translations import` isn't XLIFF 2.x or JSON in the shape `export` writes, or can't be read as one";
     TRANSLATION_EXCHANGE_UNIT_UNKNOWN: "translation.exchange_unit_unknown", area 14, Error, Agent,
@@ -1668,6 +1775,8 @@ rules! {
         "A function, an inline function or a constant calls `random`, or an operation that needs random bytes such as `crypto.encrypt`, which only an action, a test or a fixture may do";
     TYPE_RECORD_TYPE_ARGUMENTS: "type.record_type_arguments", area 2, Error, Agent,
         "A record names its type with type arguments, which come from its place or its values";
+    TYPE_REDEEM_CONTEXT: "type.redeem_context", area 9, Error, Agent,
+        "Code outside an action redeems an invitation with `<Entity>.redeem`";
     TYPE_REDUNDANT_NULLABILITY: "type.redundant_nullability", area 2, Error, Agent,
         "A `?` is added to a type that already allows `none`";
     TYPE_RESERVED_FIELD_NAME: "type.reserved_field_name", area 2, Error, Agent,
@@ -2115,6 +2224,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_area_is_named_as_the_language_index_names_it() {
+        let index = include_str!("../../../docs/language/README.md");
+        for (i, name) in AREAS.iter().enumerate() {
+            let row = format!("| {} | [{name}](", i + 1);
+            assert!(index.contains(&row), "the index's row {row}…");
+        }
+        assert_eq!(area_name(9), "Policy");
+        assert_eq!(area_name(0), "");
+        assert_eq!(area_name(22), "");
+        assert!(
+            CATALOGUE.iter().all(|rule| !rule.area_name().is_empty()),
+            "every rule's area is one of the 21"
+        );
+    }
+
+    #[test]
     fn catalogue_is_sorted_and_unique() {
         let ids: Vec<&str> = CATALOGUE.iter().map(|rule| rule.id).collect();
         let mut sorted = ids.clone();
@@ -2171,12 +2296,15 @@ mod tests {
         assert_eq!(
             declinable,
             [
+                "api.origin_cookie_only",
+                "connection.asks_not_granted",
                 "connection.memory_cache",
                 "constant.similar_exists",
                 "data.personal_into_unmarked",
                 "data.personal_unread",
                 "email.field_unused",
                 "email.health_problem",
+                "email.sent_in_bulk",
                 "library.similar_exists",
                 "package.standard_candidate",
                 "policy.call_ungranted",

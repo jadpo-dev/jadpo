@@ -1,0 +1,4 @@
+/// What a search found.
+public type SearchResponse = Object {
+    hits: SearchHits
+}

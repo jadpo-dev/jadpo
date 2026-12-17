@@ -61,7 +61,7 @@ impl Reader<'_> {
                         format!("Records can't be sorted by `{written}`"),
                     )
                     .at(item_span.clone(), "worked out from a field")
-                    .reason("`order:` sorts by the entity's fields, which an index keeps in order; a value worked out from a field isn't one. The one exception is `geo.distance(<Entity>.<point field>, <point>) asc`, nearest first inside a radius (area 20, \"Queries\").")
+                    .reason("`order:` sorts by the entity's fields, which an index keeps in order; a value worked out from a field isn't one. The one exception is `geo.distance(<Entity>.<point field>, <point>) asc`, nearest first inside a radius (Geospatial, \"Queries\").")
                     .next(format!("Sort by a field of `{}`", entity.name)),
                 );
                 continue;

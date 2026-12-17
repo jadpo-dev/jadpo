@@ -62,6 +62,16 @@ error: a connection that can't erase the personal data it receives needs a perso
 check failed: 1 error, 7 files
 ```
 
+Before a commit holds the project there is nothing to compare, so the same
+thing is said as a notice that `jadpo check` prints while it passes, and it
+names the acceptance that allows it:
+
+```text
+1 decision about the app as it stands
+  connection `couriers` keeps `User.email` after a person is erased: `AcmeCouriers.v1` declares no `erasure:`. An acceptance listing `couriers: ErasureNotPossible.data_stays` allows it (refused from the next change)
+    app.jadpo:9
+```
+
 ## How to fix it
 
 The question is whether the change should happen at all.

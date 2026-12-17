@@ -37,6 +37,7 @@ mod config;
 mod connections;
 mod constant;
 mod deployable;
+mod documents;
 mod emails;
 mod export;
 mod flags;
@@ -48,6 +49,7 @@ mod purge;
 mod queries;
 mod redis;
 mod routes;
+mod search;
 mod sites;
 mod types;
 mod writes;
@@ -186,7 +188,9 @@ fn event_types(graph: &jadpo_graph::Graph) -> Vec<Key> {
                 && matches!(
                     node.detail,
                     jadpo_graph::Detail::Type {
-                        base: jadpo_graph::Base::Event | jadpo_graph::Base::EmailMessage,
+                        base: jadpo_graph::Base::Event
+                            | jadpo_graph::Base::EmailMessage
+                            | jadpo_graph::Base::BulkEmailMessage,
                         ..
                     }
                 )
@@ -394,7 +398,19 @@ fn events_plan(
     // Each event `publishing:` chooses, with the subscriber that posts it
     // through its connection: tried as a subscriber is by default, then
     // left for an operator (area 12, "Where events travel").
+    let trusted = &jadpo_check::telemetry::section(db, project).trusted_apps;
     for published in &jadpo_check::published::publishing(db, project).list {
+        // Through a package's mapped operation (chunk J5b), each setting
+        // it reads by the number of the app's setting its connection gives.
+        let package = published.package.as_ref().and_then(|package| {
+            Some(jadpo_std::publishing::PackagePublish {
+                operation: package.operation.clone(),
+                called: numbering
+                    .number(&published.connection, &package.operation)
+                    .unwrap_or(u32::MAX),
+                input: publish_inputs(&package.input, setting)?,
+            })
+        });
         for event in &published.events {
             let subscriber = SubscriberPlan {
                 key: jadpo_std::publishing::subscriber(&published.connection, event.key.as_str()),
@@ -403,6 +419,11 @@ fn events_plan(
                 target: Target::Publish {
                     connection: published.connection.clone(),
                     type_name: event.type_name.clone(),
+                    package: package.clone(),
+                    // Another app of the installation, by the name its
+                    // connection has in `telemetry: { trusted_apps: }`
+                    // (area 16; chunk O9).
+                    trace_context: trusted.contains(&published.connection),
                 },
                 attempts: defaults.attempts,
                 within_ms: defaults.within_ms,
@@ -424,8 +445,10 @@ fn events_plan(
     // Each event the addresses customers register receive, with the
     // subscriber that posts it to each address the record it names has:
     // tried as a subscriber is by default, then left for an operator (area
-    // 16, "Outgoing webhooks"; chunk C1b).
-    if let Some(entity) = &jadpo_check::outgoing::webhooks(db, project).entity {
+    // 16, "Outgoing webhooks"; chunk C1b). Each entity whose records
+    // register addresses has its own (chunk C1c), so an event two entities
+    // list is delivered to each one's addresses apart.
+    for entity in &jadpo_check::outgoing::webhooks(db, project).entities {
         for event in &entity.events {
             let subscriber = SubscriberPlan {
                 key: jadpo_std::outgoing::subscriber(&entity.entity, event.key.as_str()),
@@ -435,6 +458,7 @@ fn events_plan(
                 ),
                 event: event.key.as_str().to_string(),
                 target: Target::Webhooks {
+                    entity: entity.entity.clone(),
                     type_name: event.type_name.clone(),
                     holder: event.holder.clone(),
                 },
@@ -484,8 +508,13 @@ fn events_plan(
             subscriber.elsewhere()
         });
     }
+    // Each entity whose words an engine keeps, with the subscriber that
+    // keeps its records there after each commit (area 16; chunk C4).
+    let search = search::engines(db, project, numbering, setting);
+    subscribers.extend(search::subscribers(&search, running));
     subscribers.sort_by(|a, b| a.key.cmp(&b.key));
     jadpo_std::subscriber::EventsPlan {
+        search,
         subscribers,
         store: jadpo_check::events::events_settings(db, project)
             .store
@@ -495,12 +524,48 @@ fn events_plan(
         erasure,
         privacy,
         // The planner's, set where the routes' plans are made.
-        webhooks: None,
+        webhooks: Vec::new(),
     }
 }
 
 /// What a data request's steps need (area 15, "Data requests"), when the
 /// application takes them.
+/// A package's publishing input as the plan holds it, each setting by its
+/// number: `None` when one isn't a setting the plan has.
+fn publish_inputs(
+    input: &[(String, jadpo_check::published::PublishInput)],
+    setting: &dyn Fn(&str) -> Option<u32>,
+) -> Option<Vec<(String, jadpo_std::publishing::PublishInput)>> {
+    use jadpo_check::publish_mapping::{Form, Part};
+    use jadpo_check::published::PublishInput as Given;
+    use jadpo_std::publishing::{EventPart, PartForm, PublishInput};
+    input
+        .iter()
+        .map(|(name, given)| {
+            let planned = match given {
+                Given::Event(part, form) => PublishInput::Event(
+                    match part {
+                        Part::Id => EventPart::Id,
+                        Part::Type => EventPart::Type,
+                        Part::Message => EventPart::Message,
+                    },
+                    match form {
+                        Form::Text => PartForm::Text,
+                        Form::Bytes => PartForm::Bytes,
+                    },
+                ),
+                Given::Config(name) => PublishInput::Setting(setting(name)?),
+                Given::Text(text) => PublishInput::Text(text.clone()),
+                Given::Int(n) => PublishInput::Int(*n),
+                Given::Bool(flag) => PublishInput::Bool(*flag),
+                Given::Object(fields) => PublishInput::Object(publish_inputs(fields, setting)?),
+                Given::One(fields) => PublishInput::One(publish_inputs(fields, setting)?),
+            };
+            Some((name.clone(), planned))
+        })
+        .collect()
+}
+
 fn privacy_steps(
     db: &dyn Db,
     project: Project,
@@ -714,6 +779,10 @@ pub struct Plan {
     /// Each query and action `jadpo call` can run, in a plan built for it
     /// ([`Plan::for_calls`]).
     call_targets: Vec<CallTarget>,
+    /// Where each connection receiving webhooks writes its `secret:`, by
+    /// the connection's name: the place a webhook's request's path names
+    /// as its route's ([`Plan::control_flow`]; chunk E1c).
+    webhook_places: BTreeMap<String, (String, u32)>,
 }
 
 /// A query or action `jadpo call` can run (area 17; chunk E0d): what it
@@ -855,6 +924,13 @@ pub struct BackfillPlan {
     /// For a field `jadpo fix` swapped for a standard type (chunk Q7), the
     /// conversion that takes the place of a callable, which is then none.
     pub swap: Option<jadpo_std::migration::Swap>,
+    /// How many of the fields read, first, are the callable's parameters
+    /// (or the swap's one column); the rest are read only for `rules`.
+    pub params: u32,
+    /// The rules across the entity's fields each record it would write is
+    /// held to before it writes (area 5, "Rules across an entity's
+    /// fields"; chunk Q18).
+    pub rules: Vec<jadpo_std::migration::HeldRule>,
 }
 
 impl Plan {
@@ -970,6 +1046,8 @@ impl Plan {
         // The fields each reads, by their names now.
         let mut backfill_reads: Vec<Vec<Option<String>>> = Vec::new();
         let mut backfill_lines: HashMap<Key, (String, u32)> = HashMap::new();
+        // The rules across its entity's fields each holds records to.
+        let mut backfill_rules: Vec<Vec<jadpo_check::data::backfill::HeldTo>> = Vec::new();
         if with_backfills {
             for backfill in jadpo_check::data::migrations::jadpo_backfills(db, project) {
                 let key = Key::new(
@@ -999,7 +1077,10 @@ impl Plan {
                     refits: backfill.plan.refits.clone(),
                     stored: backfill.plan.stored.clone(),
                     swap: swap.clone(),
+                    params: u32::try_from(backfill.plan.params).unwrap_or(u32::MAX),
+                    rules: Vec::new(),
                 });
+                backfill_rules.push(backfill.plan.rules.clone());
                 backfill_reads.push(
                     backfill
                         .plan
@@ -1065,14 +1146,33 @@ impl Plan {
             );
         if !backfills.is_empty() {
             let lookup = jadpo_check::lookups::Lookup::new(db, project);
-            for ((backfill, (entity, field)), reads) in backfills
+            for (((backfill, (entity, field)), reads), held) in backfills
                 .iter_mut()
                 .zip(&backfill_fields)
                 .zip(&backfill_reads)
+                .zip(&backfill_rules)
             {
                 let key =
                     jadpo_check::graph::field_key(&lookup, entity, std::slice::from_ref(field));
                 backfill.validator = types.validator_id(&TypeRef::Field(key));
+                // Each rule across the entity's fields it holds records to,
+                // lowered as a write's is (chunk Q18).
+                if !held.is_empty() {
+                    let across = types
+                        .named(entity)
+                        .map(|key| types.across(&TypeRef::Node(key)))
+                        .unwrap_or_default();
+                    backfill.rules = held
+                        .iter()
+                        .filter_map(|held| {
+                            Some(jadpo_std::migration::HeldRule {
+                                name: format!("{entity}.{}", held.name),
+                                rule: across.iter().find(|r| r.name == held.name)?.clone(),
+                                fields: held.fields.clone(),
+                            })
+                        })
+                        .collect();
+                }
                 // Each stored value it reads is held to its field's rules,
                 // as a query's read is (chunk 5.9d).
                 // A field kept as JSON, by its codec (chunk Q3b).
@@ -1157,6 +1257,31 @@ impl Plan {
             &mut types,
             &json_types,
             &looked_up,
+        ));
+        // Each invitation the callables kept redeem (area 9, "Joining by an
+        // invitation"; chunk F3), run as a query is.
+        let redeemed: std::collections::BTreeSet<String> = found
+            .iter()
+            .flat_map(|(_, _, _, body)| {
+                body.calls()
+                    .map(|(_, callee)| callee.clone())
+                    .collect::<Vec<_>>()
+            })
+            .filter_map(|callee| match callee {
+                jadpo_graph::body::Callee::Entity { entity, operation }
+                    if operation == jadpo_check::policy::invitations::REDEEM =>
+                {
+                    Some(types.name(&entity).to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        queries.extend(queries::redeem_plans(
+            db,
+            project,
+            &mut types,
+            &json_types,
+            &redeemed,
         ));
         // Every query a cache keeps, whether or not this deployable serves
         // the routes that read it, since each write it runs clears them
@@ -1364,11 +1489,35 @@ impl Plan {
             // Someone who signs in goes with their sign-in state, in the
             // tables their store holds (area 15; chunks P2 and P4).
             let sign_in = purge::sign_in_state(db, project);
-            model
+            // A record owning OAuth grants goes with them (chunk K12c).
+            let granting = writes::granting_entities(db, project);
+            let mut purges: Vec<PurgePlan> = model
                 .entities
                 .iter()
-                .flat_map(|entity| purge::plans(model, entity, &setting_number, &sign_in))
-                .collect()
+                .flat_map(|entity| {
+                    purge::plans(model, entity, &setting_number, (&sign_in, &granting))
+                })
+                .collect();
+            // An event's or an email's field's retention clears the value
+            // in each store keeping an outbox (area 15; chunk P13).
+            let schema = jadpo_check::data::schema(db, project);
+            let outboxes: Vec<(String, bool)> = schema
+                .stores
+                .iter()
+                .filter(|(_, store)| store.tables.contains_key(jadpo_std::system::OUTBOX.table))
+                .map(|(name, store)| {
+                    (
+                        name.clone(),
+                        store
+                            .tables
+                            .contains_key(jadpo_std::system::PARKED_MESSAGES.table),
+                    )
+                })
+                .collect();
+            for found in jadpo_check::data::event_retention::event_retentions(db, project).iter() {
+                purges.extend(purge::event_field(found, &outboxes, &setting_number));
+            }
+            purges
         } else {
             Vec::new()
         };
@@ -1708,9 +1857,21 @@ impl Plan {
                 })
                 .max()
                 .unwrap_or(Isolation::ReadCommitted);
+            // A provider's list whose `each:` action makes outside calls
+            // keeps its place by its items' `id`s rather than by its next
+            // page's cursor (chunk J6), so a deploy that makes `each:`
+            // start or stop calling out changes what a run's position
+            // means, and ends a run started the other way.
+            let shape = match (&from, &each) {
+                (
+                    jadpo_std::batch::BatchFrom::Listed(_),
+                    jadpo_std::batch::BatchEach::Action(call),
+                ) if call.calls => format!("{} item by id", site.shape),
+                _ => site.shape,
+            };
             Some(jadpo_std::batch::BatchPlan {
                 name: site.name,
-                shape: site.shape,
+                shape,
                 store,
                 isolation,
                 from,
@@ -1789,6 +1950,26 @@ impl Plan {
                     number: u32::try_from(number).unwrap_or(u32::MAX),
                 });
             }
+            // A swapped type inside a value kept as JSON is written, once
+            // converted, by the standard type's own codec (chunk Q19).
+            for backfill in backfills.iter_mut() {
+                if let Some(jadpo_std::migration::Swap {
+                    standard,
+                    held: jadpo_std::migration::Held::Inside { number, .. },
+                    ..
+                }) = &mut backfill.swap
+                {
+                    let ty = TypeRef::Std(standard.clone(), Vec::new());
+                    let at = match json_types.iter().position(|known| *known == ty) {
+                        Some(at) => at,
+                        None => {
+                            json_types.push(ty);
+                            json_types.len() - 1
+                        }
+                    };
+                    *number = u32::try_from(at).unwrap_or(u32::MAX);
+                }
+            }
             // A field kept as JSON that a backfill in Jadpo reads, by its
             // field's type, as a query reads it (chunk Q3b).
             let model = jadpo_check::data::data_model(db, project);
@@ -1863,6 +2044,25 @@ impl Plan {
         json.events = events;
         let mut routes =
             routes::table(db, project, &mut types, &callable_number, &queries, pruning);
+        // A bulk email's unsubscribe checks its token against the key
+        // `bulk: { signing_key: }` reads (chunk L2e).
+        let bulk_key = jadpo_check::emails::settings(db, project)
+            .bulk
+            .as_ref()
+            .and_then(|bulk| bulk.signing_key.as_deref())
+            .and_then(setting_number);
+        for route in &mut routes.routes {
+            if let jadpo_std::http::Run::Unsubscribe { key, .. } = &mut route.run {
+                *key = bulk_key;
+            }
+        }
+        // How a route's bot check is made through its connection's package
+        // (area 16, "Bot protection"; chunk C5), where a route is checked.
+        if routes.routes.iter().any(|route| route.bot_check) {
+            routes.bot_check = jadpo_check::bot_check::model(db, project)
+                .as_ref()
+                .and_then(|model| bot_check_plan(model, &numbering, &setting_number));
+        }
         // `GET <prefix>/flags` answers a tenant's flags only to its
         // members (chunk B17).
         if jadpo_check::flags::flags(db, project)
@@ -1897,6 +2097,18 @@ impl Plan {
             purge.clears = caching.of_purge(purge);
         }
         routes.identity = identity;
+        // A grant's tokens are sealed with the key `grants: {
+        // encryption_key: }` reads (chunk K12).
+        if let Some(grants) = routes
+            .identity
+            .as_mut()
+            .and_then(|identity| identity.grants.as_mut())
+        {
+            grants.encryption_key = jadpo_check::grants::grants(db, project)
+                .key
+                .as_deref()
+                .and_then(setting_number);
+        }
         // A deployable keeps a method's signing key only where an API it
         // serves takes that method, and the browser session's origin only
         // where one takes browser sessions, whose cookie writes it checks
@@ -1974,8 +2186,9 @@ impl Plan {
             &setting_number,
             running,
         );
-        // What the webhooks entity's operations run, which a deployable
-        // serving its routes needs whether or not it delivers (chunk C1b).
+        // What each webhooks entity's operations run, which a deployable
+        // serving its routes needs whether or not it delivers (chunks C1b
+        // and C1c).
         events.webhooks = webhooks;
         // Each store's share of an erasure clears everything every cache
         // holds (area 15, "What erasure reaches"; chunk Q9).
@@ -2232,6 +2445,11 @@ impl Plan {
                 )
             })
             .collect();
+        // The connection `documents:` names and its package's mapping
+        // (chunk C6b), which a deployable keeps only when it reaches it.
+        let documents = documents::plan(db, project, &numbering, &setting_number).filter(|plan| {
+            pruning.is_none_or(|pruning| pruning.keep.connections.contains(&plan.connection))
+        });
         let flags = flags::plan(db, project, &mut types);
         let runtime = RuntimePlan {
             validators,
@@ -2252,6 +2470,7 @@ impl Plan {
             connections,
             providers,
             ai,
+            documents,
             prompts,
             locales: jadpo_check::locales::locales(db, project).plan.clone(),
             translations: jadpo_check::translations::plan(db, project),
@@ -2289,6 +2508,11 @@ impl Plan {
             build,
             call_numbers,
             call_targets,
+            webhook_places: jadpo_check::webhooks::webhooks(db, project)
+                .routes
+                .iter()
+                .map(|route| (route.connection.clone(), route.place.clone()))
+                .collect(),
         }
     }
 
@@ -2458,25 +2682,10 @@ impl Plan {
     /// The control flow the paths of requests a program made from this
     /// plan takes decode against (area 16, "Path IDs"; chunk E1): its
     /// route table in order, each route's place and the action it runs,
-    /// and each callable's flow, by key.
+    /// then each webhook's places, a reply's with the action answering it
+    /// (chunk E1c), and each callable's flow, by key.
     pub fn control_flow(&self) -> jadpo_graph::manifest::ControlFlow {
-        let routes = self
-            .runtime()
-            .routes
-            .routes
-            .iter()
-            .map(|route| jadpo_graph::manifest::FlowRoute {
-                id: route.key.clone(),
-                file: route.file.clone(),
-                line: route.line,
-                runs: match route.run {
-                    jadpo_std::http::Run::Action(callable) => self
-                        .callable(callable)
-                        .map(|callable| callable.key.as_str().to_string()),
-                    _ => None,
-                },
-            })
-            .collect();
+        let routes = self.flow_routes();
         let key_of = |number: u32| {
             self.callable(number)
                 .map(|callable| callable.key.as_str().to_string())
@@ -2497,6 +2706,44 @@ impl Plan {
             })
             .collect();
         jadpo_graph::manifest::ControlFlow { routes, flows }
+    }
+
+    /// The route table a request's path names its route in: the routes in
+    /// order, then each webhook's places (chunk E1c), each with its place
+    /// in the source and the action it runs.
+    pub fn flow_routes(&self) -> Vec<jadpo_graph::manifest::FlowRoute> {
+        let mut routes: Vec<jadpo_graph::manifest::FlowRoute> = self
+            .runtime()
+            .routes
+            .routes
+            .iter()
+            .map(|route| jadpo_graph::manifest::FlowRoute {
+                id: route.key.clone(),
+                file: route.file.clone(),
+                line: route.line,
+                runs: match route.run {
+                    jadpo_std::http::Run::Action(callable) => self
+                        .callable(callable)
+                        .map(|callable| callable.key.as_str().to_string()),
+                    _ => None,
+                },
+            })
+            .collect();
+        let webhooks = &self.runtime().providers.webhooks;
+        for place in jadpo_std::path_ids::webhook_places(webhooks) {
+            let (file, line) = webhooks
+                .get(place.webhook)
+                .and_then(|webhook| self.webhook_places.get(&webhook.connection))
+                .cloned()
+                .unwrap_or_default();
+            routes.push(jadpo_graph::manifest::FlowRoute {
+                id: place.key,
+                file,
+                line,
+                runs: place.action.map(str::to_string),
+            });
+        }
+        routes
     }
 
     /// The number of the callable with key `key`.
@@ -2755,7 +3002,7 @@ fn ai_package(
                 Given::Text(text) => AiInput::Text(text.clone()),
                 Given::Int(n) => AiInput::Int(*n),
                 Given::Bool(flag) => AiInput::Bool(*flag),
-                Given::Other => return None,
+                Given::Decimal(_) | Given::Other => return None,
             },
         })
     }
@@ -2932,4 +3179,45 @@ fn personal_types(
         }
     }
     out
+}
+
+/// The bot check `model` reads as the plan holds it: each setting by its
+/// number, the operation by its own; `None` when a setting has none.
+fn bot_check_plan(
+    model: &jadpo_check::bot_check::Model,
+    numbering: &providers::Numbering,
+    setting: &dyn Fn(&str) -> Option<u32>,
+) -> Option<jadpo_std::bot_check::BotCheckPlan> {
+    use jadpo_check::bot_check::Input;
+    use jadpo_std::bot_check::Mapped;
+    let mapped = |input: &Input| -> Option<Mapped> {
+        Some(match input {
+            Input::Config(name) => Mapped::Setting(setting(name)?),
+            Input::Text(text) => Mapped::Text(text.clone()),
+            Input::Int(n) => Mapped::Int(*n),
+            Input::Bool(flag) => Mapped::Bool(*flag),
+            Input::Decimal(n) => Mapped::Decimal(*n),
+            Input::Token => Mapped::Token,
+            Input::ClientAddress => Mapped::ClientAddress,
+        })
+    };
+    Some(jadpo_std::bot_check::BotCheckPlan {
+        connection: model.connection.clone(),
+        operation: model.operation.clone(),
+        called: numbering.number(&model.connection, &model.operation)?,
+        input: model
+            .input
+            .iter()
+            .map(|(member, input)| Some((member.clone(), mapped(input)?)))
+            .collect::<Option<Vec<_>>>()?,
+        passed: model.passed.clone(),
+        score: match &model.score {
+            Some((at, threshold)) => Some(jadpo_std::bot_check::ScorePlan {
+                at: at.clone(),
+                threshold: mapped(threshold)?,
+            }),
+            None => None,
+        },
+        pass_when_unreachable: model.pass_when_unreachable,
+    })
 }

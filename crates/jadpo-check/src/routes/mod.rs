@@ -46,11 +46,11 @@ use crate::tree::{self, node_span};
 use crate::types::{Def, FieldsBase, Prim, Ty, TypeRef, TypeView};
 
 /// Why a route sends only an `Output` (`route.output_not_output`).
-const OUTPUT_ONLY: &str = "A route returns only an `Output` type (area 2), a `List` or `Page` of one as a query gives them, a `FeatureCollection<G, P>` whose properties `P` hold only what an `Output` may (area 20), or an `AiStream`, a model's answer sent as it is written, so only fields declared for clients are ever sent.";
+const OUTPUT_ONLY: &str = "A route returns only an `Output` type (Values and types), a `List` or `Page` of one as a query gives them, a `FeatureCollection<G, P>` whose properties `P` hold only what an `Output` may (Geospatial), or an `AiStream`, a model's answer sent as it is written, so only fields declared for clients are ever sent.";
 
 /// What a route entry may hold, in the order `jadpo fmt` writes them
 /// (area 14, "Formatting").
-pub const ROUTE_ITEMS: [&str; 11] = [
+pub const ROUTE_ITEMS: [&str; 12] = [
     "authentication",
     "confirm",
     "rate_limit",
@@ -62,6 +62,7 @@ pub const ROUTE_ITEMS: [&str; 11] = [
     "deadline",
     "run",
     "settle",
+    "bot_check",
 ];
 
 /// What a route group holds besides its routes.
@@ -230,6 +231,9 @@ pub struct RouteModel {
     /// their own passkeys before it runs (`confirm: Confirmation.passkey`,
     /// area 8).
     pub confirm: bool,
+    /// Whether the widget's token in `X-Bot-Check` is checked before it
+    /// runs (`bot_check: true`, area 16, "Bot protection"; chunk C5).
+    pub bot_check: bool,
     /// The limit it writes with `rate_limit:` (area 16, "Rate limits"), or
     /// `rate_limit: none`; its API's, or the defaults, when `None`.
     pub rate_limit: Option<limit::Written>,
@@ -637,6 +641,21 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     let documents = served::served(db, project);
     let flag_routes = served::flags_served(db, project);
     let reader_path = crate::privacy::privacy(db, project).reader_path();
+    let serves_tools = crate::tools::serves_tools(db, project);
+    let apis = api_table(db, project);
+    let mcp_paths: Vec<(String, Vec<Segment>, Vec<Segment>)> =
+        crate::tools::serving_apis(db, project)
+            .into_iter()
+            .filter_map(|api| {
+                let prefix = apis.get(&api)?.prefix.clone();
+                let endpoint = mcp_endpoint(&prefix);
+                let metadata = mcp_metadata(&prefix);
+                let fixed = |segments: Vec<String>| -> Vec<Segment> {
+                    segments.into_iter().map(Segment::Fixed).collect()
+                };
+                Some((api, fixed(endpoint), fixed(metadata)))
+            })
+            .collect();
     for (i, (group, route, span)) in routes.iter().enumerate() {
         let document = documents.iter().find(|served| {
             let segments: Vec<Segment> = served
@@ -795,6 +814,29 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 continue;
             }
         }
+        // The runtime answers a bulk email's unsubscribe (area 16, "Bulk
+        // mail"; chunk L2e).
+        if crate::emails::settings(db, project).bulk.is_some()
+            && route.method == jadpo_std::HttpMethod::Post
+            && overlaps(
+                &route.segments,
+                &jadpo_std::email::UNSUBSCRIBE_PATH
+                    .iter()
+                    .map(|text| Segment::Fixed(text.to_string()))
+                    .collect::<Vec<_>>(),
+            )
+        {
+            out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_PATH_OVERLAP,
+                    format!("`{}` is the runtime's unsubscribe", route.label()),
+                )
+                .at(span.clone(), "answered by the runtime")
+                .reason("With `bulk:` in `email:`, the runtime answers `POST /email/unsubscribe` itself, the one-click unsubscribe every bulk email carries, so this route would never run.")
+                .next(format!("Give `{}` in `{group}` another path", route.label())),
+            );
+            continue;
+        }
         // The runtime answers the routes `privacy:` generates (area 15,
         // "Data requests").
         {
@@ -856,6 +898,89 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .at(span.clone(), "answered by the runtime")
                 .reason(format!(
                     "With `{name}` in `sign_in: {{ providers: }}`, the runtime answers `/auth/{name}/start` and `/auth/{name}/callback` itself, so this route would never run."
+                ))
+                .next(format!("Give `{}` in `{group}` another path", route.label())),
+            );
+            continue;
+        }
+        // The runtime answers an OAuth provider's endpoints (area 8,
+        // "Acting as an OAuth provider").
+        let oauth = crate::identity::identity(db, project)
+            .oauth()
+            .and_then(|_| {
+                jadpo_std::oauth::OAuthStep::served(serves_tools)
+                    .into_iter()
+                    .find(|step| {
+                        let segments: Vec<Segment> =
+                            step.segments().into_iter().map(Segment::Fixed).collect();
+                        route.method == step.method() && overlaps(&route.segments, &segments)
+                    })
+            });
+        if let Some(step) = oauth {
+            out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_PATH_OVERLAP,
+                    format!("`{}` is the runtime's {}", route.label(), step.label()),
+                )
+                .at(span.clone(), "answered by the runtime")
+                .reason("With `oauth_provider:` declared, the runtime answers `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/oauth/jwks` and the two documents under `/.well-known/` itself, and `/oauth/register` while the app serves tools, so this route would never run.")
+                .next(format!("Give `{}` in `{group}` another path", route.label())),
+            );
+            continue;
+        }
+        // The runtime answers each API's MCP endpoint and its metadata
+        // while the API serves tools (area 7, "Actions as tools for
+        // agents").
+        let mcp = mcp_paths.iter().find(|(_, endpoint, metadata)| {
+            overlaps(&route.segments, endpoint)
+                || (route.method == HttpMethod::Get && overlaps(&route.segments, metadata))
+        });
+        if let Some((api, endpoint, _)) = mcp {
+            let what = if overlaps(&route.segments, endpoint) {
+                "MCP endpoint"
+            } else {
+                "MCP endpoint's metadata"
+            };
+            out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_PATH_OVERLAP,
+                    format!("`{}` is API `{api}`'s {what}", route.label()),
+                )
+                .at(span.clone(), "answered by the runtime")
+                .reason(format!(
+                    "API `{api}` serves tools, so the runtime answers `<prefix>/mcp` and `/.well-known/oauth-protected-resource<prefix>/mcp` itself, and this route would never run."
+                ))
+                .next(format!("Give `{}` in `{group}` another path", route.label())),
+            );
+            continue;
+        }
+        // The runtime answers each grant's routes (area 11, "Connecting";
+        // chunk K12).
+        let grant = crate::grants::grants(db, project)
+            .connections
+            .iter()
+            .find_map(|connection| {
+                jadpo_std::http::GrantStep::ALL
+                    .into_iter()
+                    .find(|step| {
+                        let segments: Vec<Segment> = step
+                            .segments(&connection.name)
+                            .into_iter()
+                            .map(Segment::Fixed)
+                            .collect();
+                        route.method == step.method() && overlaps(&route.segments, &segments)
+                    })
+                    .map(|step| (connection.name.clone(), step))
+            });
+        if let Some((name, step)) = grant {
+            out.push(
+                Diagnostic::new(
+                    &rule::ROUTE_PATH_OVERLAP,
+                    format!("`{}` is the runtime's {}", route.label(), step.label()),
+                )
+                .at(span.clone(), "answered by the runtime")
+                .reason(format!(
+                    "`{name}`'s credential is an OAuth grant, so the runtime answers `/connections/{name}/start`, `/callback` and `/disconnect` itself, and this route would never run."
                 ))
                 .next(format!("Give `{}` in `{group}` another path", route.label())),
             );
@@ -1123,6 +1248,26 @@ pub fn signin_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
 
 /// Whether one request could match both paths, a fixed segment beating a
 /// placeholder.
+/// An API's MCP endpoint's segments: its prefix's, then `mcp` (area 7,
+/// "Actions as tools for agents").
+pub fn mcp_endpoint(prefix: &[String]) -> Vec<String> {
+    let mut out = prefix.to_vec();
+    out.push(jadpo_std::http::MCP_PATH.to_string());
+    out
+}
+
+/// Where an MCP endpoint's protected-resource metadata is (RFC 9728
+/// §3.1): `/.well-known/oauth-protected-resource`, then the endpoint's
+/// path.
+pub fn mcp_metadata(prefix: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = jadpo_std::http::PROTECTED_RESOURCE_PATH
+        .iter()
+        .map(|text| text.to_string())
+        .collect();
+    out.extend(mcp_endpoint(prefix));
+    out
+}
+
 fn overlaps(a: &[Segment], b: &[Segment]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|pair| match pair {
@@ -1430,17 +1575,6 @@ impl Reader<'_> {
     /// An item a route or group doesn't take, with the one it probably
     /// means.
     fn unknown_word(&mut self, span: Span, written: &str, known: &[&str], what: &str) {
-        // Decided (area 16, "Bot protection"), not built: refused as such
-        // rather than as a misspelling.
-        if written == "bot_check" && what == "route" {
-            self.out.push(
-                Diagnostic::new(&rule::TOOLCHAIN_NOT_BUILT_YET, "A route's `bot_check:` isn't built yet")
-                    .at(span, "decided, not built")
-                    .reason("Checking a challenge token before a route runs is area 16's bot protection, which isn't built yet: accepted, every request would get through.")
-                    .next("Leave `bot_check:` out for now"),
-            );
-            return;
-        }
         let renamed = match written {
             "success" => Some((
                 "status",
@@ -1745,6 +1879,11 @@ impl Reader<'_> {
             Some(member) => self.confirm(member)?,
             None => false,
         };
+        // `bot_check:` (area 16, "Bot protection").
+        let bot_check = match items.get("bot_check") {
+            Some(member) => self.bot_check(member)?,
+            None => false,
+        };
         // `input:`.
         let input = items
             .get("input")
@@ -2013,6 +2152,7 @@ impl Reader<'_> {
             authentication: self.authentication,
             caller: self.caller.as_ref().map(|(kind, _)| *kind),
             confirm,
+            bot_check,
             rate_limit,
             run,
             settle: settle.map(|(settle, _, _)| settle),
@@ -2064,6 +2204,42 @@ impl Reader<'_> {
     /// `confirm:`: `Confirmation.passkey` (area 8, "Confirm one request
     /// with a passkey"), the only way a route asks a person to confirm a
     /// request. Anything else is refused, never read as no confirmation.
+    /// `bot_check:`: `true` or `false`; `true` needs `application {
+    /// bot_check: }` to name the connection the check is made through.
+    fn bot_check(&mut self, member: &ast::Member) -> Option<bool> {
+        let span = member
+            .value()
+            .map_or_else(|| self.span(member), |value| self.span(&value));
+        let flag = match member.value().as_ref().map(crate::types::Const::from_expr) {
+            Some(crate::types::Const::Bool(flag)) => flag,
+            _ => {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::BOT_CHECK_SETTINGS_INVALID,
+                        "A route's `bot_check:` isn't `true` or `false`",
+                    )
+                    .at(span, "not a flag")
+                    .reason("`bot_check: true` checks the challenge widget's token, sent in the `X-Bot-Check` header, before the route runs; a route without it isn't checked.")
+                    .next("Write `bot_check: true`, or remove it"),
+                );
+                return None;
+            }
+        };
+        if flag && !crate::bot_check::written(self.db, self.project) {
+            self.out.push(
+                Diagnostic::new(
+                    &rule::BOT_CHECK_SETTINGS_INVALID,
+                    "`bot_check: true` has no connection to check through",
+                )
+                .at(span, "no `bot_check:` in `app.jadpo`")
+                .reason("A route's token is checked by the package `application { bot_check: { connection: } }` names, such as Cloudflare Turnstile's; with none named, every request would get through unchecked.")
+                .next("Add `bot_check: { connection: <name> }` to `application { }` in `app.jadpo`, naming a connection to a package that provides `bot_check`"),
+            );
+            return None;
+        }
+        Some(flag)
+    }
+
     fn confirm(&mut self, member: &ast::Member) -> Option<bool> {
         let value = member.value();
         let read = value.as_ref().and_then(|value| {
@@ -2167,7 +2343,7 @@ impl Reader<'_> {
                 self.out.push(
                     Diagnostic::new(&rule::ROUTE_INPUT_NOT_INPUT, format!("`{other}` isn't an `Input`"))
                         .at(span, "not an `Input`")
-                        .reason("A route accepts only an `Input` type (area 2): the only objects that may leave fields out or fill them by default, and the ones a request's fields are checked against.")
+                        .reason("A route accepts only an `Input` type (Values and types): the only objects that may leave fields out or fill them by default, and the ones a request's fields are checked against.")
                         .next("Declare `type <Name> = Input { ... }` and take it here"),
                 );
                 return None;
@@ -3140,7 +3316,7 @@ impl Reader<'_> {
                     )
                     .at(self.span(expr), format!("`{actual}`"))
                     .reason(format!(
-                        "`{name}`'s parameter `{param}` is `{expected}`; a value of another type converts only by constructing (area 2), which a route leaves to what it runs."
+                        "`{name}`'s parameter `{param}` is `{expected}`; a value of another type converts only by constructing (Values and types), which a route leaves to what it runs."
                     ))
                     .next(format!("Pass a value of type `{expected}`")),
                 );

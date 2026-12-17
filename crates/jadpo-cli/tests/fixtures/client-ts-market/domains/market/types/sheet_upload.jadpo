@@ -1,0 +1,4 @@
+/// The price sheet a trader has uploaded.
+type SheetUpload = Input {
+    sheet: FileUpload
+}

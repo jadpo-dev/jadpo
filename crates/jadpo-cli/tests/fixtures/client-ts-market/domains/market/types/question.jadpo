@@ -1,0 +1,6 @@
+/// A visitor's question.
+type Question = Input {
+    question: Text {
+        max_length: 500
+    }
+}

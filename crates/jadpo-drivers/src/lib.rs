@@ -25,6 +25,8 @@
 //! - [`redis`]: the Redis driver, behind the `redis` feature: RESP over
 //!   the host's [`Transport`], one connection carrying every caller's
 //!   commands, and the rate limits counted in it (chunk Q8).
+//! - [`d1`]: the D1 driver, behind the `d1` feature: SQLite on
+//!   Cloudflare's D1, through a client the host gives (chunk Q20).
 //! - [`kafka`]: the Kafka driver, behind the `kafka` feature: Kafka's own
 //!   protocol over the host's [`Transport`], a topic read through a
 //!   consumer group and published to, natively (chunk L2g).
@@ -49,6 +51,10 @@
     )
 )]
 
+#[cfg(feature = "package")]
+pub mod cloudflare_queues;
+#[cfg(feature = "d1")]
+pub mod d1;
 pub mod factory;
 #[cfg(feature = "kafka")]
 pub mod kafka;

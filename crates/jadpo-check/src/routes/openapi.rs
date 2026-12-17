@@ -232,12 +232,30 @@ pub fn document(
     let signs_in = here;
     let providers: &[crate::sign_in_providers::Provider] =
         if here { &identity.providers } else { &[] };
+    // An OAuth provider's endpoints, at the same origin (area 8, "Acting
+    // as an OAuth provider").
+    let oauth = here && identity.oauth().is_some();
     let webhooks = crate::webhooks::declared_in(db, project, api);
+    // A bulk email's unsubscribe (chunk L2e).
+    let unsubscribe = super::served::unsubscribe_api(db, project).as_deref() == Some(api);
+    // Each grant's routes, in the same API as sign-in (chunk K12).
+    let grants: &[crate::grants::GrantConnection] =
+        if super::served::grants_api(db, project).as_deref() == Some(api) {
+            &crate::grants::grants(db, project).connections
+        } else {
+            &[]
+        };
+    // Jadpo's own magic-link and data requests are checked for bots once
+    // `bot_check:` names a connection (area 16; chunk C5).
+    let bot_check = crate::bot_check::settings(db, project).connection.is_some();
     if routes.is_empty()
         && passkeys.is_none()
         && magic_links.is_none()
         && providers.is_empty()
+        && !oauth
+        && grants.is_empty()
         && webhooks.is_empty()
+        && !unsubscribe
     {
         return None;
     }
@@ -378,12 +396,26 @@ pub fn document(
                 .collect();
             let entry = paths.entry(path).or_insert_with(Value::object);
             let mut operation = magic_link_operation(step, &mut failure_schemas);
+            if step == jadpo_std::http::MagicLinkStep::Request && bot_check {
+                bot_checked(&mut operation, &mut failure_schemas);
+            }
             operation.set(
                 "x-jadpo-rate-limit",
                 limit_extension(&super::limit::magic_link(step, magic)),
             );
             entry.set(&step.method().word().to_ascii_lowercase(), operation);
         }
+    }
+    if unsubscribe {
+        let entry = paths
+            .entry(format!("/{}", jadpo_std::email::UNSUBSCRIBE_PATH.join("/")))
+            .or_insert_with(Value::object);
+        let mut operation = unsubscribe_operation(&mut failure_schemas);
+        operation.set(
+            "x-jadpo-rate-limit",
+            limit_extension(&generated(jadpo_std::http::Authentication::Public)),
+        );
+        entry.set("post", operation);
     }
     let privacy = crate::privacy::privacy(db, project);
     if privacy.routes() && signs_in {
@@ -396,6 +428,9 @@ pub fn document(
                     .collect();
                 let entry = paths.entry(path).or_insert_with(Value::object);
                 let mut operation = privacy_operation(step, &mut failure_schemas);
+                if step == jadpo_std::http::PrivacyStep::Request && bot_check {
+                    bot_checked(&mut operation, &mut failure_schemas);
+                }
                 operation.set(
                     "x-jadpo-rate-limit",
                     limit_extension(&super::limit::privacy(step)),
@@ -413,6 +448,33 @@ pub fn document(
                 .collect();
             let entry = paths.entry(path).or_insert_with(Value::object);
             let mut operation = provider_operation(&provider.name, step, &mut failure_schemas);
+            operation.set(
+                "x-jadpo-rate-limit",
+                limit_extension(&generated(step.authentication())),
+            );
+            entry.set(&step.method().word().to_ascii_lowercase(), operation);
+        }
+    }
+    if oauth {
+        for step in jadpo_std::oauth::OAuthStep::served(crate::tools::serves_tools(db, project)) {
+            let entry = paths.entry(step.path()).or_insert_with(Value::object);
+            let mut operation = oauth_operation(step);
+            operation.set(
+                "x-jadpo-rate-limit",
+                limit_extension(&generated(step.authentication())),
+            );
+            entry.set(&step.method().word().to_ascii_lowercase(), operation);
+        }
+    }
+    for grant in grants {
+        for step in jadpo_std::http::GrantStep::ALL {
+            let path: String = step
+                .segments(&grant.name)
+                .iter()
+                .map(|text| format!("/{text}"))
+                .collect();
+            let entry = paths.entry(path).or_insert_with(Value::object);
+            let mut operation = grant_operation(&grant.name, step, &mut failure_schemas);
             operation.set(
                 "x-jadpo-rate-limit",
                 limit_extension(&generated(step.authentication())),
@@ -493,6 +555,9 @@ pub fn document(
             jadpo_std::AuthenticationMethod::ServiceKey => Some(
                 "A service key, `jadpo_key_` and 64 hexadecimal digits, which a route whose action calls `issue_key` gives once.",
             ),
+            jadpo_std::AuthenticationMethod::OauthToken => Some(
+                "An OAuth access token, `jadpo_oauth_` and 64 hexadecimal digits, which `/oauth/token` gives a client a person allowed, for an hour. It acts for that person, narrowed to the scopes they allowed.",
+            ),
             _ => None,
         };
         if let Some(description) = bearer.filter(|_| identity.built(*method)) {
@@ -520,11 +585,14 @@ pub fn document(
             scheme.set("name", cookie);
             scheme.set(
                 "description",
-                if configured {
-                    "A browser session, which a route whose action calls `sessions.start` begins. A write also sends `X-Jadpo-CSRF` with the token from the `_csrf` cookie, and an `Origin` that is the application's configured origin."
-                } else {
-                    "A browser session, which a route whose action calls `sessions.start` begins. A write also sends `X-Jadpo-CSRF` with the token from the `_csrf` cookie, and an `Origin` naming this server."
-                },
+                format!(
+                    "A browser session, which a route whose action calls `sessions.start` begins. A write also sends `X-Jadpo-CSRF` with the token from the `{cookie}_csrf` cookie, and an `Origin` {}.",
+                    if configured {
+                        "that is the application's configured origin"
+                    } else {
+                        "naming this server"
+                    }
+                ),
             );
             schemes.set(method.name(), scheme);
             let mut requirement = Value::object();
@@ -583,7 +651,7 @@ fn published_events(
     }
     // And each one the addresses customers register receive, signed the
     // same way (area 16, "Outgoing webhooks"; chunk C1b).
-    if let Some(entity) = &crate::outgoing::webhooks(db, project).entity {
+    for entity in &crate::outgoing::webhooks(db, project).entities {
         for event in &entity.events {
             refs.insert(event.key.clone());
             events.insert(event.type_name.clone(), reference(&wire.name(&event.key)));
@@ -908,9 +976,12 @@ fn generated_get(
     let mut responses = Value::object();
     responses.set("200", ok);
     if served.authentication.needs_caller() {
-        let users = methods
-            .iter()
-            .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
+        let users = methods.iter().any(|method| {
+            matches!(
+                method,
+                M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+            )
+        });
         let services = methods.contains(&M::ServiceKey);
         let mut by_status: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
         for (status, name, code, description, when) in SIGN_IN {
@@ -1090,9 +1161,12 @@ fn exchange_operation(
     success.set("description", "The token, and when it expires.");
     success.set("content", content);
     responses.set("200", success);
-    let users = methods
-        .iter()
-        .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
+    let users = methods.iter().any(|method| {
+        matches!(
+            method,
+            M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+        )
+    });
     let mut by_status: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
     for (status, name, code, description, when) in SIGN_IN {
         let answers = match when {
@@ -1329,9 +1403,12 @@ fn passkey_operation(
         failures.push(("403", "CsrfRejected", "csrf_rejected", "A write that came with the session's cookie has no `Origin` naming this server, or no `X-Jadpo-CSRF` matching the session."));
     } else {
         use jadpo_std::AuthenticationMethod as M;
-        let users = methods
-            .iter()
-            .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
+        let users = methods.iter().any(|method| {
+            matches!(
+                method,
+                M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+            )
+        });
         for (status, name, code, description, when) in SIGN_IN {
             let answers = match when {
                 When::Always | When::Users => true,
@@ -1503,6 +1580,332 @@ fn provider_operation(
             );
         }
     }
+    out.set("responses", responses);
+    out
+}
+
+/// One of an OAuth provider's endpoints (area 8, "Acting as an OAuth
+/// provider"): the protocol's own, so described rather than modelled.
+fn oauth_operation(step: jadpo_std::oauth::OAuthStep) -> Value {
+    use jadpo_std::oauth::OAuthStep as S;
+    let mut out = Value::object();
+    out.set(
+        "operationId",
+        format!(
+            "{}_{}",
+            step.method().word().to_ascii_lowercase(),
+            step.label().to_ascii_lowercase().replace([' ', '-'], "_")
+        ),
+    );
+    out.set(
+        "description",
+        match step {
+            S::Authorize => "OAuth 2.1 authorization with PKCE (`S256`): checks the client and its redirect URI, keeps the request for 10 minutes, sets the cookie binding it to this browser and sends the browser to the app's consent page with `?request=<id>`. A refused request is sent back to the redirect URI with `?error=`.",
+            S::Token => "Trades an authorization code and its PKCE verifier for an access token, a refresh token, and an ID token when `openid` was asked for (`grant_type=authorization_code`); or a refresh token, used once, for the next access and refresh tokens (`grant_type=refresh_token`). Form-encoded; a confidential client also sends its secret. Failures are RFC 6749 §5.2's.",
+            S::Revoke => "Ends one of the client's own tokens (RFC 7009): an access token, or a refresh token with every token of that approval. Form-encoded, `token`; a confidential client also sends its secret. A token that isn't one, or has ended, is answered as revoked.",
+            S::Jwks => "The public key ID tokens are signed with, as a JSON Web Key Set (`ES256`).",
+            S::OpenIdConfiguration => "The OpenID Connect discovery document: the issuer, the endpoints, the scopes and what is supported.",
+            S::ServerMetadata => "The OAuth authorization server metadata (RFC 8414), the same as the OpenID Connect discovery document.",
+            S::Register => "A public client registering itself (RFC 7591), as an agent does before signing in to an MCP endpoint: its `redirect_uris`, and optionally `client_name`, as JSON. It is given a `client_id` and no secret. At most 10 registrations a minute from one address.",
+        },
+    );
+    out.set("x-jadpo-generated", true);
+    if matches!(step, S::Token | S::Revoke | S::Register) {
+        out.set("x-jadpo-changes", true);
+    }
+    out.set("security", Vec::<Value>::new());
+    let mut responses = Value::object();
+    match step {
+        S::Authorize => responses.set(
+            "303",
+            response(
+                "To the consent page, or back to the client's redirect URI with `?error=` and the request's `state`.",
+                None,
+            ),
+        ),
+        S::Token => {
+            responses.set("200", response("The access token, `Bearer`, with `expires_in`, `refresh_token`, `scope` and, for `openid` with a code, `id_token`.", None));
+            responses.set("400", response("`invalid_request`, `invalid_grant`, `invalid_scope` or `unsupported_grant_type`.", None));
+            responses.set("401", response("`invalid_client`.", None));
+        }
+        S::Revoke => {
+            responses.set("200", response("The token is revoked, or wasn't one.", None));
+            responses.set("400", response("`invalid_request`, or `unauthorized_client` for a token given to another client.", None));
+            responses.set("401", response("`invalid_client`.", None));
+        }
+        S::Register => {
+            responses.set("201", response("The client's metadata as registered, with its `client_id` and `client_id_issued_at`.", None));
+            responses.set("400", response("`invalid_redirect_uri` or `invalid_client_metadata`.", None));
+        }
+        S::Jwks | S::OpenIdConfiguration | S::ServerMetadata => {
+            responses.set("200", response("The document.", None));
+        }
+    }
+    out.set("responses", responses);
+    out
+}
+
+/// One of a connection's grant routes (area 11, "Connecting" and "Whether
+/// an owner is connected"; chunks K12 and K12c): the start answers with the
+/// provider's consent address, the callback redirects, the disconnection
+/// answers with nothing, and the status with whether the owner is
+/// connected.
+fn grant_operation(
+    name: &str,
+    step: jadpo_std::http::GrantStep,
+    failure_schemas: &mut BTreeMap<String, Value>,
+) -> Value {
+    use jadpo_std::http::GrantStep as S;
+    let text = |description: &str| {
+        let mut out = Value::object();
+        out.set("type", "string");
+        out.set("description", description);
+        out
+    };
+    let mut out = Value::object();
+    out.set(
+        "operationId",
+        format!(
+            "{}_{name}_{}",
+            step.method().word().to_ascii_lowercase(),
+            step.label().replace([' ', '-'], "_")
+        ),
+    );
+    out.set(
+        "description",
+        match step {
+            S::Start => "Starts connecting an owner's account at the provider: answers with the provider's consent address, which the browser goes to. The caller must be allowed to update the owner's record.",
+            S::Callback => "Where the provider sends the person back: keeps the owner's grant, once, and redirects to the connection's `return_to`, or to it with `?error=<code>`.",
+            S::Disconnect => "Deletes the owner's grant, revoking it at the provider where the provider takes a revocation. The caller must be allowed to update the owner's record.",
+            S::Status => "Whether the owner is connected at the provider, with the scopes it granted and when it last connected. The caller must be allowed to read the owner's record.",
+        },
+    );
+    out.set("x-jadpo-generated", true);
+    if step != S::Status {
+        out.set("x-jadpo-changes", true);
+    }
+    if !step.authentication().needs_caller() {
+        out.set("security", Vec::<Value>::new());
+    }
+    let mut responses = Value::object();
+    match step {
+        S::Start | S::Disconnect => {
+            let mut properties = Value::object();
+            let mut owner = text("The `id` of the record whose grant it is.");
+            owner.set("format", "uuid");
+            properties.set("owner", owner);
+            let mut schema = Value::object();
+            schema.set("type", "object");
+            schema.set("properties", properties);
+            schema.set("required", vec![Value::from("owner")]);
+            schema.set("additionalProperties", false);
+            let mut json = Value::object();
+            json.set("schema", schema);
+            let mut content = Value::object();
+            content.set("application/json", json);
+            let mut request = Value::object();
+            request.set("required", true);
+            request.set("content", content);
+            out.set("requestBody", request);
+            if step == S::Start {
+                let mut properties = Value::object();
+                let mut address = text("The provider's consent address, to send the browser to.");
+                address.set("format", "uri");
+                properties.set("address", address);
+                let mut answer = Value::object();
+                answer.set("type", "object");
+                answer.set("properties", properties);
+                answer.set("required", vec![Value::from("address")]);
+                answer.set("additionalProperties", false);
+                responses.set(
+                    "200",
+                    response("The provider's consent address.", Some(answer)),
+                );
+            } else {
+                responses.set(
+                    "204",
+                    response("The grant is deleted, or there was none.", None),
+                );
+            }
+            failure_schemas.insert(
+                "NotPermitted".to_string(),
+                envelope(
+                    "not_permitted",
+                    "The caller may not update the owner's record, or there is no such record.",
+                    None,
+                ),
+            );
+            responses.set(
+                "403",
+                response(
+                    "Fails with `not_permitted`.",
+                    Some(reference("NotPermitted")),
+                ),
+            );
+            responses.set("400", shared_response("InvalidRequest"));
+            responses.set("413", shared_response("RequestTooLarge"));
+            responses.set("422", shared_response("InvalidInput"));
+            responses.set("429", shared_response("RateLimited"));
+            responses.set("500", shared_response("InternalFault"));
+            responses.set("503", shared_response("Unavailable"));
+            responses.set("504", shared_response("DeadlineExceeded"));
+        }
+        S::Status => {
+            let mut owner = text("The `id` of the record whose grant it is.");
+            owner.set("format", "uuid");
+            let mut parameter = Value::object();
+            parameter.set("name", "owner");
+            parameter.set("in", "query");
+            parameter.set("required", true);
+            parameter.set("schema", owner);
+            out.set("parameters", vec![parameter]);
+            let mut properties = Value::object();
+            let mut connected = Value::object();
+            connected.set("type", "boolean");
+            connected.set("description", "Whether the owner has a grant.");
+            properties.set("connected", connected);
+            let mut scopes = Value::object();
+            scopes.set("type", "array");
+            scopes.set("items", text("A scope the provider granted."));
+            scopes.set(
+                "description",
+                "The scopes the provider granted, none when not connected.",
+            );
+            properties.set("scopes", scopes);
+            let mut at = Value::object();
+            at.set(
+                "type",
+                Value::from(vec![Value::from("string"), Value::from("null")]),
+            );
+            at.set("format", "date-time");
+            at.set(
+                "description",
+                "When the owner last connected, the consent the scopes come from; null when not connected.",
+            );
+            properties.set("connected_at", at);
+            let mut answer = Value::object();
+            answer.set("type", "object");
+            answer.set("properties", properties);
+            answer.set(
+                "required",
+                vec![
+                    Value::from("connected"),
+                    Value::from("scopes"),
+                    Value::from("connected_at"),
+                ],
+            );
+            answer.set("additionalProperties", false);
+            responses.set(
+                "200",
+                response("Whether the owner is connected.", Some(answer)),
+            );
+            failure_schemas.insert(
+                "NotPermittedToRead".to_string(),
+                envelope(
+                    "not_permitted",
+                    "The caller may not read the owner's record, or there is no such record.",
+                    None,
+                ),
+            );
+            responses.set(
+                "403",
+                response(
+                    "Fails with `not_permitted`.",
+                    Some(reference("NotPermittedToRead")),
+                ),
+            );
+            responses.set("400", shared_response("InvalidRequest"));
+            responses.set("429", shared_response("RateLimited"));
+            responses.set("500", shared_response("InternalFault"));
+            responses.set("503", shared_response("Unavailable"));
+            responses.set("504", shared_response("DeadlineExceeded"));
+        }
+        S::Callback => {
+            let mut parameters = Vec::new();
+            for (query, description) in [
+                ("code", "The authorization code the provider gives."),
+                ("state", "The connection's `state`, which works once."),
+                ("error", "The provider's refusal, when it refused."),
+            ] {
+                let mut parameter = Value::object();
+                parameter.set("name", query);
+                parameter.set("in", "query");
+                parameter.set("required", false);
+                parameter.set("schema", text(description));
+                parameters.push(parameter);
+            }
+            out.set("parameters", parameters);
+            responses.set(
+                "303",
+                response(
+                    "To the connection's `return_to`, connected, or to it with `?error=` and `grant_declined` or `grant_failed`.",
+                    None,
+                ),
+            );
+        }
+    }
+    out.set("responses", responses);
+    out
+}
+
+/// A bulk email's one-click unsubscribe (area 16, "Bulk mail"; chunk L2e):
+/// the token in the query, as RFC 8058's `List-Unsubscribe` posts it, or
+/// in a JSON body, as the frontend's page does.
+fn unsubscribe_operation(failure_schemas: &mut BTreeMap<String, Value>) -> Value {
+    let mut out = Value::object();
+    out.set("operationId", "post_unsubscribe");
+    out.set(
+        "description",
+        "Stops the application's bulk mail to the address an unsubscribe link's token names. Its token is in the query, as a mail reader's one-click unsubscribe posts it (RFC 8058), or in a JSON body, as the frontend's page posts it.",
+    );
+    out.set("x-jadpo-generated", true);
+    out.set("x-jadpo-changes", true);
+    out.set("security", Vec::<Value>::new());
+    let mut token = Value::object();
+    token.set("type", "string");
+    token.set("description", "The unsubscribe link's token.");
+    let mut parameter = Value::object();
+    parameter.set("name", "token");
+    parameter.set("in", "query");
+    parameter.set("required", false);
+    parameter.set("schema", token.clone());
+    out.set("parameters", vec![parameter]);
+    let mut properties = Value::object();
+    properties.set("token", token);
+    let mut schema = Value::object();
+    schema.set("type", "object");
+    schema.set("properties", properties);
+    schema.set("additionalProperties", false);
+    let mut json = Value::object();
+    json.set("schema", schema);
+    let mut content = Value::object();
+    content.set("application/json", json);
+    let mut request = Value::object();
+    request.set("required", false);
+    request.set("content", content);
+    out.set("requestBody", request);
+    let mut responses = Value::object();
+    responses.set("204", response("The address gets no more bulk mail.", None));
+    failure_schemas.insert(
+        "UnsubscribeLinkInvalid".to_string(),
+        envelope(
+            "unsubscribe_link_invalid",
+            "The token isn't one this application's bulk mail carries.",
+            None,
+        ),
+    );
+    responses.set(
+        "404",
+        response(
+            "Fails with `unsubscribe_link_invalid`.",
+            Some(reference("UnsubscribeLinkInvalid")),
+        ),
+    );
+    responses.set("400", shared_response("InvalidRequest"));
+    responses.set("413", shared_response("RequestTooLarge"));
+    responses.set("429", shared_response("RateLimited"));
+    responses.set("500", shared_response("InternalFault"));
+    responses.set("504", shared_response("DeadlineExceeded"));
     out.set("responses", responses);
     out
 }
@@ -1963,6 +2366,9 @@ struct Facts {
     store: bool,
     /// What a write keeps for an `Idempotency-Key`.
     keys: Keys,
+    /// An OAuth access token may sign a service in: a client tied to one
+    /// acts as it (area 8, "Client credentials").
+    oauth_services: bool,
 }
 
 /// What a write keeps for an `Idempotency-Key` (area 7, "Idempotency
@@ -1983,6 +2389,9 @@ enum Keys {
 }
 
 fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel) -> Facts {
+    let oauth_services = crate::identity::identity(db, project)
+        .oauth_service()
+        .is_some();
     if route.run.query || route.run.generated.is_some() {
         // A listed query refuses a caller its line doesn't let in (area
         // 9, "Listing a query").
@@ -1995,6 +2404,7 @@ fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel)
             refuses: listed,
             store: true,
             keys: Keys::Nothing,
+            oauth_services,
         };
     }
     let Some(key) = crate::graph::declaration_key(lookup, &route.run.name) else {
@@ -2002,6 +2412,7 @@ fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel)
             refuses: false,
             store: false,
             keys: Keys::Nothing,
+            oauth_services,
         };
     };
     let name = key.name();
@@ -2029,6 +2440,7 @@ fn facts(db: &dyn Db, project: Project, lookup: &Lookup<'_>, route: &RouteModel)
             .get(name)
             .is_some_and(|stores| !stores.is_empty()),
         keys,
+        oauth_services,
     }
 }
 
@@ -2255,6 +2667,11 @@ fn inputs(
             parameter.set("in", place);
             parameter.set_some("required", !optional && default.is_none());
             parameter.set("schema", constrained(wire, &field_type(field), refs));
+            // A header is named by the header, so the field it fills is
+            // named beside it: a client names it as a route test does.
+            if header.is_some() {
+                parameter.set("x-jadpo-field", name);
+            }
             parameters.push(parameter);
         }
         if !route.method.reads_query() {
@@ -2270,6 +2687,61 @@ fn inputs(
         }
     }
     parameters
+}
+
+/// The schema name of a bot-checked route's refusal (area 16, "Bot
+/// protection"; chunk C5).
+const BOT_CHECK_FAILED: &str = "BotCheckFailed";
+
+/// When a bot-checked route answers `bot_check_failed`.
+const BOT_CHECK_FAILED_WHEN: &str = "The request came without the challenge widget's token in `X-Bot-Check`, or with one its provider didn't pass; nothing ran.";
+
+/// The `X-Bot-Check` header a bot-checked route reads (area 16).
+fn bot_check_parameter() -> Value {
+    let mut parameter = Value::object();
+    parameter.set("name", jadpo_std::bot_check::HEADER);
+    parameter.set("in", "header");
+    parameter.set(
+        "description",
+        "The token the challenge widget gave the browser, checked with its provider before anything runs; each token is used once.",
+    );
+    parameter.set("required", true);
+    let mut schema = Value::object();
+    schema.set("type", "string");
+    schema.set("maxLength", jadpo_std::bot_check::TOKEN_LIMIT as i64);
+    parameter.set("schema", schema);
+    parameter
+}
+
+/// A generated operation Jadpo checks for bots once `bot_check:` names a
+/// connection (area 16, "Bot protection"): it reads `X-Bot-Check`, and
+/// answers 403 `bot_check_failed`.
+fn bot_checked(operation: &mut Value, failure_schemas: &mut BTreeMap<String, Value>) {
+    failure_schemas.insert(
+        BOT_CHECK_FAILED.to_string(),
+        envelope(jadpo_std::bot_check::FAILED, BOT_CHECK_FAILED_WHEN, None),
+    );
+    let mut parameters: Vec<Value> = operation
+        .get("parameters")
+        .and_then(Value::as_array)
+        .map(<[Value]>::to_vec)
+        .unwrap_or_default();
+    parameters.push(bot_check_parameter());
+    operation.set("parameters", parameters);
+    let mut responses = operation
+        .get("responses")
+        .cloned()
+        .unwrap_or_else(Value::object);
+    if responses.get("403").is_none() {
+        responses.set(
+            "403",
+            response(
+                &format!("Fails with `{}`.", jadpo_std::bot_check::FAILED),
+                Some(reference(BOT_CHECK_FAILED)),
+            ),
+        );
+    }
+    operation.set("responses", responses);
 }
 
 /// The schema name of a confirmed route's refusal (area 8).
@@ -2333,9 +2805,12 @@ fn confirmation_operation(
         "The signed-in person has no passkey to confirm the request with.",
     )];
     use jadpo_std::AuthenticationMethod as M;
-    let users = methods
-        .iter()
-        .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
+    let users = methods.iter().any(|method| {
+        matches!(
+            method,
+            M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+        )
+    });
     for (status, name, code, description, when) in SIGN_IN {
         let answers = match when {
             When::Always | When::Users => true,
@@ -2432,6 +2907,12 @@ fn operation(
         parameter.set("schema", schema);
         parameters.push(parameter);
         out.set("x-jadpo-confirm", jadpo_std::Confirmation::Passkey.name());
+    }
+    // The challenge widget's token, checked before it runs (area 16, "Bot
+    // protection").
+    if route.bot_check {
+        parameters.push(bot_check_parameter());
+        out.set("x-jadpo-bot-check", true);
     }
     // Every write honours an `Idempotency-Key` (area 7, "Idempotent writes").
     let writes = route.method != jadpo_std::HttpMethod::Get;
@@ -2553,7 +3034,7 @@ fn operation(
             } = &field.detail
             {
                 let field_name = field.name.rsplit('.').next().unwrap_or(&field.name);
-                properties.set(field_name, wire.schema(&field_type(field), refs));
+                properties.set(field_name, constrained(wire, &field_type(field), refs));
                 required.push(Value::from(field_name));
             }
         }
@@ -2580,10 +3061,14 @@ fn operation(
     // Signing in (area 8).
     if route.authentication.needs_caller() {
         use jadpo_std::AuthenticationMethod as M;
-        let users = methods
-            .iter()
-            .any(|method| matches!(method, M::BrowserSession | M::ApiToken | M::ExternalToken));
-        let services = methods.contains(&M::ServiceKey);
+        let users = methods.iter().any(|method| {
+            matches!(
+                method,
+                M::BrowserSession | M::ApiToken | M::ExternalToken | M::OauthToken
+            )
+        });
+        let services = methods.contains(&M::ServiceKey)
+            || (facts.oauth_services && methods.contains(&M::OauthToken));
         for (status, name, code, description, when) in SIGN_IN {
             let answers = match when {
                 When::Always => true,
@@ -2636,6 +3121,17 @@ fn operation(
         by_status.entry("403".to_string()).or_default().push((
             jadpo_std::http::CONFIRMATION_REQUIRED.to_string(),
             CONFIRMATION_REQUIRED.to_string(),
+        ));
+    }
+    // A request whose challenge token didn't pass (area 16).
+    if route.bot_check {
+        failure_schemas.insert(
+            BOT_CHECK_FAILED.to_string(),
+            envelope(jadpo_std::bot_check::FAILED, BOT_CHECK_FAILED_WHEN, None),
+        );
+        by_status.entry("403".to_string()).or_default().push((
+            jadpo_std::bot_check::FAILED.to_string(),
+            BOT_CHECK_FAILED.to_string(),
         ));
     }
     // A store that can't answer, or a change found as the action commits

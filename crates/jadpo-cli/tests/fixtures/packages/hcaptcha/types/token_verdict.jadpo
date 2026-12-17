@@ -1,0 +1,9 @@
+/// Whether the token is valid, where it was solved, and why it isn't
+/// valid when it isn't.
+public type TokenVerdict = Object {
+    success: Bool
+    hostname: Text?
+    error_codes: List<Text>? {
+        wire_name: "error-codes"
+    }
+}

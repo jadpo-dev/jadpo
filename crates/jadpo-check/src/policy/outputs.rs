@@ -51,6 +51,7 @@ pub fn query_policy_problems(db: &dyn Db, project: Project, file: File) -> Vec<D
         out.extend(query(db, project, file, item.index, model));
     }
     out.extend(visible_problems(db, project, file));
+    out.extend(condition_problems(db, project, file));
     out.extend(backfill_problems(db, project, file));
     out.extend(total_problems(db, project, file));
     out
@@ -290,6 +291,65 @@ fn visible_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic
                 "Test a field every reader may read, or give `{field}`'s `read:` everyone `{entity}`'s `read:` names"
             )),
         );
+    }
+    out
+}
+
+/// A grant's `when:` decides who reaches which records, so whether a
+/// caller is let in shows the fields it tests: as with `visible:`, each
+/// is a field everyone the entity's `read:` lets in may read (chunk F6).
+fn condition_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let prover = Prover::new(db, project);
+    for item in &item_tree(db, file).items {
+        if item.kind != ItemKind::Entity {
+            continue;
+        }
+        let name = Name::new(db, item.name.clone());
+        let Some((path, conditions)) = super::grant_conditions(db, project, name) else {
+            continue;
+        };
+        if path != file.path(db) {
+            continue;
+        }
+        let entity = &item.name;
+        let mut reached = None;
+        for super::GrantCondition {
+            condition,
+            test,
+            at,
+        } in conditions
+        {
+            let reached = reached.get_or_insert_with(|| prover.read(entity));
+            let mut fields = std::collections::BTreeSet::new();
+            condition.fields(&mut fields);
+            let Some(field) = fields
+                .into_iter()
+                .find(|field| !prover.field_proved(entity, field, reached))
+            else {
+                continue;
+            };
+            let who = prover.counterexample(reached, |facts| {
+                prover.field_readable(entity, &field, facts)
+            });
+            let readers = prover.readers(entity, &field);
+            let among = who
+                .map(|who| format!(", {who} among them,"))
+                .unwrap_or_default();
+            out.push(
+                Diagnostic::new(
+                    &rule::POLICY_OUTPUT_FIELD_UNPROVED,
+                    format!("`when: {test}` tests `{entity}.{field}`, which not every caller may read"),
+                )
+                .at(at.clone(), format!("tests `{field}`"))
+                .reason(format!(
+                    "Anyone `{entity}`'s `read:` lets in may read its records{among} and {readers} `{field}`. A grant's `when:` decides who reaches which records, which shows each one's `{field}`, so it tests only fields every reader may read, as `visible:` does."
+                ))
+                .next(format!(
+                    "Test a field every reader may read, or give `{field}`'s `read:` everyone `{entity}`'s `read:` names"
+                )),
+            );
+        }
     }
     out
 }

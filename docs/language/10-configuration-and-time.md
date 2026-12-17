@@ -549,7 +549,8 @@ the file both set a variable, the environment wins, and nothing else is
 read.
 
 Tests use each field's `test:` value, then its default, and `jadpo test`
-makes a random throwaway value for every secret. A single test can override
+makes a throwaway value for every secret, drawn from the run's seed, so a
+run repeated with its `--seed` signs with the same keys. A single test can override
 a value with its `config:` setting
 ([Configuration in tests](13-testing.md#configuration-in-tests)).
 
@@ -614,6 +615,93 @@ next: jadpo config set session_signing_key  stores it in .env.local
 `config set` needs a terminal and refuses `--json`. `config check --json`
 lists the same settings as data. Both commands are listed with the others
 in [Commands for the database, settings and translations](14-tooling.md#commands-for-the-database-settings-and-translations).
+
+### Values on Workers: `jadpo config push`
+
+A Workers program keeps its values on Cloudflare, as the Worker's secrets.
+`jadpo config push --workers <program>` puts them there. It asks Cloudflare
+which of the program's settings it already holds, asks you for each one it
+lacks, and stores them all at once:
+
+```text
+$ jadpo config push --workers web
+? Enter LIBRARIAN_EMAIL  visible
+? Enter REDIS_URL  hidden
+Stored 3 settings on books-web
+    worker   books-web
+    stored   LIBRARIAN_EMAIL, REDIS_URL
+    made     FIELD_ENCRYPTION_KEY, a new key no one has seen
+    default  PAGE_SIZE
+
+next: npx wrangler deploy  from build/target/web, so the Worker runs with them
+```
+
+The settings are the ones the program reads, except each database's
+address, which the Worker reaches through Hyperdrive. They are the settings
+`jadpo build` writes the Wrangler file from
+([The Wrangler file](14-tooling.md#the-wrangler-file)). A setting with a
+`default:` keeps its default unless you name it with `--set <setting>`.
+
+Each value is asked for as `jadpo config set` asks: at a prompt, hidden when
+the setting is secret, never as an argument. A key nobody needs to type, an
+`EncryptionKey` or a `PrivateKey`, isn't asked for: it is made from 32
+random bytes, as `--generate` makes one, and nobody sees it. Every value is
+checked against its setting's type before anything is stored. A value that
+breaks its type is refused by naming the rule it breaks, never the value,
+and asked for again, three times at most. Only then is anything stored.
+
+With nothing to ask for, it needs no terminal, so a coding agent can run it.
+With something to ask for and no terminal, it stops before asking
+(`cli.config_tty_required`) and names what it would ask for, so the agent
+asks you to run it.
+
+Every value is stored as a secret, a setting that isn't secret too.
+Cloudflare keeps two kinds of value for a Worker: variables, and secrets,
+which nobody can read back. `wrangler deploy` deletes every variable its
+Wrangler file doesn't list, and never deletes a secret, so a value stored
+as a secret survives the next deploy.
+
+It reaches Cloudflare through Wrangler: the `wrangler` on `PATH`, or else
+Wrangler 4.155.0 through `npx`. Sign in to Wrangler first, with `npx
+wrangler login`. It asks with `wrangler secret list`, which gives names and
+never values. It stores with one `wrangler secret bulk`, handed the values
+as JSON on its standard input, so a value is never written to a file, an
+argument or the screen. Then it lists the secrets again, and a value that
+didn't arrive is `cli.config_push_failed`. A Worker Cloudflare doesn't have
+yet lacks every setting, and storing its values creates it.
+
+It never deletes anything on Cloudflare. A secret the app no longer
+declares is listed as not declared by the app, and left as it is.
+
+- `--dry-run` lists each setting as `set`, `missing`, `reset` or
+  `default` on Cloudflare, with its variable, and asks nothing. With
+  `--json` it says whether the Worker is `ready`.
+- `--reset <setting>`, which may be given more than once, asks for a value
+  Cloudflare already holds and replaces it, which is how a value is
+  rotated. Replacing `field_encryption_key` leaves everything sealed under
+  it unreadable, so it waits until the Worker holds the current key as
+  `FIELD_ENCRYPTION_KEY_PREVIOUS` (`cli.config_reset_refused`;
+  [Rotating the key](15-personal-data.md#rotating-the-key)).
+- `--set <setting>`, which may also be given more than once, asks for a
+  setting with a default when Cloudflare holds none.
+- `--env <name>` is Wrangler's environment: the Worker is then
+  `<worker>-<name>`, as `wrangler deploy --env <name>` names it.
+
+```text
+$ jadpo config push --workers web --dry-run
+Settings for books-web
+  field_encryption_key  set      FIELD_ENCRYPTION_KEY
+  librarian_email       missing  LIBRARIAN_EMAIL
+  page_size             default  PAGE_SIZE
+  redis_url             set      REDIS_URL
+
+Not declared by the app
+  OLD_TOKEN  left as it is
+
+dry run: 1 to ask for, 2 set, 1 default
+
+next: jadpo config push --workers web  asks for it and stores it
+```
 
 ## Signing keys
 <!-- topic: signing-keys -->
@@ -1953,7 +2041,10 @@ file into the shared one of the same locale, its lines of
 `sources.jadpo_record` into the shared record, so each translation keeps
 what it was made from, and every call, in code, tests and email templates,
 to `translations.shared.<message>`. A message whose fields name one
-domain's type moves once that type has.
+domain's type moves once that type has. A
+[`jadpo domain split`](14-tooling.md#jadpo-domain) takes the wording of
+each message, email, enum and failure it moves the same way, into the new
+domain's language files, with its record lines and its calls.
 
 The root `translations/` folder holds only your app's wording for text it
 didn't write: Jadpo's own ([Jadpo's and packages' text](#jadpos-and-packages-text))
@@ -2754,6 +2845,7 @@ key in the `jadpo: { }` group, and a failure's is its code:
 | Confirming a request | a route asks for a passkey's confirmation ([Confirm one request with a passkey](08-identity.md#confirm-one-request-with-a-passkey-confirm-confirmationpasskey)) | `confirmation_required` |
 | External identity tokens | an API accepts external identity tokens ([Ways to sign in](08-identity.md#ways-to-sign-in)) | `authentication_misconfigured` |
 | Outgoing webhooks | an entity's records register addresses for [outgoing webhooks](16-built-in-services.md#outgoing-webhooks) | `webhook_address_invalid`, `webhook_addresses_full` |
+| Acting as an OAuth provider | the app declares [`oauth_provider:`](08-identity.md#acting-as-an-oauth-provider) | `oauth_request_expired`, `oauth_client_invalid` |
 
 The failures of signing in that only some methods can give
 (`user_disabled`, `service_disabled`, `csrf_rejected`) are on only where an
@@ -3783,7 +3875,7 @@ is in [Personal data](15-personal-data.md#retention).
 | Feature | Status |
 |---|---|
 | Time literals and the built-in `Zone`, `Weekday` and `Locale` enums | Built, with `clock.now` outside an action reported as `type.clock_context`. |
-| Settings | Built: settings, secrets, signing keys, connection addresses, `jadpo config`, the check before the app starts, a test's own values, and the trusted proxies a client's address is read through. The check before the app starts covers every setting a deployable reads, its connections' included, among them the mail server's for the sign-in email. |
+| Settings | Built: settings, secrets, signing keys, connection addresses, `jadpo config` with `push` storing a Workers program's values on Cloudflare, the check before the app starts, a test's own values, and the trusted proxies a client's address is read through. The check before the app starts covers every setting a deployable reads, its connections' included, among them the mail server's for the sign-in email. |
 | Time | Built: `ZonedTime`, durations, arithmetic and comparison, the `temporal` library over the IANA database bundled into every target, time values on the wire, in OpenAPI and in queries, and a test's `clock:` and `clock.advance(...)` ([Controlling time](13-testing.md#controlling-time)). |
 | Formatting | Built: `TimeFormat`, declared and built in, `ComponentStyle` and `PresentationText`, with the checks on formatting. |
 | Locales | Built: `locales { }` with its errors, `locale:` checked against it, a `Locale` on the wire or in a setting limited to the supported ones, and the text formatting gives, over CLDR data compiled into every target; `locale.from_accept_language(header)`. |
@@ -3793,7 +3885,8 @@ is in [Personal data](15-personal-data.md#retention).
 | Locale data a deployable carries | Built: its supported locales' only, with the text a `Locale` the app doesn't support is written in (see [Locales](#locales)). |
 | Unaccepted wording in the approval report | Built: [`jadpo approval`](17-debugging-and-review.md#wording-not-yet-accepted) lists it, as `jadpo translations missing` does. |
 | Moving a message to `shared/translations/` | Built: `layout.promotion_required` for a public message a second domain calls, whose edit moves its type, its wording, its record lines and its calls ([Where translations live](#where-translations-live)). |
-| Other members of `clock`, `translations`, `sessions` and `oauth` | Not built yet: a member these pages don't describe is `toolchain.not_built_yet` until its area is built. |
+| `oauth.request`, `oauth.approve` and `oauth.deny` | Built: [Acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider). |
+| Other members of `clock`, `translations`, `sessions` and `oauth` | Built: every member the area pages describe, the `client_credentials` grant's among them. A name they don't describe is no member, and is `toolchain.not_built_yet` where it is written. |
 
 ## Errors
 

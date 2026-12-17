@@ -87,7 +87,7 @@ pub async fn admit_with(ctx: &mut Ctx<'_>, gate: &Gate, args: &[Value], site: u3
                 .map(|param| match &param.source {
                     Source::Caller(part) => ctx.caller_param(*part),
                     // A role, as the storage codec bound it (chunk 5.5w3b).
-                    Source::Stored(value) => value.clone(),
+                    Source::Stored(value) | Source::StoredVariant(value) => value.clone(),
                     // The record a role is held in, by the `id` the action
                     // was given (chunk 10.13b); none matches no one.
                     Source::Arg { index, .. } => args

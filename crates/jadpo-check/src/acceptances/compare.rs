@@ -385,6 +385,56 @@ fn compare_fields(
     }
 }
 
+/// What changed between two entries' fields that can break whoever reads
+/// them, as [`api`] compares an output: what another app's package
+/// receives with no route reaching it, an event's payload (chunk K10).
+/// Each need's subject starts `was` for a field removed and `now`
+/// otherwise.
+pub fn read_fields(
+    was: &str,
+    now: &str,
+    path: &str,
+    before: Option<&Entry>,
+    after: Option<&Entry>,
+    out: &mut Vec<Need>,
+) {
+    let pair = Pair {
+        family: Family::Api,
+        path,
+        was: was.to_string(),
+        now: now.to_string(),
+        heading: None,
+        sent: false,
+        read: true,
+    };
+    compare_fields(&pair, before, after, out);
+}
+
+/// The types of `entries` clients send to route `route` and read from it,
+/// each named type and every type those name in turn (chunk K10).
+pub fn route_reach(entries: &[Entry], route: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let only: Vec<Entry> = entries
+        .iter()
+        .filter(|entry| entry.heading == route || type_name(&entry.heading).is_some())
+        .cloned()
+        .collect();
+    let (_, sent, read) = directions(&only);
+    (
+        sent.into_iter().map(str::to_string).collect(),
+        read.into_iter().map(str::to_string).collect(),
+    )
+}
+
+/// The types of `entries` no route or failure reaches (chunk K10).
+pub fn unreached(entries: &[Entry]) -> BTreeSet<String> {
+    let (types, sent, read) = directions(entries);
+    types
+        .keys()
+        .filter(|name| !sent.contains(*name) && !read.contains(*name))
+        .map(|name| name.to_string())
+        .collect()
+}
+
 // --- API records ------------------------------------------------------------
 
 const TYPE_WORDS: [&str; 5] = ["input", "output", "object", "entity", "enum"];
@@ -529,10 +579,18 @@ pub fn api(api: &str, path: &str, before: &str, after: Option<&str>, out: &mut V
     let after = after
         .map(|text| entries(text, &format::API))
         .unwrap_or_default();
-    let (old_types, old_sent, old_read) = directions(&before);
-    let (new_types, new_sent, new_read) = directions(&after);
-    let new = by_heading(&after);
-    for entry in &before {
+    api_entries(api, path, &before, &after, out);
+}
+
+/// What [`api`] finds breaking between two API records' entries, read
+/// elsewhere than from a record's text: from the surfaces of two packages
+/// made from another app's API (area 11, "When the other app changes";
+/// chunk K10). Rate limits aren't compared, since a package has none.
+pub fn api_entries(api: &str, path: &str, before: &[Entry], after: &[Entry], out: &mut Vec<Need>) {
+    let (old_types, old_sent, old_read) = directions(before);
+    let (new_types, new_sent, new_read) = directions(after);
+    let new = by_heading(after);
+    for entry in before {
         let heading = entry.heading.as_str();
         if is_route(heading) {
             let Some(now) = new.get(heading) else {
@@ -751,12 +809,17 @@ struct Access {
     fields: BTreeMap<String, (bool, Lists)>,
     /// Each field row's `generated` or `immutable` (chunk 10.4b).
     fixed: BTreeMap<String, BTreeSet<String>>,
+    /// Each `id` a create may give, `supplied` (chunk F2).
+    supplied: BTreeSet<String>,
     actions: BTreeMap<String, BTreeSet<String>>,
     queries: BTreeMap<String, BTreeSet<String>>,
     declines: BTreeSet<(String, String)>,
     /// Each field copy a person approved (chunk 10.7c), as `from -> to`.
     copies: BTreeSet<String>,
     sign_in: BTreeMap<String, String>,
+    /// The bot check's settings, `bot_check.pass_when_unreachable` (chunk
+    /// C5).
+    bot_check: BTreeMap<String, String>,
     /// Each role's requirement lines (chunk A10), by `domain.Role.value`.
     roles: BTreeMap<String, BTreeSet<String>>,
     /// The scopes external tokens are narrowed to, each name's scope-token
@@ -839,6 +902,9 @@ fn access(text: &str) -> Access {
                 if !fixed.is_empty() {
                     out.fixed.insert(rest.to_string(), fixed);
                 }
+                if entry.members.iter().any(|m| m.line == "supplied") {
+                    out.supplied.insert(rest.to_string());
+                }
             }
             "action" | "query" => {
                 let who: BTreeSet<String> = entry
@@ -870,6 +936,14 @@ fn access(text: &str) -> Access {
                     if let Some((name, value)) = member.line.split_once(": ") {
                         out.sign_in
                             .insert(format!("{rest}.{name}"), value.to_string());
+                    }
+                }
+            }
+            "bot_check" => {
+                for member in &entry.members {
+                    if let Some((name, value)) = member.line.split_once(": ") {
+                        out.bot_check
+                            .insert(format!("bot_check.{name}"), value.to_string());
                     }
                 }
             }
@@ -934,8 +1008,28 @@ pub fn public_actions(text: &str) -> Vec<String> {
 }
 
 fn added<'a>(was: Option<&'a BTreeSet<String>>, now: &'a BTreeSet<String>) -> bool {
-    now.iter()
-        .any(|who| was.is_none_or(|was| !was.contains(who)))
+    now.iter().any(|who| was.is_none_or(|was| !kept(was, who)))
+}
+
+/// Whether `who` lets in no one `was` didn't: named there, or a `when:`
+/// added to an entry named there, which narrows it (chunk F6). A changed
+/// `when:` is a new entry, since Jadpo can't tell a narrower condition
+/// from a wider one.
+fn kept(was: &BTreeSet<String>, who: &str) -> bool {
+    was.contains(who) || unconditional(who).is_some_and(|entry| was.contains(&entry))
+}
+
+/// An entry without its `when:` (chunk F6): `Access.authenticated` for
+/// `Access.authenticated(when: sharing == Sharing.household)`, and
+/// `ListRole.reader(list_id)` for `ListRole.reader(list_id, when: open)`.
+fn unconditional(who: &str) -> Option<String> {
+    let inner = who.strip_suffix(')')?;
+    if let Some((entry, _)) = inner.split_once(", when: ") {
+        return Some(format!("{entry})"));
+    }
+    inner
+        .split_once("(when: ")
+        .map(|(entry, _)| entry.to_string())
 }
 
 /// What a change to who can do what needs (area 9, "Protecting policy";
@@ -950,7 +1044,9 @@ fn added<'a>(was: Option<&'a BTreeSet<String>>, now: &'a BTreeSet<String>) -> bo
 /// A field `exists` no longer has had nothing widened: removing it is
 /// the data change it is. A field that does exist and was `generated` or
 /// `immutable` before, but isn't now, can be set by callers it couldn't
-/// be: `PolicyChange.restriction_removed` (chunk 10.4b).
+/// be: `PolicyChange.restriction_removed` (chunk 10.4b). So can an `id`
+/// of an entity there before that a create may now give, `supplied`
+/// (chunk F2).
 pub fn access_needs(
     path: &str,
     before: &str,
@@ -979,7 +1075,7 @@ pub fn access_needs(
     // The callers `now` names that `was` didn't.
     let new_callers = |was: Option<&BTreeSet<String>>, now: &BTreeSet<String>| -> Vec<String> {
         now.iter()
-            .filter(|who| was.is_none_or(|was| !was.contains(*who)))
+            .filter(|who| was.is_none_or(|was| !kept(was, who)))
             .cloned()
             .collect()
     };
@@ -1083,6 +1179,24 @@ pub fn access_needs(
             );
         }
     }
+    // An `id` a create may now give, of an entity there before (chunk F2):
+    // only the store set it, and now callers the record's `create:` lets
+    // in choose it.
+    for field in now.supplied.difference(&was.supplied) {
+        let entity = field.rsplit_once('.').map_or("", |(entity, _)| entity);
+        if !was.entities.contains_key(entity) || !exists(field) {
+            continue;
+        }
+        add(
+            field.clone(),
+            "PolicyChange.restriction_removed",
+            Some(format!("field {field}")),
+            Some(format!(
+                "`{field}` is now `supplied`, so callers its record's `create:` lets in may choose a new record's id"
+            )),
+            Vec::new(),
+        );
+    }
     for (field, (server_only, lists)) in &was.fields {
         let entity = field.rsplit_once('.').map_or("", |(entity, _)| entity);
         let Some((entity_lists, _)) = now.entities.get(entity) else {
@@ -1092,6 +1206,11 @@ pub fn access_needs(
             continue;
         }
         let Some((now_server_only, now_lists)) = now.fields.get(field) else {
+            // A row that narrowed nothing, such as one saying only that a
+            // create may give the `id` (chunk F2), opens nothing as it goes.
+            if !server_only && lists.is_empty() && !was.fixed.contains_key(field) {
+                continue;
+            }
             add(
                 field.clone(),
                 "PolicyChange.restriction_removed",
@@ -1322,6 +1441,39 @@ pub fn access_needs(
             });
         }
     }
+    // A bot check that now lets requests through while its provider can't
+    // be reached (area 16, "Bot protection"; chunk C5).
+    let key = format!("bot_check.{PASS_WHEN_UNREACHABLE}");
+    if now.bot_check.get(&key).map(String::as_str) == Some("true")
+        && was.bot_check.get(&key).map(String::as_str) != Some("true")
+    {
+        let heading = now_bot_check_heading(after);
+        out.push(Need {
+            said:
+                "requests are let through without a bot check while its provider can't be reached"
+                    .to_string(),
+            subject: key,
+            change: BOT_CHECK_LOOSENED.to_string(),
+            family: Family::Access,
+            path: path.to_string(),
+            heading,
+            who: Vec::new(),
+        });
+    }
+}
+
+/// The change a bot check that passes while its provider is down is.
+pub const BOT_CHECK_LOOSENED: &str = "PolicyChange.bot_check_loosened";
+
+/// The setting that lets it.
+pub const PASS_WHEN_UNREACHABLE: &str = "pass_when_unreachable";
+
+/// The access record's `bot_check <connection>` heading in `text`.
+fn now_bot_check_heading(text: &str) -> Option<String> {
+    entries(text, &format::ACCESS)
+        .into_iter()
+        .find(|entry| entry.heading.starts_with("bot_check "))
+        .map(|entry| entry.heading)
 }
 
 // --- outside hosts, packages and domains ------------------------------------
@@ -1344,6 +1496,51 @@ pub fn network(path: &str, before: &str, after: &str, out: &mut Vec<Need>) {
             })
             .collect()
     };
+    // Each connection's service images (chunk K11): one new, or another
+    // than the before side's, waits for a person before it runs.
+    let images = |text: &str| -> BTreeMap<String, BTreeSet<String>> {
+        entries(text, &format::NETWORK)
+            .into_iter()
+            .filter_map(|entry| {
+                let connection = entry.heading.strip_prefix("connection ")?.to_string();
+                let images = entry
+                    .members
+                    .iter()
+                    .filter_map(|m| m.line.strip_prefix("service ").map(str::to_string))
+                    .collect();
+                Some((connection, images))
+            })
+            .collect()
+    };
+    let ran = images(before);
+    let reaching = hosts(after);
+    for (connection, now) in images(after) {
+        let new: Vec<&String> = now
+            .iter()
+            .filter(|image| ran.get(&connection).is_none_or(|was| !was.contains(*image)))
+            .collect();
+        let Some(image) = new.first() else {
+            continue;
+        };
+        let granted: Vec<String> = reaching
+            .get(&connection)
+            .map(|hosts| hosts.iter().map(|host| format!("`{host}`")).collect())
+            .unwrap_or_default();
+        let reach = match granted.as_slice() {
+            [] => "which reaches no outside host".to_string(),
+            [one] => format!("which may reach {one}"),
+            [rest @ .., last] => format!("which may reach {} and {last}", rest.join(", ")),
+        };
+        out.push(Need {
+            said: format!("`{connection}` runs a new image, `{image}`, {reach}"),
+            subject: connection.clone(),
+            change: "PackageChange.service_image".to_string(),
+            family: Family::Network,
+            path: path.to_string(),
+            heading: Some(format!("connection {connection}")),
+            who: Vec::new(),
+        });
+    }
     let was = hosts(before);
     for (connection, now) in hosts(after) {
         if added(was.get(&connection), &now) {
@@ -1873,6 +2070,30 @@ field todo.Todo.reference
     }
 
     #[test]
+    fn letting_a_create_give_its_id_needs_a_person() {
+        // An `id` made `supplied: true` on an entity there before (chunk
+        // F2): callers choose a new record's id, which only the store did.
+        let supplied = format!("{SET_BY}\nfield todo.Todo.id\n    supplied\n");
+        assert_eq!(
+            widenings(SET_BY, &supplied),
+            pairs(&[("todo.Todo.id", "PolicyChange.restriction_removed")])
+        );
+        // A new entity's needs no one, nor does taking it away.
+        let new_entity = "
+entity todo.Note
+    create Access.public
+
+field todo.Note.id
+    supplied
+";
+        assert_eq!(
+            widenings(SET_BY, &format!("{SET_BY}{new_entity}")),
+            Vec::<(String, String)>::new()
+        );
+        assert_eq!(widenings(&supplied, SET_BY), Vec::<(String, String)>::new());
+    }
+
+    #[test]
     fn every_widening_needs_a_person() {
         let after = LIBRARY
             .replace("    read Access.authenticated\n", "    read Access.authenticated\n    read Access.public\n")
@@ -1906,6 +2127,49 @@ field todo.Todo.reference
             .replace("\nsign_in", "\nquery catalogue.new_books\n    who Access.authenticated\n\nsign_in")
             .replace("\nfield library.Book.cost", "\nentity library.Shelf\n    read Access.authenticated\n    tenant branch_id\n\nfield library.Book.cost");
         assert_eq!(widenings(LIBRARY, &after), Vec::<(String, String)>::new());
+    }
+
+    /// A `when:` added to an entry already there narrows it; one removed
+    /// or changed, or another record's grant added, needs a person (chunk
+    /// F6).
+    #[test]
+    fn a_grants_condition_narrows_when_added_and_widens_otherwise() {
+        let conditional = LIBRARY.replace(
+            "    read Access.authenticated\n",
+            "    read Access.authenticated(when: shelved == true)\n",
+        );
+        assert_eq!(widenings(LIBRARY, &conditional), pairs(&[]));
+        assert_eq!(
+            widenings(&conditional, LIBRARY),
+            pairs(&[("library.Book.read", "PolicyChange.widened")])
+        );
+        let changed = conditional.replace("shelved == true", "shelved == false");
+        assert_eq!(
+            widenings(&conditional, &changed),
+            pairs(&[("library.Book.read", "PolicyChange.widened")])
+        );
+        let hop = LIBRARY.replace(
+            "    create StaffRole.librarian\n",
+            "    create StaffRole.librarian\n    update Shelf.update(shelf_id)\n",
+        );
+        assert_eq!(
+            widenings(LIBRARY, &hop),
+            pairs(&[("library.Book.update", "PolicyChange.widened")])
+        );
+    }
+
+    #[test]
+    fn an_entry_without_its_condition_is_read_from_its_text() {
+        assert_eq!(
+            unconditional("Access.authenticated(when: sharing == Sharing.household)").as_deref(),
+            Some("Access.authenticated")
+        );
+        assert_eq!(
+            unconditional("ListRole.reader(list_id, when: open == true)").as_deref(),
+            Some("ListRole.reader(list_id)")
+        );
+        assert_eq!(unconditional("ShoppingList.read(list_id)"), None);
+        assert_eq!(unconditional("owner_id"), None);
     }
 
     /// Any change to how a role must be signed in to needs a person,

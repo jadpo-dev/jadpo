@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 use jadpo_check::data::EntityModel;
 use jadpo_check::events::SubscriberModel;
-use jadpo_check::policy::{Access, Effect, Grant, Membership};
+use jadpo_check::policy::{Access, ActionGrants, ActionWho, Effect, Grant, Membership};
 use jadpo_diag::{Diagnostic, rule};
 use jadpo_term::{Bit, Block, Screen, Token};
 use serde_json::{Value, json};
@@ -91,6 +91,16 @@ enum Verdict {
 }
 
 impl Verdict {
+    /// Both holding: no match when either isn't one, else can't tell when
+    /// either can't be told.
+    fn both(self, other: Verdict) -> Verdict {
+        match (self, other) {
+            (Verdict::NoMatch, _) | (_, Verdict::NoMatch) => Verdict::NoMatch,
+            (Verdict::Unknown, _) | (_, Verdict::Unknown) => Verdict::Unknown,
+            _ => Verdict::Match,
+        }
+    }
+
     fn word(self) -> &'static str {
         match self {
             Verdict::Match => "match",
@@ -229,6 +239,8 @@ struct Known {
     settings: BTreeMap<String, String>,
     /// Each query's cache, by query name.
     caches: BTreeMap<String, jadpo_check::caches::QueryCache>,
+    /// The entity each query reads, by query name.
+    query_entities: BTreeMap<String, String>,
 }
 
 /// The line `byte` is on, from 1.
@@ -318,7 +330,13 @@ impl Known {
                 Some((query, cache))
             })
             .collect();
+        let query_entities = jadpo_check::data::queries::query_models(db, project)
+            .queries
+            .iter()
+            .map(|query| (query.name.clone(), query.entity.clone()))
+            .collect();
         Known {
+            query_entities,
             access,
             entities,
             subscribers: jadpo_check::events::subscribers(db, project)
@@ -343,6 +361,11 @@ impl Known {
         self.entities.iter().find(|entity| entity.table == table)
     }
 
+    /// The entity query `name` reads.
+    fn query_entity(&self, name: &str) -> Option<&String> {
+        self.query_entities.get(name)
+    }
+
     /// Where query `name` is declared: its file and line.
     fn query_place(&self, name: &str) -> Option<(String, usize)> {
         let declared = format!("query {name}(");
@@ -350,6 +373,17 @@ impl Known {
             let (line, _) = line_from(text, 1, &declared)?;
             Some((path.clone(), line))
         })
+    }
+
+    /// Where a membership's `requires:` says what `role` needs: the role's
+    /// line under it.
+    fn requirement_place(&self, membership: &Membership, role: &str) -> Option<String> {
+        let entity = self.entity(&membership.entity)?;
+        let text = self.texts.get(&entity.path)?;
+        let (requires, _) = line_from(text, 1, "requires:")?;
+        let line = line_from(text, requires, &format!("{}.{role}:", membership.roles))
+            .map_or(requires, |(line, _)| line);
+        Some(format!("{}:{line}", entity.path))
     }
 
     /// Where a subscriber says what it listens for: its `on:` line.
@@ -408,6 +442,15 @@ trait Records {
         entity: &EntityModel,
         member: &str,
     ) -> Result<Vec<(String, Option<String>)>, String>;
+
+    /// Whether the record of `entity` with `id` meets a grant's `when:`
+    /// now (chunk F6); `None` when it can't be told.
+    fn holds(
+        &self,
+        entity: &EntityModel,
+        id: &str,
+        condition: &jadpo_sql::Condition,
+    ) -> Result<Option<bool>, String>;
 }
 
 /// The local database: the one `--url` names, else each store's from its
@@ -496,6 +539,34 @@ fn sql_text(value: &jadpo_std::SqlValue) -> Option<String> {
 }
 
 impl Records for Local<'_> {
+    fn holds(
+        &self,
+        entity: &EntityModel,
+        id: &str,
+        condition: &jadpo_sql::Condition,
+    ) -> Result<Option<bool>, String> {
+        let store = entity
+            .store
+            .clone()
+            .ok_or_else(|| format!("`{}` has no store", entity.name))?;
+        let mut binding = Binding {
+            params: vec![jadpo_std::SqlValue::Text(id.to_string())],
+            now_ms: self.now_ms,
+        };
+        let Some(test) = jadpo_sql::condition(&mut binding, entity, condition, false) else {
+            return Ok(None);
+        };
+        let sql = format!(
+            "SELECT ({test}) FROM {} WHERE \"id\"::text = $1",
+            jadpo_sql::ident(&entity.table)
+        );
+        let rows = self.rows(&store, &sql, &binding.params)?;
+        Ok(match rows.first().and_then(|row| row.first()) {
+            Some(jadpo_std::SqlValue::Bool(bool)) => Some(*bool),
+            _ => None,
+        })
+    }
+
     fn find(&self, entity: &EntityModel, id: &str) -> Result<Vec<Found>, String> {
         let store = entity
             .store
@@ -745,8 +816,65 @@ fn nearest(id: &str, candidates: &[String], prefix: usize) -> Option<String> {
 /// Who a request ran as.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Caller {
-    Signed { kind: String, id: String },
+    Signed {
+        kind: String,
+        id: String,
+        /// How they signed in, when it was kept: what a role's
+        /// `requires:` is judged against (chunk E3).
+        how: Option<SignedIn>,
+    },
     Nobody,
+}
+
+/// How a caller signed in (area 8, "How a session started").
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SignedIn {
+    /// The `SignInMethod` their session recorded, by name; `None` for one
+    /// `sessions.start` or `sessions.issue_token` started.
+    method: Option<String>,
+    multi_factor: bool,
+    /// Taken as `jadpo call --as` and a test's `as:` take it, rather than
+    /// kept: `--as` on a record.
+    assumed: bool,
+}
+
+impl SignedIn {
+    /// How `--as` signs a user in: by magic link, with one factor, as
+    /// `jadpo call --as` and a test's `as:` do.
+    fn assumed() -> SignedIn {
+        SignedIn {
+            method: Some(jadpo_std::SignInMethod::MagicLink.name().to_string()),
+            multi_factor: false,
+            assumed: true,
+        }
+    }
+
+    /// In words: `by magic link`, `through google with a second factor`.
+    fn said(&self) -> String {
+        let way = match self.method.as_deref() {
+            Some("magic_link") => "by magic link".to_string(),
+            Some("passkey") => "by passkey".to_string(),
+            Some("external_token") => "with an external token".to_string(),
+            Some(provider) => format!("through {provider}"),
+            None => "in a way their session didn't record".to_string(),
+        };
+        if self.multi_factor {
+            format!("{way} with a second factor")
+        } else {
+            way
+        }
+    }
+
+    /// Whether it meets `requirement`, as the runtime judges a role's
+    /// requirement on every request (area 9, "Roles that need a way in").
+    fn meets(&self, requirement: &jadpo_check::policy::requires::Requirement) -> bool {
+        let way = match (&requirement.sign_in, &self.method) {
+            (None, _) => true,
+            (Some(ways), Some(method)) => ways.iter().any(|way| way == method),
+            (Some(_), None) => false,
+        };
+        way && (!requirement.multi_factor || self.multi_factor)
+    }
 }
 
 impl Caller {
@@ -756,22 +884,44 @@ impl Caller {
             Some((kind, id)) => Caller::Signed {
                 kind: kind.to_string(),
                 id: id.trim_matches('"').to_string(),
+                // A timeline kept before chunk E3 says nothing of it.
+                how: document["strength"].as_str().map(|strength| SignedIn {
+                    method: document["signIn"].as_str().map(str::to_string),
+                    multi_factor: strength == "multi_factor",
+                    assumed: false,
+                }),
             },
             None => Caller::Nobody,
         }
     }
 
+    /// A user `--as` names, signed in as `jadpo call --as` signs them in.
+    fn user_as(id: String) -> Caller {
+        Caller::Signed {
+            kind: "user".to_string(),
+            id,
+            how: Some(SignedIn::assumed()),
+        }
+    }
+
     fn said(&self) -> String {
         match self {
-            Caller::Signed { kind, id } => format!("caller is {kind} {}", short(id)),
+            Caller::Signed { kind, id, .. } => format!("caller is {kind} {}", short(id)),
             Caller::Nobody => "caller isn't signed in".to_string(),
         }
     }
 
     fn user(&self) -> Option<&str> {
         match self {
-            Caller::Signed { kind, id } if kind == "user" => Some(id),
+            Caller::Signed { kind, id, .. } if kind == "user" => Some(id),
             _ => None,
+        }
+    }
+
+    fn how(&self) -> Option<&SignedIn> {
+        match self {
+            Caller::Signed { how, .. } => how.as_ref(),
+            Caller::Nobody => None,
         }
     }
 }
@@ -781,6 +931,39 @@ impl Caller {
 struct Policy<'a> {
     known: &'a Known,
     records: &'a dyn Records,
+}
+
+/// Heads `checks`, one for each entry of a list, with the list as
+/// written (`header`): its one entry's label becomes it, or a line of its
+/// own says any entry will do. What the list decides: whether any entry
+/// lets the caller in.
+fn headed(header: String, checks: &mut Vec<Check>) -> Verdict {
+    let overall = if checks.iter().any(|c| c.verdict == Some(Verdict::Match)) {
+        Verdict::Match
+    } else if checks.iter().any(|c| c.verdict == Some(Verdict::Unknown)) {
+        Verdict::Unknown
+    } else {
+        Verdict::NoMatch
+    };
+    match checks.as_mut_slice() {
+        [] => checks.push(Check {
+            label: header,
+            facts: "the list names nobody".to_string(),
+            verdict: Some(Verdict::NoMatch),
+            place: None,
+        }),
+        [one] => one.label = header,
+        _ => checks.insert(
+            0,
+            Check {
+                label: header,
+                facts: "anyone it names lets the caller in".to_string(),
+                verdict: Some(overall),
+                place: None,
+            },
+        ),
+    }
+    overall
 }
 
 impl Policy<'_> {
@@ -803,40 +986,16 @@ impl Policy<'_> {
             .iter()
             .zip(&list.written)
             .map(|(grant, written)| {
-                let (facts, verdict) = self.grant(entity, grant, row, caller);
+                let (facts, verdict, place) = self.grant(entity, grant, row, caller);
                 Check {
                     label: written.clone(),
                     facts,
                     verdict: Some(verdict),
-                    place: None,
+                    place,
                 }
             })
             .collect();
-        let overall = if checks.iter().any(|c| c.verdict == Some(Verdict::Match)) {
-            Verdict::Match
-        } else if checks.iter().any(|c| c.verdict == Some(Verdict::Unknown)) {
-            Verdict::Unknown
-        } else {
-            Verdict::NoMatch
-        };
-        match checks.as_mut_slice() {
-            [] => checks.push(Check {
-                label: header,
-                facts: "the list names nobody".to_string(),
-                verdict: Some(Verdict::NoMatch),
-                place: None,
-            }),
-            [one] => one.label = header,
-            _ => checks.insert(
-                0,
-                Check {
-                    label: header,
-                    facts: "anyone it names lets the caller in".to_string(),
-                    verdict: Some(overall),
-                    place: None,
-                },
-            ),
-        }
+        let overall = headed(header, &mut checks);
         // Grants are limited to the caller's tenants (area 9, "Tenancy").
         let mut overall = overall;
         if let (Some(tenancy), Some(row)) = (&policy.tenancy, row) {
@@ -849,31 +1008,62 @@ impl Policy<'_> {
         (checks, overall)
     }
 
+    /// One grant checked against `row` and `caller`: the facts, the
+    /// verdict, and the place that decided it when it isn't the list's own
+    /// (a role's `requires:`).
     fn grant(
         &self,
         entity: &EntityModel,
         grant: &Grant,
         row: Option<&Found>,
         caller: &Caller,
-    ) -> (String, Verdict) {
+    ) -> (String, Verdict, Option<String>) {
         match grant {
-            Grant::Public => ("anyone, signed in or not".to_string(), Verdict::Match),
+            Grant::When {
+                grant,
+                condition,
+                test,
+                ..
+            } => {
+                let (facts, verdict, place) = self.grant(entity, grant, row, caller);
+                let Some(row) = row else {
+                    return (
+                        format!("{facts}; the record isn't kept, so `{test}` can't be tested"),
+                        verdict.both(Verdict::Unknown),
+                        place,
+                    );
+                };
+                let (said, held) = match self.records.holds(entity, &row.id, condition) {
+                    Ok(Some(true)) => (format!("`{test}` holds"), Verdict::Match),
+                    Ok(Some(false)) => (format!("`{test}` doesn't hold"), Verdict::NoMatch),
+                    _ => (format!("`{test}` can't be tested"), Verdict::Unknown),
+                };
+                (format!("{facts}; {said}"), verdict.both(held), place)
+            }
+            Grant::Through {
+                entity: far,
+                effect,
+                hop,
+            } => self.through(far, *effect, hop, row, caller),
+            Grant::Public => ("anyone, signed in or not".to_string(), Verdict::Match, None),
             Grant::Signed => {
                 let verdict = match caller {
                     Caller::Signed { .. } => Verdict::Match,
                     Caller::Nobody => Verdict::NoMatch,
                 };
-                (caller.said(), verdict)
+                (caller.said(), verdict, None)
             }
             Grant::System => (
                 format!("background work only; {}", caller.said()),
                 Verdict::NoMatch,
+                None,
             ),
             Grant::Caller { field, kind } => {
                 let Some(row) = row else {
                     return (
                         format!("the record isn't kept, so its {field} can't be read"),
                         Verdict::Unknown,
+                        None,
                     );
                 };
                 let value = row.fields.get(field).cloned().flatten();
@@ -883,40 +1073,114 @@ impl Policy<'_> {
                     None => format!("{field} is none"),
                 };
                 let verdict = match (caller, &value) {
-                    (Caller::Signed { kind: of, id }, Some(value)) if of == kind && id == value => {
+                    (Caller::Signed { kind: of, id, .. }, Some(value))
+                        if of == kind && id == value =>
+                    {
                         Verdict::Match
                     }
                     _ => Verdict::NoMatch,
                 };
-                (format!("{held}; {}", caller.said()), verdict)
+                (format!("{held}; {}", caller.said()), verdict, None)
             }
             Grant::Role {
                 membership,
                 role,
                 via,
-            } => self.role(entity, membership, role, via.as_deref(), row, caller),
+            } => self.role(membership, role, via.as_deref(), row, caller),
         }
+    }
+
+    /// Another record's grant (chunk F6): through a reference, that
+    /// record's own list checked in turn; through a link entity, which
+    /// records it joins isn't read here.
+    fn through(
+        &self,
+        far: &str,
+        effect: Effect,
+        hop: &jadpo_check::policy::Hop,
+        row: Option<&Found>,
+        caller: &Caller,
+    ) -> (String, Verdict, Option<String>) {
+        let word = effect.word();
+        let jadpo_check::policy::Hop::Reference(via) = hop else {
+            return (
+                format!(
+                    "whoever may {word} a {far} it is joined to; `jadpo why` doesn't follow links, so ask it about that {far}"
+                ),
+                Verdict::Unknown,
+                None,
+            );
+        };
+        let Some(row) = row else {
+            return (
+                format!("the record isn't kept, so its {via} can't be read"),
+                Verdict::Unknown,
+                None,
+            );
+        };
+        let Some(id) = row.fields.get(via).cloned().flatten() else {
+            return (format!("{via} is none"), Verdict::NoMatch, None);
+        };
+        let Some(model) = self.known.entity(far) else {
+            return (
+                format!("{via} is {far} {}", short(&id)),
+                Verdict::Unknown,
+                None,
+            );
+        };
+        let found = match self.records.find(model, &id) {
+            Ok(found) => found,
+            Err(_) => {
+                return (
+                    format!("{via} is {far} {}, which can't be read", short(&id)),
+                    Verdict::Unknown,
+                    None,
+                );
+            }
+        };
+        let Some(record) = found.into_iter().find(|record| record.id == id) else {
+            return (
+                format!("{via} is {far} {}, which isn't there", short(&id)),
+                Verdict::NoMatch,
+                None,
+            );
+        };
+        let (_, verdict) = self.checks(model, effect, Some(&record), caller);
+        let said = match verdict {
+            Verdict::Match => format!("the caller may {word} it"),
+            Verdict::NoMatch => format!("the caller may not {word} it"),
+            Verdict::Unknown => format!("whether the caller may {word} it can't be told"),
+        };
+        (
+            format!("{via} is {far} {}; {said}", short(&id)),
+            verdict,
+            None,
+        )
     }
 
     fn role(
         &self,
-        _entity: &EntityModel,
         membership: &str,
         role: &str,
         via: Option<&str>,
         row: Option<&Found>,
         caller: &Caller,
-    ) -> (String, Verdict) {
+    ) -> (String, Verdict, Option<String>) {
         let (Some(model), Some(held_in)) = (
             self.known.access.membership(membership),
             self.known.entity(membership),
         ) else {
-            return (format!("`{membership}` can't be read"), Verdict::Unknown);
+            return (
+                format!("`{membership}` can't be read"),
+                Verdict::Unknown,
+                None,
+            );
         };
         let Some(member) = caller.user() else {
             return (
                 format!("{}, so holds no role", caller.said()),
                 Verdict::NoMatch,
+                None,
             );
         };
         let scope = match (via, row) {
@@ -928,6 +1192,7 @@ impl Policy<'_> {
                     return (
                         format!("{via} is none, so no role applies"),
                         Verdict::NoMatch,
+                        None,
                     );
                 }
             },
@@ -935,6 +1200,7 @@ impl Policy<'_> {
                 return (
                     "the record isn't kept, so where the role is held can't be read".to_string(),
                     Verdict::Unknown,
+                    None,
                 );
             }
         };
@@ -944,6 +1210,7 @@ impl Policy<'_> {
                 return (
                     format!("jadpo why couldn't read roles: {why}"),
                     Verdict::Unknown,
+                    None,
                 );
             }
         };
@@ -963,18 +1230,40 @@ impl Policy<'_> {
         } else {
             format!("caller holds {}{place}", here.join(", "))
         };
-        let verdict = if here.contains(&role) {
-            if model.requirement(role).is_some() {
-                return (
-                    format!("{holds}; it counts only for a sign-in jadpo why can't see"),
-                    Verdict::Unknown,
-                );
-            }
-            Verdict::Match
-        } else {
-            Verdict::NoMatch
+        if !here.contains(&role) {
+            return (holds, Verdict::NoMatch, None);
+        }
+        // A role that needs a way in counts only for a caller who signed
+        // in that way (area 9, "Roles that need a way in"; chunk E3).
+        let Some(requirement) = model.requirement(role) else {
+            return (holds, Verdict::Match, None);
         };
-        (holds, verdict)
+        let decided = self.known.requirement_place(model, role);
+        let needs = requirement.describe();
+        match caller.how() {
+            None => (
+                format!(
+                    "{holds}; {role} counts only {needs}, and how the caller signed in wasn't kept"
+                ),
+                Verdict::Unknown,
+                decided,
+            ),
+            Some(how) => {
+                let signed = match how.assumed {
+                    true => format!("--as signs in {}", how.said()),
+                    false => format!("signed in {}", how.said()),
+                };
+                if how.meets(requirement) {
+                    (format!("{holds}, {signed}"), Verdict::Match, decided)
+                } else {
+                    (
+                        format!("{holds}, {signed}; {role} counts only {needs}"),
+                        Verdict::NoMatch,
+                        decided,
+                    )
+                }
+            }
+        }
     }
 
     fn tenancy(
@@ -1041,6 +1330,164 @@ impl Policy<'_> {
             facts: format!("{said}; {holds}"),
             verdict: Some(verdict),
             place: None,
+        }
+    }
+
+    /// The line under root `policy { actions: }` of the action whose own
+    /// body wrote `entity`'s record `row`, each entry checked on it (area
+    /// 9, "Permissions on actions"): the listed people replace the
+    /// entity's grants there. Tenancy still applies.
+    fn line_on(
+        &self,
+        line: &ActionGrants,
+        entity: &EntityModel,
+        row: Option<&Found>,
+        caller: &Caller,
+    ) -> (Vec<Check>, Verdict) {
+        let memberships = &self.known.access.memberships;
+        let mut checks: Vec<Check> = line
+            .who
+            .iter()
+            .zip(&line.written_who)
+            .map(|(who, written)| {
+                let one = ActionGrants {
+                    who: vec![who.clone()],
+                    ..line.clone()
+                };
+                let (facts, verdict, place) = match one.on(entity, memberships).first() {
+                    Some(grant) => self.grant(entity, grant, row, caller),
+                    None => (
+                        match who {
+                            ActionWho::Field {
+                                entity: holder,
+                                field,
+                                ..
+                            } => format!(
+                                "a {holder}'s {field}, which lets nobody in on a {}",
+                                entity.name
+                            ),
+                            ActionWho::Role { membership, .. } => format!(
+                                "held in a {}, which a {} doesn't refer to once",
+                                self.known
+                                    .access
+                                    .membership(membership)
+                                    .and_then(|m| m.scope_entity.clone())
+                                    .unwrap_or_default(),
+                                entity.name
+                            ),
+                            _ => "it lets nobody in here".to_string(),
+                        },
+                        Verdict::NoMatch,
+                        None,
+                    ),
+                };
+                Check {
+                    label: written.clone(),
+                    facts,
+                    verdict: Some(verdict),
+                    place,
+                }
+            })
+            .collect();
+        let header = format!("{}: [{}]", line.written, line.written_who.join(", "));
+        let mut overall = headed(header, &mut checks);
+        let tenancy = self
+            .known
+            .access
+            .entity(&entity.name)
+            .and_then(|policy| policy.tenancy.as_ref());
+        if let (Some(tenancy), Some(row)) = (tenancy, row) {
+            let check = self.tenancy(tenancy, row, caller);
+            if check.verdict != Some(Verdict::Match) && overall == Verdict::Match {
+                overall = check.verdict.unwrap_or(Verdict::Unknown);
+            }
+            checks.push(check);
+        }
+        (checks, overall)
+    }
+
+    /// The line under root `policy { actions: }` of an action or a query,
+    /// each entry checked as it starts (area 9, "Lines that depend on a
+    /// record"): a user field or a role held in a record lets nobody in
+    /// there, since only a record the action itself changes could name
+    /// them, so only anyone, anyone signed in and a role held across the
+    /// whole application are left.
+    fn line_at_start(
+        &self,
+        line: &ActionGrants,
+        caller: &Caller,
+        query: bool,
+    ) -> (Vec<Check>, Verdict) {
+        let what = match query {
+            true => "a query".to_string(),
+            false => format!("`{}`", line.action),
+        };
+        let mut checks: Vec<Check> = line
+            .who
+            .iter()
+            .zip(&line.written_who)
+            .map(|(who, written)| {
+                let (facts, verdict, place) = match who {
+                    ActionWho::Public => self.grant_free(&Grant::Public, caller),
+                    ActionWho::Signed => self.grant_free(&Grant::Signed, caller),
+                    ActionWho::System => self.grant_free(&Grant::System, caller),
+                    ActionWho::Field { entity, field, .. } => (
+                        format!(
+                            "a {entity}'s {field}, and {what} changes no {entity} itself, so it lets nobody in as it starts"
+                        ),
+                        Verdict::NoMatch,
+                        None,
+                    ),
+                    ActionWho::Role { membership, role } => {
+                        match self
+                            .known
+                            .access
+                            .membership(membership)
+                            .and_then(|m| m.scope_entity.clone())
+                        {
+                            // A role held across the whole application.
+                            None => self.role(membership, role, None, None, caller),
+                            Some(scope) => (
+                                format!(
+                                    "held in a {scope}, and {what} changes no record held in one, so it lets nobody in as it starts"
+                                ),
+                                Verdict::NoMatch,
+                                None,
+                            ),
+                        }
+                    }
+                };
+                Check {
+                    label: written.clone(),
+                    facts,
+                    verdict: Some(verdict),
+                    place,
+                }
+            })
+            .collect();
+        let header = format!("{}: [{}]", line.written, line.written_who.join(", "));
+        let overall = headed(header, &mut checks);
+        (checks, overall)
+    }
+
+    /// A grant that reads no record: anyone, anyone signed in, or the
+    /// system.
+    fn grant_free(&self, grant: &Grant, caller: &Caller) -> (String, Verdict, Option<String>) {
+        match grant {
+            Grant::Public => ("anyone, signed in or not".to_string(), Verdict::Match, None),
+            Grant::Signed => (
+                caller.said(),
+                match caller {
+                    Caller::Signed { .. } => Verdict::Match,
+                    Caller::Nobody => Verdict::NoMatch,
+                },
+                None,
+            ),
+            _ => (
+                format!("background work only; {}", caller.said()),
+                Verdict::NoMatch,
+                None,
+            ),
         }
     }
 
@@ -1214,6 +1661,40 @@ fn cache_query(known: &Known, document: &Value, key: &str) -> String {
                 .collect()
         })
         .unwrap_or_else(|| key.to_string())
+}
+
+/// What decided a write's or a read's grants, and where.
+struct Decided {
+    checks: Vec<Check>,
+    notes: Vec<String>,
+    place: Option<(String, String)>,
+    /// The listed action whose line decided it.
+    action: Option<String>,
+}
+
+/// `a` or `an`, for an entity's name.
+fn article(name: &str) -> &'static str {
+    match name.chars().next() {
+        Some('A' | 'E' | 'I' | 'O' | 'U') => "an",
+        _ => "a",
+    }
+}
+
+/// The action whose own body ran `span`: the innermost action it ran
+/// inside.
+fn owning_action<'d>(document: &'d Value, span: &Value) -> Option<&'d str> {
+    let all = spans(document);
+    let mut at = span["parent"].as_u64();
+    // A span's parent started before it, so this ends; the bound is for a
+    // document that says otherwise.
+    for _ in 0..all.len() {
+        let parent = all.get(usize::try_from(at?).ok()?)?;
+        if parent["kind"] == "action" {
+            return parent["name"].as_str();
+        }
+        at = parent["parent"].as_u64();
+    }
+    None
 }
 
 impl Kept<'_> {
@@ -1399,7 +1880,7 @@ impl Kept<'_> {
             .rev()
             .find(|span| span["ended"] == "failed" && span["code"] == code);
         if code == "not_permitted" {
-            return self.refused(failed, caller);
+            return self.refused(document, failed, caller);
         }
         let statement = failed.and_then(|span| {
             span["statements"]
@@ -1469,7 +1950,7 @@ impl Kept<'_> {
                 kind: if concealed { "concealment" } else { "missing" },
                 said: Some(match concealed {
                     true => format!(
-                        "Policy concealed {}{shown} (area 4: hidden looks absent); jadpo why couldn't read the local database to say which grant it failed: {why}",
+                        "Policy concealed {}{shown} (Failures: concealing records); jadpo why couldn't read the local database to say which grant it failed: {why}",
                         entity.name
                     ),
                     false => format!(
@@ -1481,30 +1962,32 @@ impl Kept<'_> {
                 ..Decision::default()
             };
         }
-        let policy = self.policy();
         match (found, concealed) {
             (Some(row), true) => {
-                let (checks, _) = policy.checks(entity, effect, Some(&row), caller);
+                let decided =
+                    self.decided_by(document, Some(span), entity, effect, Some(&row), caller);
                 Decision {
                     kind: "concealment",
                     said: Some(format!(
-                        "{} {} exists, but policy concealed it (area 4: hidden looks absent)",
+                        "{} {} exists, but policy concealed it (Failures: concealing records)",
                         entity.name,
                         path_short(&row.id)
                     )),
-                    checks,
+                    checks: decided.checks,
                     column: FACTS,
-                    place: policy.place(entity, effect),
-                    ..Decision::default()
+                    notes: decided.notes,
+                    place: decided.place,
                 }
             }
             (None, true) => Decision {
                 kind: "concealment",
                 said: Some(format!(
-                    "Policy concealed {}{shown} (area 4: hidden looks absent); it isn't in the local database now, so jadpo why can't say which grant it failed",
+                    "Policy concealed {}{shown} (Failures: concealing records); it isn't in the local database now, so jadpo why can't say which grant it failed",
                     entity.name
                 )),
-                place: policy.place(entity, effect),
+                place: self
+                    .decided_by(document, Some(span), entity, effect, None, caller)
+                    .place,
                 ..Decision::default()
             },
             (Some(row), false) if row.visible == Some(false) => {
@@ -1538,19 +2021,20 @@ impl Kept<'_> {
         }
     }
 
-    /// A call policy refused: an action's line under root `policy {
-    /// actions: }`, or a create, update or delete its entity's list
-    /// refused.
-    fn refused(&self, failed: Option<&Value>, caller: &Caller) -> Decision {
+    /// A call policy refused: a create, update or delete its entity's
+    /// list refused, or the line under root `policy { actions: }` of the
+    /// action whose own body made it; or an action or a query its line
+    /// refused as it started.
+    fn refused(&self, document: &Value, failed: Option<&Value>, caller: &Caller) -> Decision {
         let name = failed
             .and_then(|span| span["name"].as_str())
             .unwrap_or_default();
+        let root = &self.known.access.root;
         if failed.is_some_and(|span| span["kind"] == "write")
             && let Some((entity, effect)) = name.split_once('.')
             && let (Some(entity), Some(effect)) =
                 (self.known.entity(entity), Effect::from_word(effect))
         {
-            let policy = self.policy();
             // A create's record isn't kept; an update's or a delete's is
             // read back by the id it was given.
             let row = (effect != Effect::Create)
@@ -1569,81 +2053,98 @@ impl Kept<'_> {
                         })
                 })
                 .flatten();
-            let (checks, _) = policy.checks(entity, effect, row.as_ref(), caller);
-            let article = match entity.name.chars().next() {
-                Some('A' | 'E' | 'I' | 'O' | 'U') => "an",
-                _ => "a",
+            let changing = match effect {
+                Effect::Create => "creating",
+                Effect::Read => "reading",
+                Effect::Update => "changing",
+                Effect::Delete => "deleting",
             };
+            let decided = self.decided_by(document, failed, entity, effect, row.as_ref(), caller);
+            let within = decided
+                .action
+                .as_ref()
+                .map_or_else(String::new, |action| format!(" in `{action}`"));
             return Decision {
                 kind: "policy",
                 said: Some(format!(
-                    "Policy refused {} {article} {} (area 9)",
-                    match effect {
-                        Effect::Create => "creating",
-                        Effect::Read => "reading",
-                        Effect::Update => "changing",
-                        Effect::Delete => "deleting",
-                    },
+                    "Policy refused {changing} {} {}{within}",
+                    article(&entity.name),
                     entity.name
                 )),
-                checks,
+                checks: decided.checks,
                 column: FACTS,
-                place: policy.place(entity, effect),
-                ..Decision::default()
+                notes: decided.notes,
+                place: decided.place,
             };
         }
-        // An action's line: who it names, checked against the caller.
-        let line = self
-            .known
-            .access
-            .root
-            .action(name)
-            .map(|line| line.written_who.clone())
-            .unwrap_or_default();
-        let checks = line
-            .iter()
-            .map(|written| {
-                let (facts, verdict) = match written.as_str() {
-                    "Access.public" => ("anyone, signed in or not".to_string(), Verdict::Match),
-                    "Access.authenticated" => (
-                        caller.said(),
-                        match caller {
-                            Caller::Signed { .. } => Verdict::Match,
-                            Caller::Nobody => Verdict::NoMatch,
-                        },
-                    ),
-                    "Access.system" => (
-                        format!("background work only; {}", caller.said()),
-                        Verdict::NoMatch,
-                    ),
-                    _ => (
-                        format!(
-                            "{}; jadpo why doesn't read this grant on an action yet",
-                            caller.said()
-                        ),
-                        Verdict::Unknown,
-                    ),
-                };
-                Check {
-                    label: written.clone(),
-                    facts,
-                    verdict: Some(verdict),
-                    place: None,
-                }
-            })
-            .collect();
+        // An action's or a listed query's line, checked as it starts.
+        let query = failed.is_some_and(|span| span["kind"] == "read");
+        let line = match query {
+            true => root.query(name),
+            false => root.action(name),
+        };
+        let checks = line.map_or_else(Vec::new, |line| {
+            self.policy().line_at_start(line, caller, query).0
+        });
         Decision {
             kind: "policy",
-            said: Some(format!("Policy refused the call to `{name}` (area 9)")),
+            said: Some(match query {
+                true => format!("Policy refused the query `{name}` as it started"),
+                false => format!("Policy refused the call to `{name}` as it started"),
+            }),
             checks,
             column: FACTS,
-            place: self
-                .known
-                .action_places
-                .get(name)
-                .map(|place| ("policy".to_string(), place.clone())),
+            place: line.and_then(|line| self.line_place(&line.action)),
             ..Decision::default()
         }
+    }
+
+    /// What decided `effect` on `entity`'s record `row` in `span`: the
+    /// line under root `policy { actions: }` of the action whose own body
+    /// wrote it, which replaces the entity's grants there (area 9,
+    /// "Permissions on actions"), or else the entity's own list. A read
+    /// keeps its entity's grants in a listed action too.
+    fn decided_by(
+        &self,
+        document: &Value,
+        span: Option<&Value>,
+        entity: &EntityModel,
+        effect: Effect,
+        row: Option<&Found>,
+        caller: &Caller,
+    ) -> Decided {
+        let policy = self.policy();
+        let listed = span
+            .filter(|span| span["kind"] == "write")
+            .and_then(|span| owning_action(document, span))
+            .and_then(|action| self.known.access.root.action(action));
+        match listed {
+            Some(line) => Decided {
+                checks: policy.line_on(line, entity, row, caller).0,
+                notes: vec![format!(
+                    "its line under actions: replaces {}'s {}: list in its own body",
+                    entity.name,
+                    effect.word()
+                )],
+                place: self.line_place(&line.action),
+                action: Some(line.action.clone()),
+            },
+            None => Decided {
+                checks: policy.checks(entity, effect, row, caller).0,
+                notes: Vec::new(),
+                place: policy.place(entity, effect),
+                action: None,
+            },
+        }
+    }
+
+    /// Where the line under root `policy { actions: }` for `action` is
+    /// written.
+    fn line_place(&self, action: &str) -> Option<(String, String)> {
+        self.known
+            .action_places
+            .get(action)
+            .map(|place| ("policy".to_string(), place.clone()))
     }
 
     /// `jadpo why <request id> --query <name>`.
@@ -1681,17 +2182,19 @@ impl Kept<'_> {
                 "served" => (
                     format!("{query} served from cache `{store}` (age {age}, keep: {keep})"),
                     if revision {
-                        format!("{display}; your own write was older than the copy (area 6)")
+                        format!(
+                            "{display}; your own write was older than the copy (Reads and writes)"
+                        )
                     } else {
                         format!(
-                            "{display}; it carried no write revision, so a copy younger than keep: serves it (area 6)"
+                            "{display}; it carried no write revision, so a copy younger than keep: serves it (Reads and writes)"
                         )
                     },
                 ),
                 "newer_revision" => (
                     format!("{query} read the store, not cache `{store}`"),
                     format!(
-                        "{display}; your own write was newer than the copy (age {age}), so it skipped it (area 6)"
+                        "{display}; your own write was newer than the copy (age {age}), so it skipped it (Reads and writes)"
                     ),
                 ),
                 "no_copy" => (
@@ -1702,7 +2205,9 @@ impl Kept<'_> {
                 ),
                 "cleared" => (
                     format!("{query} read the store: a change cleared the copy in cache `{store}`"),
-                    format!("{display}; a committed change to what it reads clears it (area 5)"),
+                    format!(
+                        "{display}; a committed change to what it reads clears it (Entities, stores and migrations)"
+                    ),
                 ),
                 "secret_argument" => (
                     format!("{query} read the store, not cache `{store}`"),
@@ -1712,7 +2217,9 @@ impl Kept<'_> {
                 ),
                 _ => (
                     format!("{query} read the store: cache `{store}` couldn't be asked"),
-                    format!("{display}; a cache that can't answer never fails a request (area 5)"),
+                    format!(
+                        "{display}; a cache that can't answer never fails a request (Entities, stores and migrations)"
+                    ),
                 ),
             };
             return Ok(Answer {
@@ -1771,18 +2278,22 @@ impl Kept<'_> {
         let (headline, note) = if inside {
             (
                 format!("{query} read the store"),
-                "it ran inside an action, which always reads the store, in its transaction (area 6)"
+                "it ran inside an action, which always reads the store, in its transaction (Reads and writes)"
                     .to_string(),
             )
         } else if self.known.caches.contains_key(query) {
             (
                 format!("{query} read the store"),
-                format!("display read on {route}; its answer isn't one a cache keeps (area 5)"),
+                format!(
+                    "display read on {route}; its answer isn't one a cache keeps (Entities, stores and migrations)"
+                ),
             )
         } else {
             (
                 format!("{query} read the store"),
-                format!("display read on {route}; its query declares no `cache:` (area 5)"),
+                format!(
+                    "display read on {route}; its query declares no `cache:` (Entities, stores and migrations)"
+                ),
             )
         };
         let place = read["place"]
@@ -2188,13 +2699,13 @@ impl Kept<'_> {
         let policy = self.policy();
         let (checks, verdict) = policy.checks(entity, Effect::Read, Some(row), &caller);
         let who = match &caller {
-            Caller::Signed { kind, id } => format!("{kind} {}", short(id)),
+            Caller::Signed { kind, id, .. } => format!("{kind} {}", short(id)),
             Caller::Nobody => "a caller who isn't signed in".to_string(),
         };
         let headline = match verdict {
             Verdict::Match => format!("{} {} is visible to {who}", entity.name, short(&row.id)),
             Verdict::NoMatch => format!(
-                "{} {} is hidden from {who} by policy (area 4: hidden looks absent)",
+                "{} {} is hidden from {who} by policy (Failures: concealing records)",
                 entity.name,
                 short(&row.id)
             ),
@@ -2269,6 +2780,29 @@ pub fn why(call: &Call) -> Reply {
             "A record is named by its entity and its id, as `jadpo why <Entity> <id> --as <user>`; everything else by one id or name.".to_string(),
             format!("Run `jadpo why {subject}`"),
         ));
+    }
+    // A request production logged, read from the log text it is in
+    // (chunk E3).
+    if let Some(log) = call.value("--log").map(str::to_string) {
+        if !subject.starts_with("req_") || record.is_some() || query.is_some() || as_user.is_some()
+        {
+            return Reply::failed(arguments(
+                "`--log` goes with a request's id alone".to_string(),
+                "It explains one request production logged, from the log text it is in."
+                    .to_string(),
+                "Run `jadpo why <request id> --log <file>`".to_string(),
+            ));
+        }
+        let text = match logged_text(&cwd, &log) {
+            Ok(text) => text,
+            Err(diagnostic) => return Reply::failed(*diagnostic),
+        };
+        let loaded = jadpo_db::load(&root);
+        let known = Known::of(call, &loaded);
+        return match production(&known, &text, &subject, &log) {
+            Ok(answer) => answer.reply(&subject),
+            Err(diagnostic) => Reply::failed(*diagnostic),
+        };
     }
     // A schedule's name, as its declaration or a generated one
     // (`Member.purge`) names it, before anything an id could be.
@@ -2392,6 +2926,228 @@ fn answer(
     })
 }
 
+// --- production -------------------------------------------------------------
+
+/// The log text `log` names: a file, or `-` for standard input, at most
+/// as much as `jadpo incident` reads.
+fn logged_text(cwd: &Path, log: &str) -> Result<String, Box<Diagnostic>> {
+    use std::io::Read as _;
+    let limit = crate::incident::events::MAX_INPUT as u64;
+    let mut bytes = Vec::new();
+    let read = if log == "-" {
+        std::io::stdin()
+            .take(limit)
+            .read_to_end(&mut bytes)
+            .map(|_| ())
+    } else {
+        std::fs::File::open(cwd.join(log))
+            .and_then(|file| file.take(limit).read_to_end(&mut bytes).map(|_| ()))
+    };
+    read.map_err(|error| {
+        let what = match log {
+            "-" => "Standard input".to_string(),
+            file => format!("`{}`", crate::incident::clean(file)),
+        };
+        Box::new(arguments(
+            format!("{what} can't be read"),
+            format!("Reading it failed: {error}."),
+            "Give the file the production log was saved to, such as `--log export.txt`".to_string(),
+        ))
+    })?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// `jadpo why <request id> --log <file>`: the request's event in the
+/// log text, found as `jadpo incident` finds one, explained from what it
+/// recorded, which keeps no caller and no record (area 17, "`jadpo why`").
+fn production(known: &Known, text: &str, id: &str, log: &str) -> Result<Answer, Box<Diagnostic>> {
+    use crate::incident::events::{self, Kind};
+    let found = events::find(text);
+    let from = match log {
+        "-" => "Standard input".to_string(),
+        file => format!("`{}`", crate::incident::clean(file)),
+    };
+    if found.is_empty() {
+        return Err(Box::new(arguments(
+            format!("{from} holds no event `jadpo why` explains"),
+            "It explains a request from the `failure.rejected` or `operation.failed` event a deployable logged for it.".to_string(),
+            "Save the log lines around the request's event and give that file to `--log`".to_string(),
+        )));
+    }
+    // One event a request: a fault before a failure, as `jadpo incident`
+    // keeps them.
+    let mut requests: BTreeMap<String, &events::Event> = BTreeMap::new();
+    for event in &found {
+        let Some(request) = &event.request else {
+            continue;
+        };
+        let kept = requests.entry(request.clone()).or_insert(event);
+        if kept.kind == Kind::Failure && event.kind == Kind::Fault {
+            *kept = event;
+        }
+    }
+    let matching: Vec<(&String, &&events::Event)> = requests
+        .iter()
+        .filter(|(request, _)| request.starts_with(id))
+        .collect();
+    let event = match matching.as_slice() {
+        [(_, event)] => **event,
+        [] => {
+            let all: Vec<String> = requests.keys().cloned().collect();
+            return Err(Box::new(match nearest(id, &all, 4) {
+                Some(near) => arguments(
+                    format!("{from} holds no event of request `{id}`"),
+                    format!(
+                        "It holds events of {}, and none has this id. The nearest is `{near}`.",
+                        match all.len() {
+                            1 => "1 request".to_string(),
+                            n => format!("{n} requests"),
+                        }
+                    ),
+                    format!(
+                        "Run `jadpo why {near} --log {}`",
+                        crate::incident::clean(log)
+                    ),
+                ),
+                None => arguments(
+                    format!("{from} holds no event of request `{id}`"),
+                    "Its events name no request.".to_string(),
+                    "Save the log lines around the request's event, with its `request_id`"
+                        .to_string(),
+                ),
+            }));
+        }
+        many => {
+            let ids: Vec<&String> = many.iter().map(|(request, _)| *request).collect();
+            return Err(Box::new(arguments(
+                format!("`{id}` starts {} requests' ids in {from}", ids.len()),
+                format!(
+                    "It could be {}.",
+                    crate::run::either(&crate::run::quoted(ids.iter()))
+                ),
+                "Give more of the id".to_string(),
+            )));
+        }
+    };
+    Ok(explain_logged(known, event, log))
+}
+
+/// What production's event of one request says the language decided.
+fn explain_logged(known: &Known, event: &crate::incident::events::Event, log: &str) -> Answer {
+    use crate::incident::events::Kind;
+    let what = event
+        .route
+        .clone()
+        .or_else(|| event.trace.last().cloned())
+        .unwrap_or_else(|| "The request".to_string());
+    let innermost = event
+        .trace
+        .first()
+        .cloned()
+        .or_else(|| event.place().map(|place| place.label.clone()));
+    let site = event
+        .place()
+        .map(|place| format!("{}:{}", place.file, place.line));
+    let inside = innermost
+        .as_deref()
+        .map_or_else(String::new, |label| format!(" in {label}"));
+    let unseen = "the log keeps no caller and no record, so which grant it failed can't be told";
+    let decision = match event.kind {
+        Kind::Fault => Decision {
+            kind: "fault",
+            said: Some(format!(
+                "A fault{inside}: no rule of the language decided it"
+            )),
+            place: match (event.runtime(), &site) {
+                (Some(component), _) => {
+                    Some(("fault".to_string(), format!("runtime: {component}")))
+                }
+                (None, Some(site)) => Some(("fault".to_string(), site.clone())),
+                (None, None) => None,
+            },
+            ..Decision::default()
+        },
+        Kind::Failure if event.concealed => {
+            // The read list of the entity the raising query reads, as the
+            // code is now.
+            let entity = innermost
+                .as_deref()
+                .and_then(|label| label.strip_prefix("query "))
+                .and_then(|query| known.query_entity(query));
+            let place = entity
+                .and_then(|entity| {
+                    known
+                        .policy_places
+                        .get(&(entity.clone(), Effect::Read.word()))
+                })
+                .map(|place| ("policy".to_string(), place.clone()))
+                .or_else(|| site.clone().map(|site| ("raised".to_string(), site)));
+            let mut notes = vec![unseen.to_string()];
+            if let (Some(site), Some(_)) = (&site, &entity) {
+                notes.push(format!("raised at {site}"));
+            }
+            Decision {
+                kind: "concealment",
+                said: Some(format!(
+                    "Policy concealed the {} it looked for (Failures: concealing records)",
+                    entity.map_or_else(|| "record".to_string(), |entity| entity.clone())
+                )),
+                notes,
+                place,
+                ..Decision::default()
+            }
+        }
+        Kind::Failure if event.code == "not_permitted" => {
+            // A listed action's line, as the code is now; else where it
+            // was refused.
+            let place = innermost
+                .as_deref()
+                .and_then(|label| label.strip_prefix("action "))
+                .and_then(|action| {
+                    let line = known.access.root.action(action)?;
+                    known.action_places.get(&line.action)
+                })
+                .map(|place| ("policy".to_string(), place.clone()))
+                .or_else(|| site.clone().map(|site| ("refused".to_string(), site)));
+            Decision {
+                kind: "policy",
+                said: Some(format!("Policy refused it{inside}")),
+                notes: vec![unseen.to_string()],
+                place,
+                ..Decision::default()
+            }
+        }
+        Kind::Failure => Decision {
+            kind: "failure",
+            said: Some(format!(
+                "`{}` was raised by the app's own code, not decided by the language",
+                event.code
+            )),
+            place: site.clone().map(|site| ("raised".to_string(), site)),
+            ..Decision::default()
+        },
+    };
+    let mut decision = decision;
+    if let Some(commit) = &event.commit {
+        decision.notes.push(format!(
+            "logged by the build from {}",
+            crate::incident::follow::short(commit)
+        ));
+    }
+    let answered = match event.kind {
+        Kind::Fault => format!("faulted with {}", event.code),
+        Kind::Failure => format!("answered {}", event.code),
+    };
+    Answer {
+        headline: format!("{what} {answered}, in production"),
+        decisions: vec![decision],
+        hint: Some((
+            format!("jadpo incident {}", crate::incident::clean(log)),
+            "shows its lines then and now".to_string(),
+        )),
+    }
+}
+
 /// Of delivery ids, the one ending most like `digits`.
 fn nearest_suffix(digits: &str, all: &[String]) -> Option<String> {
     let reversed: String = digits.chars().rev().collect();
@@ -2408,21 +3164,12 @@ fn user_caller(kept: &Kept<'_>, user: &str) -> Result<Caller, Box<Diagnostic>> {
         .as_deref()
         .and_then(|name| kept.known.entity(name))
     else {
-        return Ok(Caller::Signed {
-            kind: "user".to_string(),
-            id: user.to_string(),
-        });
+        return Ok(Caller::user_as(user.to_string()));
     };
     match kept.records.find(entity, user) {
         Ok(rows) => match rows.as_slice() {
-            [one] => Ok(Caller::Signed {
-                kind: "user".to_string(),
-                id: one.id.clone(),
-            }),
-            [] if full => Ok(Caller::Signed {
-                kind: "user".to_string(),
-                id: user.to_string(),
-            }),
+            [one] => Ok(Caller::user_as(one.id.clone())),
+            [] if full => Ok(Caller::user_as(user.to_string())),
             [] => Err(Box::new(arguments(
                 format!("No user's id starts `{user}`"),
                 format!("`--as` names a `{}` by its id.", entity.name),
@@ -2438,10 +3185,7 @@ fn user_caller(kept: &Kept<'_>, user: &str) -> Result<Caller, Box<Diagnostic>> {
             ))),
         },
         // The database can't be read: the id as given.
-        Err(_) => Ok(Caller::Signed {
-            kind: "user".to_string(),
-            id: user.to_string(),
-        }),
+        Err(_) => Ok(Caller::user_as(user.to_string())),
     }
 }
 
@@ -2455,8 +3199,16 @@ mod tests {
     const OUTBOX: &str = "0192f0c4-3b5e-7c1a-9d2e-4f6a7c21e5b0";
 
     /// The local database, as these tests have it.
+    #[derive(Default)]
     struct Fake {
         rows: Vec<(&'static str, Found)>,
+        /// Each role held: its membership entity, member, role and where.
+        roles: Vec<(
+            &'static str,
+            &'static str,
+            &'static str,
+            Option<&'static str>,
+        )>,
     }
 
     impl Records for Fake {
@@ -2471,11 +3223,25 @@ mod tests {
 
         fn roles(
             &self,
-            _membership: &Membership,
+            membership: &Membership,
             _entity: &EntityModel,
-            _member: &str,
+            member: &str,
         ) -> Result<Vec<(String, Option<String>)>, String> {
-            Ok(Vec::new())
+            Ok(self
+                .roles
+                .iter()
+                .filter(|(of, who, _, _)| *of == membership.entity && *who == member)
+                .map(|(_, _, role, at)| (role.to_string(), at.map(str::to_string)))
+                .collect())
+        }
+
+        fn holds(
+            &self,
+            _entity: &EntityModel,
+            _id: &str,
+            _condition: &jadpo_sql::Condition,
+        ) -> Result<Option<bool>, String> {
+            Ok(None)
         }
     }
 
@@ -2544,6 +3310,7 @@ mod tests {
         let known = known();
         let fake = Fake {
             rows: vec![("Todo", todo(None))],
+            ..Fake::default()
         };
         let requests = [concealed_request()];
         let kept = Kept {
@@ -2557,7 +3324,7 @@ mod tests {
             plain(&answer),
             "\
 GET /todos/0192… answered 404 todo_not_found
-  Todo 0192… exists, but policy concealed it (area 4: hidden looks absent)
+  Todo 0192… exists, but policy concealed it (Failures: concealing records)
   read: [owner_id]          owner_id is user 0192…a7; caller is user 0192…c3   no match
   policy   domains/planning/entities/todo.jadpo:31
 "
@@ -2567,6 +3334,57 @@ GET /todos/0192… answered 404 todo_not_found
         assert_eq!(data["decisions"][0]["checks"][0]["verdict"], "no match");
     }
 
+    /// A grant's `when:` is tested on the record as the database holds it,
+    /// and another record's grant through a link isn't followed (chunk F6).
+    #[test]
+    fn a_grants_condition_and_another_records_grant_say_what_they_test() {
+        let known = known();
+        let fake = Fake {
+            rows: vec![("Todo", todo(None))],
+            ..Fake::default()
+        };
+        let policy = Policy {
+            known: &known,
+            records: &fake,
+        };
+        let entity = known.entity("Todo").expect("a todo");
+        let row = todo(None);
+        let owner = Caller::user_as(OWNER.to_string());
+        let when = Grant::When {
+            grant: Box::new(Grant::Caller {
+                field: "owner_id".to_string(),
+                kind: jadpo_std::http::PrincipalKind::User,
+            }),
+            condition: jadpo_sql::Condition::IsNone {
+                field: "deleted_at".to_string(),
+                negated: false,
+            },
+            written: "owner_id(when: deleted_at == none)".to_string(),
+            test: "deleted_at == none".to_string(),
+        };
+        let (facts, verdict, _) = policy.grant(entity, &when, Some(&row), &owner);
+        assert_eq!(verdict, Verdict::Unknown);
+        assert!(
+            facts.ends_with("; `deleted_at == none` can't be tested"),
+            "{facts}"
+        );
+        let other = Caller::user_as(OTHER.to_string());
+        let (_, verdict, _) = policy.grant(entity, &when, Some(&row), &other);
+        assert_eq!(verdict, Verdict::NoMatch);
+        let linked = Grant::Through {
+            entity: "Todo".to_string(),
+            effect: Effect::Read,
+            hop: jadpo_check::policy::Hop::Link {
+                entity: "TodoLink".to_string(),
+                this: "todo_id".to_string(),
+                far: "other_id".to_string(),
+            },
+        };
+        let (facts, verdict, _) = policy.grant(entity, &linked, Some(&row), &owner);
+        assert_eq!(verdict, Verdict::Unknown);
+        assert!(facts.contains("doesn't follow links"), "{facts}");
+    }
+
     /// The page's second example: a record its lifecycle hides, when it is
     /// purged, and where `visible:` is written.
     #[test]
@@ -2574,6 +3392,7 @@ GET /todos/0192… answered 404 todo_not_found
         let known = known();
         let fake = Fake {
             rows: vec![("Todo", todo(Some("2026-10-11T08:02:00Z")))],
+            ..Fake::default()
         };
         let kept = Kept {
             known: &known,
@@ -2594,6 +3413,7 @@ Todo 0192…f1 is not visible to normal reads
         // Visible, it is the caller's grants that decide.
         let fake = Fake {
             rows: vec![("Todo", todo(None))],
+            ..Fake::default()
         };
         let kept = Kept {
             known: &known,
@@ -2606,7 +3426,7 @@ Todo 0192…f1 is not visible to normal reads
         assert_eq!(
             plain(&hidden),
             "\
-Todo 0192…f1 is hidden from user 0192…c3 by policy (area 4: hidden looks absent)
+Todo 0192…f1 is hidden from user 0192…c3 by policy (Failures: concealing records)
   read: [owner_id]          owner_id is user 0192…a7; caller is user 0192…c3   no match
   policy   domains/planning/entities/todo.jadpo:31
 "
@@ -2637,7 +3457,7 @@ Todo 0192…f1 is hidden from user 0192…c3 by policy (area 4: hidden looks abs
         });
         let requests = [request];
         let deliveries = [delivery];
-        let fake = Fake { rows: Vec::new() };
+        let fake = Fake::default();
         let kept = Kept {
             known: &known,
             records: &fake,
@@ -2677,7 +3497,7 @@ TodoCompleted from req_9a40 (complete_todo, committed)
                          "keepMs": 60000, "revision": 1792504800000i64, "how": "served", "ageMs": 14200 }],
         });
         let requests = [request];
-        let fake = Fake { rows: Vec::new() };
+        let fake = Fake::default();
         let kept = Kept {
             known: &known,
             records: &fake,
@@ -2690,7 +3510,7 @@ TodoCompleted from req_9a40 (complete_todo, committed)
             plain(&answer),
             "\
 todos_for_owner served from cache `cache` (age 14 s, keep: 60 s)
-  display read on GET /todos; your own write was older than the copy (area 6)
+  display read on GET /todos; your own write was older than the copy (Reads and writes)
   cache    domains/planning/queries/todos_for_owner.jadpo:10
 "
         );
@@ -2713,7 +3533,7 @@ todos_for_owner served from cache `cache` (age 14 s, keep: 60 s)
     fn an_id_nothing_kept_names_the_nearest() {
         let known = known();
         let requests = [concealed_request()];
-        let fake = Fake { rows: Vec::new() };
+        let fake = Fake::default();
         let kept = Kept {
             known: &known,
             records: &fake,
@@ -2743,6 +3563,269 @@ todos_for_owner served from cache `cache` (age 14 s, keep: 60 s)
                 .contains("`Todo`"),
             "{entity:?}"
         );
+    }
+
+    /// A request for the staff note, refused as it started, with how its
+    /// caller signed in as `jadpo dev` keeps it.
+    fn staff_note_request(strength: Option<&str>) -> Value {
+        let mut document = json!({
+            "requestId": "req_5aff0c1d2e3f4a5b",
+            "method": "POST", "path": "/staff/note", "route": "POST /staff/note",
+            "routePlace": "domains/planning/routes/staff.jadpo:8",
+            "status": 403, "code": "not_permitted",
+            "caller": format!("user {OTHER}"),
+            "spans": [{ "kind": "action", "name": "staff_note", "parent": null,
+                        "ended": "failed", "code": "not_permitted", "statements": [] }],
+            "failure": { "name": "NotPermitted", "code": "not_permitted",
+                         "place": null, "concealed": false },
+        });
+        if let Some(strength) = strength {
+            document["signIn"] = json!("external_token");
+            document["strength"] = json!(strength);
+        }
+        document
+    }
+
+    /// A role on a line under root `policy { actions: }` is explained,
+    /// with how its holder signed in against the `requires:` it needs, and
+    /// where that is written (chunk E3).
+    #[test]
+    fn a_role_on_an_action_line_says_how_its_holder_signed_in() {
+        let known = known();
+        let fake = Fake {
+            roles: vec![("StaffMember", OTHER, "admin", None)],
+            ..Fake::default()
+        };
+        let requests = [staff_note_request(Some("primary"))];
+        let kept = Kept {
+            known: &known,
+            records: &fake,
+            requests: &requests,
+            deliveries: &[],
+        };
+        let answer = answer(&kept, "req_5aff", None, None, None).expect("an answer");
+        assert_eq!(
+            plain(&answer),
+            "\
+POST /staff/note answered 403 not_permitted
+  Policy refused the call to `staff_note` as it started
+  planning.staff_note: [StaffRole.admin]   caller holds admin, signed in with an external token; admin counts only signed in through `external_token` with a second factor   no match   domains/planning/entities/staff_member.jadpo:18
+  policy   policy.jadpo:9
+"
+        );
+        // With a second factor it counts.
+        let requests = [staff_note_request(Some("multi_factor"))];
+        let kept = Kept {
+            requests: &requests,
+            ..kept
+        };
+        let counted = super::answer(&kept, "req_5aff", None, None, None).expect("an answer");
+        assert!(
+            plain(&counted).contains(
+                "caller holds admin, signed in with an external token with a second factor   match"
+            ),
+            "{}",
+            plain(&counted)
+        );
+        // A timeline kept before how the caller signed in was kept.
+        let requests = [staff_note_request(None)];
+        let kept = Kept {
+            requests: &requests,
+            ..kept
+        };
+        let unkept = super::answer(&kept, "req_5aff", None, None, None).expect("an answer");
+        assert!(
+            plain(&unkept).contains("and how the caller signed in wasn't kept   can't tell"),
+            "{}",
+            plain(&unkept)
+        );
+        // `--as` signs in as `jadpo call --as` does: by magic link.
+        let policy = Policy {
+            known: &known,
+            records: &fake,
+        };
+        let (facts, verdict, place) = policy.role(
+            "StaffMember",
+            "admin",
+            None,
+            None,
+            &Caller::user_as(OTHER.to_string()),
+        );
+        assert_eq!(
+            facts,
+            "caller holds admin, --as signs in by magic link; admin counts only signed in through `external_token` with a second factor"
+        );
+        assert_eq!(verdict, Verdict::NoMatch);
+        assert_eq!(
+            place.as_deref(),
+            Some("domains/planning/entities/staff_member.jadpo:18")
+        );
+        // A role that needs nothing counts however its holder signed in.
+        let fake = Fake {
+            roles: vec![("StaffMember", OTHER, "support", None)],
+            ..Fake::default()
+        };
+        let policy = Policy {
+            known: &known,
+            records: &fake,
+        };
+        let (facts, verdict, _) = policy.role(
+            "StaffMember",
+            "support",
+            None,
+            None,
+            &Caller::user_as(OTHER.to_string()),
+        );
+        assert_eq!(
+            (facts.as_str(), verdict),
+            ("caller holds support", Verdict::Match)
+        );
+    }
+
+    /// A user field on a line under root `policy { actions: }` decides the
+    /// writes in its action's own body, in place of the entity's list
+    /// (chunk E3).
+    #[test]
+    fn a_field_on_an_action_line_decides_its_own_writes() {
+        let known = known();
+        let fake = Fake {
+            rows: vec![("Todo", todo(None))],
+            ..Fake::default()
+        };
+        let request = json!({
+            "requestId": "req_71d3a0b1c2d3e4f5",
+            "method": "POST", "path": format!("/todos/{TODO}/tidy"),
+            "route": "POST /todos/{todo_id}/tidy",
+            "status": 404, "code": "todo_not_found",
+            "caller": format!("user {OTHER}"), "signIn": "external_token", "strength": "primary",
+            "spans": [
+                { "kind": "action", "name": "tidy_title", "parent": null,
+                  "ended": "failed", "code": "todo_not_found", "statements": [] },
+                { "kind": "write", "name": "Todo.update", "parent": 0,
+                  "ended": "failed", "code": "todo_not_found",
+                  "statements": [{ "sql": "UPDATE \"todo\" SET \"title\" = $2 WHERE \"id\" = $1", "params": [TODO, "t_9c2e"], "rows": 0 }] }
+            ],
+            "failure": { "name": "TodoNotFound", "code": "todo_not_found",
+                         "place": "domains/planning/actions/tidy_title.jadpo:7", "concealed": true }
+        });
+        let requests = [request];
+        let kept = Kept {
+            known: &known,
+            records: &fake,
+            requests: &requests,
+            deliveries: &[],
+        };
+        let answer = answer(&kept, "req_71d3", None, None, None).expect("an answer");
+        assert_eq!(
+            plain(&answer),
+            "\
+POST /todos/0192…/tidy answered 404 todo_not_found
+  Todo 0192… exists, but policy concealed it (Failures: concealing records)
+  planning.tidy_title: [Todo.owner_id, StaffRole.support]   anyone it names lets the caller in   no match
+  Todo.owner_id             owner_id is user 0192…a7; caller is user 0192…c3   no match
+  StaffRole.support         caller holds no StaffRole role   no match
+  its line under actions: replaces Todo's update: list in its own body
+  policy   policy.jadpo:10
+"
+        );
+        let data = answer.data("req_71d3");
+        assert_eq!(data["decisions"][0]["place"]["at"], "policy.jadpo:10");
+        // Support staff are let in by the line.
+        let fake = Fake {
+            rows: vec![("Todo", todo(None))],
+            roles: vec![("StaffMember", OTHER, "support", None)],
+        };
+        let kept = Kept {
+            records: &fake,
+            ..kept
+        };
+        let support = super::answer(&kept, "req_71d3", None, None, None).expect("an answer");
+        assert!(
+            plain(&support).contains("  StaffRole.support         caller holds support   match\n"),
+            "{}",
+            plain(&support)
+        );
+    }
+
+    /// A user field on an action's line lets nobody in as the action
+    /// starts: only a record the action changes could name them.
+    #[test]
+    fn a_field_on_a_line_lets_nobody_in_as_its_action_starts() {
+        let known = known();
+        let fake = Fake::default();
+        let policy = Policy {
+            known: &known,
+            records: &fake,
+        };
+        let line = known.access.root.action("tidy_title").expect("listed");
+        let (checks, verdict) =
+            policy.line_at_start(line, &Caller::user_as(OTHER.to_string()), false);
+        assert_eq!(verdict, Verdict::NoMatch);
+        assert_eq!(
+            checks[1].facts,
+            "a Todo's owner_id, and `tidy_title` changes no Todo itself, so it lets nobody in as it starts"
+        );
+    }
+
+    const LOG: &str = r#"2026-12-01T09:14:02Z stdout F {"event":"failure.rejected","code":"todo_not_found","kind":"not_found","site":"domains/planning/queries/find_todo.jadpo:9","trace":["query find_todo","route GET /todos/{todo_id}"],"request_id":"req_0b1e5f0a9c3d2e1f","internal":{"todo_id":"0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1df1","concealed_by":"policy"},"build":"b_9a1f03c6d2e4","commit":"8d113e6f00c1a2b3c4d5e6f708192a3b4c5d6e7f"}
+2026-12-01T09:14:05Z stdout F {"event":"failure.rejected","code":"not_permitted","kind":"not_permitted","site":"domains/planning/actions/staff_note.jadpo:4","trace":["action staff_note","route POST /staff/note"],"request_id":"req_5aff0c1d2e3f4a5b","internal":{}}
+2026-12-01T09:14:09Z stdout F {"event":"failure.rejected","code":"todo_not_found","kind":"not_found","site":"domains/planning/queries/find_todo.jadpo:9","trace":["query find_todo","route GET /todos/{todo_id}"],"request_id":"req_9e40aa01b2c3d4e5","internal":{"todo_id":"0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1dff"}}
+"#;
+
+    /// A production log event, read from exported log text as `jadpo
+    /// incident` reads one, explains what the log recorded (chunk E3).
+    #[test]
+    fn a_production_log_event_explains_what_the_log_recorded() {
+        let known = known();
+        let concealed = production(&known, LOG, "req_0b1e", "export.txt").expect("an answer");
+        assert_eq!(
+            plain(&concealed),
+            "\
+GET /todos/{todo_id} answered todo_not_found, in production
+  Policy concealed the Todo it looked for (Failures: concealing records)
+  the log keeps no caller and no record, so which grant it failed can't be told
+  raised at domains/planning/queries/find_todo.jadpo:9
+  logged by the build from 8d113e6
+  policy   domains/planning/entities/todo.jadpo:31
+
+next: jadpo incident export.txt  shows its lines then and now
+"
+        );
+        let refused = production(&known, LOG, "req_5aff", "export.txt").expect("an answer");
+        assert!(
+            plain(&refused).starts_with(
+                "POST /staff/note answered not_permitted, in production\n  Policy refused it in action staff_note\n"
+            ),
+            "{}",
+            plain(&refused)
+        );
+        assert!(
+            plain(&refused).contains("  policy   policy.jadpo:9\n"),
+            "{}",
+            plain(&refused)
+        );
+        let missing = production(&known, LOG, "req_9e40", "export.txt").expect("an answer");
+        assert!(
+            plain(&missing).contains(
+                "  `todo_not_found` was raised by the app's own code, not decided by the language\n  raised   domains/planning/queries/find_todo.jadpo:9\n"
+            ),
+            "{}",
+            plain(&missing)
+        );
+        // A request the log doesn't hold names the nearest it does.
+        let absent = production(&known, LOG, "req_0b1f", "export.txt").expect_err("refused");
+        assert_eq!(absent.rule.id, "cli.why_arguments");
+        assert!(
+            absent
+                .next
+                .as_ref()
+                .map_or("", |next| next.text.as_str())
+                .contains("jadpo why req_0b1e5f0a9c3d2e1f --log export.txt"),
+            "{absent:?}"
+        );
+        let empty =
+            production(&known, "nothing here\n", "req_0b1e", "export.txt").expect_err("refused");
+        assert_eq!(empty.rule.id, "cli.why_arguments");
     }
 
     #[test]

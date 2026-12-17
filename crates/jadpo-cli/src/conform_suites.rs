@@ -32,6 +32,37 @@
 //! and handle where the mapping says; an empty batch read as no messages;
 //! a message acknowledged by its handle. `receiving` has no live run: it
 //! would take the app's own messages off its queue.
+//!
+//! `search`'s four (chunk C4): a record kept, its id and its document's
+//! texts sent; a search, what was typed and its filter sent and two ids
+//! read where `hits:` and `id:` say, best first; a search that finds
+//! nothing; and a record taken out by its id. `search` has no live run: it
+//! would write into the app's own index, where its users' searches would
+//! find it.
+//!
+//! `documents`' two (chunk C6b): a document rendered, its HTML found in
+//! the request where `input:` maps it and the PDF read where `pdf:` says;
+//! and an answer of `503` read as unavailable, so the subscriber's
+//! delivery tries again. `--live` renders one document through the
+//! connection the app's `documents:` names, which keeps nothing and sends
+//! no one anything, and skips the second, since a provider can't be made
+//! to fail on request.
+//!
+//! `bot_check`'s four (chunk C5b): a token that passes, sent where
+//! `input:` maps it and the verdict read where `passed:` says; one that
+//! fails; one that passes with a score under the threshold, read as a
+//! fail, skipped for a package that reads no score; and an answer of `503`
+//! read as a provider that can't be reached, which refuses the request.
+//! `bot_check` has no live run: a token comes only from the provider's
+//! widget in a person's browser.
+//!
+//! `publishing`'s three cases (chunk J5b): an event published, its message
+//! found in the request where `input:` maps it; an answer of `503` read as
+//! unavailable, so the delivery is tried again; and each failure the
+//! operation declares, answered as the provider refuses it, read as that
+//! failure. `publishing` has no live run either: it would put a message on
+//! the queue or topic the app's connection names, which whatever consumes
+//! it would act on.
 
 use std::path::Path;
 use std::rc::Rc;
@@ -142,9 +173,7 @@ fn email_live(found: &Found<'_>) -> Reply {
     };
     let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
     let emails = program.runtime_plan().events.map(|events| &events.emails);
-    let through = emails.is_some_and(|emails| {
-        emails.connection.as_deref() == Some(name) && emails.package.is_some()
-    });
+    let through = emails.is_some_and(|emails| emails.package_of(name).is_some());
     if !through {
         return Reply::failed(*refused(
             format!("`email:` doesn't send through `{name}`"),
@@ -185,7 +214,7 @@ fn run_email(
     let Some(package) = program
         .runtime_plan()
         .events
-        .and_then(|events| events.emails.package.clone())
+        .and_then(|events| events.emails.package_of(connection).cloned())
     else {
         return defect("The suite's app sends no email through the package");
     };
@@ -852,6 +881,1233 @@ impl Queued<'_> {
     }
 }
 
+// --- search ------------------------------------------------------------------
+
+/// The ids of the records the search cases keep, find and take out.
+const SEARCH_IDS: [&str; 2] = [
+    "6f1c2a1e-3b0d-4c55-9a8e-0b7f5d2c4a10",
+    "6f1c2a1e-3b0d-4c55-9a8e-0b7f5d2c4a11",
+];
+/// What the search cases keep and look for.
+const SEARCH_TITLE: &str = "Jadpo conformance check";
+const SEARCH_TOPIC: &str = "conformance-topic";
+const SEARCH_PHRASE: &str = "conformance check";
+
+pub(crate) fn search(found: &Found<'_>) -> Reply {
+    const CAPABILITY: &str = jadpo_std::search::CAPABILITY;
+    if !jadpo_check::search_mapping::mappings(found.db, found.project)
+        .of
+        .contains_key(&found.home.folder)
+    {
+        return unread(found.package, CAPABILITY);
+    }
+    if found.call.flag("--live") {
+        return Reply::failed(*refused(
+            "`search` has no live run".to_string(),
+            "A live run through the app's own connection would keep its records in the app's own index, where the app's searches would find them. The suite runs against the package's recordings and a local fake, where nothing leaves this machine.".to_string(),
+            format!(
+                "Run `jadpo package conform {} search` without `--live` (agent)",
+                found.home.name
+            ),
+        ));
+    }
+    let fake = match LocalFake::start() {
+        Ok(fake) => fake,
+        Err(error) => return fake_failed(&error),
+    };
+    let scratch = match scratch_app(found, CAPABILITY) {
+        Ok(scratch) => scratch,
+        Err(reply) => return *reply,
+    };
+    let _ = crate::run::run(
+        &[
+            "migrate".to_string(),
+            "new".to_string(),
+            "initial".to_string(),
+        ],
+        &Environment::empty().with_cwd(&scratch.0),
+    );
+    let env = scratch_env(found, &fake).with_var(
+        "DATABASE_URL",
+        "postgres://conformance@127.0.0.1:9/conformance",
+    );
+    let ready = match crate::dev::prepare(&scratch.0, &env, true) {
+        Ok(ready) => ready,
+        Err((diagnostics, sources)) => return not_run(diagnostics, sources),
+    };
+    let against = Against::Fake(fake);
+    let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
+    let recordings = scratch
+        .0
+        .join(mount(found.home))
+        .join(jadpo_runtime::recorded::FOLDER);
+    let log = Rc::new(crate::package_conform::Log::default());
+    let host = jadpo_host_native::NativeHost::new()
+        .with_drivers(
+            jadpo_host_native::Drivers::build(
+                program.runtime_plan().connections,
+                program.started(),
+                &supplies(&against),
+            )
+            .keeping(|asked| asked == CONNECTION),
+        )
+        .with_call_log(Rc::clone(&log) as Rc<dyn jadpo_runtime::call_log::CallLog>);
+    let runtime = match jadpo_host_native::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return runtime_failed(&error.to_string()),
+    };
+    let run = Run {
+        program: &program,
+        host: &host,
+        runtime: &runtime,
+        log: &log,
+        package: found.package,
+        capability: CAPABILITY,
+        recordings: Some(&recordings),
+        against: &against,
+    };
+    let Some(engine) = program.plan().events().search.engines.first().cloned() else {
+        return defect("The suite's app searches in no engine");
+    };
+    let searched = Searched {
+        run: &run,
+        engine: &engine,
+    };
+    let cases = vec![
+        searched.upsert(),
+        searched.query(),
+        searched.nothing(),
+        searched.remove(),
+    ];
+    report(
+        &Ran {
+            capability: CAPABILITY,
+            package: found.package,
+            name: found.wanted,
+            against: &against,
+            live_words: None,
+        },
+        cases,
+    )
+}
+
+/// The search cases.
+struct Searched<'r> {
+    run: &'r Run<'r>,
+    engine: &'r jadpo_std::search::EnginePlan,
+}
+
+impl Searched<'_> {
+    /// Whether the last request sent carried `text`, in its address or its
+    /// body.
+    fn sent(&self, text: &str) -> bool {
+        let log = self.run.log.0.borrow();
+        let Some(exchange) = log.last() else {
+            return false;
+        };
+        let encoded = jadpo_value::encoding::to_url_component(text);
+        let in_body = exchange
+            .body
+            .as_deref()
+            .and_then(|body| serde_json::from_str::<J>(body).ok())
+            .is_some_and(|body| strings(&body).iter().any(|found| found.contains(text)));
+        in_body || exchange.url.contains(text) || exchange.url.contains(&encoded)
+    }
+
+    /// Answers the next call of `operation` from its recording.
+    fn recorded(&self, operation: &str) -> Result<(), String> {
+        let (answer, _, _) = self.run.recording(operation)?;
+        self.run.answer(Answer::json(answer.to_string()));
+        Ok(())
+    }
+
+    /// The query's recording with a hit for each of `ids` where `hits:`
+    /// and `id:` read them, each made from the recording's first.
+    fn hits_answer(&self, ids: &[&str]) -> Result<Answer, String> {
+        let operation = &self.engine.query.operation;
+        let (mut answer, at, codec) = self.run.recording(operation)?;
+        let Some(list) = self.run.wire(codec, at.as_deref(), &self.engine.hits) else {
+            return Err(format!(
+                "the recording of `{operation}` has no `{}`, where `hits:` reads them",
+                self.engine.hits.join(".")
+            ));
+        };
+        let mut full = self.engine.hits.clone();
+        full.push("0".to_string());
+        full.extend(self.engine.hit_id.iter().cloned());
+        let id_steps = self
+            .run
+            .wire(codec, at.as_deref(), &full)
+            .and_then(|steps| steps.get(list.len() + 1..).map(<[Step]>::to_vec));
+        let first = match conform_fake::get(&answer, &list) {
+            Some(J::Array(items)) => items.first().cloned(),
+            _ => None,
+        };
+        let (Some(first), Some(id_steps)) = (first, id_steps) else {
+            return Err(format!(
+                "the recording of `{operation}` has no hit at `{}` with `{}`",
+                self.engine.hits.join("."),
+                self.engine.hit_id.join(".")
+            ));
+        };
+        let mut items = Vec::new();
+        for id in ids {
+            let mut item = first.clone();
+            if !conform_fake::put(&mut item, &id_steps, &J::from(*id)) {
+                return Err(format!(
+                    "the recording of `{operation}`'s hit has no `{}`",
+                    self.engine.hit_id.join(".")
+                ));
+            }
+            items.push(item);
+        }
+        conform_fake::put(&mut answer, &list, &J::Array(items));
+        Ok(Answer::json(answer.to_string()))
+    }
+
+    fn upsert(&self) -> Case {
+        const NAME: &str = "keep";
+        if let Err(why) = self.recorded(&self.engine.upsert.operation) {
+            return self.run.unrecorded(NAME, why);
+        }
+        let document: std::collections::BTreeMap<String, Option<String>> = self
+            .engine
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(at, (name, _))| {
+                let text = if at == 0 { SEARCH_TITLE } else { SEARCH_TOPIC };
+                (name.clone(), Some(text.to_string()))
+            })
+            .collect();
+        let mut ctx = self.run.ctx();
+        let done = self.run.runtime.block_on(jadpo_runtime::search::upsert(
+            self.run.program,
+            &mut ctx,
+            self.engine,
+            SEARCH_IDS[0],
+            &document,
+        ));
+        if let Some(why) = undone(&done) {
+            return self.run.misread(
+                NAME,
+                "not kept".into(),
+                format!("Keeping a record ended in {why}."),
+                "search",
+            );
+        }
+        if !self.sent(SEARCH_IDS[0]) || !self.sent(SEARCH_TITLE) || !self.sent(SEARCH_TOPIC) {
+            return self.run.misread(
+                NAME,
+                "not all sent".into(),
+                "The request didn't carry the record's id and its document's texts, which `upsert:` maps as `record.id` and `record.document`.".into(),
+                "search",
+            );
+        }
+        Case::passed(NAME, "its id and document sent")
+    }
+
+    fn query(&self) -> Case {
+        const NAME: &str = "search";
+        match self.hits_answer(&SEARCH_IDS) {
+            Ok(answer) => self.run.answer(answer),
+            Err(why) => return self.run.unrecorded(NAME, why),
+        }
+        let mut ctx = self.run.ctx();
+        let filters = vec![(self.filter_field(), SEARCH_TOPIC.to_string())];
+        let found = self.run.runtime.block_on(jadpo_runtime::search::query(
+            self.run.program,
+            &mut ctx,
+            self.engine,
+            SEARCH_PHRASE,
+            &filters,
+            (10, 0),
+        ));
+        let read = match found {
+            Ok(read) => read,
+            Err(done) => {
+                return self.run.misread(
+                    NAME,
+                    "not read".into(),
+                    format!(
+                        "A search ended in {}.",
+                        undone(&done).unwrap_or_else(|| "nothing".to_string())
+                    ),
+                    "search",
+                );
+            }
+        };
+        if !self.sent(SEARCH_PHRASE) || !self.sent(SEARCH_TOPIC) {
+            return self.run.misread(
+                NAME,
+                "not all sent".into(),
+                "The request didn't carry what was typed and the filter's text, which `find:` maps as `search.phrase` and `search.filters`.".into(),
+                "search",
+            );
+        }
+        if read != SEARCH_IDS {
+            return self.run.misread(
+                NAME,
+                format!("{} of 2 read", read.len()),
+                format!(
+                    "The local fake answered two hits, best first, each its id at `{}` in `{}`, and {} came back in that order.",
+                    self.engine.hit_id.join("."),
+                    self.engine.hits.join("."),
+                    read.iter().zip(SEARCH_IDS).filter(|(a, b)| a.as_str() == *b).count()
+                ),
+                "search",
+            );
+        }
+        Case::passed(NAME, "2 ids read, best first")
+    }
+
+    fn nothing(&self) -> Case {
+        const NAME: &str = "no hits";
+        match self.hits_answer(&[]) {
+            Ok(answer) => self.run.answer(answer),
+            Err(why) => return self.run.unrecorded(NAME, why),
+        }
+        let mut ctx = self.run.ctx();
+        let found = self.run.runtime.block_on(jadpo_runtime::search::query(
+            self.run.program,
+            &mut ctx,
+            self.engine,
+            SEARCH_PHRASE,
+            &[],
+            (10, 0),
+        ));
+        match found {
+            Ok(read) if read.is_empty() => Case::passed(NAME, "read as none"),
+            Ok(read) => self.run.misread(
+                NAME,
+                format!("{} read", read.len()),
+                "An answer with no hits was read as having some.".into(),
+                "search",
+            ),
+            Err(done) => self.run.misread(
+                NAME,
+                "not read".into(),
+                format!(
+                    "An answer with no hits ended in {}.",
+                    undone(&done).unwrap_or_else(|| "nothing".to_string())
+                ),
+                "search",
+            ),
+        }
+    }
+
+    fn remove(&self) -> Case {
+        const NAME: &str = "remove";
+        if let Err(why) = self.recorded(&self.engine.remove.operation) {
+            return self.run.unrecorded(NAME, why);
+        }
+        let mut ctx = self.run.ctx();
+        let done = self.run.runtime.block_on(jadpo_runtime::search::remove(
+            self.run.program,
+            &mut ctx,
+            self.engine,
+            SEARCH_IDS[0],
+        ));
+        if let Some(why) = undone(&done) {
+            return self.run.misread(
+                NAME,
+                "not removed".into(),
+                format!("Taking a record out ended in {why}."),
+                "search",
+            );
+        }
+        if !self.sent(SEARCH_IDS[0]) {
+            return self.run.misread(
+                NAME,
+                "no id sent".into(),
+                "The request didn't carry the record's id, which `remove:` maps as `record.id`."
+                    .into(),
+                "search",
+            );
+        }
+        Case::passed(NAME, "by its id")
+    }
+
+    /// The field the search case filters by: the document's last.
+    fn filter_field(&self) -> String {
+        self.engine
+            .fields
+            .last()
+            .map(|(name, _)| name.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// How a call that gave no value ended, as a case says it; `None` for one
+/// that gave a value.
+fn undone(done: &jadpo_runtime::provider::Done) -> Option<String> {
+    match done {
+        jadpo_runtime::provider::Done::Value(_) => None,
+        jadpo_runtime::provider::Done::Failed(failure) => Some(format!("`{}`", failure.code)),
+        jadpo_runtime::provider::Done::Fault(kind) => {
+            Some(format!("a fault, {}", kind.classification()))
+        }
+    }
+}
+
+// --- documents ---------------------------------------------------------------
+
+/// The HTML the documents cases render, and the bytes the local fake
+/// answers as the PDF.
+const DOCUMENT_HTML: &str = "<h1>Jadpo conformance check</h1>";
+const DOCUMENT_PDF: &[u8] = b"%PDF-1.4\n% Jadpo conformance check\n%%EOF\n";
+
+pub(crate) fn documents(found: &Found<'_>) -> Reply {
+    const CAPABILITY: &str = jadpo_std::documents::CAPABILITY;
+    if !jadpo_check::documents_mapping::mappings(found.db, found.project)
+        .of
+        .contains_key(&found.home.folder)
+    {
+        return unread(found.package, CAPABILITY);
+    }
+    if found.call.flag("--live") {
+        return documents_live(found);
+    }
+    let fake = match LocalFake::start() {
+        Ok(fake) => fake,
+        Err(error) => return fake_failed(&error),
+    };
+    let scratch = match scratch_app(found, CAPABILITY) {
+        Ok(scratch) => scratch,
+        Err(reply) => return *reply,
+    };
+    let env = scratch_env(found, &fake);
+    let ready = match crate::dev::prepare(&scratch.0, &env, true) {
+        Ok(ready) => ready,
+        Err((diagnostics, sources)) => return not_run(diagnostics, sources),
+    };
+    let against = Against::Fake(fake);
+    let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
+    let recordings = scratch
+        .0
+        .join(mount(found.home))
+        .join(jadpo_runtime::recorded::FOLDER);
+    run_documents(found, &program, CONNECTION, &against, Some(&recordings))
+}
+
+/// `--live`: one document rendered through the connection the app's
+/// `documents:` names, its PDF read back; nothing is kept or sent anyone.
+fn documents_live(found: &Found<'_>) -> Reply {
+    let ready = match crate::dev::prepare(found.root, &found.call.environment, true) {
+        Ok(ready) => ready,
+        Err((diagnostics, sources)) => return not_run(diagnostics, sources),
+    };
+    let plan = ready.prepared.plan();
+    let connection = plan
+        .package_connections()
+        .find(|(_, _, known)| known.package == found.package)
+        .map(|(_, name, known)| (name, known));
+    let (
+        name,
+        Live {
+            host,
+            key,
+            environment,
+        },
+    ) = match live_reach(&ready, connection, found.package, found.fixed) {
+        Ok(reached) => reached,
+        Err(refusal) => return Reply::failed(*refusal),
+    };
+    let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
+    let through = program
+        .runtime_plan()
+        .documents
+        .is_some_and(|documents| documents.connection == name);
+    if !through {
+        return Reply::failed(*refused(
+            format!("`documents:` doesn't render through `{name}`"),
+            "`--live` renders one document through the connection the app's `documents:` names, so it proves what the app will render, and `documents:` names another connection or none.".to_string(),
+            format!("Name `{name}` in `documents: {{ connection: }}`, then run it again (agent)"),
+        ));
+    }
+    let against = Against::Live {
+        host,
+        key,
+        environment,
+    };
+    run_documents(found, &program, name, &against, None)
+}
+
+fn run_documents(
+    found: &Found<'_>,
+    program: &Program,
+    connection: &str,
+    against: &Against,
+    recordings: Option<&Path>,
+) -> Reply {
+    const CAPABILITY: &str = jadpo_std::documents::CAPABILITY;
+    let Some(plan) = program.runtime_plan().documents.cloned() else {
+        return defect("The suite's app renders no documents through the package");
+    };
+    let log = Rc::new(crate::package_conform::Log::default());
+    let host = jadpo_host_native::NativeHost::new()
+        .with_drivers(
+            jadpo_host_native::Drivers::build(
+                program.runtime_plan().connections,
+                program.started(),
+                &supplies(against),
+            )
+            .keeping(|asked| asked == connection),
+        )
+        .with_call_log(Rc::clone(&log) as Rc<dyn jadpo_runtime::call_log::CallLog>);
+    let runtime = match jadpo_host_native::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return runtime_failed(&error.to_string()),
+    };
+    let run = Run {
+        program,
+        host: &host,
+        runtime: &runtime,
+        log: &log,
+        package: found.package,
+        capability: CAPABILITY,
+        recordings,
+        against,
+    };
+    let rendered = Renders {
+        run: &run,
+        plan: &plan,
+    };
+    let cases = vec![rendered.render(), rendered.unavailable()];
+    report(
+        &Ran {
+            capability: CAPABILITY,
+            package: found.package,
+            name: found.wanted,
+            against,
+            live_words: Some("renders one document through the provider's API"),
+        },
+        cases,
+    )
+}
+
+/// The documents cases.
+struct Renders<'r> {
+    run: &'r Run<'r>,
+    plan: &'r jadpo_std::documents::DocumentsPlan,
+}
+
+impl Renders<'_> {
+    /// Renders the suite's HTML: what it ended in.
+    fn send(&self) -> jadpo_runtime::documents::Rendered {
+        self.run.log.0.borrow_mut().clear();
+        let mut ctx = self.run.ctx();
+        let plan = self.run.program.runtime_plan();
+        self.run.runtime.block_on(jadpo_runtime::documents::pdf(
+            &mut ctx,
+            plan,
+            self.run.program,
+            &Value::text(DOCUMENT_HTML),
+            0,
+        ))
+    }
+
+    /// The render's recording with the suite's PDF where `pdf:` reads it;
+    /// for an answer that is the PDF itself, read whole, the PDF alone,
+    /// as the provider sends it (chunk C6c).
+    fn rendered_answer(&self) -> Result<Answer, String> {
+        let operation = &self.plan.operation;
+        let (mut answer, at, codec) = self.run.recording(operation)?;
+        if self.plan.pdf.is_empty() {
+            return Ok(Answer {
+                status: 200,
+                content_type: "application/pdf",
+                body: String::from_utf8_lossy(DOCUMENT_PDF).into_owned(),
+            });
+        }
+        let Some(steps) = self.run.wire(codec, at.as_deref(), &self.plan.pdf) else {
+            return Err(format!(
+                "the recording of `{operation}` has no `{}`, where `pdf:` reads it",
+                self.plan.pdf.join(".")
+            ));
+        };
+        let encoded = jadpo_value::encoding::to_base64(DOCUMENT_PDF);
+        if !conform_fake::put(&mut answer, &steps, &J::from(encoded)) {
+            return Err(format!(
+                "the recording of `{operation}` has no `{}`, where `pdf:` reads it",
+                self.plan.pdf.join(".")
+            ));
+        }
+        Ok(Answer::json(answer.to_string()))
+    }
+
+    fn render(&self) -> Case {
+        const NAME: &str = "render";
+        if self.run.fake().is_some() {
+            match self.rendered_answer() {
+                Ok(answer) => self.run.answer(answer),
+                Err(why) => return self.run.unrecorded(NAME, why),
+            }
+        }
+        let bytes = match self.send() {
+            jadpo_runtime::documents::Rendered::Pdf(Value::Bytes(bytes)) => bytes,
+            other => {
+                return self.run.misread(
+                    NAME,
+                    "no PDF".into(),
+                    format!("Rendering a document ended in {}.", rendered_words(&other)),
+                    "documents",
+                );
+            }
+        };
+        let shown = self
+            .run
+            .log
+            .0
+            .borrow()
+            .last()
+            .and_then(|exchange| exchange.body.clone());
+        let carried = match (shown, self.run.fake()) {
+            (Some(body), _) => serde_json::from_str::<J>(&body)
+                .ok()
+                .map(|body| strings(&body))
+                .unwrap_or_default()
+                .iter()
+                .any(|text| text.contains(DOCUMENT_HTML)),
+            // A body of parts, which the call log doesn't show: the
+            // local fake's copy of it (chunk C6c).
+            (None, Some(fake)) => {
+                String::from_utf8_lossy(&fake.last_body()).contains(DOCUMENT_HTML)
+            }
+            // A body of parts sent to the provider itself: the PDF it
+            // answered is what shows it was read.
+            (None, None) => true,
+        };
+        if !carried {
+            return self.run.misread(
+                NAME,
+                "no HTML sent".into(),
+                "The request didn't carry the document's HTML, which `input:` maps as `document.html`.".into(),
+                "documents",
+            );
+        }
+        let expected = self.run.fake().is_none() || &*bytes == DOCUMENT_PDF;
+        if !expected || !bytes.starts_with(b"%PDF-") {
+            return self.run.misread(
+                NAME,
+                "not a PDF".into(),
+                format!(
+                    "The bytes read where `pdf:` says, `{}`, aren't the PDF the provider answered.",
+                    std::iter::once("response")
+                        .chain(self.plan.pdf.iter().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join(".")
+                ),
+                "documents",
+            );
+        }
+        Case::passed(NAME, "its HTML sent, the PDF read")
+    }
+
+    fn unavailable(&self) -> Case {
+        const NAME: &str = "unavailable";
+        if self.run.fake().is_none() {
+            return Case::skipped(NAME, "a provider can't be made to fail on request");
+        }
+        self.run.answer(Answer {
+            status: 503,
+            content_type: "application/json",
+            body: "{}".to_string(),
+        });
+        match self.send() {
+            jadpo_runtime::documents::Rendered::Failed(failure)
+                if failure.kind.as_deref() == Some("unavailable") =>
+            {
+                Case::passed(NAME, "a 503 tried again")
+            }
+            other => self.run.misread(
+                NAME,
+                "not unavailable".into(),
+                format!(
+                    "The provider answered 503, and rendering ended in {}, which a delivery doesn't try again.",
+                    rendered_words(&other)
+                ),
+                "documents",
+            ),
+        }
+    }
+}
+
+/// What a render ended in, in a few words.
+fn rendered_words(rendered: &jadpo_runtime::documents::Rendered) -> String {
+    match rendered {
+        jadpo_runtime::documents::Rendered::Pdf(_) => "a PDF".to_string(),
+        jadpo_runtime::documents::Rendered::TimedOut => "`timed_out`".to_string(),
+        jadpo_runtime::documents::Rendered::Failed(failure) => {
+            format!("the failure `{}`", failure.code)
+        }
+        jadpo_runtime::documents::Rendered::Fault(kind) => {
+            format!("a fault, {}", kind.classification())
+        }
+    }
+}
+
+// --- bot_check ---------------------------------------------------------------
+
+/// The token the bot check cases check: characters no form or JSON writer
+/// escapes, so it is found in the request whichever the package sends.
+const BOT_TOKEN: &str = "jadpo-conformance-token";
+
+pub(crate) fn bot_check(found: &Found<'_>) -> Reply {
+    const CAPABILITY: &str = jadpo_std::bot_check::CAPABILITY;
+    if !jadpo_check::bot_check::mappings(found.db, found.project)
+        .of
+        .contains_key(&found.home.folder)
+    {
+        return unread(found.package, CAPABILITY);
+    }
+    if found.call.flag("--live") {
+        return Reply::failed(*refused(
+            "`bot_check` has no live run".to_string(),
+            "A token comes only from the provider's widget, solved in a person's browser, so no run can make one for the provider to check. The suite runs against the package's recordings and a local fake, where nothing leaves this machine.".to_string(),
+            format!(
+                "Run `jadpo package conform {} bot_check` without `--live` (agent)",
+                found.home.name
+            ),
+        ));
+    }
+    let fake = match LocalFake::start() {
+        Ok(fake) => fake,
+        Err(error) => return fake_failed(&error),
+    };
+    let scratch = match scratch_app(found, CAPABILITY) {
+        Ok(scratch) => scratch,
+        Err(reply) => return *reply,
+    };
+    let env = scratch_env(found, &fake);
+    let ready = match crate::dev::prepare(&scratch.0, &env, true) {
+        Ok(ready) => ready,
+        Err((diagnostics, sources)) => return not_run(diagnostics, sources),
+    };
+    let against = Against::Fake(fake);
+    let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
+    let recordings = scratch
+        .0
+        .join(mount(found.home))
+        .join(jadpo_runtime::recorded::FOLDER);
+    let Some(plan) = program
+        .runtime_plan()
+        .routes
+        .and_then(|table| table.bot_check.clone())
+    else {
+        return defect("The suite's app checks no token through the package");
+    };
+    let log = Rc::new(crate::package_conform::Log::default());
+    let host = jadpo_host_native::NativeHost::new()
+        .with_drivers(
+            jadpo_host_native::Drivers::build(
+                program.runtime_plan().connections,
+                program.started(),
+                &supplies(&against),
+            )
+            .keeping(|asked| asked == CONNECTION),
+        )
+        .with_call_log(Rc::clone(&log) as Rc<dyn jadpo_runtime::call_log::CallLog>);
+    let runtime = match jadpo_host_native::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return runtime_failed(&error.to_string()),
+    };
+    let run = Run {
+        program: &program,
+        host: &host,
+        runtime: &runtime,
+        log: &log,
+        package: found.package,
+        capability: CAPABILITY,
+        recordings: Some(&recordings),
+        against: &against,
+    };
+    let checks = Checks {
+        run: &run,
+        plan: &plan,
+    };
+    let cases = vec![
+        checks.pass(),
+        checks.fail(),
+        checks.low_score(),
+        checks.unavailable(),
+    ];
+    report(
+        &Ran {
+            capability: CAPABILITY,
+            package: found.package,
+            name: found.wanted,
+            against: &against,
+            live_words: None,
+        },
+        cases,
+    )
+}
+
+/// The bot check cases.
+struct Checks<'r> {
+    run: &'r Run<'r>,
+    plan: &'r jadpo_std::bot_check::BotCheckPlan,
+}
+
+impl Checks<'_> {
+    /// Checks the suite's token: what the check came to.
+    fn send(&self) -> jadpo_runtime::bot_check::Verdict {
+        self.run.log.0.borrow_mut().clear();
+        let mut ctx = self.run.ctx();
+        self.run.runtime.block_on(jadpo_runtime::bot_check::check(
+            self.run.program,
+            &mut ctx,
+            self.plan,
+            Some(BOT_TOKEN),
+        ))
+    }
+
+    /// The operation's recording with `passed` at the verdict's place
+    /// and, for a package that reads a score, `score` at its place.
+    fn answer(&self, passed: bool, score: Option<f64>) -> Result<Answer, String> {
+        let operation = &self.plan.operation;
+        let (mut answer, at, codec) = self.run.recording(operation)?;
+        let unplaced = |what: &str, path: &[String]| {
+            format!(
+                "the recording of `{operation}` has no `{}`, where `{what}:` reads it",
+                path.join(".")
+            )
+        };
+        let Some(steps) = self.run.wire(codec, at.as_deref(), &self.plan.passed) else {
+            return Err(unplaced("passed", &self.plan.passed));
+        };
+        if !conform_fake::put(&mut answer, &steps, &J::Bool(passed)) {
+            return Err(unplaced("passed", &self.plan.passed));
+        }
+        if let (Some(score), Some(plan)) = (score, &self.plan.score) {
+            let Some(steps) = self.run.wire(codec, at.as_deref(), &plan.at) else {
+                return Err(unplaced("score", &plan.at));
+            };
+            // As the package's type writes it: text where the recording
+            // holds text, a number otherwise.
+            let written = match conform_fake::get(&answer, &steps) {
+                Some(J::String(_)) => J::from(format!("{score:.1}")),
+                _ => serde_json::Number::from_f64(score).map_or(J::Null, J::Number),
+            };
+            if !conform_fake::put_new(&mut answer, &steps, &written) {
+                return Err(unplaced("score", &plan.at));
+            }
+        }
+        Ok(Answer::json(answer.to_string()))
+    }
+
+    /// The case `name`: the provider answering `answer`, the check
+    /// expected to come to `expected`; the failed case when it didn't.
+    fn checked(
+        &self,
+        name: &'static str,
+        answer: Result<Answer, String>,
+        expected: jadpo_runtime::bot_check::Verdict,
+    ) -> Option<Case> {
+        match answer {
+            Ok(answer) => self.run.answer(answer),
+            Err(why) => return Some(self.run.unrecorded(name, why)),
+        }
+        let verdict = self.send();
+        if verdict == expected {
+            return None;
+        }
+        Some(self.run.misread(
+            name,
+            format!("{} instead", verdict_words(verdict)),
+            format!(
+                "The provider answered as one that {}, and the check came to {}.",
+                verdict_words(expected),
+                verdict_words(verdict)
+            ),
+            "bot_check",
+        ))
+    }
+
+    fn pass(&self) -> Case {
+        const NAME: &str = "pass";
+        let answer = self.answer(true, Some(1.0));
+        if let Some(case) = self.checked(NAME, answer, jadpo_runtime::bot_check::Verdict::Passed) {
+            return case;
+        }
+        let sent = self
+            .run
+            .log
+            .0
+            .borrow()
+            .last()
+            .and_then(|exchange| exchange.body.clone())
+            .unwrap_or_default();
+        if !sent.contains(BOT_TOKEN) {
+            return self.run.misread(
+                NAME,
+                "no token sent".into(),
+                "The request didn't carry the widget's token, which `input:` maps as `check.token`.".into(),
+                "bot_check",
+            );
+        }
+        Case::passed(NAME, "its token sent, read as a pass")
+    }
+
+    fn fail(&self) -> Case {
+        const NAME: &str = "fail";
+        let answer = self.answer(false, Some(1.0));
+        match self.checked(NAME, answer, jadpo_runtime::bot_check::Verdict::Failed) {
+            None => Case::passed(NAME, "the verdict read as a fail"),
+            Some(case) => case,
+        }
+    }
+
+    fn low_score(&self) -> Case {
+        const NAME: &str = "low score";
+        if self.plan.score.is_none() {
+            return Case::skipped(NAME, "the package reads no score");
+        }
+        let answer = self.answer(true, Some(0.0));
+        match self.checked(NAME, answer, jadpo_runtime::bot_check::Verdict::Failed) {
+            None => Case::passed(NAME, "under the threshold, a fail"),
+            Some(case) => case,
+        }
+    }
+
+    fn unavailable(&self) -> Case {
+        const NAME: &str = "unavailable";
+        let answer = Ok(Answer {
+            status: 503,
+            content_type: "application/json",
+            body: "{}".to_string(),
+        });
+        match self.checked(NAME, answer, jadpo_runtime::bot_check::Verdict::Unreachable) {
+            None => Case::passed(NAME, "a 503 refuses the request"),
+            Some(case) => case,
+        }
+    }
+}
+
+/// What a check came to, in a few words.
+fn verdict_words(verdict: jadpo_runtime::bot_check::Verdict) -> &'static str {
+    match verdict {
+        jadpo_runtime::bot_check::Verdict::Passed => "passes",
+        jadpo_runtime::bot_check::Verdict::Failed => "fails",
+        jadpo_runtime::bot_check::Verdict::Unreachable => "can't be reached",
+        jadpo_runtime::bot_check::Verdict::Refused => "answers unreadably",
+    }
+}
+
+// --- publishing --------------------------------------------------------------
+
+/// The event the publishing cases publish.
+const EVENT_ID: &str = "6f1c2b9e-4d3a-4c8b-9a7e-2f5d1b0c3e4a";
+const EVENT_TYPE: &str = "conformance.ConformanceChecked";
+const EVENT_DATA: &str = "{\"note\":\"Jadpo conformance check\"}";
+const EVENT_TRACE: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+pub(crate) fn publishing(found: &Found<'_>) -> Reply {
+    const CAPABILITY: &str = "publishing";
+    if !jadpo_check::publish_mapping::mappings(found.db, found.project)
+        .of
+        .contains_key(&found.home.folder)
+    {
+        return unread(found.package, CAPABILITY);
+    }
+    if found.call.flag("--live") {
+        return Reply::failed(*refused(
+            "`publishing` has no live run".to_string(),
+            "Publishing puts a message on the queue or topic the app's connection names, and whatever consumes it would act on a conformance check as on one of the app's events. The suite runs against the package's recordings and a local fake, where nothing leaves this machine.".to_string(),
+            format!(
+                "Run `jadpo package conform {} publishing` without `--live` (agent)",
+                found.home.name
+            ),
+        ));
+    }
+    let fake = match LocalFake::start() {
+        Ok(fake) => fake,
+        Err(error) => return fake_failed(&error),
+    };
+    let scratch = match scratch_app(found, CAPABILITY) {
+        Ok(scratch) => scratch,
+        Err(reply) => return *reply,
+    };
+    // Its events' store needs a first migration, as an app's does.
+    let _ = crate::run::run(
+        &[
+            "migrate".to_string(),
+            "new".to_string(),
+            "initial".to_string(),
+        ],
+        &Environment::empty().with_cwd(&scratch.0),
+    );
+    let env = scratch_env(found, &fake).with_var(
+        "DATABASE_URL",
+        "postgres://conformance@127.0.0.1:9/conformance",
+    );
+    let ready = match crate::dev::prepare(&scratch.0, &env, true) {
+        Ok(ready) => ready,
+        Err((diagnostics, sources)) => return not_run(diagnostics, sources),
+    };
+    let against = Against::Fake(fake);
+    let program = Program::new(std::sync::Arc::clone(&ready.prepared)).with_config(&ready.config);
+    let recordings = scratch
+        .0
+        .join(mount(found.home))
+        .join(jadpo_runtime::recorded::FOLDER);
+    let log = Rc::new(crate::package_conform::Log::default());
+    let host = jadpo_host_native::NativeHost::new()
+        .with_drivers(
+            jadpo_host_native::Drivers::build(
+                program.runtime_plan().connections,
+                program.started(),
+                &supplies(&against),
+            )
+            .keeping(|asked| asked == CONNECTION),
+        )
+        .with_call_log(Rc::clone(&log) as Rc<dyn jadpo_runtime::call_log::CallLog>);
+    let runtime = match jadpo_host_native::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => return runtime_failed(&error.to_string()),
+    };
+    let run = Run {
+        program: &program,
+        host: &host,
+        runtime: &runtime,
+        log: &log,
+        package: found.package,
+        capability: CAPABILITY,
+        recordings: Some(&recordings),
+        against: &against,
+    };
+    let package = program.runtime_plan().events.and_then(|events| {
+        events
+            .subscribers
+            .iter()
+            .find_map(|subscriber| match &subscriber.target {
+                jadpo_std::subscriber::Target::Publish {
+                    connection,
+                    package: Some(package),
+                    ..
+                } if connection == CONNECTION => Some(package.clone()),
+                _ => None,
+            })
+    });
+    let Some(package) = package else {
+        return defect("The suite's app publishes nothing through the package");
+    };
+    let published = Publishes {
+        run: &run,
+        plan: &package,
+    };
+    let cases = vec![
+        published.message(),
+        published.unavailable(),
+        published.refusal(),
+    ];
+    report(
+        &Ran {
+            capability: CAPABILITY,
+            package: found.package,
+            name: found.wanted,
+            against: &against,
+            live_words: None,
+        },
+        cases,
+    )
+}
+
+/// The publishing cases.
+struct Publishes<'r> {
+    run: &'r Run<'r>,
+    plan: &'r jadpo_std::publishing::PackagePublish,
+}
+
+impl Publishes<'_> {
+    fn event() -> jadpo_runtime::publishing::Published {
+        jadpo_runtime::publishing::Published {
+            id: EVENT_ID.to_string(),
+            type_name: EVENT_TYPE.to_string(),
+            body: jadpo_std::publishing::body(EVENT_ID, EVENT_TYPE, EVENT_DATA),
+            traceparent: Some(EVENT_TRACE.to_string()),
+        }
+    }
+
+    /// Publishes the suite's event, the fake answering `answer`: what the
+    /// send ended in, and the request's body as sent.
+    fn send(&self, answer: Option<Answer>) -> (Sent, Option<J>) {
+        if let Some(answer) = answer {
+            self.run.answer(answer);
+        }
+        self.run.log.0.borrow_mut().clear();
+        let mut ctx = self.run.ctx();
+        let outcome = self
+            .run
+            .runtime
+            .block_on(jadpo_runtime::publishing::send_package(
+                self.run.program,
+                &mut ctx,
+                CONNECTION,
+                self.plan,
+                &Publishes::event(),
+            ));
+        let body = self
+            .run
+            .log
+            .0
+            .borrow()
+            .last()
+            .and_then(|exchange| exchange.body.clone())
+            .and_then(|body| serde_json::from_str::<J>(&body).ok());
+        (outcome, body)
+    }
+
+    /// The operation's recording, or an empty answer for one with no
+    /// output.
+    fn sent_answer(&self) -> Result<Answer, String> {
+        let operation = &self.plan.operation;
+        let plan = self.run.program.plan();
+        let output = plan
+            .providers()
+            .operation(plan.connections(), CONNECTION, operation)
+            .and_then(|(_, op)| op.output);
+        if output.is_none() {
+            return Ok(Answer::json(String::new()));
+        }
+        let (answer, _, _) = self.run.recording(operation)?;
+        Ok(Answer::json(answer.to_string()))
+    }
+
+    fn message(&self) -> Case {
+        const NAME: &str = "message";
+        let answer = match self.sent_answer() {
+            Ok(answer) => answer,
+            Err(why) => return self.run.unrecorded(NAME, why),
+        };
+        let (outcome, body) = self.send(Some(answer));
+        if !matches!(outcome, Sent::Value(_)) {
+            return self.run.misread(
+                NAME,
+                "not sent".into(),
+                format!("Publishing an event ended in {}.", ended(&outcome)),
+                "publishing",
+            );
+        }
+        let message = jadpo_std::publishing::queue_message(
+            &jadpo_std::publishing::body(EVENT_ID, EVENT_TYPE, EVENT_DATA),
+            Some(EVENT_TRACE),
+        );
+        let encoded = jadpo_value::encoding::to_base64(message.as_bytes());
+        let texts = body.as_ref().map(strings).unwrap_or_default();
+        if !texts
+            .iter()
+            .any(|text| *text == message || *text == encoded)
+        {
+            return self.run.misread(
+                NAME,
+                "no message sent".into(),
+                "The request didn't carry the event's message, its id, type, payload and trace as JSON, which `input:` maps as `event.message`.".into(),
+                "publishing",
+            );
+        }
+        Case::passed(NAME, "sent, its message in the request")
+    }
+
+    fn unavailable(&self) -> Case {
+        const NAME: &str = "unavailable";
+        let (outcome, _) = self.send(Some(Answer {
+            status: 503,
+            content_type: "application/json",
+            body: "{}".to_string(),
+        }));
+        match jadpo_runtime::outbox::after(&outcome) {
+            jadpo_runtime::outbox::After::Retry { .. } => Case::passed(NAME, "a 503 tried again"),
+            _ => self.run.misread(
+                NAME,
+                "not tried again".into(),
+                format!(
+                    "The provider answered 503, and publishing ended in {}, which a delivery doesn't try again.",
+                    ended(&outcome)
+                ),
+                "publishing",
+            ),
+        }
+    }
+
+    fn refusal(&self) -> Case {
+        const NAME: &str = "refusal";
+        let Some(fake) = self.run.fake() else {
+            return Case::skipped(NAME, "a provider can't be made to refuse on request");
+        };
+        let plan = self.run.program.plan();
+        let Some((connection, op)) =
+            plan.providers()
+                .operation(plan.connections(), CONNECTION, &self.plan.operation)
+        else {
+            return defect_case(NAME);
+        };
+        let failures: Vec<&jadpo_std::types::FailurePlan> = op
+            .failures
+            .iter()
+            .filter_map(|key| {
+                self.run
+                    .program
+                    .runtime_plan()
+                    .failures
+                    .iter()
+                    .find(|failure| failure.key == *key)
+            })
+            .collect();
+        if failures.is_empty() {
+            return Case::skipped(
+                NAME,
+                format!("`{}` declares no failures", self.plan.operation),
+            );
+        }
+        let aws = connection.protocol == jadpo_std::provider::Protocol::AwsJson;
+        for failure in &failures {
+            let code = &failure.code;
+            let status = failure.wire_status.unwrap_or(422);
+            let text = failure.wire_name.clone().unwrap_or_else(|| {
+                if aws {
+                    format!("com.amazonaws.conformance#{}", pascal(code))
+                } else {
+                    code.clone()
+                }
+            });
+            let mut body = J::Object(serde_json::Map::new());
+            if let Some(at) = &connection.error_code {
+                conform_fake::put_new(&mut body, &conform_fake::dotted(at), &J::from(text));
+            }
+            fake.answer(Answer {
+                status,
+                content_type: "application/json",
+                body: body.to_string(),
+            });
+            let (outcome, _) = self.send(None);
+            let read = match &outcome {
+                Sent::Failed(failure) => Some(failure.code.clone()),
+                _ => None,
+            };
+            if read.as_deref() != Some(code.as_str()) {
+                return self.run.misread(
+                    NAME,
+                    format!("{code} not read"),
+                    format!(
+                        "The provider's `{code}` was answered, and publishing ended in {}, not that failure.",
+                        ended(&outcome)
+                    ),
+                    "publishing",
+                );
+            }
+        }
+        Case::passed(
+            NAME,
+            format!(
+                "{}, each read as declared",
+                crate::package::plural(failures.len(), "failure", "failures")
+            ),
+        )
+    }
+}
+
 // --- shared ------------------------------------------------------------------
 
 /// What a suite runs with.
@@ -997,7 +2253,11 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
     let connection = format!(
         "        {CONNECTION}: {{\n            package: {}\n{}{credential}            {}\n{settings}        }}\n",
         found.package,
-        if capability == jadpo_std::email::NAMESPACE {
+        if capability == jadpo_std::email::NAMESPACE
+            || capability == "publishing"
+            || capability == jadpo_std::documents::CAPABILITY
+            || capability == jadpo_std::bot_check::CAPABILITY
+        {
             ""
         } else {
             "            domains: [conformance]\n"
@@ -1005,7 +2265,29 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
         reach_line(found.fixed),
     );
     let mut files = Vec::new();
-    if capability == jadpo_std::email::NAMESPACE {
+    if capability == "publishing" {
+        files.push((
+            "app.jadpo".to_string(),
+            format!(
+                "use conformance/events {{ ConformanceChecked }}\n\napplication {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n            url: config.database_url\n        }}\n{connection}    }}\n    events: {{\n        store: main\n    }}\n    publishing: {{\n        {CONNECTION}: {{\n            events: [ConformanceChecked]\n        }}\n    }}\n}}\n"
+            ),
+        ));
+        files.push((
+            "config.jadpo".to_string(),
+            format!(
+                "config {{\n    database_url: PostgresUrl\n{}{credential_settings}}}\n",
+                reach_setting(found.fixed)
+            ),
+        ));
+        files.push((
+            "domains/conformance/events/conformance_checked.jadpo".to_string(),
+            "/// An event the suite publishes.\npublic type ConformanceChecked = Event {\n    note: Text {\n        max_length: 200\n    }\n}\n".to_string(),
+        ));
+        files.push((
+            "domains/conformance/entities/conformance_note.jadpo".to_string(),
+            "/// What the suite's app keeps, so its events have a store.\nentity ConformanceNote {\n    id: Uuid\n    note: Text {\n        max_length: 200\n    }\n}\n".to_string(),
+        ));
+    } else if capability == jadpo_std::email::NAMESPACE {
         files.push((
             "app.jadpo".to_string(),
             format!(
@@ -1017,6 +2299,131 @@ fn scratch_app(found: &Found<'_>, capability: &str) -> Result<Scratch, Box<Reply
             format!(
                 "config {{\n    conformance_sender: Email {{\n        default: \"{SENDER}\"\n    }}\n{}{credential_settings}}}\n",
                 reach_setting(found.fixed)
+            ),
+        ));
+    } else if capability == jadpo_std::documents::CAPABILITY {
+        files.push((
+            "app.jadpo".to_string(),
+            format!(
+                "application {{\n    connections: {{\n{connection}    }}\n    documents: {{\n        connection: {CONNECTION}\n    }}\n}}\n"
+            ),
+        ));
+        files.push((
+            "config.jadpo".to_string(),
+            format!(
+                "config {{\n{}{credential_settings}}}\n",
+                reach_setting(found.fixed)
+            ),
+        ));
+    } else if capability == jadpo_std::bot_check::CAPABILITY {
+        files.push((
+            "app.jadpo".to_string(),
+            format!(
+                "application {{
+    connections: {{
+{connection}    }}
+    bot_check: {{
+        connection: {CONNECTION}
+    }}
+}}
+"
+            ),
+        ));
+        files.push((
+            "config.jadpo".to_string(),
+            format!(
+                "config {{
+{}{credential_settings}}}
+",
+                reach_setting(found.fixed)
+            ),
+        ));
+        files.push((
+            "policy.jadpo".to_string(),
+            "use conformance
+
+policy {
+    actions: {
+        conformance.take_note: [Access.public]
+    }
+}
+"
+            .to_string(),
+        ));
+        files.push((
+            "domains/conformance/types/conformance_note.jadpo".to_string(),
+            "/// A note a checked request sends.
+type ConformanceNote = Input {
+    note: Text {
+        max_length: 200
+    }
+}
+"
+            .to_string(),
+        ));
+        files.push((
+            "domains/conformance/types/conformance_taken.jadpo".to_string(),
+            "/// A note taken.
+type ConformanceTaken = Output {
+    note: Text {
+        max_length: 200
+    }
+}
+"
+            .to_string(),
+        ));
+        files.push((
+            "domains/conformance/actions/take_note.jadpo".to_string(),
+            "use conformance/types { ConformanceNote, ConformanceTaken }
+
+/// Takes a note.
+action take_note(given: ConformanceNote) -> ConformanceTaken {
+    return ConformanceTaken {
+        note: given.note
+    }
+}
+"
+            .to_string(),
+        ));
+        files.push((
+            "domains/conformance/routes/notes.jadpo".to_string(),
+            "use conformance/actions { take_note }
+use conformance/types { ConformanceNote, ConformanceTaken }
+
+/// Notes, each request's token checked.
+routes Notes {
+    prefix: /notes
+
+    POST / {
+        authentication: RouteAuthentication.none
+        input: ConformanceNote
+        output: ConformanceTaken
+        status: SuccessStatus.created
+        run: take_note(input)
+        bot_check: true
+    }
+}
+"
+            .to_string(),
+        ));
+    } else if capability == jadpo_std::search::CAPABILITY {
+        files.push((
+            "app.jadpo".to_string(),
+            format!(
+                "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n            url: config.database_url\n        }}\n{connection}    }}\n}}\n"
+            ),
+        ));
+        files.push((
+            "config.jadpo".to_string(),
+            format!(
+                "config {{\n    database_url: PostgresUrl\n{}{credential_settings}}}\n",
+                reach_setting(found.fixed)
+            ),
+        ));
+        files.push((
+            "domains/conformance/entities/conformance_note.jadpo".to_string(),
+            format!(
+                "/// What the suite's app keeps its words in the engine.\nentity ConformanceNote {{\n    id: Uuid\n    title: Text {{\n        max_length: 200\n    }}\n    topic: Text {{\n        max_length: 200\n    }}\n\n    policy: {{\n        read: [Access.public]\n    }}\n\n    search: {{\n        fields: [title, topic]\n        language: SearchLanguage.english\n        store: {CONNECTION}\n    }}\n}}\n"
             ),
         ));
     } else {

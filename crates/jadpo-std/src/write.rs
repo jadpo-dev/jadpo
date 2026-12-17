@@ -81,6 +81,11 @@ pub enum WriteSource {
         of: Box<WriteSource>,
         stored: Vec<String>,
     },
+    /// An enum's variant the statement compares with, bound as
+    /// [`WriteSource::Stored`] is; a development timeline shows it as it
+    /// is rather than hashed as text is (area 17, "What the SQL shows";
+    /// chunk E2).
+    StoredVariant(crate::SqlValue),
 }
 
 /// One parameter: `$1` is the first.
@@ -165,9 +170,10 @@ pub struct WritePlan {
     pub erased: Vec<(i32, String)>,
     /// A delete that takes the sign-in state of someone who signs in with
     /// their record (area 8, "Deleting someone who signs in"; chunk
-    /// 10.13b): its statement deletes the record inside a `WITH` and gives
-    /// back a row for each record it deleted, so its rows are read rather
-    /// than counted.
+    /// 10.13b), or the OAuth grants of a record that owns some (area 11;
+    /// chunk K12c): its statement deletes the record inside a `WITH` and
+    /// gives back a row for each record it deleted, so its rows are read
+    /// rather than counted.
     #[serde(default)]
     pub signs_out: bool,
     /// The cached entries it may change, cleared once it commits (area 5,
@@ -205,6 +211,28 @@ pub struct WritePlan {
     /// its statement instead, as [`Guard::rules`] says.
     #[serde(default)]
     pub rules: Vec<KeptRule>,
+    /// For a create that gives its record's `id` (area 5, "Ids the client
+    /// makes"; chunk F2): where the id comes from, held to version 7 and to
+    /// a time at most [`SUPPLIED_ID_AHEAD_MS`] after the operation's clock
+    /// before anything is sent, and refused as a taken one is otherwise.
+    #[serde(default)]
+    pub supplied: Option<SuppliedId>,
+}
+
+/// How far after the operation's clock a supplied id's time may be (area
+/// 5, "Ids the client makes"; chunk F2): a day, so a device whose clock is
+/// set a time zone or a few hours out still creates, while an id from far
+/// ahead, which would sort after every record made until then, is refused.
+pub const SUPPLIED_ID_AHEAD_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// The `id` a create gives (chunk F2), and the refusal its identity's arm
+/// is at.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct SuppliedId {
+    pub source: WriteSource,
+    /// The position in `refusals` of the arm keyed by the identity, which a
+    /// taken id and one refused here both raise.
+    pub refusal: u32,
 }
 
 /// Where a write's row holds one field's value before and after it
@@ -260,8 +288,8 @@ pub enum RuleValue {
 /// be, so a missing record is still its not-found failure.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct VersionCheck {
-    /// `SELECT 1` of the record by `id` whose version isn't the expected
-    /// one, under its lifecycle and policy.
+    /// `SELECT` of the version of the record by `id` whose version isn't
+    /// the expected one, under its lifecycle and policy.
     pub sql: String,
     /// The same without policy.
     pub unpoliced: Option<String>,
@@ -269,6 +297,11 @@ pub struct VersionCheck {
     pub params: Vec<WriteParam>,
     /// The position in `refusals` of the arm mapping the entity's version.
     pub refusal: u32,
+    /// The parameter, from 0, holding the version the write expected,
+    /// which a development timeline shows beside the one found (area 17;
+    /// chunk E2).
+    #[serde(default)]
+    pub expected: Option<u32>,
 }
 
 /// A `File` field a write sets, and what the file it is given must be
@@ -450,6 +483,16 @@ pub enum PurgeKind {
     /// history, blanked where the `since:` each was kept under is older
     /// than its `after:`.
     AuditField(String),
+    /// A field's `retention:` on an event or an email, the field by name
+    /// (area 15, "On a field"; chunk P13): its value, replaced with JSON
+    /// `null`, which a delivery reads as `none`, in each outbox row of the
+    /// event whose `since:` field is older than its `after:`; the row
+    /// stays.
+    EventField(String),
+    /// The same field in the queue messages parked for an operator as that
+    /// event (area 12, "Queues, through `receiving`"), where the body is a
+    /// JSON object whose `since:` reads as a time.
+    ParkedField(String),
 }
 
 /// How many rows one batch of the field key's re-seal rewrites (area 15,
@@ -501,7 +544,7 @@ pub const KEY_PROBE: u32 = 1_000;
 /// runs (area 12).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PurgePlan {
-    /// The entity's name.
+    /// The entity's name, or an event's or an email's identity (chunk P13).
     pub entity: String,
     pub kind: PurgeKind,
     pub store: String,
@@ -511,6 +554,10 @@ pub struct PurgePlan {
     /// no `restricted` reference holds; for [`PurgeKind::Retention`], a
     /// `DELETE` of records whose `since:` is before the cutoff, with the
     /// sign-in state of someone who signs in; for
+    /// [`PurgeKind::EventField`] and [`PurgeKind::ParkedField`], an
+    /// `UPDATE` replacing the field's value with JSON `null` in the outbox
+    /// rows, or the parked messages, of the event whose `since:` is before
+    /// the cutoff; for
     /// [`PurgeKind::FieldRetention`], an `UPDATE` clearing the field where
     /// it holds a value and `since:` is before the cutoff, setting every
     /// `Generated.on_change` field to the run's time, and on an audited
@@ -547,6 +594,15 @@ impl PurgePlan {
             PurgeKind::Audit => format!("the retention of `{}`'s history", self.entity),
             PurgeKind::AuditField(field) => {
                 format!("the retention of `{}.{field}` in its history", self.entity)
+            }
+            PurgeKind::EventField(field) => {
+                format!("the retention of `{}.{field}` in the outbox", self.entity)
+            }
+            PurgeKind::ParkedField(field) => {
+                format!(
+                    "the retention of `{}.{field}` in parked messages",
+                    self.entity
+                )
             }
         }
     }

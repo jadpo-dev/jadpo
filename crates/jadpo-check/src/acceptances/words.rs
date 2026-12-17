@@ -176,6 +176,9 @@ pub fn said(family: &Family, subject: &str, change: &str) -> String {
         "PackageChange.git_source" => format!(
             "`{subject}` is installed from git, where no registry verifies who published it"
         ),
+        "PackageChange.service_image" => {
+            format!("connection `{subject}`'s service runs an image it didn't")
+        }
         "DomainChange.created" => format!("new domain `{subject}`"),
         "DomainChange.renamed" => format!("domain `{subject}` is renamed"),
         "ThresholdChange.raised" => {

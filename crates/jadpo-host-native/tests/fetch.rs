@@ -556,14 +556,22 @@ fn a_streamed_answer_is_read_as_it_comes() {
     assert_eq!((server.accepted(), server.requests()), (1, 2));
 }
 
+/// A port nothing listens on, held for as long as the returned socket is
+/// kept: bound but never told to listen, so a connection to it is refused
+/// and no other process can be given the port meanwhile.
+fn unlistened_port() -> (tokio::net::TcpSocket, u16) {
+    let socket = tokio::net::TcpSocket::new_v4().expect("a socket");
+    socket
+        .bind("127.0.0.1:0".parse().expect("an address"))
+        .expect("a port");
+    let port = socket.local_addr().expect("its address").port();
+    (socket, port)
+}
+
 /// Nothing listening is a call that never left.
 #[test]
 fn a_host_with_nothing_listening_is_not_sent_to() {
-    let port = TcpListener::bind("127.0.0.1:0")
-        .expect("a port")
-        .local_addr()
-        .expect("its address")
-        .port();
+    let (_held, port) = unlistened_port();
     let runtime = Runtime::new().expect("a runtime");
     let refused =
         runtime.block_on(NativeFetch::new().fetch(&get(format!("http://127.0.0.1:{port}/"), 2000)));

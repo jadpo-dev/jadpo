@@ -75,6 +75,7 @@ pub(super) fn does(node: &Node) -> Does<'_> {
         Node::Expr(Expr::Call { callee, .. }) => match callee {
             Callee::Provider { .. }
             | Callee::Files { .. }
+            | Callee::Pdf { .. }
             | Callee::Generate { .. }
             | Callee::Stream { .. }
             | Callee::Embed { .. } => Does::Calls,
@@ -92,7 +93,7 @@ pub(super) fn does(node: &Node) -> Does<'_> {
             {
                 Does::Writes
             }
-            Callee::Session(op) if !op.reads_only() => Does::Writes,
+            Callee::Session(op) | Callee::Webhooks { op, .. } if !op.reads_only() => Does::Writes,
             // Starting a run keeps its row, and a cancel one of its own.
             Callee::Batch(op) if *op != BatchOp::Status => Does::Writes,
             _ => Does::Nothing,
@@ -104,7 +105,7 @@ pub(super) fn does(node: &Node) -> Does<'_> {
 /// The sites a site runs first, in the order it runs them, but an inline
 /// function's body, which a run or a standard operation runs, never the
 /// site itself.
-pub(super) fn children(node: &Node) -> Vec<SiteId> {
+pub(crate) fn children(node: &Node) -> Vec<SiteId> {
     let mut out = Vec::new();
     match node {
         Node::Stmt(stmt) => match stmt {

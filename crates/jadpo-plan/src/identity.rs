@@ -47,9 +47,24 @@ impl Planner<'_> {
             && sessions
         {
             let holder = statements::holder();
-            gated.tokens = self.gated(entity, Effect::Read, 2, &holder, statements::tokens);
-            gated.revoke_token =
-                self.gated(entity, Effect::Update, 1, &holder, statements::revoke_token);
+            // An OAuth client's access token is no API token of the
+            // person's: `sessions.tokens` doesn't list it, nor
+            // `sessions.revoke_token` end it (area 8, "Acting as an OAuth
+            // provider").
+            let oauth = identity.oauth().is_some();
+            let api_token = |held: &str| -> String {
+                if oauth {
+                    statements::no_client(held)
+                } else {
+                    held.to_string()
+                }
+            };
+            gated.tokens = self.gated(entity, Effect::Read, 2, &holder, |held| {
+                statements::tokens(&api_token(held))
+            });
+            gated.revoke_token = self.gated(entity, Effect::Update, 1, &holder, |held| {
+                statements::revoke_token(&api_token(held))
+            });
             gated.browser_sessions = self.gated(
                 entity,
                 Effect::Read,
@@ -165,6 +180,102 @@ impl Planner<'_> {
             }),
             privacy: self.privacy_plan(db, project, identity, user),
             providers: self.providers_plan(identity),
+            grants: self.grants_plan(db, project),
+            oauth: identity
+                .oauth()
+                .map(|oauth| jadpo_std::oauth::OAuthProviderPlan {
+                    issuer: oauth.issuer.clone(),
+                    consent: oauth.consent.clone(),
+                    scopes: oauth
+                        .scopes
+                        .iter()
+                        .map(|(scope, description)| jadpo_std::oauth::OAuthScopePlan {
+                            name: scope.name.clone(),
+                            token: scope.token.clone(),
+                            description: description.clone(),
+                        })
+                        .collect(),
+                    service: self.oauth_service_plan(identity),
+                }),
+        })
+    }
+
+    /// What the `client_credentials` grant reads and writes (area 8,
+    /// "Client credentials"), from the principal's service entity, when a
+    /// client may be tied to one: how its token finds it with its record,
+    /// how the grant checks the record, and registering a client tied to
+    /// a service the caller may update, as issuing it a key is.
+    fn oauth_service_plan(
+        &self,
+        identity: &jadpo_check::identity::Identity,
+    ) -> Option<jadpo_std::oauth::OAuthServicePlan> {
+        let variant = identity.oauth_service()?;
+        let entity = self.model.entity(&variant.entity)?;
+        let subject = entity.fields.iter().find(|f| f.name == variant.subject)?;
+        let mut bind = Lookup;
+        let active = match &variant.active {
+            Some(condition) => Some(jadpo_sql::condition(&mut bind, entity, condition, false)?),
+            None => None,
+        };
+        let mut wheres = vec![statements::held_by_credential()];
+        wheres.extend(self.access(&mut bind, entity, Reach::Read)?);
+        // A new client's service is its sixth parameter.
+        let new_holder = jadpo_sql::placeholder(5);
+        Some(jadpo_std::oauth::OAuthServicePlan {
+            lookup: statements::service_token_lookup(
+                &entity.table,
+                &subject_columns(subject),
+                &statements::active(active.as_deref()),
+                &wheres,
+            ),
+            check: self.user_lookup(variant, None)?,
+            register: self.gated(
+                entity,
+                Effect::Update,
+                6,
+                &new_holder,
+                statements::register_service_client,
+            ),
+        })
+    }
+
+    /// The connections whose credential is an OAuth grant (area 11,
+    /// "OAuth grants"; chunk K12): each with the statements that say
+    /// whether the caller may `update` an owner's record, which connecting
+    /// and disconnecting need (area 11, "Who may connect"), and `read` it,
+    /// which its status needs (chunk K12c). The key's
+    /// setting is numbered once the settings are.
+    fn grants_plan(&self, db: &dyn Db, project: Project) -> Option<jadpo_std::http::GrantsPlan> {
+        let grants = jadpo_check::grants::grants(db, project);
+        if grants.connections.is_empty() {
+            return None;
+        }
+        let holder = statements::grant_owner();
+        Some(jadpo_std::http::GrantsPlan {
+            encryption_key: None,
+            connections: grants
+                .connections
+                .iter()
+                .map(|connection| jadpo_std::http::GrantPlan {
+                    name: connection.name.clone(),
+                    package: connection.package.clone(),
+                    owner: connection.owner.clone(),
+                    store: connection.store.clone(),
+                    client_id: connection.client_id.clone(),
+                    client_secret: connection.client_secret.clone(),
+                    scopes: connection.scopes.clone(),
+                    return_to: connection.return_to.clone(),
+                    authorize: connection.authorize.clone(),
+                    token: connection.token.clone(),
+                    revoke: connection.revoke.clone(),
+                    may_update: self.model.entity(&connection.owner).and_then(|entity| {
+                        self.gated(entity, Effect::Update, 1, &holder, statements::may_update)
+                    }),
+                    may_read: self.model.entity(&connection.owner).and_then(|entity| {
+                        self.gated(entity, Effect::Read, 1, &holder, statements::may_read)
+                    }),
+                })
+                .collect(),
         })
     }
 

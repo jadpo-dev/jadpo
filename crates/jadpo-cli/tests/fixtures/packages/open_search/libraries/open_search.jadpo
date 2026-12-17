@@ -1,0 +1,37 @@
+/// How a search is written in OpenSearch's query language.
+library open_search {
+    /// The query a search sends: its words as `simple_query_string`
+    /// reads them, every word needed, and each filter a `term`.
+    function written_query(asked: SearchAsked) -> SearchBody {
+        return SearchBody {
+            bool_query: BoolQuery {
+                must: SimpleQuery {
+                    simple_query_string: SimpleQueryString {
+                        words: asked.phrase
+                        default_operator: "and"
+                    }
+                }
+                filter: map.values(
+                    map.map_values(
+                        asked.filters,
+                        (field, value) -> TermFilter {
+                            term: map.filter(asked.filters, (named, given) -> named == field)
+                        }
+                    )
+                )
+            }
+        }
+    }
+
+    /// What a query written so asks for: its words and each term.
+    function read_query(written: SearchBody) -> SearchAsked {
+        var mut filters: Map<Text, Text> = []
+        for term in written.bool_query.filter {
+            filters = map.merge(filters, term.term)
+        }
+        return SearchAsked {
+            phrase: written.bool_query.must.simple_query_string.words
+            filters: filters
+        }
+    }
+}

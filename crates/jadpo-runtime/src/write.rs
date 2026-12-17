@@ -52,6 +52,9 @@ pub(crate) fn rules_kept(
     inputs: &[Value],
     site: u32,
 ) -> Result<Option<Written>, Interrupt> {
+    if let Some(refused) = supplied_kept(ctx, plan, inputs, site)? {
+        return Ok(Some(refused));
+    }
     if plan.rules.is_empty() {
         return Ok(None);
     }
@@ -82,6 +85,61 @@ pub(crate) fn rules_kept(
         return Ok(Some(Written::Refused { at, cause }));
     }
     Ok(None)
+}
+
+/// The `id` a create gives, held before anything is sent (area 5, "Ids the
+/// client makes"; chunk F2): a version 7 UUID whose time is at most
+/// [`SUPPLIED_ID_AHEAD_MS`](jadpo_std::write::SUPPLIED_ID_AHEAD_MS) after
+/// the operation's clock. One that isn't is refused with the arm a taken
+/// one raises, its internal cause saying why, so the caller learns nothing
+/// a taken id wouldn't tell it.
+fn supplied_kept(
+    ctx: &mut Ctx<'_>,
+    plan: &WritePlan,
+    inputs: &[Value],
+    site: u32,
+) -> Result<Option<Written>, Interrupt> {
+    let Some(supplied) = &plan.supplied else {
+        return Ok(None);
+    };
+    let now = ctx.now();
+    let id = source_value(ctx, &supplied.source, inputs, site, now)?;
+    let Value::Uuid(text) = &id else {
+        return Err(defect(ctx, "a supplied id that isn't a `Uuid`", site));
+    };
+    let why = match supplied_id_time(text) {
+        None => "it isn't a version 7 UUID".to_string(),
+        Some(time) if time > now.saturating_add(jadpo_std::write::SUPPLIED_ID_AHEAD_MS) => {
+            format!(
+                "its time is {} ms after the clock, more than a day",
+                time.saturating_sub(now)
+            )
+        }
+        Some(_) => return Ok(None),
+    };
+    let mut cause = Failure::new("runtime refused", "IdRefused", "id_refused");
+    cause.kind = Some("conflict".to_string());
+    cause.status = Some(409);
+    cause.internal.push((
+        "rule".to_string(),
+        Value::text(&format!("{}.id", plan.entity)),
+    ));
+    cause.internal.push(("why".to_string(), Value::text(&why)));
+    let cause = ctx.fail(cause, site);
+    Ok(Some(Written::Refused {
+        at: supplied.refusal,
+        cause,
+    }))
+}
+
+/// The time a version 7 UUID holds, its first 48 bits, in milliseconds
+/// since 1970; `None` for another version (chunk F2).
+fn supplied_id_time(text: &str) -> Option<i64> {
+    if jadpo_std::uuid_version(text) != Some(7) {
+        return None;
+    }
+    let hex: String = text.chars().filter(|c| *c != '-').take(12).collect();
+    i64::from_str_radix(&hex, 16).ok()
 }
 
 /// The value a field of the record a write would store takes, for a rule
@@ -237,21 +295,24 @@ pub(crate) async fn write(
     // failure it becomes returns to the savepoint taken before the action
     // it called (`crate::action`), which undoes the refusal with the rest.
     let result = match ctx.transaction(&plan.store).await {
-        Ok(transaction) => match &plan.returns {
-            Some(_) => transaction.query(sql, &params).await,
-            // An erasure's rows say who it erased (chunk P4c).
-            None if !plan.erased.is_empty() => transaction.query(sql, &params).await,
-            // A delete taking someone's sign-in state gives a row for each
-            // record it deleted (chunk 10.13b).
-            None if plan.signs_out => transaction.query(sql, &params).await,
-            // A delete giving back what it removed of the fields a cache
-            // keeps entries apart by (chunk Q15).
-            None if !plan.apart.is_empty() => transaction.query(sql, &params).await,
-            None => transaction
-                .execute(sql, &params)
-                .await
-                .map(|changed| (0..changed).map(|_| Vec::new()).collect()),
-        },
+        Ok(transaction) => {
+            mark_variants(transaction, &plan.params, inputs);
+            match &plan.returns {
+                Some(_) => transaction.query(sql, &params).await,
+                // An erasure's rows say who it erased (chunk P4c).
+                None if !plan.erased.is_empty() => transaction.query(sql, &params).await,
+                // A delete taking someone's sign-in state gives a row for
+                // each record it deleted (chunk 10.13b).
+                None if plan.signs_out => transaction.query(sql, &params).await,
+                // A delete giving back what it removed of the fields a
+                // cache keeps entries apart by (chunk Q15).
+                None if !plan.apart.is_empty() => transaction.query(sql, &params).await,
+                None => transaction
+                    .execute(sql, &params)
+                    .await
+                    .map(|changed| (0..changed).map(|_| Vec::new()).collect()),
+            }
+        }
         Err(error) => return Err(refused(ctx, error, site)),
     };
     let rows = match result {
@@ -306,6 +367,18 @@ pub(crate) async fn write(
             };
             match found {
                 Ok(rows) if !rows.is_empty() => {
+                    // Both versions, for a development timeline (chunk E2).
+                    let number = |value: Option<&SqlValue>| match value {
+                        Some(SqlValue::Int8(n)) => Some(*n),
+                        Some(SqlValue::Int4(n)) => Some(i64::from(*n)),
+                        _ => None,
+                    };
+                    if let (Some(expected), Some(found)) = (
+                        number(version.expected.and_then(|at| params.get(at as usize))),
+                        number(rows.first().and_then(|row| row.first())),
+                    ) {
+                        ctx.timeline_version(expected, found);
+                    }
                     let mut cause =
                         Failure::new("runtime refused", "VersionRefused", "version_refused");
                     cause.kind = Some("conflict".to_string());
@@ -667,6 +740,43 @@ pub fn refused_file(check: &FileCheck, file: &Value) -> Option<(String, String)>
     None
 }
 
+/// Tells a transaction a development timeline watches which of the
+/// statement's parameters about to run hold an enum's variant, which it
+/// shows as it is (area 17, "What the SQL shows"; chunk E2): a variant the
+/// plan wrote or writes by the name it was born with, or an input that is
+/// one.
+fn mark_variants(
+    transaction: &mut dyn crate::Transaction,
+    written: &[WriteParam],
+    inputs: &[Value],
+) {
+    if !transaction.watched() {
+        return;
+    }
+    let field = |input: u32, name: &str| match inputs.get(input as usize) {
+        Some(Value::Record(record)) => record.get(name).cloned(),
+        _ => None,
+    };
+    let at: Vec<u32> = written
+        .iter()
+        .enumerate()
+        .filter(|(_, param)| match &param.source {
+            WriteSource::StoredVariant(_) | WriteSource::Variant { .. } => true,
+            WriteSource::Input(input) => inputs
+                .get(*input as usize)
+                .is_some_and(crate::read::is_variant),
+            WriteSource::Field { input, field: name } => {
+                field(*input, name).is_some_and(|value| crate::read::is_variant(&value))
+            }
+            _ => false,
+        })
+        .map(|(at, _)| at as u32)
+        .collect();
+    if !at.is_empty() {
+        transaction.variants(&at);
+    }
+}
+
 /// The values of a statement's parameters, from the write's inputs.
 fn params_of(
     ctx: &mut Ctx<'_>,
@@ -725,7 +835,7 @@ fn params_of(
         }
         // A literal or an enum value, as the storage codec bound it when
         // the plan was made (chunk 5.5w3b).
-        if let WriteSource::Stored(value) = &param.source {
+        if let WriteSource::Stored(value) | WriteSource::StoredVariant(value) = &param.source {
             params.push(value.clone());
             continue;
         }
@@ -823,7 +933,7 @@ fn source_value(
             return Err(defect(ctx, "a stored variant read as a part", site));
         }
         // Answered above, bound already.
-        WriteSource::Stored(_) => {
+        WriteSource::Stored(_) | WriteSource::StoredVariant(_) => {
             return Err(defect(ctx, "a bound literal read as a part", site));
         }
         // Answered above, as its sealed bytes.
@@ -867,6 +977,25 @@ mod tests {
             file_type,
             None,
         )
+    }
+
+    #[test]
+    fn a_supplied_id_s_time_is_its_first_48_bits() {
+        // 2026-12-12T12:00:00Z.
+        assert_eq!(
+            supplied_id_time("01a26a1f-d200-7c1a-9d2e-4f6a8b0c1d2e"),
+            Some(1_797_076_800_000)
+        );
+        assert_eq!(
+            supplied_id_time("01A26A1F-D200-7C1A-9D2E-4F6A8B0C1D2E"),
+            Some(1_797_076_800_000)
+        );
+        // Another version holds no time Jadpo reads.
+        assert_eq!(
+            supplied_id_time("0192f0c4-3b5e-4c1a-9d2e-4f6a8b0c1d2e"),
+            None
+        );
+        assert_eq!(supplied_id_time("not a uuid"), None);
     }
 
     #[test]

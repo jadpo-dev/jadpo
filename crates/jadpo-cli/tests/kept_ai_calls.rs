@@ -9,7 +9,10 @@
 //! - their erasure deletes it with their sessions, so their export holds
 //!   nothing, as the check after every erasure in a test makes sure;
 //! - a call made for no one, and a call of a prompt not listed, is in no
-//!   one's export.
+//!   one's export;
+//! - a streamed answer is kept whole once its stream ends, and one given up
+//!   before its end, out of time or by a client that went away, is kept
+//!   with what was received, marked partial (chunk K14).
 //!
 //! The tests run through `jadpo test` here, with the `ai` fake, and
 //! compiled with the interpreter's records in the gate's compiled step
@@ -46,10 +49,10 @@ fn write(root: &Path, path: &str, text: &str) {
 
 /// The desk: customers who sign in and ask, its prompts' calls kept.
 pub(crate) fn files() -> Vec<(String, String)> {
-    let files: [(&str, &str); 20] = [
+    let files: [(&str, &str); 23] = [
         (
             "app.jadpo",
-            "use desk/entities { Customer }\n\napplication {\n    connections: {\n        local_model: {\n            driver: Driver.openai_compatible\n            url: config.model_url\n        }\n        erasures: {\n            driver: Driver.disk\n            path: \"/var/lib/desk/erasures\"\n        }\n    }\n    field_encryption_key: config.field_encryption_key\n    privacy: {\n        erasure_log: {\n            store: erasures\n        }\n    }\n    ai: {\n        connection: local_model\n        models: {\n            default: config.drafting_model\n        }\n        limits: {\n            per_day: {\n                tokens: 2000000\n            }\n        }\n        keep_content: {\n            prompts: [answer_question]\n            keep: 30d\n        }\n    }\n}\n\nprincipal {\n    user: {\n        subject: Customer.login\n    }\n}\n",
+            "use desk/entities { Customer }\n\napplication {\n    connections: {\n        local_model: {\n            driver: Driver.openai_compatible\n            url: config.model_url\n        }\n        erasures: {\n            driver: Driver.disk\n            path: \"/var/lib/desk/erasures\"\n        }\n    }\n    field_encryption_key: config.field_encryption_key\n    privacy: {\n        erasure_log: {\n            store: erasures\n        }\n    }\n    ai: {\n        connection: local_model\n        models: {\n            default: config.drafting_model\n        }\n        limits: {\n            per_day: {\n                tokens: 2000000\n            }\n        }\n        keep_content: {\n            prompts: [answer_question, chat_reply]\n            keep: 30d\n        }\n    }\n}\n\nprincipal {\n    user: {\n        subject: Customer.login\n    }\n}\n",
         ),
         (
             "authentication.jadpo",
@@ -61,7 +64,7 @@ pub(crate) fn files() -> Vec<(String, String)> {
         ),
         (
             "policy.jadpo",
-            "use desk\n\npolicy {\n    actions: {\n        desk.answer_customer: [Access.authenticated]\n        desk.title_question: [Access.authenticated]\n    }\n}\n",
+            "use desk\n\npolicy {\n    actions: {\n        desk.answer_customer: [Access.authenticated]\n        desk.title_question: [Access.authenticated]\n        desk.chat_with_customer: [Access.authenticated]\n    }\n}\n",
         ),
         (
             "domains/desk/types/line.jadpo",
@@ -104,6 +107,18 @@ pub(crate) fn files() -> Vec<(String, String)> {
             "# Instructions\n\nSuggest a title of a few words for the question.\n\n# Request\n\n{question}\n",
         ),
         (
+            "domains/desk/prompts/chat_reply.jadpo",
+            "use desk/types { CustomerQuestion }\n\n/// Talks a customer through their question.\ntype ChatReply = Prompt {\n    question: CustomerQuestion\n}\n",
+        ),
+        (
+            "domains/desk/prompts/chat_reply.prompt",
+            "# Instructions\n\nYou talk customers of an online bakery through their questions.\n\n# Request\n\n{question}\n",
+        ),
+        (
+            "domains/desk/actions/chat_with_customer.jadpo",
+            "use desk/failures { AssistantUnavailable }\nuse desk/prompts { ChatReply }\nuse desk/types { Asked }\n\n/// Streams a reply to a customer's question as it is written.\naction chat_with_customer(asked: Asked) fails AssistantUnavailable -> AiStream {\n    return attempt ai.stream(ChatReply { question: asked.question }, timeout: 8s) {\n        refused: AssistantUnavailable\n        timed_out: AssistantUnavailable\n        over_budget: AssistantUnavailable\n        too_long: AssistantUnavailable\n    }\n}\n",
+        ),
+        (
             "domains/desk/actions/answer_customer.jadpo",
             "use desk/failures { AssistantUnavailable }\nuse desk/prompts { AnswerQuestion }\nuse desk/types { Asked, SupportAnswer }\n\n/// Answers a customer's question.\naction answer_customer(asked: Asked) fails AssistantUnavailable -> SupportAnswer {\n    return attempt ai.generate(AnswerQuestion { question: asked.question }, as: SupportAnswer) {\n        refused: AssistantUnavailable\n        malformed: AssistantUnavailable\n        timed_out: AssistantUnavailable\n        over_budget: AssistantUnavailable\n        too_long: AssistantUnavailable\n    }\n}\n",
         ),
@@ -125,7 +140,7 @@ pub(crate) fn files() -> Vec<(String, String)> {
         ),
         (
             "domains/desk/routes/answers.jadpo",
-            "use desk/actions { answer_customer, title_question }\nuse desk/types { Asked, SupportAnswer }\n\n/// Customers' questions.\nroutes Answers {\n    api: main\n    prefix: /answers\n\n    /// A signed-in customer asks one.\n    POST / {\n        input: Asked\n        output: SupportAnswer\n        deadline: 60s\n        run: answer_customer(input)\n    }\n\n    /// A title for one.\n    POST /title {\n        input: Asked\n        output: SupportAnswer\n        deadline: 60s\n        run: title_question(input)\n    }\n}\n",
+            "use desk/actions { answer_customer, chat_with_customer, title_question }\nuse desk/types { Asked, SupportAnswer }\n\n/// Customers' questions.\nroutes Answers {\n    api: main\n    prefix: /answers\n\n    /// A signed-in customer asks one.\n    POST / {\n        input: Asked\n        output: SupportAnswer\n        deadline: 60s\n        run: answer_customer(input)\n    }\n\n    /// A title for one.\n    POST /title {\n        input: Asked\n        output: SupportAnswer\n        deadline: 60s\n        run: title_question(input)\n    }\n\n    /// A reply to one, streamed as it is written.\n    POST /chat {\n        input: Asked\n        output: AiStream\n        deadline: 60s\n        run: chat_with_customer(input)\n    }\n}\n",
         ),
     ];
     let mut out: Vec<(String, String)> = files
@@ -165,6 +180,7 @@ test "a customer's kept call is in their export" {
     assert text.contains(export.json, "{\"role\":\"system\",\"content\":\"You answer questions from customers of an online bakery.\"}")
     assert text.contains(export.json, "Is your rye made beside sesame?")
     assert text.contains(export.json, "Our rye has no sesame.")
+    assert text.contains(export.json, "\"partial\":false")
     assert text.contains(export.json, "{\"entity\":\"AiContent\",\"retention\":[{\"field\":null,\"after\":\"PT720H\",\"since\":\"made_at\"}],\"recipients\":[\"local_model\"]}")
 }
 
@@ -206,6 +222,66 @@ test "a prompt keep_content doesn't list is kept for no one" {
     assert export.records == 1
     assert not text.contains(export.json, "AiContent")
 }
+
+test "a streamed answer is kept whole once it ends" {
+    fakes: {
+        ai.chat_reply: ["Our rye is baked beside sesame."]
+    }
+    var ada: Customer = attempt join("ada")
+    var chat: Response = request {
+        method: HttpMethod.post
+        path: "/answers/chat"
+        input: Asked {
+            question: "Is your rye made beside sesame?"
+        }
+        as: Principal.user(ada)
+    }
+    assert chat.pieces == ["Our rye is ", "baked beside sesame."]
+    assert chat.code == none
+    var export: PersonalDataExport = Customer.export(ada.id)
+    assert export.records == 2
+    assert text.contains(export.json, "\"prompt\":\"chat_reply\"")
+    assert text.contains(export.json, "{\"role\":\"system\",\"content\":\"You talk customers of an online bakery through their questions.\"}")
+    assert text.contains(export.json, "\"answer\":\"Our rye is baked beside sesame.\",\"partial\":false")
+}
+
+test "a stream that runs out of time is kept with what came, marked partial" {
+    fakes: {
+        ai.chat_reply: [partial("Our rye is baked", timed_out)]
+    }
+    var ada: Customer = attempt join("ada")
+    var chat: Response = request {
+        method: HttpMethod.post
+        path: "/answers/chat"
+        input: Asked {
+            question: "Is your rye made beside sesame?"
+        }
+        as: Principal.user(ada)
+    }
+    assert chat.pieces == ["Our rye is ", "baked"]
+    assert chat.code == "unavailable"
+    var export: PersonalDataExport = Customer.export(ada.id)
+    assert text.contains(export.json, "\"answer\":\"Our rye is baked\",\"partial\":true")
+}
+
+test "a stream cut off at its limit has ended, so it isn't partial" {
+    fakes: {
+        ai.chat_reply: [partial("Our rye", over_budget)]
+    }
+    var ada: Customer = attempt join("ada")
+    var chat: Response = request {
+        method: HttpMethod.post
+        path: "/answers/chat"
+        input: Asked {
+            question: "Is your rye made beside sesame?"
+        }
+        as: Principal.user(ada)
+    }
+    assert chat.pieces == ["Our rye"]
+    assert chat.code == "unavailable"
+    var export: PersonalDataExport = Customer.export(ada.id)
+    assert text.contains(export.json, "\"answer\":\"Our rye\",\"partial\":false")
+}
 "#;
 
 fn project(name: &str) -> PathBuf {
@@ -232,7 +308,7 @@ fn kept_calls_pass_their_tests() {
     assert!(
         tested
             .stdout
-            .contains("9 passed, 3 route tests, 6 generated tests"),
+            .contains("14 passed, 6 route tests, 8 generated tests"),
         "{}",
         tested.stdout
     );
@@ -255,6 +331,10 @@ fn the_kept_calls_table_is_migrated_beside_the_customers() {
     assert!(sql.contains("\"messages\" bytea NOT NULL"), "{sql}");
     assert!(sql.contains("\"answer\" bytea"), "{sql}");
     assert!(sql.contains("\"principal_id\" uuid"), "{sql}");
+    assert!(
+        sql.contains("\"partial\" boolean DEFAULT false NOT NULL"),
+        "{sql}"
+    );
     // The personal-data report says what is kept, where and for how long.
     let checked = jadpo(&root, &["check"]);
     assert_eq!(checked.code, 0, "{}{}", checked.stdout, checked.stderr);
