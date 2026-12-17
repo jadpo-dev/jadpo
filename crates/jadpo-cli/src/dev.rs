@@ -2073,17 +2073,23 @@ fn start_config(
             );
         }
     }
-    // A webhook connection's settings that nothing gives: every event it
-    // publishes is logged, so its address is never reached.
+    // A webhook's or a Kafka connection's settings that nothing gives:
+    // every event it publishes is logged, and `jadpo dev` reads no topic,
+    // so its address is never reached.
     for at in prepared
         .plan()
         .connections()
         .iter()
-        .filter_map(|connection| match &connection.driver {
-            jadpo_std::connections::ConnectionDriver::Webhook(target) => Some(target),
-            _ => None,
+        .flat_map(|connection| match &connection.driver {
+            jadpo_std::connections::ConnectionDriver::Webhook(target) => target
+                .url
+                .setting()
+                .into_iter()
+                .chain([target.secret])
+                .collect(),
+            jadpo_std::connections::ConnectionDriver::Kafka(plan) => plan.settings(),
+            _ => Vec::new(),
         })
-        .flat_map(|target| target.url.setting().into_iter().chain([target.secret]))
     {
         let Some(field) = plan.fields.get(at as usize) else {
             continue;

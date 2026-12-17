@@ -754,3 +754,10 @@ clients
 # a field RFC 7591 defines, which a registration response carries as
 # `client_id_issued_at` (area 8, "Clients that register themselves"; chunk V9)
 issued_at
+
+# Kafka's protocol words (area 11, "The Kafka driver"; chunk L2g): a
+# partition's leader and a consumer group's leader, and the heartbeat a
+# group's member sends
+heartbeat
+leader
+leaders

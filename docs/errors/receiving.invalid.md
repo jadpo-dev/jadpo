@@ -7,11 +7,11 @@ A queue in `receiving:` isn't a connection a queue is read through, or doesn't s
 `receiving:` turns each message on a queue into one of the app's events.
 Each entry is named after the connection the queue is read through: one
 to a package that provides `receiving`, such as Amazon SQS, or one with
-`driver: Driver.cloudflare_queues`. A database's connection reads no
-queue. The entry then says where each message's id is, `id_at:`, so a
-message delivered twice is kept once, the events its messages may be,
-`events:`, and, when it lists more than one, where each message's type
-is, `type_at:`. Without any of these Jadpo can't tell which event a
+`driver: Driver.cloudflare_queues` or `driver: Driver.kafka`. A database's
+connection reads no queue. The entry then says where each message's id
+is, `id_at:`, so a message delivered twice is kept once, the events its
+messages may be, `events:`, and, when it lists more than one, where each
+message's type is, `type_at:`. Without any of these Jadpo can't tell which event a
 message is or whether it has seen it before, and it never guesses,
 since a message read wrongly would be dropped or kept twice.
 
@@ -41,8 +41,8 @@ error: `main` isn't a connection a queue is read through
   |
 8 |         main: {
   |         ^^^^ not a queue's connection
-  reason: A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.
-  next: Add `main` to `connections:` with the `package:` its queue is read through, or `driver: Driver.cloudflare_queues`, or name one that is (agent)
+  reason: A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues` or `driver: Driver.kafka`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.
+  next: Add `main` to `connections:` with the `package:` its queue is read through, `driver: Driver.cloudflare_queues` or `driver: Driver.kafka`, or name one that is (agent)
   rule: receiving.invalid
   help: https://jadpo.dev/docs/errors/receiving.invalid
 
@@ -111,7 +111,7 @@ error: `warehouse_queue` lists 2 events but doesn't say where each message's typ
    |
 16 |         warehouse_queue: {
    |         ^^^^^^^^^^^^^^^ no `type_at:`
-  reason: A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.
+  reason: A queue in `receiving:` is a connection to a package that provides `receiving`, or one with `driver: Driver.cloudflare_queues` or `driver: Driver.kafka`; it gives `id_at:`, where each message's id is in its body, `events:`, the events its messages may be, and `type_at:`, where each message's type is, unless it lists one event.
   next: Add `type_at:` with the member holding each message's type, such as `type_at: "type"` (agent)
   rule: receiving.invalid
   help: https://jadpo.dev/docs/errors/receiving.invalid

@@ -363,6 +363,8 @@ pub(crate) fn plan(
                 // publishes to, naming none, is never received (chunk J5).
                 dead_letter_queue: cloudflare.dead_letter_queue.clone().unwrap_or_default(),
             }),
+            // Read on the tick through the consumer group (chunk L2g).
+            SourceModel::Kafka => QueueSource::Kafka,
         };
         out.queues.push(QueuePlan {
             connection: queue.connection.clone(),

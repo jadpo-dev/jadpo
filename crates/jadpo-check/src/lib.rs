@@ -52,6 +52,7 @@ pub mod graph;
 pub mod identity;
 pub mod imports;
 pub mod jadpo_version;
+pub mod kafka;
 mod layout;
 pub mod locales;
 pub mod lookups;
@@ -569,6 +570,12 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(connections::asks_problems(db, project).iter().cloned());
         out.extend(
             receiving::cloudflare_queues(db, project)
+                .problems
+                .iter()
+                .cloned(),
+        );
+        out.extend(
+            kafka::kafka_connections(db, project)
                 .problems
                 .iter()
                 .cloned(),

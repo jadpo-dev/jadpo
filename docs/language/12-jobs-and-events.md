@@ -3817,8 +3817,10 @@ routes Parcels {
   ([The Cloudflare Queues driver](11-integrations.md#the-cloudflare-queues-driver)):
   it names no dead-letter queue, since whatever consumes the queue owns
   that, and a queue the app receives is never published to, since its
-  messages would come back as the app's own events. One with `package:`
-  names a package that provides `publishing`, such as SQS's, each event
+  messages would come back as the app's own events. One with `driver:
+  Driver.kafka` is the topic each event is written to, as one record,
+  natively ([The Kafka driver](11-integrations.md#the-kafka-driver)).
+  One with `package:` names a package that provides `publishing`, such as SQS's, each event
   sent through the operation its `provides/publishing.jadpo` maps
   ([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
   and runs on every target; it needs no `domains:`, since only the
@@ -4123,8 +4125,9 @@ Which kind of connection reads which queue:
 - Anything that needs its own protocol or a platform binding is a
   built-in driver. Cloudflare Queues is a built-in driver on Workers, its
   consumer written into the Wrangler configuration, and a package (its
-  HTTP pull API) from a native server. Kafka is a built-in driver in a
-  later release.
+  HTTP pull API) from a native server. Kafka is a built-in driver on a
+  native server, read through a consumer group
+  ([The Kafka driver](11-integrations.md#the-kafka-driver)).
 
 The Cloudflare Queues driver
 ([A Workers deployable](14-tooling.md#a-workers-deployable)) is a
@@ -4615,7 +4618,7 @@ These limits may change once they have been measured on real runs.
 | Feature | Status |
 |---|---|
 | Everything else on this page | Built. |
-| Publishing chosen public events outward | Built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried; through `Driver.cloudflare_queues` to a queue from a Worker; and through a package that provides `publishing`, such as SQS's, on every target ([Publishing events outward](#publishing-events-outward)). |
+| Publishing chosen public events outward | Built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried; through `Driver.cloudflare_queues` to a queue from a Worker; through `Driver.kafka` to a topic, natively ([The Kafka driver](11-integrations.md#the-kafka-driver)); and through a package that provides `publishing`, such as SQS's, on every target ([Publishing events outward](#publishing-events-outward)). |
 | `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Items that make outside calls](#items-that-make-outside-calls)). |
 | Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
 | Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |

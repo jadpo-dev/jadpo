@@ -80,6 +80,7 @@ mod incremental;
 mod isolation;
 mod jadpo_version;
 mod json_columns;
+mod kafka;
 mod kept_conditions;
 mod lists;
 mod locales;

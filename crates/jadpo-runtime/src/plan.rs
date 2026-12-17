@@ -500,10 +500,11 @@ impl<'a> Plan<'a> {
     }
 
     /// The program's connections that publish events outward (area 12,
-    /// "Where events travel"): every `Driver.webhook` connection, every
-    /// queue on Cloudflare Queues the app publishes to (chunk J5) and every
-    /// package connection that publishes (chunk J5b), by name,
-    /// which a test's host and `jadpo dev` catch in place of sending.
+    /// "Where events travel"): every `Driver.webhook` and `Driver.kafka`
+    /// connection, every queue on Cloudflare Queues the app publishes to
+    /// (chunk J5) and every package connection that publishes (chunk J5b),
+    /// by name, which a test's host and `jadpo dev` catch in place of
+    /// sending.
     pub fn publishing_connections(self) -> Vec<&'a str> {
         let mut out: Vec<&'a str> = jadpo_std::connections::publishers(self.connections).collect();
         // And each connection to a package that provides `publishing`

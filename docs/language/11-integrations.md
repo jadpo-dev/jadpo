@@ -283,7 +283,7 @@ config {
 | **Package** | Jadpo source shared between apps, laid out as `shared/` is. A *library package* holds types, failures and pure functions (`Postcodes.uk.parse`); a *provider package* describes one outside API: its operations, types, failures, webhook events and how it is reached ([Kinds of package](#kinds-of-package), [The package format](#the-package-format)) | `packages/<name>/<version>/` when installed; the app's own in `shared/providers/` | Compiled into the app and run in its process. A package is never a process, a container or native code of its own |
 | **Provider** | The outside API a provider package describes: Stripe, a courier, another Jadpo app. The package's `provider.jadpo` says how it is reached | Nowhere in the app: it is the other end of the call | Wherever its owner runs it: on the internet (`hosts:`), or at an address a setting gives (`host:` on the connection) |
 | **Connection** | One named entry in `connections:` in `app.jadpo`: a built-in driver (`driver: Driver.x`) or a provider package (`package: X.vN`), with its settings, its credential and the domains whose actions may call it. One connection is one resource: a database, a store of files, one account at a provider ([Connecting in `app.jadpo`](#connecting-in-appjadpo)) | `app.jadpo`, its values read from `config.jadpo` settings | Opened by the runtime, inside the app |
-| **Driver** | Native code in Jadpo's runtime that speaks one protocol: PostgreSQL, SMTP, the disk, Cloudflare Queues, OpenAI-compatible model servers, OpenID Connect, GitHub's sign-in, S3, Redis. Drivers arrive only with a Jadpo release, never in a package ([No presets, no dependencies](#no-presets-no-dependencies)) | `driver:` on a connection | Inside the app, talking to a server the operator runs |
+| **Driver** | Native code in Jadpo's runtime that speaks one protocol: PostgreSQL, SMTP, the disk, Cloudflare Queues, Kafka, OpenAI-compatible model servers, OpenID Connect, GitHub's sign-in, S3, Redis. Drivers arrive only with a Jadpo release, never in a package ([No presets, no dependencies](#no-presets-no-dependencies)) | `driver:` on a connection | Inside the app, talking to a server the operator runs |
 | **Capability** | A job Jadpo itself does, with one API in app code whatever fills it: `database`, `email`, `files`, `ai` and the rest. One connection fills it: a driver, or a provider package whose `provides/<capability>.jadpo` maps the job onto its operations ([Capabilities](#capabilities)) | Chosen in `app.jadpo`: `email: { connection: mail }`, `store: sheets` on a `File` field | Wherever the connection that fills it runs |
 | **Built-in service** | A backend feature Jadpo provides, so the app installs nothing: feature flags, rate limits, files, email, audit, search ([Built-in services](16-built-in-services.md)). Email, files and search do their outside work through a capability; flags, rate limits and audit keep their state in the app's own stores | Where [Built-in services](16-built-in-services.md) says: `flags.jadpo`, `rate_limit:`, `type X = EmailMessage`, `File` fields | Inside the app's runtime. It is a feature, not a process or a container |
 
@@ -6279,7 +6279,10 @@ a platform binding is a built-in driver. So:
   over its HTTP pull API. The driver is a
   connection with `driver: Driver.cloudflare_queues`, `queue:` and
   `dead_letter_queue:` ([The Cloudflare Queues driver](#the-cloudflare-queues-driver)).
-- Kafka becomes a built-in driver in a later release.
+- Kafka is a built-in driver, since it speaks its own protocol: a
+  connection with `driver: Driver.kafka`, `brokers:`, `topic:` and
+  `group:`, read through a consumer group on a native server and
+  published to as well ([The Kafka driver](#the-kafka-driver)).
 
 ### Senders with no package
 
@@ -7599,8 +7602,8 @@ support can't arise.
 | `cache` | `caches:` ([Caches](05-data.md#caches)) | Redis (Upstash, Valkey and ElastiCache through it, on Workers too); in memory, a warning in production and an error on Workers | No |
 | `files` | `File` fields, `store.read` and `store.put` ([Files](16-built-in-services.md#files)) | Disk, native only, one server; S3 (R2, B2, MinIO and the rest through its settings) | Only one that does the whole job |
 | `email` | `type X = EmailMessage`, emitted, and Jadpo's own emails ([Email](16-built-in-services.md#email)) | SMTP; the local inbox | Yes |
-| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Cloudflare Queues on Workers; the local log in development and tests | Yes (SQS, Pub/Sub, Cloudflare Queues' HTTP API) |
-| `receiving` | Queue messages arriving as events | Cloudflare Queues on Workers; Kafka later | Yes (SQS, Pub/Sub pull) |
+| `publishing` | Chosen public events sent outward after commit; outgoing webhooks | `Driver.webhook`, one address; Kafka, natively; Cloudflare Queues on Workers; the local log in development and tests | Yes (SQS, Pub/Sub, Cloudflare Queues' HTTP API) |
+| `receiving` | Queue messages arriving as events | Cloudflare Queues on Workers; Kafka, natively | Yes (SQS, Pub/Sub pull) |
 | `schedules` | `schedule` ([Schedules](12-jobs-and-events.md#schedules)) | Timer; Cloudflare cron; external tick | No |
 | `search` | `search:` on an entity ([Search](16-built-in-services.md#search)) | PostgreSQL full-text search, the default | Yes (hosted engines) |
 | `bot_check` | `bot_check: true` on a route or generated feature ([Bot protection](16-built-in-services.md#bot-protection)) | A local driver passing every check in development and tests | Yes (Turnstile, hCaptcha, reCAPTCHA) |
@@ -7612,7 +7615,7 @@ This table is the whole design. Built so far: `database` on PostgreSQL, `cache`
 on Redis and in memory, `email`, `receiving`, `schedules`, `ai`, `files` on the
 disk and S3, `search`, `documents` through a hosted API's package,
 `bot_check` through a package, and `publishing` through `Driver.webhook`,
-Cloudflare Queues and a package.
+Kafka, Cloudflare Queues and a package.
 The others aren't built yet ([What is built](#what-is-built)).
 
 Some things are not capabilities:
@@ -10225,13 +10228,255 @@ connections: {
   native server reads a Cloudflare queue through a package over its HTTP
   pull API instead.
 
+## The Kafka driver
+<!-- topic: the-kafka-driver -->
+
+Use the Kafka driver to receive a Kafka topic as events, or to publish
+your app's events to one. Kafka speaks its own protocol, so it is a
+built-in driver rather than a package, and it runs on a native server.
+Here the shop reads the warehouse's topic and publishes its own parcels
+to another:
+
+`app.jadpo`:
+
+```jadpo check project=kafka-topics file=app.jadpo
+use shipping/events { ParcelShipped }
+use stock/events { OrderShipped }
+
+application {
+    connections: {
+        main: {
+            driver: Driver.postgres
+            url: config.main_url
+        }
+        warehouse_events: {
+            driver: Driver.kafka
+            brokers: config.kafka_brokers
+            topic: "warehouse-events"
+            group: "shop"
+            credential: {
+                mechanism: SaslMechanism.scram_sha_512
+                username: config.kafka_username
+                password: config.kafka_password
+            }
+        }
+        parcels: {
+            driver: Driver.kafka
+            brokers: config.kafka_brokers
+            topic: "parcels"
+            credential: {
+                mechanism: SaslMechanism.scram_sha_512
+                username: config.kafka_username
+                password: config.kafka_password
+            }
+        }
+    }
+    events: {
+        store: main
+    }
+    receiving: {
+        warehouse_events: {
+            id_at: "message_id"
+            events: [OrderShipped]
+        }
+    }
+    publishing: {
+        parcels: {
+            events: [ParcelShipped]
+        }
+    }
+}
+```
+
+`config.jadpo`:
+
+```jadpo check project=kafka-topics file=config.jadpo
+config {
+    /// The cluster's brokers, `host:port` separated by commas.
+    kafka_brokers: Text
+    kafka_password: Text {
+        secret: true
+    }
+    kafka_username: Text
+    main_url: PostgresUrl
+}
+```
+
+```jadpo check project=kafka-topics file=domains/stock/events/order_shipped.jadpo hidden
+/// An order left the warehouse.
+type OrderShipped = Event {
+    wire_name: "order.shipped"
+    order: Text {
+        max_length: 12
+    }
+}
+```
+
+```jadpo check project=kafka-topics file=domains/shipping/events/parcel_shipped.jadpo hidden
+/// A parcel left the depot.
+public type ParcelShipped = Event {
+    wire_name: "parcel.shipped"
+    tracking_code: Text {
+        max_length: 20
+    }
+}
+```
+
+```jadpo check project=kafka-topics file=domains/shipping/entities/shipment.jadpo hidden migrate=initial
+/// A parcel that has left the depot.
+entity Shipment {
+    id: Uuid
+    tracking_code: Text {
+        max_length: 20
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+- **The connection.** `brokers:` lists the brokers the driver starts
+  from, `host:port` separated by commas, the port 9092 when one gives
+  none; it then reaches each partition's leader where the cluster says it
+  is. `topic:` is the one topic the connection reads and publishes to,
+  and `group:` the consumer group your app's servers read it as, which
+  `receiving:` needs. Each is text or a `Text` setting; a topic or group
+  is named as Kafka names a topic, 1 to 249 letters, digits, `.`, `_`
+  and `-`. Problems are `connection.key_missing`,
+  `connection.key_invalid` and `connection.value_invalid`, and the
+  network report lists the brokers.
+- **Signing in.** `credential:` signs in with SASL: `mechanism:`,
+  `SaslMechanism.plain`, `scram_sha_256` or `scram_sha_512`;
+  `username:`, text or a setting; and `password:`, a `secret: true`
+  setting. SCRAM never sends the password, and checks that the broker
+  holds it too. PLAIN sends it as it is, so it is refused toward a broker
+  that is neither this machine nor reached over TLS. No password is ever
+  logged or written into an error.
+- **TLS.** A Kafka connection is secured as a database connection is
+  ([PostgreSQL over TLS](05-data.md#postgresql-over-tls)): TLS checked
+  against Mozilla's roots for the broker's name, but to this machine;
+  `authority:`, a `Certificate` setting, for a cluster whose certificates
+  a private authority signs, such as Aiven's; and `tls: false` for
+  brokers on a private network that offer none, which the network report
+  lists. A client certificate isn't taken: sign in with SASL.
+- **Receiving.** Each server of your app is one member of the group,
+  which hands each of the topic's partitions to one member with Kafka's
+  own `range` assignor. A member starts each partition at the group's
+  committed offset, or at the earliest offset Kafka keeps for a
+  partition the group has never read. The tick reads ten messages at a
+  time, as for any queue, and each poll heartbeats; an app that receives
+  a topic ticks at least every 10 seconds, well inside the group's
+  45-second session, and a member whose session lapses, its server
+  stopped, has its partitions handed to the others. Each message is kept
+  as a fetched one is ([How queues are received](#how-queues-are-received)),
+  in its partition's order; its body is the record's value as UTF-8, and
+  its key and headers aren't read.
+- **Committed once kept.** The partition's offset is committed past each
+  message once its event and id commit, as a repeat or once parked: the
+  topic's equivalent of acknowledging it. A message the store can't take
+  now stops its partition there; the offset stays before it, and the next
+  tick reads it again with every message after it, while other
+  partitions carry on. Messages are delivered at least once, and a
+  repeat is dropped by its id. A rebalance between reading and committing
+  hands the partition to another member, which reads the uncommitted
+  messages again and drops them as repeats.
+- **No dead-letter topic.** Kafka keeps a topic for its retention
+  whether or not it is read, so nothing is retried on a timer: a message
+  that can't be read as its event is parked whole in
+  `jadpo_parked_messages`, as for every queue, and one the store can't
+  take waits on the topic until it can. A position Kafka no longer keeps,
+  its retention past it, starts again at the earliest offset it does.
+- **What it reads.** Only what transactions committed: the records of an
+  aborted transaction and the transaction markers are skipped. A batch in
+  any codec Kafka names, gzip, Snappy, LZ4 or Zstandard, is read, so a
+  producer's compression never stalls a partition.
+- **Publishing.** Each event a delivery hands the connection is one
+  record: keyed by the event's id, in the partition Kafka's own
+  partitioner gives that key; its value the event's body as a webhook
+  posts it, `{"id": "…", "type": "parcel.shipped", "data": {…}}`
+  ([Publishing events outward](12-jobs-and-events.md#publishing-events-outward));
+  and its headers `content-type` and the delivering work's
+  `traceparent`. It is written uncompressed to the partition's leader and
+  done once every replica in sync holds it. It is retried as a webhook's
+  delivery is, under the same id: a broker that can't take it now, a
+  topic or leader it can't find, or no answer, is tried again; a
+  credential, certificate or rights refused fail it as `misconfigured`;
+  any other refusal, such as a record too large, fails it as `refused`.
+- **Natively only.** A Worker's isolate lives for one invocation, and a
+  consumer stays a member of its group between reads, so a deployable
+  built for Workers that reaches a Kafka connection is refused
+  (`deployable.target_unsupported`; [Targets](#targets)): receive the
+  topic in a native deployable, or bring it to a Cloudflare queue.
+- **In development and tests.** `jadpo dev` reads no topic and logs each
+  event it would publish, and a test's host catches each one, as for any
+  publishing connection; neither needs the connection's settings. The
+  driver's own tests run against an in-process Kafka double, and against
+  a real broker when `JADPO_TEST_KAFKA_URL` names one.
+
+A connection that `receiving:` reads gives `group:`
+(`connection.key_missing`):
+
+```jadpo check project=e-kafka-group file=config.jadpo hidden
+config {
+    kafka_brokers: Text
+}
+```
+
+```jadpo check project=e-kafka-group file=domains/stock/events/order_shipped.jadpo hidden
+/// An order left the warehouse.
+type OrderShipped = Event {
+    wire_name: "order.shipped"
+    order: Text {
+        max_length: 12
+    }
+}
+```
+
+```jadpo check project=e-kafka-group file=app.jadpo expect=connection.key_missing
+use stock/events { OrderShipped }
+
+application {
+    connections: {
+        warehouse_events: {
+            driver: Driver.kafka
+            brokers: config.kafka_brokers
+            topic: "warehouse-events"
+        }
+    }
+    receiving: {
+        warehouse_events: {
+            id_at: "message_id"
+            events: [OrderShipped]
+        }
+    }
+}
+```
+
+```text output
+error: `warehouse_events` doesn't say which consumer group reads its topic
+ --> app.jadpo:12:9
+   |
+12 |         warehouse_events: {
+   |         ^^^^^^^^^^^^^^^^ no `group:`
+  reason: Kafka hands each of a topic's partitions to one member of a consumer group and keeps the group's offsets, so the app's servers share the topic's messages and pick up where they left off: a connection `receiving:` reads gives `group:`, the group's name.
+  next: Add `group:` to `warehouse_events` in `connections:`, such as `group: "shop"` (agent)
+  rule: connection.key_missing
+  help: https://jadpo.dev/docs/errors/connection.key_missing
+
+check failed: 1 error, 3 files
+```
+
 ## How queues are received
 <!-- topic: how-queues-are-received -->
 
 This is the detail behind [Queues](#queues): when a message is
 acknowledged, what is parked, how messages are read and fetched, and how
-a package provides `receiving`, and `publishing`, the outward twin. The Cloudflare Queues driver is under
-[The Cloudflare Queues driver](#the-cloudflare-queues-driver).
+a package provides `receiving`, and `publishing`, the outward twin. The
+Cloudflare Queues driver is under
+[The Cloudflare Queues driver](#the-cloudflare-queues-driver), and the
+Kafka driver under [The Kafka driver](#the-kafka-driver).
 
 - **When a message is acknowledged.** Once the transaction keeping its
   event commits: in one read-committed transaction in the events' store,
@@ -10776,7 +11021,7 @@ package's name, as its types are.
 | The `publishing` capability through a package: `provides/publishing.jadpo`, its suite, and SQS's `SendMessage` ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built. |
 | The `documents` capability through a package: `provides/documents.jadpo` and its suite ([How a package provides a capability](#how-a-package-provides-a-capability)) | Built: a PDF read from a `Bytes` field of a JSON answer, or an answer that is the PDF itself, read whole as `Bytes` ([Decoding](#decoding)), as Gotenberg's package, run as a service, answers. |
 | Package actions, subscribers, recipes and polls | Built. |
-| Webhooks as events, replies, handshakes, queues through a package and the Cloudflare Queues driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
+| Webhooks as events, replies, handshakes, queues through a package, the Cloudflare Queues driver and the Kafka driver | Built, with the provider's request ID from `webhooks: { request_id_header: }` on a signed delivery's request ([How webhooks are received](#how-webhooks-are-received)). |
 | Services (`runs:`) | Built: a package's `runs:` (`image:` pinned by digest, `port:`, `asks:`), a connection's `outbound:` grants and `connection.asks_not_granted`, the network report's and record's service and its granted hosts, `PackageChange.service_image` and `NetworkChange.host_added` for them, and `jadpo dev` starting each service through the Docker-compatible API on a network of the app's own with the three settings, once its image is accepted, and handing the connection its address, while tests keep their fakes ([How `jadpo dev` runs a service](#how-jadpo-dev-runs-a-service)); `jadpo build` writing a native deployable's `compose.yaml`, the deployable starting its services before it listens, using one Compose already runs, supervising them, starting one that stops again and removing what it started, its services' output and what it did in its log and OpenTelemetry logs, `jadpo services` asking `jadpo dev` or a deployable through its control socket, and a Workers connection's `host:` for one ([How a native deployable runs its services](#how-a-native-deployable-runs-its-services), [Services on Workers](#services-on-workers)). and each service reaching the hosts `outbound:` grants, and nothing else, through the app's egress gateway ([How a service reaches the hosts it is granted](#how-a-service-reaches-the-hosts-it-is-granted)). |
 | OAuth grants | Partly built: `credential: OAuthGrant { }` on a connection, a package's `oauth:` and each operation's `scope:`, `application { grants: { encryption_key: } }`, `jadpo_grants`, and the generated `start`, `callback` and `disconnect` routes, the `state` kept on the server and PKCE, the `update` grant on the owner, revocation at the provider retried by the tick, and erasure, and any other deletion of an owner's record, its cascades included, deleting and revoking its grants; `GET /connections/<name>/status`, whether an owner is connected, under its `read` grant and never giving a token; calling with a grant, `on_behalf_of:` naming the owner, its access token renewed before it expires and once when the provider refuses it, once however many calls race, a rotated refresh token kept, `grant_missing` and `grant_revoked` mapped at the call, and a grant that can act no longer ended with a `GrantRevoked` event; a package's action called through a grant; the disconnection's operation, `<connection>.disconnect(on_behalf_of:)`; `jadpo dev grants add` and a test's `grants:`, interpreted and compiled; a call whose scope the connection doesn't ask for and one that names no owner are errors ("Calling with a grant"). Not built yet: walking a provider's list through a grant with `batches.each`, which is `toolchain.not_built_yet`. |
 | A release's facts and change record in `jadpo package check` and `show`, the previous release's examples and tests run against the new code, and `jadpo package verify` with the fingerprints ([How they are worked out](#how-a-releases-facts-change-record-and-fingerprints-are-worked-out)) | Built. |

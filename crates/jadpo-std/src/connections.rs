@@ -145,6 +145,10 @@ pub enum ConnectionDriver {
     /// "Where events travel"): the address each chosen event is posted to
     /// and the secret it is signed with.
     Webhook(crate::publishing::WebhookTarget),
+    /// `Driver.kafka`, a topic read through a consumer group and published
+    /// to (area 11, "The Kafka driver"; chunk L2g): native only, since a
+    /// Worker's isolate can't stay in a group between invocations.
+    Kafka(Box<crate::kafka::KafkaPlan>),
 }
 
 impl ConnectionDriver {
@@ -154,7 +158,9 @@ impl ConnectionDriver {
     /// Cloudflare's queues and rate-limiting binding only on Workers.
     pub fn targets(&self) -> Vec<Target> {
         match self {
-            ConnectionDriver::Disk { .. } | ConnectionDriver::Memory => vec![Target::Native],
+            ConnectionDriver::Disk { .. }
+            | ConnectionDriver::Memory
+            | ConnectionDriver::Kafka(_) => vec![Target::Native],
             ConnectionDriver::CloudflareQueues(_)
             | ConnectionDriver::CloudflareQueueProducer(_)
             | ConnectionDriver::CloudflareRateLimits { .. } => vec![Target::Workers],
@@ -193,6 +199,7 @@ impl ConnectionDriver {
             | ConnectionDriver::CloudflareQueueProducer(_) => "Driver.cloudflare_queues",
             ConnectionDriver::CloudflareRateLimits { .. } => "Driver.cloudflare_rate_limits",
             ConnectionDriver::Webhook(_) => "Driver.webhook",
+            ConnectionDriver::Kafka(_) => "Driver.kafka",
             ConnectionDriver::Package(_) => "package",
         }
     }
@@ -239,6 +246,7 @@ impl ConnectionDriver {
                 .into_iter()
                 .chain([target.secret])
                 .collect(),
+            ConnectionDriver::Kafka(plan) => plan.settings(),
             ConnectionDriver::Disk { .. }
             | ConnectionDriver::D1 { .. }
             | ConnectionDriver::Memory
@@ -353,16 +361,19 @@ pub fn packages(table: &[Connection]) -> impl Iterator<Item = (u32, &str, &Conne
         })
 }
 
-/// The connections in `table` that publish events outward (area 12,
-/// "Where events travel"): every `Driver.webhook` connection, and every
-/// queue on Cloudflare Queues the app publishes to (chunk J5), by name.
+/// The connections in `table` that may publish events outward (area 12,
+/// "Where events travel"): every `Driver.webhook` and `Driver.kafka`
+/// connection, and every queue on Cloudflare Queues the app publishes to
+/// (chunk J5), by name.
 pub fn publishers(table: &[Connection]) -> impl Iterator<Item = &str> {
     table
         .iter()
         .filter(|connection| {
             matches!(
                 connection.driver,
-                ConnectionDriver::Webhook(_) | ConnectionDriver::CloudflareQueueProducer(_)
+                ConnectionDriver::Webhook(_)
+                    | ConnectionDriver::Kafka(_)
+                    | ConnectionDriver::CloudflareQueueProducer(_)
             )
         })
         .map(|connection| connection.name.as_str())

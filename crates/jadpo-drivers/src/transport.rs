@@ -118,6 +118,14 @@ pub trait Transport {
         None
     }
 
+    /// Fills `bytes` from the host's cryptographic generator: whether it
+    /// could. A SCRAM sign-in's nonce (the Kafka driver, chunk L2g). None
+    /// on a host that gives none.
+    fn random(&self, bytes: &mut [u8]) -> bool {
+        let _ = bytes;
+        false
+    }
+
     /// Whether `endpoint` is the platform's own database pooler, which the
     /// host reaches inside the platform rather than over a network:
     /// Cloudflare's Hyperdrive, whose binding gave the address, on Workers

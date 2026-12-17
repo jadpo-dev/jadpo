@@ -42,6 +42,10 @@ pub enum QueueSource {
     /// at a time, each message acknowledged or retried by the batch's
     /// answer (chunk 7.7c2).
     Cloudflare(CloudflareQueue),
+    /// Read on the tick from a Kafka topic through the connection's
+    /// consumer group, each partition's offset committed once its
+    /// messages are kept (`Driver.kafka`, chunk L2g).
+    Kafka,
 }
 
 impl QueuePlan {
@@ -163,7 +167,7 @@ pub fn wrangler_queues(queues: &[QueuePlan]) -> Option<serde_json::Value> {
                     "max_retries": DEAD_LETTER_RETRIES,
                 }),
             ],
-            QueueSource::Package { .. } => Vec::new(),
+            QueueSource::Package { .. } | QueueSource::Kafka => Vec::new(),
         })
         .collect();
     (!consumers.is_empty()).then(|| serde_json::json!({ "consumers": consumers }))
